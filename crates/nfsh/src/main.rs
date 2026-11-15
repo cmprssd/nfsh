@@ -33,6 +33,24 @@ use std::time::Instant;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// mimalloc's `purge_delay` option (its enum's 16th value).
+#[cfg(windows)]
+const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+
+/// mimalloc holds freed memory for 1 s by default before handing it back: about 480 MiB
+/// more at a load's peak, taken from the file cache a cold load reads through. A short
+/// delay keeps the reuse within a burst of allocations and gives the rest back
+/// (docs/BASELINE.md). `MIMALLOC_PURGE_DELAY` still overrides it.
+#[cfg(windows)]
+fn tune_allocator() {
+    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
+        // SAFETY: sets one option, read by mimalloc on every purge.
+        unsafe { libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, PURGE_DELAY_MS) };
+    }
+}
+#[cfg(windows)]
+const PURGE_DELAY_MS: std::ffi::c_long = 10;
+
 const USAGE: &str = "usage: nfsh inventory [INSTALL]
   Lists what a Need for Speed: Heat install holds, as Markdown on stdout.
 usage: nfsh verify [INSTALL | STORE]
@@ -112,6 +130,8 @@ usage: nfsh replay STORE TRACE [--gap BYTES]
 INSTALL is the game folder (with Data/ and Patch/); default: $NFSH_INSTALL.";
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(("view", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = view::options(rest) else {

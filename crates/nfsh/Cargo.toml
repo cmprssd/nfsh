@@ -16,6 +16,7 @@ winit = "0.30.13"
 [target.'cfg(windows)'.dependencies]
 # Windows' own allocator hands large blocks back to the system (docs/BASELINE.md).
 mimalloc = { version = "0.1.52", default-features = false }
+libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",
