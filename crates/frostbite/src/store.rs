@@ -2237,6 +2237,33 @@ impl Store {
             batches.len()
         );
         let mib = decoded as f64 / 1048576.0;
+        {
+            // One thread: the scatter alone, old and new, over each gathered frame.
+            let mut d = FrameDecoder::new(&self.dictionary)?;
+            let (mut zstd, mut old, mut new, mut gathered_bytes) = (0.0, 0.0, 0.0, 0usize);
+            let mut g = Vec::new();
+            let mut out = vec![0u8; 64 << 20];
+            for (_, f) in &frames {
+                let parts = d.gathered_frames(f);
+                for (frame, size, layout) in parts {
+                    if layout == frames::Layout::Plain { continue; }
+                    g.resize(size, 0);
+                    let t = Instant::now();
+                    let _ = d.raw(frame, &mut g);
+                    zstd += t.elapsed().as_secs_f64();
+                    let t = Instant::now();
+                    layout.scatter_by_field(&g, &mut out[..size]);
+                    old += t.elapsed().as_secs_f64();
+                    let a = out[..size].to_vec();
+                    let t = Instant::now();
+                    layout.scatter(&g, &mut out[..size]);
+                    new += t.elapsed().as_secs_f64();
+                    assert_eq!(a, out[..size]);
+                    gathered_bytes += size;
+                }
+            }
+            println!("gathered frames: {:.0} MiB; zstd {zstd:.2} s, old scatter {old:.2} s, new scatter {new:.2} s (1 thread)", gathered_bytes as f64 / 1048576.0);
+        }
         for workers in 1..=4 {
             let mut decoders = (0..workers)
                 .map(|_| FrameDecoder::new(&self.dictionary))

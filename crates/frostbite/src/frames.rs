@@ -121,6 +121,16 @@ impl Layout {
 
     /// Undoes [`Self::gather`]: `gathered` back into `out`, of the same length.
     pub fn scatter(self, gathered: &[u8], out: &mut [u8]) {
+        match self {
+            Self::Plain => out.copy_from_slice(gathered),
+            Self::Bc1 => scatter_blocks::<8, 2>(gathered, out, [(0, 4), (4, 4)]),
+            Self::Bc3 => scatter_blocks::<16, 4>(gathered, out, [(0, 2), (8, 4), (2, 6), (12, 4)]),
+            Self::Bc5 => scatter_blocks::<16, 4>(gathered, out, [(0, 2), (8, 2), (2, 6), (10, 6)]),
+        }
+    }
+
+    /// The old scatter, field by field (measurement only).
+    pub fn scatter_by_field(self, gathered: &[u8], out: &mut [u8]) {
         let Some((block, fields)) = self.fields() else {
             out.copy_from_slice(gathered);
             return;
@@ -144,6 +154,28 @@ impl Layout {
         m[8] = self.code();
         m
     }
+}
+
+#[inline(always)]
+fn scatter_blocks<const B: usize, const F: usize>(
+    gathered: &[u8],
+    out: &mut [u8],
+    fields: [(usize, usize); F],
+) {
+    let blocks = gathered.len() / B;
+    let whole = blocks * B;
+    let mut runs: [&[u8]; F] = [&[]; F];
+    let mut from = 0;
+    for (run, &(_, length)) in runs.iter_mut().zip(&fields) {
+        *run = &gathered[from..from + blocks * length];
+        from += blocks * length;
+    }
+    for (i, block) in out[..whole].chunks_exact_mut(B).enumerate() {
+        for (run, &(offset, length)) in runs.iter().zip(&fields) {
+            block[offset..offset + length].copy_from_slice(&run[i * length..(i + 1) * length]);
+        }
+    }
+    out[whole..].copy_from_slice(&gathered[whole..]);
 }
 
 /// Writes frames; one per thread.
@@ -208,6 +240,33 @@ impl FrameDecoder {
             Some((id.get(), d))
         };
         Ok(Self { plain, dictionary })
+    }
+
+    /// Measurement only: the frames of `stored` with their sizes and layouts.
+    pub fn gathered_frames<'a>(&self, stored: &'a [u8]) -> Vec<(&'a [u8], usize, Layout)> {
+        let mut out = Vec::new();
+        let mut rest = stored;
+        while !rest.is_empty() {
+            let mut layout = Layout::Plain;
+            if rest.get(..4) == Some(&LAYOUT_MAGIC.to_le_bytes()[..]) {
+                layout = Layout::of_code(rest[8]).unwrap_or(Layout::Plain);
+                rest = &rest[9..];
+            }
+            let Ok(Some(size)) = zstd_safe::get_frame_content_size(rest) else { break };
+            let Ok(len) = zstd_safe::find_frame_compressed_size(rest) else { break };
+            out.push((&rest[..len], size as usize, layout));
+            rest = &rest[len..];
+        }
+        out
+    }
+
+    /// Measurement only: one frame decompressed into `to`.
+    pub fn raw(&mut self, frame: &[u8], to: &mut [u8]) -> Result<usize> {
+        let d = match (zstd_safe::get_dict_id_from_frame(frame), &mut self.dictionary) {
+            (Some(_), Some((_, d))) => d,
+            _ => &mut self.plain,
+        };
+        d.decompress_to_buffer(frame, to).map_err(zstd_error)
     }
 
     /// The entry in `stored`, which must be exactly one or more whole frames.
