@@ -342,6 +342,13 @@ fn plan_textures<'scope>(
     let (ground, own) = chunks.split_at(ground);
     let order = pack_order(own);
     let queue = ground.iter().chain(order.iter().map(|&i| &own[i]));
+    if std::env::var_os("NFSH_DECODE_BENCH").is_some() {
+        let all = ground.iter().chain(order.iter().map(|&i| &own[i]));
+        if let Err(e) = textures.decode_bench(all.flatten().copied()) {
+            eprintln!("decode bench: {e}");
+        }
+        std::process::exit(0);
+    }
     textures.read_ahead(scope, queue.flatten().copied());
     order
 }
