@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::Scope;
@@ -27,6 +28,7 @@ use crate::frames::{self, FrameDecoder, FrameEncoder};
 use crate::install::{BundleEntry, ChunkEntry, Install, Layer, Superbundle};
 use crate::mesh::MeshSet;
 use crate::plan::{self, Fate, Finder, Listing};
+use crate::pool::{Pixels, Pool};
 use crate::reader::Reader;
 use crate::sb::{Asset, Bundle, Chunk, Res, bundle_chunk_size, res_type_hash};
 use crate::texture::{self, Texture};
@@ -361,12 +363,13 @@ impl Store {
 
     /// Decodes the batches `read` brings ([`Store::read_behind`]) on `workers` threads
     /// of `scope`, each batch whole and with how many locations have been read, in the
-    /// order they come. One batch is decoded while one waits.
+    /// order they come, into buffers from `pool`. One batch is decoded while one waits.
     pub fn decode_behind<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         read: Receiver<(usize, Frames)>,
         workers: usize,
+        pool: Arc<Pool>,
     ) -> Result<Receiver<(usize, Decoded)>> {
         let mut decoders = (0..workers.max(1))
             .map(|_| FrameDecoder::new(&self.dictionary))
@@ -375,7 +378,7 @@ impl Store {
         scope.spawn(move || {
             for (read_so_far, frames) in read {
                 if tx
-                    .send((read_so_far, decode_all(&mut decoders, &frames)))
+                    .send((read_so_far, decode_all(&mut decoders, &frames, &pool)))
                     .is_err()
                 {
                     return;
@@ -390,12 +393,12 @@ impl Store {
 pub type Frames = Vec<(Location, Vec<u8>)>;
 
 /// Decoded entries, by where they are, or why they couldn't be.
-pub type Decoded = Vec<(Location, Result<Vec<u8>>)>;
+pub type Decoded = Vec<(Location, Result<Pixels>)>;
 
 /// `frames` decoded, one thread per decoder, each taking the largest frame left next
-/// so none is left with a large one at the end. A frame whose thread panicked is left
-/// out, to be read again when asked for.
-fn decode_all(decoders: &mut [FrameDecoder], frames: &Frames) -> Decoded {
+/// so none is left with a large one at the end, each into a buffer from `pool`. A frame
+/// whose thread panicked is left out, to be read again when asked for.
+fn decode_all(decoders: &mut [FrameDecoder], frames: &Frames, pool: &Arc<Pool>) -> Decoded {
     let mut largest_first: Vec<&(Location, Vec<u8>)> = frames.iter().collect();
     largest_first.sort_by_key(|(_, f)| std::cmp::Reverse(f.len()));
     let next = AtomicUsize::new(0);
@@ -408,7 +411,8 @@ fn decode_all(decoders: &mut [FrameDecoder], frames: &Frames) -> Decoded {
                     let mut out = Vec::new();
                     while let Some((l, frame)) = frames.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let data = decoder
-                            .decode(frame)
+                            .decode_in(frame, |len| pool.take(len))
+                            .map(|data| Pixels::pooled(data, pool))
                             .map_err(|e| crate::Error(format!("{l:?}: {e}")));
                         out.push((*l, data));
                     }
@@ -1824,12 +1828,17 @@ mod tests {
             ];
             let (tx, rx) = sync_channel(0);
             scope.spawn(move || read.into_iter().for_each(|b| tx.send(b).unwrap()));
-            store.decode_behind(scope, rx, 2).unwrap().iter().collect()
+            let pool = crate::pool::Pool::new(1 << 20);
+            store
+                .decode_behind(scope, rx, 2, pool)
+                .unwrap()
+                .iter()
+                .collect()
         });
         let ok = |d: &Decoded| -> Vec<(Location, Vec<u8>)> {
             let mut d: Vec<_> = d
                 .iter()
-                .filter_map(|(l, r)| Some((*l, r.as_ref().ok()?.clone())))
+                .filter_map(|(l, r)| Some((*l, r.as_ref().ok()?.to_vec())))
                 .collect();
             d.sort_by_key(|(l, _)| (l.offset, l.size));
             d

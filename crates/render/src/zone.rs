@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk;
 use frostbite::lighting::Lighting;
+use frostbite::pool::Pixels;
 use frostbite::terrain::GroundMap;
 use frostbite::texture::{Kind, Texture, bc1_mean};
 
@@ -262,7 +263,7 @@ pub fn mips(t: &Texture, data_len: usize) -> std::result::Result<Vec<Mip>, Strin
 }
 
 /// A texture's name, its header and its chunk's bytes.
-pub type Loaded = (String, Texture, Vec<u8>);
+pub type Loaded = (String, Texture, Pixels);
 
 /// A ground detail layer's textures: its diffuse map, and its normal map if it has
 /// one ([`crate::scene::Detail`]).
@@ -779,7 +780,7 @@ impl ZoneRenderer {
     ) -> Result<(Image, Vec<bool>)> {
         // The first usable layer's format, mips and size; then every slot's bytes.
         let mut like: Option<(vk::Format, Vec<Mip>, usize)> = None;
-        let mut layers: Vec<Option<Vec<u8>>> = Vec::new();
+        let mut layers: Vec<Option<Pixels>> = Vec::new();
         for (slot, texture) in slots.enumerate() {
             let Some((name, loaded)) = texture else {
                 layers.push(None);
@@ -819,7 +820,7 @@ impl ZoneRenderer {
         let mut data = Vec::with_capacity(size * layers.len());
         for layer in layers {
             match layer {
-                Some(bytes) => data.extend(bytes),
+                Some(bytes) => data.extend_from_slice(&bytes),
                 None => data.resize(data.len() + size, 0),
             }
         }

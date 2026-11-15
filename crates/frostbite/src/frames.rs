@@ -192,6 +192,9 @@ impl<'d> FrameEncoder<'d> {
 pub struct FrameDecoder {
     plain: Decompressor<'static>,
     dictionary: Option<(u32, Decompressor<'static>)>,
+    /// A frame stored in another layout, decoded before it is scattered back; kept
+    /// from one frame to the next.
+    gathered: Vec<u8>,
 }
 
 impl FrameDecoder {
@@ -207,11 +210,25 @@ impl FrameDecoder {
             let d = Decompressor::with_dictionary(dictionary).map_err(zstd_error)?;
             Some((id.get(), d))
         };
-        Ok(Self { plain, dictionary })
+        Ok(Self {
+            plain,
+            dictionary,
+            gathered: Vec::new(),
+        })
     }
 
     /// The entry in `stored`, which must be exactly one or more whole frames.
     pub fn decode(&mut self, stored: &[u8]) -> Result<Vec<u8>> {
+        self.decode_in(stored, Vec::with_capacity)
+    }
+
+    /// [`FrameDecoder::decode`] into the buffer `buffer` gives for the entry's size
+    /// (one used before, say: [`crate::pool::Pool::take`]).
+    pub fn decode_in(
+        &mut self,
+        stored: &[u8],
+        buffer: impl FnOnce(usize) -> Vec<u8>,
+    ) -> Result<Vec<u8>> {
         let mut frames = Vec::new();
         let mut rest = stored;
         let mut total = 0u64;
@@ -247,9 +264,11 @@ impl FrameDecoder {
             frames.push((frame, size as usize, layout));
             rest = after;
         }
-        let mut out = vec![0; total as usize];
+        let mut out = buffer(total as usize);
+        out.clear();
+        out.resize(total as usize, 0);
         let mut pos = 0;
-        let mut gathered = Vec::new();
+        let gathered = &mut self.gathered;
         for (frame, size, layout) in frames {
             let d = match (
                 zstd_safe::get_dict_id_from_frame(frame),
@@ -268,7 +287,7 @@ impl FrameDecoder {
                     .decompress_to_buffer(frame, &mut gathered[..])
                     .map_err(zstd_error)?;
                 if done == size {
-                    layout.scatter(&gathered, to);
+                    layout.scatter(gathered, to);
                 }
                 done
             };

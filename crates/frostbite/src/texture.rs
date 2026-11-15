@@ -10,12 +10,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use crate::ebx::{Object, Partition, Ref, Value};
 use crate::level::{elements, field, float, instance_object};
+use crate::pool::{Pixels, Pool};
 use crate::reader::Reader;
 use crate::store::{Decoded, Entries, Store, guid_order};
 use crate::{Location, Result, bail};
@@ -501,7 +503,9 @@ pub struct Textures<'s> {
     /// those come and not yet used.
     behind: Option<Receiver<(usize, Decoded)>>,
     received: usize,
-    ready: HashMap<Location, Result<Vec<u8>>>,
+    ready: HashMap<Location, Result<Pixels>>,
+    /// The buffers the chunks are decoded into, handed back once uploaded.
+    pool: Arc<Pool>,
     /// How long [`Textures::pixels`] has waited for chunks read and decoded ahead, and
     /// spent reading and decoding those that weren't.
     pub waited: Duration,
@@ -520,6 +524,11 @@ pub enum Asset<'a> {
 /// holding them all.
 pub const READ_AHEAD: u64 = 64 << 20;
 
+/// How many bytes of decoded chunks' buffers [`Textures`] keeps, handed back once
+/// uploaded, to decode the next ones into: two batches' worth, about what is decoded
+/// ahead of the upload.
+pub const POOL: usize = 2 * READ_AHEAD as usize;
+
 /// How many threads decode the chunks [`Textures::read_ahead`] reads: all but one of
 /// the processor's, which uploads them.
 pub fn decode_workers() -> usize {
@@ -537,6 +546,7 @@ impl<'s> Textures<'s> {
             behind: None,
             received: 0,
             ready: HashMap::new(),
+            pool: Pool::new(POOL),
             waited: Duration::ZERO,
             decoded: Duration::ZERO,
         })
@@ -595,7 +605,12 @@ impl<'s> Textures<'s> {
         self.behind = self
             .store
             .read_behind(scope, queue, READ_AHEAD)
-            .and_then(|read| self.store.decode_behind(scope, read, decode_workers()).ok());
+            .and_then(|read| {
+                let pool = Arc::clone(&self.pool);
+                self.store
+                    .decode_behind(scope, read, decode_workers(), pool)
+                    .ok()
+            });
     }
 
     /// Waits for the batches up to the one with the queued chunk `location`; nothing
@@ -647,7 +662,7 @@ impl<'s> Textures<'s> {
     /// The chunk holding `texture`'s pixels, checked to be exactly its mips, with the
     /// texture they are: an install that left out its top mips gives the smaller
     /// texture its other mips make ([`Texture::without_top`]).
-    pub fn pixels(&mut self, texture: &Texture) -> Result<(Texture, Vec<u8>)> {
+    pub fn pixels(&mut self, texture: &Texture) -> Result<(Texture, Pixels)> {
         let id = texture.chunk;
         let Some(&location) = self.chunks.get(&id) else {
             bail!("no whole chunk {id:02x?} in the store");
@@ -657,7 +672,7 @@ impl<'s> Textures<'s> {
         let received = Instant::now();
         let read = match self.ready.remove(&location) {
             Some(decoded) => decoded.map(|data| (data, false)),
-            None => self.entries.read_end(location),
+            None => (self.entries.read_end(location)).map(|(data, cut)| (data.into(), cut)),
         };
         self.waited += received - start;
         self.decoded += received.elapsed();
