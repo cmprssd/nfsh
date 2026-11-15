@@ -25,6 +25,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
+/// On Windows, mimalloc keeps memory freed for the next allocation instead of handing
+/// large blocks back to the system, whose new pages are faulted in one by one: that
+/// took a third of decoding a zone's textures (docs/BASELINE.md). Linux's allocator
+/// already reuses them.
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const USAGE: &str = "usage: nfsh inventory [INSTALL]
   Lists what a Need for Speed: Heat install holds, as Markdown on stdout.
 usage: nfsh verify [INSTALL | STORE]

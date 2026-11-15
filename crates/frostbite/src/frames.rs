@@ -119,21 +119,16 @@ impl Layout {
         out
     }
 
-    /// Undoes [`Self::gather`]: `gathered` back into `out`, of the same length.
+    /// Undoes [`Self::gather`]: `gathered` back into `out`, of the same length, in one
+    /// pass over `out` with the fields' sizes known when compiled (six times as fast as
+    /// a pass for each field, docs/BASELINE.md).
     pub fn scatter(self, gathered: &[u8], out: &mut [u8]) {
-        let Some((block, fields)) = self.fields() else {
-            out.copy_from_slice(gathered);
-            return;
-        };
-        let whole = gathered.len() / block * block;
-        let mut from = 0;
-        for &(offset, length) in fields {
-            for b in out[..whole].chunks_exact_mut(block) {
-                b[offset..offset + length].copy_from_slice(&gathered[from..from + length]);
-                from += length;
-            }
+        match self {
+            Self::Plain => out.copy_from_slice(gathered),
+            Self::Bc1 => scatter_blocks::<8, 2>(gathered, out, [(0, 4), (4, 4)]),
+            Self::Bc3 => scatter_blocks::<16, 4>(gathered, out, [(0, 2), (8, 4), (2, 6), (12, 4)]),
+            Self::Bc5 => scatter_blocks::<16, 4>(gathered, out, [(0, 2), (8, 2), (2, 6), (10, 6)]),
         }
-        out[whole..].copy_from_slice(&gathered[whole..]);
     }
 
     /// The skippable frame that says the next frame is in this layout.
@@ -144,6 +139,31 @@ impl Layout {
         m[8] = self.code();
         m
     }
+}
+
+/// [`Layout::scatter`] for blocks of `B` bytes with the `F` fields `fields` (as
+/// [`Layout::fields`] lists them): field `f` of block `i` is at `i * length` in its run,
+/// the runs back to back in the fields' order, then the bytes after the last whole block.
+#[inline(always)]
+fn scatter_blocks<const B: usize, const F: usize>(
+    gathered: &[u8],
+    out: &mut [u8],
+    fields: [(usize, usize); F],
+) {
+    let (blocks, rest) = out.as_chunks_mut::<B>();
+    let n = blocks.len();
+    let mut runs: [&[u8]; F] = [&[]; F];
+    let mut from = 0;
+    for (run, &(_, length)) in runs.iter_mut().zip(&fields) {
+        *run = &gathered[from..from + n * length];
+        from += n * length;
+    }
+    for (i, block) in blocks.iter_mut().enumerate() {
+        for (run, &(offset, length)) in runs.iter().zip(&fields) {
+            block[offset..offset + length].copy_from_slice(&run[i * length..(i + 1) * length]);
+        }
+    }
+    rest.copy_from_slice(&gathered[from..]);
 }
 
 /// Writes frames; one per thread.
