@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::Scope;
 
+use crate::behind::Behind;
 use crate::cas::{Archives, Decoder};
 use crate::ebx::Partition;
 use crate::frames::{self, FrameDecoder, FrameEncoder};
@@ -329,7 +330,7 @@ impl Store {
 
     /// Reads the entries at `locations` on a thread of `scope` while they are used: in
     /// batches of up to `batch_bytes` stored bytes in the order given, each read in
-    /// the packs' order ([`crate::cas::spans`]). Each batch comes with how many of
+    /// the packs' order ([`crate::cas::spans`]) and given back in the order asked. Each batch comes with how many of
     /// `locations` have been read so far (what failed to read is left out, to fail
     /// again when asked for). One batch is read while one waits, so the reader holds
     /// three at most with the one it is using. `None` for an install: its files are
@@ -349,7 +350,10 @@ impl Store {
             let mut from = 0;
             while from < locations.len() {
                 let batch = &locations[from..from + batch_len(&locations[from..], batch_bytes)];
-                let frames = read_spans(&mut archives, batch.iter().copied());
+                let mut frames = read_spans(&mut archives, batch.iter().copied());
+                let order: HashMap<Location, usize> =
+                    batch.iter().enumerate().map(|(i, &l)| (l, i)).collect();
+                frames.sort_by_key(|(l, _)| order.get(l).copied());
                 from += batch.len();
                 if tx.send((from, frames)).is_err() {
                     return;
@@ -360,68 +364,25 @@ impl Store {
     }
 
     /// Decodes the batches `read` brings ([`Store::read_behind`]) on `workers` threads
-    /// of `scope`, each batch whole and with how many locations have been read, in the
-    /// order they come. One batch is decoded while one waits.
+    /// of `scope` for one user to take ([`Behind::take`]), holding under about `hold`
+    /// decoded bytes it hasn't taken.
     pub fn decode_behind<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         read: Receiver<(usize, Frames)>,
         workers: usize,
-    ) -> Result<Receiver<(usize, Decoded)>> {
-        let mut decoders = (0..workers.max(1))
+        hold: usize,
+    ) -> Result<Behind> {
+        let decoders = (0..workers.max(1))
             .map(|_| FrameDecoder::new(&self.dictionary))
             .collect::<Result<Vec<_>>>()?;
-        let (tx, rx) = sync_channel(1);
-        scope.spawn(move || {
-            for (read_so_far, frames) in read {
-                if tx
-                    .send((read_so_far, decode_all(&mut decoders, &frames)))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
-        Ok(rx)
+        let decoder = FrameDecoder::new(&self.dictionary)?;
+        Ok(Behind::spawn(scope, read, decoders, decoder, hold))
     }
 }
 
 /// Stored frames, by where they are.
 pub type Frames = Vec<(Location, Vec<u8>)>;
-
-/// Decoded entries, by where they are, or why they couldn't be.
-pub type Decoded = Vec<(Location, Result<Vec<u8>>)>;
-
-/// `frames` decoded, one thread per decoder, each taking the largest frame left next
-/// so none is left with a large one at the end. A frame whose thread panicked is left
-/// out, to be read again when asked for.
-fn decode_all(decoders: &mut [FrameDecoder], frames: &Frames) -> Decoded {
-    let mut largest_first: Vec<&(Location, Vec<u8>)> = frames.iter().collect();
-    largest_first.sort_by_key(|(_, f)| std::cmp::Reverse(f.len()));
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        let threads: Vec<_> = decoders
-            .iter_mut()
-            .map(|decoder| {
-                let (next, frames) = (&next, &largest_first);
-                s.spawn(move || {
-                    let mut out = Vec::new();
-                    while let Some((l, frame)) = frames.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let data = decoder
-                            .decode(frame)
-                            .map_err(|e| crate::Error(format!("{l:?}: {e}")));
-                        out.push((*l, data));
-                    }
-                    out
-                })
-            })
-            .collect();
-        threads
-            .into_iter()
-            .flat_map(|t| t.join().unwrap_or_default())
-            .collect()
-    })
-}
 
 /// How many of `locations`, from the first, come to at most `limit` stored bytes: one
 /// at least, however large.
@@ -1807,54 +1768,46 @@ mod tests {
             ]
         );
 
-        // Decoded behind on two threads, each batch whole; a frame that doesn't decode
-        // comes with why.
-        let decoded: Vec<(usize, Decoded)> = std::thread::scope(|scope| {
+        // A batch comes in the order asked, not the packs'.
+        let batches: Vec<(usize, Frames)> = std::thread::scope(|scope| {
+            let wanted = vec![at(0, e, c), at(0, 0, e)];
+            let read = store.read_behind(scope, wanted, 1 << 20).unwrap();
+            read.iter().collect()
+        });
+        let firsts: Vec<_> = batches[0].1.iter().map(|(l, _)| *l).collect();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(firsts, [at(0, e, c), at(0, 0, e)]);
+
+        // Decoded behind on two threads and taken: a frame that doesn't decode comes
+        // with why; one that wasn't read, or was taken already, doesn't come.
+        std::thread::scope(|scope| {
             let read = vec![
                 (1, vec![(at(0, e, c), stored[e as usize..].to_vec())]),
-                (1, vec![]),
+                (2, vec![]),
                 (
-                    3,
+                    4,
                     vec![
                         (at(0, 0, e), stored[..e as usize].to_vec()),
                         (at(0, 0, 3), b"bad".to_vec()),
-                        (at(0, e, c), stored[e as usize..].to_vec()),
                     ],
                 ),
             ];
             let (tx, rx) = sync_channel(0);
             scope.spawn(move || read.into_iter().for_each(|b| tx.send(b).unwrap()));
-            store.decode_behind(scope, rx, 2).unwrap().iter().collect()
+            let mut behind = store.decode_behind(scope, rx, 2, 1 << 20).unwrap();
+            let take = |b: &mut Behind, l, at| b.take(l, at).0;
+            assert_eq!(
+                take(&mut behind, at(0, e, c), 0).unwrap().unwrap(),
+                [7; 5000]
+            );
+            assert!(take(&mut behind, at(1, 0, 4), 1).is_none());
+            assert_eq!(
+                take(&mut behind, at(0, 0, e), 2).unwrap().unwrap(),
+                samples[3]
+            );
+            assert!(take(&mut behind, at(0, 0, 3), 3).unwrap().is_err());
+            assert!(take(&mut behind, at(0, 0, e), 2).is_none());
         });
-        let ok = |d: &Decoded| -> Vec<(Location, Vec<u8>)> {
-            let mut d: Vec<_> = d
-                .iter()
-                .filter_map(|(l, r)| Some((*l, r.as_ref().ok()?.clone())))
-                .collect();
-            d.sort_by_key(|(l, _)| (l.offset, l.size));
-            d
-        };
-        assert_eq!(
-            decoded
-                .iter()
-                .map(|(n, d)| (*n, d.len()))
-                .collect::<Vec<_>>(),
-            [(1, 1), (1, 0), (3, 3)]
-        );
-        assert_eq!(ok(&decoded[0].1), [(at(0, e, c), vec![7; 5000])]);
-        assert_eq!(
-            ok(&decoded[2].1),
-            [
-                (at(0, 0, e), samples[3].clone()),
-                (at(0, e, c), vec![7; 5000])
-            ]
-        );
-        assert!(
-            decoded[2]
-                .1
-                .iter()
-                .any(|(l, r)| *l == at(0, 0, 3) && r.is_err())
-        );
 
         // Read ahead, the entries come from memory: the pack can be emptied. What
         // wasn't read ahead, or couldn't be, is read as asked, and fails.

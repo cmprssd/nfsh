@@ -246,10 +246,11 @@ fn renderer(
     let rest =
         took.saturating_sub(split.found + split.waited + split.decoded + renderer.texture_upload);
     eprintln!(
-        "  texture stage: finding {:.1} s, waiting for chunks {:.1} s, decoding here {:.1} s, uploading {:.1} s, the rest {:.1} s",
+        "  texture stage: finding {:.1} s, waiting for chunks {:.1} s, decoding here {:.1} s ({} chunks), uploading {:.1} s, the rest {:.1} s",
         split.found.as_secs_f64(),
         split.waited.as_secs_f64(),
         split.decoded.as_secs_f64(),
+        split.decoded_here,
         renderer.texture_upload.as_secs_f64(),
         rest.as_secs_f64()
     );
@@ -261,11 +262,13 @@ fn renderer(
 
 /// Where [`renderer`]'s texture stage went, besides uploading: finding the textures
 /// (their ebx and res, then each one's from memory), waiting for their chunks (read
-/// and decoded on other threads), and decoding here those that weren't.
+/// and decoded on other threads), and decoding here those that weren't and those
+/// decoded here instead of waiting (how many of the chunks read ahead).
 struct Split {
     found: Duration,
     waited: Duration,
     decoded: Duration,
+    decoded_here: usize,
 }
 
 /// [`renderer`]'s textures, read ahead on a thread of `scope`, and the upload.
@@ -316,6 +319,7 @@ fn upload<'scope>(
         found: found.get(),
         waited: textures.waited,
         decoded: textures.decoded,
+        decoded_here: textures.decoded_here,
     };
     Ok((renderer, split))
 }

@@ -10,14 +10,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::mpsc::Receiver;
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
+use crate::behind::Behind;
 use crate::ebx::{Object, Partition, Ref, Value};
 use crate::level::{elements, field, float, instance_object};
 use crate::reader::Reader;
-use crate::store::{Decoded, Entries, Store, guid_order};
+use crate::store::{Entries, Store, guid_order};
 use crate::{Location, Result, bail};
 
 /// The res type of a texture: the hash of `Texture` (see [`crate::sb::res_type_hash`]).
@@ -497,15 +497,14 @@ pub struct Textures<'s> {
     /// Where each chunk [`Textures::read_ahead`] was given and not yet read is in its
     /// order.
     queued: HashMap<Location, usize>,
-    /// The chunks read and decoded on other threads, how many of them have come, and
-    /// those come and not yet used.
-    behind: Option<Receiver<(usize, Decoded)>>,
-    received: usize,
-    ready: HashMap<Location, Result<Vec<u8>>>,
+    /// The chunks read and decoded on other threads.
+    behind: Option<Behind>,
     /// How long [`Textures::pixels`] has waited for chunks read and decoded ahead, and
-    /// spent reading and decoding those that weren't.
+    /// spent reading and decoding here (those not read ahead, and those it decoded
+    /// instead of waiting), and how many it decoded here of those read ahead.
     pub waited: Duration,
     pub decoded: Duration,
+    pub decoded_here: usize,
 }
 
 /// A texture asset, by partition or by ebx name.
@@ -535,10 +534,9 @@ impl<'s> Textures<'s> {
             chunks: store.whole_chunks(),
             queued: HashMap::new(),
             behind: None,
-            received: 0,
-            ready: HashMap::new(),
             waited: Duration::ZERO,
             decoded: Duration::ZERO,
+            decoded_here: 0,
         })
     }
 
@@ -590,28 +588,15 @@ impl<'s> Textures<'s> {
         let mut seen = HashSet::new();
         let queue: Vec<Location> = chunks.into_iter().filter(|&l| seen.insert(l)).collect();
         self.queued = queue.iter().enumerate().map(|(i, &l)| (l, i)).collect();
-        self.received = 0;
-        self.ready.clear();
         self.behind = self
             .store
             .read_behind(scope, queue, READ_AHEAD)
-            .and_then(|read| self.store.decode_behind(scope, read, decode_workers()).ok());
-    }
-
-    /// Waits for the batches up to the one with the queued chunk `location`; nothing
-    /// for one not queued, or once the reading thread is gone.
-    fn receive(&mut self, location: Location) {
-        let Some(&at) = self.queued.get(&location) else {
-            return;
-        };
-        while self.received <= at {
-            let Some(Ok((received, decoded))) = self.behind.as_ref().map(Receiver::recv) else {
-                self.behind = None;
-                return;
-            };
-            self.received = received;
-            self.ready.extend(decoded);
-        }
+            .and_then(|read| {
+                let hold = 2 * READ_AHEAD as usize;
+                self.store
+                    .decode_behind(scope, read, decode_workers(), hold)
+                    .ok()
+            });
     }
 
     /// The texture asset in the partition `guid`, with its name.
@@ -653,15 +638,22 @@ impl<'s> Textures<'s> {
             bail!("no whole chunk {id:02x?} in the store");
         };
         let start = Instant::now();
-        self.receive(location);
+        let (behind, decoding) = match (self.queued.remove(&location), &mut self.behind) {
+            (Some(at), Some(behind)) => {
+                let before = behind.decoded_here;
+                let taken = behind.take(location, at);
+                self.decoded_here += behind.decoded_here - before;
+                taken
+            }
+            _ => (None, Duration::ZERO),
+        };
         let received = Instant::now();
-        let read = match self.ready.remove(&location) {
+        let read = match behind {
             Some(decoded) => decoded.map(|data| (data, false)),
             None => self.entries.read_end(location),
         };
-        self.waited += received - start;
-        self.decoded += received.elapsed();
-        self.queued.remove(&location);
+        self.waited += received - start - decoding;
+        self.decoded += decoding + received.elapsed();
         let (data, cut) = read?;
         let texture = match cut {
             false => texture.clone(),
