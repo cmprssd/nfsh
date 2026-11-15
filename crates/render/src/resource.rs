@@ -7,7 +7,7 @@ use ash::vk;
 use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
 
-use crate::gpu::{Error, Gpu, Result, lock};
+use crate::gpu::{DeviceKind, Error, Gpu, Result, lock};
 
 /// Allocates and binds memory for a buffer or image; `None` while the device is
 /// being dropped.
@@ -83,9 +83,17 @@ impl Buffer {
         }
     }
 
-    /// A buffer the GPU reads, filled with `data` through a staging buffer.
+    /// A buffer the GPU reads, filled with `data`. An integrated GPU's memory is the
+    /// processor's own, so there it is written in place: no staging buffer, no copy on
+    /// the GPU and no wait for it. Elsewhere it goes through a staging buffer into the
+    /// GPU's own memory, which the GPU reads fastest.
     pub fn upload(gpu: &Arc<Gpu>, usage: vk::BufferUsageFlags, data: &[u8]) -> Result<Self> {
         let size = data.len() as u64;
+        if gpu.kind == DeviceKind::Integrated {
+            let mut buffer = Self::new(gpu, usage, size, MemoryLocation::CpuToGpu)?;
+            buffer.mapped_mut()?.copy_from_slice(data);
+            return Ok(buffer);
+        }
         let mut staging = Self::new(
             gpu,
             vk::BufferUsageFlags::TRANSFER_SRC,
@@ -828,6 +836,44 @@ mod tests {
             w /= 2;
         }
         (mips, offset)
+    }
+
+    #[test]
+    fn an_uploaded_buffer_holds_its_bytes() {
+        let gpu = Gpu::new_headless().unwrap();
+        let data: Vec<u8> = (0..100_000u32).map(|b| (b * 7 + b / 251) as u8).collect();
+        for bytes in [&data[..], &data[..1], &[]] {
+            let buffer = Buffer::upload(
+                &gpu,
+                vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+                bytes,
+            )
+            .unwrap();
+            assert_eq!(buffer.size, bytes.len() as u64);
+            let readback = Buffer::new(
+                &gpu,
+                vk::BufferUsageFlags::TRANSFER_DST,
+                bytes.len() as u64,
+                MemoryLocation::GpuToCpu,
+            )
+            .unwrap();
+            if !bytes.is_empty() {
+                gpu.submit_and_wait(|cmd| unsafe {
+                    gpu.device.cmd_copy_buffer(
+                        cmd,
+                        buffer.buffer,
+                        readback.buffer,
+                        &[vk::BufferCopy::default().size(buffer.size)],
+                    );
+                })
+                .unwrap();
+            }
+            assert!(
+                readback.mapped().unwrap() == bytes,
+                "{} bytes came back different",
+                bytes.len()
+            );
+        }
     }
 
     #[test]
