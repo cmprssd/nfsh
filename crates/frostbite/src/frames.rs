@@ -239,6 +239,19 @@ impl FrameDecoder {
 
     /// The entry in `stored`, which must be exactly one or more whole frames.
     pub fn decode(&mut self, stored: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut gathered = Vec::new();
+        self.decode_into(stored, &mut out, &mut gathered)?;
+        Ok(out)
+    }
+
+    /// [`FrameDecoder::decode`] into `out`, reusing `out` and `gathered`'s memory.
+    pub fn decode_into(
+        &mut self,
+        stored: &[u8],
+        out: &mut Vec<u8>,
+        gathered: &mut Vec<u8>,
+    ) -> Result<()> {
         let mut frames = Vec::new();
         let mut rest = stored;
         let mut total = 0u64;
@@ -274,9 +287,9 @@ impl FrameDecoder {
             frames.push((frame, size as usize, layout));
             rest = after;
         }
-        let mut out = vec![0; total as usize];
+        out.clear();
+        out.resize(total as usize, 0);
         let mut pos = 0;
-        let mut gathered = Vec::new();
         for (frame, size, layout) in frames {
             let d = match (
                 zstd_safe::get_dict_id_from_frame(frame),
@@ -304,7 +317,7 @@ impl FrameDecoder {
             }
             pos += size;
         }
-        Ok(out)
+        Ok(())
     }
 }
 

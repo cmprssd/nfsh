@@ -2446,3 +2446,107 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+impl Store {
+    /// Measurement only (docs/BASELINE.md): reads the frames at `locations`, then times
+    /// decoding them all on 1 to 4 threads in [`READ_AHEAD`]-sized batches, into new
+    /// buffers (as loading does) and into reused ones, and copying as many bytes.
+    pub fn decode_bench(&self, locations: Vec<Location>, batch_bytes: u64) -> Result<()> {
+        use std::time::Instant;
+        let mut archives = self.archives();
+        let frames = read_spans(&mut archives, locations.iter().copied());
+        let stored: usize = frames.iter().map(|(_, f)| f.len()).sum();
+        let mut batches = Vec::new();
+        let mut rest = &frames[..];
+        while !rest.is_empty() {
+            let mut bytes = 0u64;
+            let n = rest
+                .iter()
+                .take_while(|(_, f)| {
+                    let take = bytes == 0 || bytes + f.len() as u64 <= batch_bytes;
+                    bytes += f.len() as u64;
+                    take
+                })
+                .count();
+            batches.push(&rest[..n]);
+            rest = &rest[n..];
+        }
+        let mut probe = FrameDecoder::new(&self.dictionary)?;
+        let decoded: usize = frames.iter().map(|(_, f)| probe.decode(f).map_or(0, |d| d.len())).sum();
+        println!(
+            "decode bench: {} chunks, {:.0} MiB stored, {:.0} MiB decoded, {} batches",
+            frames.len(),
+            stored as f64 / 1048576.0,
+            decoded as f64 / 1048576.0,
+            batches.len()
+        );
+        let mib = decoded as f64 / 1048576.0;
+        for workers in 1..=4 {
+            let mut decoders = (0..workers)
+                .map(|_| FrameDecoder::new(&self.dictionary))
+                .collect::<Result<Vec<_>>>()?;
+            let mut fresh = Vec::new();
+            let mut reused = Vec::new();
+            let mut copied = Vec::new();
+            // Per thread: a reused output and gather buffer, faulted in first.
+            let mut bufs: Vec<(Vec<u8>, Vec<u8>)> = (0..workers)
+                .map(|_| (vec![1u8; 64 << 20], vec![1u8; 64 << 20]))
+                .collect();
+            for _ in 0..3 {
+                let t = Instant::now();
+                for b in &batches {
+                    let owned: Frames = b.to_vec();
+                    drop(decode_all(&mut decoders, &owned));
+                }
+                fresh.push(t.elapsed().as_secs_f64());
+                let t = Instant::now();
+                for b in &batches {
+                    let mut largest: Vec<&(Location, Vec<u8>)> = b.iter().collect();
+                    largest.sort_by_key(|(_, f)| std::cmp::Reverse(f.len()));
+                    let next = AtomicUsize::new(0);
+                    std::thread::scope(|s| {
+                        for (d, (out, g)) in decoders.iter_mut().zip(bufs.iter_mut()) {
+                            let (next, largest) = (&next, &largest);
+                            s.spawn(move || {
+                                while let Some((_, f)) = largest.get(next.fetch_add(1, Ordering::Relaxed)) {
+                                    let _ = d.decode_into(f, out, g);
+                                }
+                            });
+                        }
+                    });
+                }
+                reused.push(t.elapsed().as_secs_f64());
+                // Copying the decoded bytes once, split over the threads.
+                let t = Instant::now();
+                let per = decoded / workers;
+                std::thread::scope(|s| {
+                    for (out, g) in bufs.iter_mut() {
+                        s.spawn(move || {
+                            out.resize(64 << 20, 1);
+                            g.resize(64 << 20, 1);
+                            let mut left = per;
+                            while left > 0 {
+                                let n = left.min(g.len());
+                                std::hint::black_box(&mut out[..n]).copy_from_slice(std::hint::black_box(&g[..n]));
+                                left -= n;
+                            }
+                        });
+                    }
+                });
+                copied.push(t.elapsed().as_secs_f64());
+            }
+            let best = |v: &[f64]| v.iter().cloned().fold(f64::MAX, f64::min);
+            let all = |v: &[f64]| v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(", ");
+            println!(
+                "{workers} threads: new buffers {} s ({:.0} MiB/s), reused {} s ({:.0} MiB/s), copy {} s ({:.0} MiB/s)",
+                all(&fresh),
+                mib / best(&fresh),
+                all(&reused),
+                mib / best(&reused),
+                all(&copied),
+                mib / best(&copied)
+            );
+        }
+        Ok(())
+    }
+}

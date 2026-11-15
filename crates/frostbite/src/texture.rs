@@ -598,6 +598,13 @@ impl<'s> Textures<'s> {
             .and_then(|read| self.store.decode_behind(scope, read, decode_workers()).ok());
     }
 
+    /// Measurement only: [`Store::decode_bench`] over `chunks`.
+    pub fn decode_bench(&self, chunks: impl IntoIterator<Item = Location>) -> Result<()> {
+        let mut seen = HashSet::new();
+        let queue: Vec<Location> = chunks.into_iter().filter(|&l| seen.insert(l)).collect();
+        self.store.decode_bench(queue, READ_AHEAD)
+    }
+
     /// Waits for the batches up to the one with the queued chunk `location`; nothing
     /// for one not queued, or once the reading thread is gone.
     fn receive(&mut self, location: Location) {
