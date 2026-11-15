@@ -252,6 +252,57 @@ impl FrameDecoder {
         out: &mut Vec<u8>,
         gathered: &mut Vec<u8>,
     ) -> Result<()> {
+        let frames = split_frames(stored)?;
+        out.clear();
+        out.resize(frames.size, 0);
+        self.decode_to(&frames, out, gathered)
+    }
+
+    /// The entry `frames` into `out`, exactly [`Frames::size`] bytes long.
+    pub fn decode_to(&mut self, frames: &Split<'_>, out: &mut [u8], gathered: &mut Vec<u8>) -> Result<()> {
+        if out.len() != frames.size {
+            bail!("{} bytes to decode into, not {}", out.len(), frames.size);
+        }
+        let mut pos = 0;
+        for &(frame, size, layout) in &frames.frames {
+            let d = match (
+                zstd_safe::get_dict_id_from_frame(frame),
+                &mut self.dictionary,
+            ) {
+                (None, _) => &mut self.plain,
+                (Some(id), Some((ours, d))) if id.get() == *ours => d,
+                (Some(id), _) => bail!("the frame needs dictionary {id}, not the store's"),
+            };
+            let to = &mut out[pos..pos + size];
+            let done = if layout == Layout::Plain {
+                d.decompress_to_buffer(frame, to).map_err(zstd_error)?
+            } else {
+                gathered.resize(size, 0);
+                let done = d
+                    .decompress_to_buffer(frame, &mut gathered[..])
+                    .map_err(zstd_error)?;
+                if done == size {
+                    layout.scatter(&gathered, to);
+                }
+                done
+            };
+            if done != size {
+                bail!("the frame decompressed to {done} of {size} bytes");
+            }
+            pos += size;
+        }
+        Ok(())
+    }
+}
+
+/// An entry's frames, found in its stored bytes, with the size they decode to.
+pub struct Split<'a> {
+    frames: Vec<(&'a [u8], usize, Layout)>,
+    pub size: usize,
+}
+
+/// The frames of the entry `stored`, which must be exactly one or more whole frames.
+pub fn split_frames(stored: &[u8]) -> Result<Split<'_>> {
         let mut frames = Vec::new();
         let mut rest = stored;
         let mut total = 0u64;
@@ -287,38 +338,7 @@ impl FrameDecoder {
             frames.push((frame, size as usize, layout));
             rest = after;
         }
-        out.clear();
-        out.resize(total as usize, 0);
-        let mut pos = 0;
-        for (frame, size, layout) in frames {
-            let d = match (
-                zstd_safe::get_dict_id_from_frame(frame),
-                &mut self.dictionary,
-            ) {
-                (None, _) => &mut self.plain,
-                (Some(id), Some((ours, d))) if id.get() == *ours => d,
-                (Some(id), _) => bail!("the frame needs dictionary {id}, not the store's"),
-            };
-            let to = &mut out[pos..pos + size];
-            let done = if layout == Layout::Plain {
-                d.decompress_to_buffer(frame, to).map_err(zstd_error)?
-            } else {
-                gathered.resize(size, 0);
-                let done = d
-                    .decompress_to_buffer(frame, &mut gathered[..])
-                    .map_err(zstd_error)?;
-                if done == size {
-                    layout.scatter(&gathered, to);
-                }
-                done
-            };
-            if done != size {
-                bail!("the frame decompressed to {done} of {size} bytes");
-            }
-            pos += size;
-        }
-        Ok(())
-    }
+    Ok(Split { frames, size: total as usize })
 }
 
 #[cfg(test)]

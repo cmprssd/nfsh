@@ -599,10 +599,14 @@ impl<'s> Textures<'s> {
     }
 
     /// Measurement only: [`Store::decode_bench`] over `chunks`.
-    pub fn decode_bench(&self, chunks: impl IntoIterator<Item = Location>) -> Result<()> {
+    pub fn decode_bench(
+        &self,
+        chunks: impl IntoIterator<Item = Location>,
+        rings: &mut [(&str, &mut [u8])],
+    ) -> Result<()> {
         let mut seen = HashSet::new();
         let queue: Vec<Location> = chunks.into_iter().filter(|&l| seen.insert(l)).collect();
-        self.store.decode_bench(queue, READ_AHEAD)
+        self.store.decode_bench(queue, READ_AHEAD, rings)
     }
 
     /// Waits for the batches up to the one with the queued chunk `location`; nothing

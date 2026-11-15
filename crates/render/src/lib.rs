@@ -11,6 +11,7 @@ pub mod swapchain;
 pub mod zone;
 
 pub use ash::vk;
+pub use gpu_allocator::MemoryLocation;
 pub use camera::Camera;
 pub use frame::{FRAMES_IN_FLIGHT, FrameLoop, Presented};
 pub use gpu::{DeviceKind, Error, Gpu, Result};

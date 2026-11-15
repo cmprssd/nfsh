@@ -112,6 +112,11 @@ impl Buffer {
         Ok(buffer)
     }
 
+    /// Measurement only: the memory's properties.
+    pub fn memory_properties(&self) -> vk::MemoryPropertyFlags {
+        self.allocation.as_ref().map(|a| a.memory_properties()).unwrap_or_default()
+    }
+
     pub fn mapped(&self) -> Result<&[u8]> {
         self.allocation
             .as_ref()

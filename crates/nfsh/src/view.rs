@@ -307,7 +307,7 @@ fn upload<'scope>(
     let start = Instant::now();
     let mut textures = Textures::new(store).map_err(|e| e.to_string())?;
     let far_maps = scene::far_maps(&scene.detail);
-    let order = plan_textures(&mut textures, scope, scene, &far_maps);
+    let order = plan_textures(gpu, &mut textures, scope, scene, &far_maps);
     let found = std::cell::Cell::new(start.elapsed());
     let find = |took: Duration| found.set(found.get() + took);
     let textures = std::cell::RefCell::new(textures);
@@ -353,6 +353,7 @@ fn upload<'scope>(
 /// the scene's in the packs' order: the order to upload the scene's textures in, by
 /// index.
 fn plan_textures<'scope>(
+    gpu: &std::sync::Arc<Gpu>,
     textures: &mut Textures<'scope>,
     scope: &'scope std::thread::Scope<'scope, '_>,
     scene: &Scene,
@@ -372,7 +373,23 @@ fn plan_textures<'scope>(
     let queue = ground.iter().chain(order.iter().map(|&i| &own[i]));
     if std::env::var_os("NFSH_DECODE_BENCH").is_some() {
         let all = ground.iter().chain(order.iter().map(|&i| &own[i]));
-        if let Err(e) = textures.decode_bench(all.flatten().copied()) {
+        let size = 256u64 << 20;
+        let mut host = vec![1u8; size as usize];
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let made = |at| nfsh_render::Buffer::new(gpu, usage, size, at).expect("ring buffer");
+        let mut staging = made(nfsh_render::MemoryLocation::CpuToGpu);
+        let mut cached = made(nfsh_render::MemoryLocation::GpuToCpu);
+        println!(
+            "rings: staging (CpuToGpu) {:?}, cached (GpuToCpu) {:?}",
+            staging.memory_properties(),
+            cached.memory_properties()
+        );
+        let mut rings: Vec<(&str, &mut [u8])> = vec![
+            ("host", &mut host[..]),
+            ("staging", staging.mapped_mut().expect("mapped")),
+            ("cached", cached.mapped_mut().expect("mapped")),
+        ];
+        if let Err(e) = textures.decode_bench(all.flatten().copied(), &mut rings) {
             eprintln!("decode bench: {e}");
         }
         std::process::exit(0);

@@ -2451,7 +2451,12 @@ impl Store {
     /// Measurement only (docs/BASELINE.md): reads the frames at `locations`, then times
     /// decoding them all on 1 to 4 threads in [`READ_AHEAD`]-sized batches, into new
     /// buffers (as loading does) and into reused ones, and copying as many bytes.
-    pub fn decode_bench(&self, locations: Vec<Location>, batch_bytes: u64) -> Result<()> {
+    pub fn decode_bench(
+        &self,
+        locations: Vec<Location>,
+        batch_bytes: u64,
+        rings: &mut [(&str, &mut [u8])],
+    ) -> Result<()> {
         use std::time::Instant;
         let mut archives = self.archives();
         let frames = read_spans(&mut archives, locations.iter().copied());
@@ -2535,6 +2540,48 @@ impl Store {
                 });
                 copied.push(t.elapsed().as_secs_f64());
             }
+            // Into slots of each ring in turn, handed out in order across the threads.
+            let mut ringed: Vec<(String, Vec<f64>)> = Vec::new();
+            for (name, ring) in rings.iter_mut() {
+                ring.fill(1);
+                let (base, len) = (ring.as_mut_ptr() as usize, ring.len());
+                let mut times = Vec::new();
+                let mut gs: Vec<Vec<u8>> = (0..workers).map(|_| vec![1u8; 64 << 20]).collect();
+                for _ in 0..3 {
+                    let cursor = AtomicUsize::new(0);
+                    let t = Instant::now();
+                    for b in &batches {
+                        let mut largest: Vec<&(Location, Vec<u8>)> = b.iter().collect();
+                        largest.sort_by_key(|(_, f)| std::cmp::Reverse(f.len()));
+                        let next = AtomicUsize::new(0);
+                        std::thread::scope(|s| {
+                            for (d, g) in decoders.iter_mut().zip(gs.iter_mut()) {
+                                let (next, largest, cursor) = (&next, &largest, &cursor);
+                                s.spawn(move || {
+                                    while let Some((_, f)) = largest.get(next.fetch_add(1, Ordering::Relaxed)) {
+                                        let Ok(split) = crate::frames::split_frames(f) else { continue };
+                                        let take = split.size.next_multiple_of(256);
+                                        if take > len {
+                                            continue;
+                                        }
+                                        let mut at = cursor.fetch_add(take, Ordering::Relaxed) % len;
+                                        if at + take > len {
+                                            at = 0;
+                                        }
+                                        // Measurement only: slots may overlap after a wrap.
+                                        let out = unsafe {
+                                            std::slice::from_raw_parts_mut((base + at) as *mut u8, split.size)
+                                        };
+                                        let _ = d.decode_to(&split, out, g);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    times.push(t.elapsed().as_secs_f64());
+                }
+                ringed.push((name.to_string(), times));
+            }
             let best = |v: &[f64]| v.iter().cloned().fold(f64::MAX, f64::min);
             let all = |v: &[f64]| v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(", ");
             println!(
@@ -2546,6 +2593,9 @@ impl Store {
                 all(&copied),
                 mib / best(&copied)
             );
+            for (name, times) in &ringed {
+                println!("{workers} threads: ring {name} {} s ({:.0} MiB/s)", all(times), mib / best(times));
+            }
         }
         Ok(())
     }
