@@ -9,23 +9,36 @@
 # Output: ~/.nfsh/media/<tag>/<name>.png, .mp4 and -poster.png (game imagery: never
 # committed). Reads the store at NFSH_STORE (default ~/nfsh-data/nfsh-store); builds
 # into ~/.nfsh/target-bench (CARGO_TARGET_DIR overrides).
-# Usage: bench/media.sh   (DEV=1 renders an untagged checkout into media/dev)
+# Usage: bench/media.sh   (DEV=1 renders an untagged checkout into media/dev; TAG=vX.Y.Z
+#   builds and renders that release in a worktree, from any checkout)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 store=${NFSH_STORE:-$HOME/nfsh-data/nfsh-store}
-tag=$(git diff --quiet HEAD && git describe --tags --exact-match HEAD 2>/dev/null) || {
-	[ "${DEV:-}" = 1 ] || { echo "media.sh renders a release: check out its tag (or DEV=1)" >&2; exit 2; }
-	tag=dev
-}
+src=$PWD  # the checkout built, whose view lists and paths are drawn
+if [ -n "${TAG:-}" ]; then
+	# The release in a worktree of its own, drawn by this script: the tag's own copy may
+	# predate the machine it runs on.
+	tag=$TAG
+	src=${HOME}/.cache/claude-worktrees/nfsh-media
+	git fetch -q --tags origin
+	[ -d "$src" ] || git worktree add -q --detach "$src" "$tag"
+	git -C "$src" checkout -q --detach "$tag"
+	trap 'git worktree remove --force "$src"' EXIT
+else
+	tag=$(git diff --quiet HEAD && git describe --tags --exact-match HEAD 2>/dev/null) || {
+		[ "${DEV:-}" = 1 ] || { echo "media.sh renders a release: check out its tag (or DEV=1, or TAG=)" >&2; exit 2; }
+		tag=dev
+	}
+fi
 work=$HOME/.nfsh
 out="$work/media/$tag"
 mkdir -p "$out"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$work/target-bench}
-cargo build -q --release --locked -p nfsh
+(cd "$src" && cargo build -q --release --locked -p nfsh </dev/null)
 nfsh="$CARGO_TARGET_DIR/release/nfsh"
 fresh() { [ "${FORCE:-}" = 1 ] || [ ! -s "$1" ]; }
 
-grep -v '^#' bench/gallery.txt | awk 'NF' | while read -r name zone camera time _; do
+grep -v '^#' "$src/bench/gallery.txt" | awk 'NF' | while read -r name zone camera time _; do
 	fresh "$out/$name.png" || continue
 	args=(); [ "$camera" = - ] || args=(--camera "$camera")
 	[ "$time" = tealnight ] && args+=(--night)
@@ -36,13 +49,13 @@ done
 
 ffmpeg=$(command -v ffmpeg) ||
 	ffmpeg=$(uv run -q --with imageio-ffmpeg python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
-grep -v '^#' bench/films.txt | awk 'NF' | while read -r name zone path time _; do
+grep -v '^#' "$src/bench/films.txt" | awk 'NF' | while read -r name zone path time _; do
 	fresh "$out/$name.mp4" || continue
 	frames="$work/media/frames-$name"
 	rm -rf "$frames"
 	night=(); [ "$time" = tealnight ] && night=(--night)
 	echo "== $name"
-	timeout 3600 "$nfsh" view "$store" "$zone" --path "bench/paths/$path" --headless \
+	timeout 3600 "$nfsh" view "$store" "$zone" --path "$src/bench/paths/$path" --headless \
 		--frames "$frames" "${night[@]}" </dev/null >/dev/null 2>&1 || { echo "   $name: not drawn"; continue; }
 	# -nostdin: ffmpeg would otherwise read the rest of films.txt as its commands.
 	"$ffmpeg" -nostdin -loglevel error -y -framerate 30 -i "$frames/%05d.png" -c:v libx264 -preset slow -crf 28 \

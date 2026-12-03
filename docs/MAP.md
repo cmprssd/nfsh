@@ -95,7 +95,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
 - `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
 - `bench/history.sh`: history views with each release since 0.10.0.
-- `bench/media.sh`: gallery and film media, headless, for the newest release.
+- `bench/media.sh`: gallery and film media, headless, for a release (`TAG=` builds it in a worktree).
 - `bench/paths/*.path`: recorded camera paths (speedway = zone 495, garage-drive).
 - `bench/history-views.txt`, `gallery.txt`, `films.txt`: view and shot lists for the page.
 - `bench/results.tsv`: measurements (who, release, metric, value, source), charted on the page.

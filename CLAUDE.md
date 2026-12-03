@@ -80,7 +80,7 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
   `.local-ci` fails when they are stale, so run it before pushing.
 - **Refresh the progress page after each merge** (https://cmprssd.github.io/nfsh/, the
   `gh-pages` branch): after a release, `bench/history.sh` renders the history views with
-  it (one build, headless; work folder `~/.nfsh`), and `bench/media.sh`, from the release's tag, its
+  it (one build, headless; work folder `~/.nfsh`), and `TAG=<release> bench/media.sh` its
   gallery and fly-through videos (about 25 minutes, headless); then
   `scripts/publish-progress.sh` from the updated main builds the page and force-pushes it
   to `gh-pages` as one commit. A new measurement in BASELINE.md or SIZES.md gets its line
