@@ -44,8 +44,8 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - **Stuck:** a task that fails twice the same way is split smaller or put aside with a
   DECISIONS note, and the next task is taken.
 - **The devbox is the build and test machine:** builds, tests and renders are Linux-native,
-  on its HD 630, the integrated-GPU target itself. `scripts/cargo-msvc.sh` and the
-  Windows-side steps in the bench scripts belong to the old WSL setup.
+  on its HD 630, the integrated-GPU target itself. `scripts/cargo-msvc.sh` belongs to the
+  old WSL setup.
 
 ## Not doing
 
@@ -63,9 +63,9 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - Long jobs and timings go on autopilot's queue (`autopilot add`, `--timing` for a
   measurement); never wait for a result, park the task in the night handoff. Heavy jobs run under
   `machine-guard run`.
-- `bench/baseline.sh` builds nfsh for Windows and flies a camera path (headless by default;
-  `MODE=window` refuses unless the PC has had no input for `NFSH_IDLE_SECONDS`, 120 by
-  default). `RINGS=0` keeps numbers comparable across releases. Warm loads need the PC
+- `bench/baseline.sh` builds nfsh and flies a camera path (headless by default;
+  `MODE=window` opens a window on the devbox's desktop, so it refuses unless
+  `NFSH_ALLOW_WINDOW=1`). `RINGS=0` keeps numbers comparable across releases. Warm loads need the PC
   idle and about 4 GB free; cold ones come after reading something big enough to push the
   store out of the file cache. Results go in `docs/BASELINE.md` and `bench/results.tsv`.
 
@@ -80,7 +80,7 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
   `.local-ci` fails when they are stale, so run it before pushing.
 - **Refresh the progress page after each merge** (https://cmprssd.github.io/nfsh/, the
   `gh-pages` branch): after a release, `bench/history.sh` renders the history views with
-  it (one Windows build, headless), and `bench/media.sh`, from the release's tag, its
+  it (one build, headless; work folder `~/.nfsh`), and `TAG=<release> bench/media.sh` its
   gallery and fly-through videos (about 25 minutes, headless); then
   `scripts/publish-progress.sh` from the updated main builds the page and force-pushes it
   to `gh-pages` as one commit. A new measurement in BASELINE.md or SIZES.md gets its line

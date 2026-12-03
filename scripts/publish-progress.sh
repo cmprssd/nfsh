@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
 	{ echo "publish from main as merged (HEAD is not origin/main)" >&2; exit 1; }
-work=$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/.nfsh
+work=$HOME/.nfsh
 out="$work/progress-page"  # kept between runs: images already converted are reused
 rm -f "$out/data.json" "$out/index.html"
 uv run -q --with numpy --with pillow python scripts/progress_page.py "$out" --work "$work"

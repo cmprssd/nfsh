@@ -1884,3 +1884,22 @@ next.
   skip off Windows, so importing an install isn't checked on the devbox either (the store
   on it is already imported; "Oodle on Linux" stays in the later tasks).
 - **The owner's decisions are Claude's** while the autopilot runs (decided by the owner).
+
+## 2026-12-03: The bench scripts on the devbox
+
+- **`bench/baseline.sh`, `history.sh`, `media.sh` and `scripts/publish-progress.sh`
+  build and run the Linux nfsh**, with `~/.nfsh` as their work folder and
+  `~/nfsh-data/nfsh-store` as the default store; their outputs and the page are
+  unchanged. baseline and media build into `~/.nfsh/target-bench` (pruned by
+  `scripts/disk.sh` like `target/`), so a tag's worktree doesn't start a build from
+  nothing. media.sh encodes with the system ffmpeg when there is one. Decided by Claude,
+  pending review.
+- **`MODE=window` refuses unless `NFSH_ALLOW_WINDOW=1`**, with no idle check: the
+  Windows one read the last input through `user32`, and Wayland gives no portable
+  equivalent. Why: a window on the owner's desktop needs their say (workspace rule), and
+  the autopilot measures headless anyway. Decided by Claude, pending review.
+- **The history views are rendered again from scratch on the devbox**: the renders made
+  on the Windows PC stayed there. Every release since 0.10.0 is built once on Linux;
+  one that no longer builds with today's toolchain is "build failed" and its views are
+  left out of the page, as a release that couldn't read the store already was.
+  Decided by Claude, pending review.

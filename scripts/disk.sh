@@ -12,19 +12,15 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 budget_mb=${NFSH_TARGET_BUDGET_MB:-3072}
-# The bench scripts' work folder: ~/.nfsh on the devbox (Linux), %USERPROFILE%\.nfsh from WSL.
-if command -v cmd.exe >/dev/null; then
-	work="$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/.nfsh"
-else
-	work="$HOME/.nfsh"
-fi
+work=$HOME/.nfsh  # the bench scripts' work folder
 
 # name|path|what it is
 places=(
 	"Linux build|$ROOT/target|cargo output"
-	"Windows build|$work/target-msvc|cargo output (MSVC)"
+	"Bench build|$work/target-bench|bench/baseline.sh and media.sh's release build"
 	"History build|$work/target-history|bench/history.sh's build, removed when it ends"
 	"History renders|$work/history|each release's shots for the progress page"
+	"Media|$work/media|each release's gallery and videos for the page"
 	"Progress page|$work/progress-page|the page as last built, its images reused"
 	"local-ci logs|$HOME/.cache/local-ci/cmprssd/nfsh|one log per checked commit"
 )
@@ -61,11 +57,11 @@ case "${1:-status}" in
 	status) status ;;
 	prune)
 		prune_target "Linux build" "$ROOT/target" cargo
-		prune_target "Windows build" "$work/target-msvc" "$ROOT/scripts/cargo-msvc.sh"
+		CARGO_TARGET_DIR="$work/target-bench" prune_target "Bench build" "$work/target-bench" cargo
 		;;
 	clean-all)
 		(cd "$ROOT" && cargo clean)
-		"$ROOT/scripts/cargo-msvc.sh" clean
+		rm -rf "$work/target-bench" "$work/target-history"
 		rm -rf "$HOME/.cache/local-ci/cmprssd/nfsh"
 		status
 		;;

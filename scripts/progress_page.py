@@ -8,7 +8,7 @@ and published from there to the gh-pages branch.
     uv run --with numpy --with pillow python scripts/progress_page.py <out> --work <dir>
 
 scripts/publish-progress.sh runs it and publishes the result. <dir> is
-%USERPROFILE%\\.nfsh as a WSL path; <dir>/history/<tag>/<view>.png holds the renders,
+~/.nfsh; <dir>/history/<tag>/<view>.png holds the renders,
 <dir>/media/<tag>/ the gallery's PNGs and the films' MP4s and stills. Images and videos
 already converted in <out> are reused.
 """
