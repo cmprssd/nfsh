@@ -2371,6 +2371,10 @@ mod tests {
             eprintln!("NFSH_INSTALL not set; skipped");
             return;
         };
+        if !cfg!(windows) {
+            eprintln!("the install's Oodle library loads only on Windows; skipped");
+            return;
+        }
         let root = Path::new(&root);
         let install = Install::open(root).unwrap();
         let oodle = crate::oodle::Oodle::load(root).unwrap();

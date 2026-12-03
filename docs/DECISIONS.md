@@ -1880,4 +1880,7 @@ next.
 - **`local-ci` runs Linux only**: clippy and tests with the retail-data tests on the
   devbox's copies. Why: there is no Windows on the devbox; the Windows build stays in the
   code (`ash` and `winit` are portable) but isn't checked until a Windows machine is back.
+  The two install tests that need the install's Oodle library (`oo2core_6_win64.dll`)
+  skip off Windows, so importing an install isn't checked on the devbox either (the store
+  on it is already imported; "Oodle on Linux" stays in the later tasks).
 - **The owner's decisions are Claude's** while the autopilot runs (decided by the owner).
