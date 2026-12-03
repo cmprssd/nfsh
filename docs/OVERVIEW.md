@@ -8,7 +8,7 @@ checked against the original game's files, and how the work itself is run.
 charts, are on the [progress page](#progress-page).
 
 <!-- progress:asof -->
-Numbers in the generated parts below are as of 2026-11-20 (108 merged PRs), counted by
+Numbers in the generated parts below are as of 2026-12-03 (109 merged PRs), counted by
 `scripts/progress.py`.
 <!-- /progress -->
 The hand-written parts give their own dates.
@@ -118,7 +118,7 @@ Rules that shape it:
   result, with a recommendation. Choices that come up mid-build are made by Claude,
   marked *decided by Claude, pending review* in DECISIONS.md, and listed in the PR.
   <!-- progress:process -->
-  So far: 74 decision entries, 11 chosen by the owner, 39 made by Claude for review.
+  So far: 75 decision entries, 11 chosen by the owner, 39 made by Claude for review.
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
@@ -136,16 +136,16 @@ Rules that shape it:
 ### History
 
 <!-- progress:history -->
-109 commits, 108 merged PRs from 2026-10-30 to 2026-11-20, on 19 working days: 67 feat,
-20 docs, 11 fix, 7 perf, 2 ci, 1 The. About 50,268 lines added and 3,639 removed; 88
-tracked files.
+110 commits, 109 merged PRs from 2026-10-30 to 2026-12-03, on 20 working days: 67 feat,
+20 docs, 11 fix, 7 perf, 2 ci, 1 The, 1 chore. About 50,340 lines added and 3,688
+removed; 88 tracked files.
 
 ```mermaid
 xychart-beta
     title "PRs merged per working day"
-    x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20"]
+    x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20", "Dec 3"]
     y-axis "PRs" 0 --> 17
-    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1]
+    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1]
 ```
 <!-- /progress -->
 
