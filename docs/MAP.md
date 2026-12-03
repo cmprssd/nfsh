@@ -88,12 +88,12 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `.local-ci`: the checks every PR passes (fmt, syntax, results.tsv, overview numbers,
   clippy and tests on Linux and Windows, `disk.sh prune`).
-- `scripts/cargo-msvc.sh`: Windows-host cargo from WSL, for real-GPU builds and tests.
+- `scripts/cargo-msvc.sh`: Windows-host cargo from WSL (the old setup; unused on the devbox).
 - `scripts/disk.sh`: build-folder disk use against budgets.
 - `scripts/progress.py`: writes or `--check`s the generated blocks of `docs/OVERVIEW.md`.
 - `scripts/progress_page.py`, `progress_page.html`: build the progress page.
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
-- `bench/baseline.sh`: Windows build, fly a camera path RUNS times, median frame-time row.
+- `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
 - `bench/history.sh`: history views with each release since 0.10.0.
 - `bench/media.sh`: gallery and film media, headless, for the newest release.
 - `bench/paths/*.path`: recorded camera paths (speedway = zone 495, garage-drive).

@@ -19,8 +19,8 @@ them), and the camera moves in straight lines between keys.
 
 ## How nfsh is measured
 
-`bench/baseline.sh` builds nfsh for Windows from the checkout and runs
-`nfsh view D:\nfsh-store 495 --path bench/paths/speedway.path` four times: a warm-up,
+`bench/baseline.sh` builds nfsh from the checkout (Windows before 2026-12-03, Linux
+on the devbox since) and runs `nfsh view ~/nfsh-data/nfsh-store 495 --path bench/paths/speedway.path` four times: a warm-up,
 then three runs whose medians are the result. Each run prints:
 
 - **Load**: from the viewer's start to its first frame: reading the zone, its roads and
@@ -32,7 +32,7 @@ Two modes:
 
 - **window** (`MODE=window`): a 1280x720 window, vsync off, the time between frames,
   as a player sees it. This is the one to compare with the original. It opens a window,
-  so it refuses while the PC is in use unless `NFSH_ALLOW_WINDOW=1`.
+  so it refuses unless `NFSH_ALLOW_WINDOW=1`.
 - **headless** (default): the same path without a window, a frame every 1/60 s of path
   time (2,400 frames, the same every run), each recorded, drawn and read back before
   the next starts. Being one frame at a time, it is an upper bound on the window's, and

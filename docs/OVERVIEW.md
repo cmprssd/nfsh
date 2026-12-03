@@ -261,10 +261,8 @@ CLAUDE.md).
 
 ## Reproducing the numbers
 
-    cargo test --workspace                                        # Linux
-    NFSH_INSTALL='D:\…\Need for Speed Heat' NFSH_STORE='D:\nfsh-store' \
-        WSLENV=NFSH_INSTALL:NFSH_STORE \
-        scripts/cargo-msvc.sh test --workspace                    # Windows, install and store
+    NFSH_INSTALL=~/nfsh-data/'Need for Speed Heat' NFSH_STORE=~/nfsh-data/nfsh-store \
+        cargo test --workspace                                    # with the install and store
     cargo run --release -- inventory "<install>" > out.md         # INVENTORY.md
     bench/history.sh                                              # each release's renders
     bench/media.sh                                                # the gallery and videos
