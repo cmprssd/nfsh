@@ -137,7 +137,7 @@ Rules that shape it:
 
 <!-- progress:history -->
 111 commits, 110 merged PRs from 2026-10-30 to 2026-12-03, on 20 working days: 67 feat,
-20 docs, 11 fix, 7 perf, 2 ci, 2 chore, 1 The. About 50,429 lines added and 3,765
+20 docs, 11 fix, 7 perf, 2 ci, 2 chore, 1 The. About 50,450 lines added and 3,773
 removed; 88 tracked files.
 
 ```mermaid
