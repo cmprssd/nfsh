@@ -741,10 +741,21 @@ impl Target {
     /// Records `draw` into the target (colour and depth set up as attachments), waits
     /// for it, and returns the pixels as RGBA, row by row from the top.
     pub fn render(&mut self, draw: impl FnOnce(vk::CommandBuffer)) -> Result<Vec<u8>> {
+        self.render_after(|_| {}, draw)
+    }
+
+    /// As [`Self::render`], with `prepare` recorded first, before the rendering
+    /// (buffer updates, which can't be made inside it).
+    pub fn render_after(
+        &mut self,
+        prepare: impl FnOnce(vk::CommandBuffer),
+        draw: impl FnOnce(vk::CommandBuffer),
+    ) -> Result<Vec<u8>> {
         let (gpu, color, depth) = (&self.gpu, &self.color, &self.depth);
         let d = &gpu.device;
         let extent = color.extent;
         gpu.submit_and_wait(|cmd| unsafe {
+            prepare(cmd);
             use vk::AccessFlags2 as A;
             use vk::ImageLayout as L;
             use vk::PipelineStageFlags2 as S;

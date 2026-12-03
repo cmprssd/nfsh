@@ -7,6 +7,7 @@
 //! replay of a store's reads past the file cache.
 
 mod camera;
+mod drive;
 mod ebx;
 mod fly;
 mod import;
@@ -75,6 +76,7 @@ usage: nfsh sizes-trial STORE
   compares with what they store now. Nothing is written.
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
+                 [--drive]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
@@ -91,6 +93,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-s
   frame times along it (mean, median, p99, 1% low, max); --headless draws that path
   without a window, a frame every 1/60 s of path time, one at a time; --frames also
   writes every second one to the folder DIR as PNGs (00000.png onwards, 30 a second).
+  --drive sets a car (the Nissan GT-R) on the road where the camera starts, facing
+  its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
+  camera following it; with --shot, the shot is from behind it. Not with --path.
 usage: nfsh camera scan FILE --near X,Y,Z [--radius M]
        nfsh camera changed FILE | same FILE | show FILE
        nfsh camera record ADDRESS LAYOUT PATH --seconds S

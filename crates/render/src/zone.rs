@@ -337,6 +337,8 @@ pub struct ZoneRenderer {
     buffers: Option<[Buffer; 10]>,
     /// The looks, each at a multiple of [`LOOK_STRIDE`].
     looks: Option<Buffer>,
+    /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
+    moved: Vec<(usize, Instance)>,
     /// Textures drawn grey, with why.
     pub missing: Vec<(String, String)>,
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
@@ -421,6 +423,7 @@ impl ZoneRenderer {
             },
             buffers: None,
             looks: None,
+            moved: Vec::new(),
             missing: Vec::new(),
             texture_bytes: 0,
             texture_upload: Duration::ZERO,
@@ -915,6 +918,74 @@ impl ZoneRenderer {
     }
 
     /// Records the zone's draws, inside rendering begun at `extent`.
+    /// Moves instance `i` (a car) to `instance`, its box `local` in its own space
+    /// ([`cull::local_bounds`]): culled there from the next frame, and drawn there
+    /// once [`Self::take_moves`] and [`Self::upload_moves`] have recorded the change.
+    /// An index past the scene's instances is passed over.
+    pub fn move_instance(&mut self, i: usize, instance: Instance, local: &Bounds) {
+        let Some(b) = self.bounds.get_mut(i) else {
+            return;
+        };
+        *b = Some(cull::place(local, &instance));
+        self.moved.retain(|&(at, _)| at != i);
+        self.moved.push((i, instance));
+    }
+
+    /// The instances moved since the last call, for [`Self::upload_moves`].
+    pub fn take_moves(&mut self) -> Vec<(usize, Instance)> {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// Records `moves` into the instance buffer, in the command stream's order: frames
+    /// still in flight draw the instances where they were, the frames after where
+    /// they are. Outside rendering (a buffer update can't be made inside it).
+    pub fn upload_moves(&self, cmd: vk::CommandBuffer, moves: &[(usize, Instance)]) {
+        let Some([_, instances, ..]) = &self.buffers else {
+            return;
+        };
+        if moves.is_empty() {
+            return;
+        }
+        let d = &self.gpu.device;
+        let barrier = |src: (vk::PipelineStageFlags2, vk::AccessFlags2),
+                       dst: (vk::PipelineStageFlags2, vk::AccessFlags2)| {
+            [vk::MemoryBarrier2::default()
+                .src_stage_mask(src.0)
+                .src_access_mask(src.1)
+                .dst_stage_mask(dst.0)
+                .dst_access_mask(dst.1)]
+        };
+        let vertex = (
+            vk::PipelineStageFlags2::VERTEX_ATTRIBUTE_INPUT,
+            vk::AccessFlags2::VERTEX_ATTRIBUTE_READ,
+        );
+        // A buffer update is a transfer command (a clear, some drivers say).
+        let transfer = (
+            vk::PipelineStageFlags2::ALL_TRANSFER,
+            vk::AccessFlags2::TRANSFER_WRITE,
+        );
+        let size = std::mem::size_of::<Instance>() as u64;
+        unsafe {
+            // The frames before have read the old place before it is written...
+            let before = barrier(vertex, transfer);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
+            for (i, instance) in moves {
+                let offset = *i as u64 * size;
+                if offset + size <= instances.size {
+                    d.cmd_update_buffer(
+                        cmd,
+                        instances.buffer,
+                        offset,
+                        bytemuck::bytes_of(instance),
+                    );
+                }
+            }
+            // ...and this frame reads the new one.
+            let after = barrier(transfer, vertex);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
+        }
+    }
+
     pub fn record(
         &self,
         cmd: vk::CommandBuffer,

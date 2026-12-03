@@ -36,6 +36,19 @@ pub fn instance_bounds(scene: &Scene) -> Vec<Option<Bounds>> {
 
 /// The box around the vertices one draw's indices name, in its mesh's space; `None`
 /// when it names none that exist.
+/// The box of instance `i` of `scene` in its mesh's own space: around every vertex
+/// the draws that place it use; `None` where none does.
+pub fn local_bounds(scene: &Scene, i: usize) -> Option<Bounds> {
+    scene
+        .draws
+        .iter()
+        .filter(|d| {
+            (d.first_instance as usize..(d.first_instance + d.instance_count) as usize).contains(&i)
+        })
+        .filter_map(|d| draw_bounds(scene, d.first_index, d.index_count, d.vertex_offset))
+        .reduce(|a, b| union(&a, &b))
+}
+
 fn draw_bounds(scene: &Scene, first: u32, count: u32, offset: i32) -> Option<Bounds> {
     let indices = scene
         .indices

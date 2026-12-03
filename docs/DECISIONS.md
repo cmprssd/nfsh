@@ -1903,3 +1903,37 @@ next.
   one that no longer builds with today's toolchain is "build failed" and its views are
   left out of the page, as a release that couldn't read the store already was.
   Decided by Claude, pending review.
+
+## 2026-12-04: Driving, the first step
+
+- **`nfsh view --drive` drives a Nissan GT-R (2017)** (`car_nissan_gtr_2017`): its body
+  mesh (`vehicles/player/<car>/<car>_mesh`) through the zone's own mesh and material
+  path, and its handling from its tuning partitions (`vehicles/tuning/<car>/`):
+  `ChassisConfig.Mass` and `WheelBase`, `AerodynamicsConfig.TopSpeed`,
+  `SteeringConfig.MaxSteeringAngle`. Why: the first player car whose body, tuning and
+  textures were all found in the store; one car keeps the first PR small. Decided by
+  Claude, pending review.
+- **`TopSpeed` is read as km/h** (230 for the GT-R). Heat's tuning mixes units (its
+  torque curve peaks at 458, the GT-R's torque in lb-ft), and 230 mph would be beyond
+  the real car; km/h is the slower, safer reading until the engine and gears give
+  the speed. Decided by Claude, pending review.
+- **Arcade kinematics first, no physics**: 7 m/s² at full throttle from rest, fading
+  to none at the top speed; 12 m/s² braking, 1.5 m/s² coasting, reverse up to 8 m/s;
+  steering about the rear axle (a bicycle with the car's wheelbase), the lock halved
+  at 15 m/s and turned at 120°/s. These constants are ours, not the game's, until the
+  torque curve, gears, tyres and brakes drive the car. Decided by Claude, pending review.
+- **The car follows the roads and the ground only**: their triangles (asphalt and the
+  terrain, at each placement's first LOD, none near vertical) within 1 km of the start,
+  in 8 m cells; the highest at most 0.6 m above the car carries it, so it climbs a kerb
+  step but not onto a bridge or a roof. Pavements, kerbs and walls wait for collision
+  with physics. Around the speedway: 2.1 million triangles, gathered in 0.34 s. Every
+  solid draw was 15.5 million, too much memory for one car. Decided by Claude, pending
+  review.
+- **A moved instance is written into the instance buffer with a buffer update
+  recorded before each frame's rendering**, so the frames still in flight draw it
+  where it was. Its box moves too, for culling. Why: the zone's buffers stay
+  GPU-only, and nothing else changes. Decided by Claude, pending review.
+- **Checked headless, no window**: a `--drive --shot` on the speedway (zone 495,
+  `--camera 3780,83.5,3010,40,-4`) shows the car on the track from behind, and a draw
+  test on the device moves an instance and finds it drawn and culled where it moved.
+  Driving in the window wasn't tried: it needs the owner's desktop.

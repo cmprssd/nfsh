@@ -25,6 +25,7 @@ pub mod store;
 pub mod terrain;
 pub mod texture;
 pub mod toc;
+pub mod vehicle;
 
 use std::fmt;
 
