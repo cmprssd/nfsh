@@ -12,12 +12,16 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 budget_mb=${NFSH_TARGET_BUDGET_MB:-3072}
-win_home=$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")
-work="$win_home/.nfsh"
+# The bench scripts' work folder: ~/.nfsh on the devbox (Linux), %USERPROFILE%\.nfsh from WSL.
+if command -v cmd.exe >/dev/null; then
+	work="$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/.nfsh"
+else
+	work="$HOME/.nfsh"
+fi
 
 # name|path|what it is
 places=(
-	"Linux build|$ROOT/target|cargo output (WSL)"
+	"Linux build|$ROOT/target|cargo output"
 	"Windows build|$work/target-msvc|cargo output (MSVC)"
 	"History build|$work/target-history|bench/history.sh's build, removed when it ends"
 	"History renders|$work/history|each release's shots for the progress page"

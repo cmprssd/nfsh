@@ -1867,3 +1867,17 @@ next.
   average where they change: the lids sink into their patches, the far rim's lip
   showing, and the patches' gravel takes its relief; low over `…_07` (5 m, pitch
   −13), 1.51%.
+
+## 2026-12-03: The devbox
+
+- **nfsh moves from the owner's Windows PC (WSL) to the devbox** (`thinkcentrem710q`,
+  Arch Linux, Intel HD 630) and is built unattended there by `autopilot` until the finish
+  line in `CLAUDE.md`. Why: the owner asked for an autopilot with no input from them; the
+  devbox is always on, and its GPU is the project's integrated-GPU target.
+- **The install and the store are copied to `~/nfsh-data`** from the owner's USB drive.
+  Why: the internal SSD reads faster than the USB drive, and a session never finds the
+  data gone when the drive is unplugged.
+- **`local-ci` runs Linux only**: clippy and tests with the retail-data tests on the
+  devbox's copies. Why: there is no Windows on the devbox; the Windows build stays in the
+  code (`ash` and `winit` are portable) but isn't checked until a Windows machine is back.
+- **The owner's decisions are Claude's** while the autopilot runs (decided by the owner).
