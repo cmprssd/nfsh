@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-04
+
+### Added
+
+- **Text on screen, in Heat's own font.** nfsh reads Heat's HUD font (DIN Pro Cond
+  Black, a TrueType file in a `RimeTtfAsset`'s res) and draws text over the frame: a
+  font atlas, glyph layout and a drop shadow. `view --drive` shows the car's speed in mph
+  at the bottom right, in the window and in a headless shot.
+
 ## [0.89.0] - 2026-12-04
 
 ### Added

@@ -375,6 +375,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "core_maths"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "coreaudio-rs"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -572,6 +581,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "fontdue"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e796cb6894e6418daacea84b28dd4f98d3b32c74d5bb452ba1ecfbf5ad8e84ca"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
 name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -600,7 +618,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "frostbite"
-version = "0.89.0"
+version = "0.90.0"
 dependencies = [
  "sha1",
  "symphonia-bundle-mp3",
@@ -1046,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "nfsh"
-version = "0.89.0"
+version = "0.90.0"
 dependencies = [
  "cpal",
  "frostbite",
@@ -1059,11 +1077,12 @@ dependencies = [
 
 [[package]]
 name = "nfsh-render"
-version = "0.89.0"
+version = "0.90.0"
 dependencies = [
  "ash",
  "ash-window",
  "bytemuck",
+ "fontdue",
  "frostbite",
  "gpu-allocator",
  "naga",
@@ -2020,6 +2039,9 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+dependencies = [
+ "core_maths",
+]
 
 [[package]]
 name = "typenum"

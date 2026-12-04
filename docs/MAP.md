@@ -24,7 +24,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
@@ -99,6 +99,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
+- `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
 ## nfsh's store (`crates/frostbite/src`)
 
@@ -123,6 +124,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   `place` adds one more model (the car); `look` and `car_look`, how a material is drawn.
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
+- `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
+  (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

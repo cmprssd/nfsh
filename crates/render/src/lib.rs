@@ -9,6 +9,7 @@ pub mod resource;
 pub mod scene;
 pub mod sky;
 pub mod swapchain;
+pub mod text;
 pub mod zone;
 
 pub use ash::vk;
@@ -19,4 +20,5 @@ pub use resource::{Buffer, Image, Mip, Target, Uploader};
 pub use scene::Scene;
 pub use sky::Sky;
 pub use swapchain::Swapchain;
+pub use text::{Align, Label, Text};
 pub use zone::{Light, ZoneRenderer};

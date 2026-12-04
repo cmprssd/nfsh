@@ -32,7 +32,10 @@ use nfsh_render::resource::staging_ring;
 use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
 use nfsh_render::zone::{DetailTextures, Loaded};
-use nfsh_render::{Camera, FrameLoop, Gpu, Light, Presented, Swapchain, Target, ZoneRenderer, vk};
+use nfsh_render::{
+    Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Swapchain, Target, Text, ZoneRenderer,
+    vk,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
@@ -402,20 +405,72 @@ fn clock_after(start: Clock, day_minutes: f32, elapsed: f64) -> Clock {
     }
 }
 
-/// What a frame draws: the zone, then the sky behind it.
+/// What a frame draws: the zone, then the sky behind it, then text over both.
 struct Drawn {
     zone: ZoneRenderer,
     sky: Option<Sky>,
+    text: Option<Text>,
 }
 
 impl Drawn {
-    /// Records the zone and its sky at `now`, inside rendering begun at `extent`.
-    fn record(&self, cmd: vk::CommandBuffer, camera: &Camera, extent: vk::Extent2D, now: &Now) {
+    /// Records the zone and its sky at `now`, then `labels` over them, inside rendering
+    /// begun at `extent`.
+    fn record(
+        &self,
+        cmd: vk::CommandBuffer,
+        camera: &Camera,
+        extent: vk::Extent2D,
+        now: &Now,
+        labels: &[Label],
+    ) {
         self.zone.record(cmd, camera, extent, &now.light);
         if let Some(sky) = &self.sky {
             sky.record_mix(cmd, camera, &now.skies);
         }
+        if let Some(text) = &self.text {
+            text.record(cmd, extent, labels);
+        }
     }
+}
+
+/// The size Heat's HUD font is rasterized at, in pixels: labels drawn larger are
+/// magnified from it.
+const FONT_PX: f32 = 64.0;
+
+/// The text pass in Heat's HUD font, read from `store`; none, with why on stderr, if
+/// the font can't be read or the pass made.
+fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
+    let made = frostbite::font::ttf(store, frostbite::font::HUD)
+        .map_err(|e| e.to_string())
+        .and_then(|font| Text::new(gpu, format, &font, FONT_PX).map_err(|e| e.to_string()));
+    made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
+}
+
+/// What the driver reads over a frame `extent` big: the speed in mph at the bottom
+/// right, as Heat's HUD has it; nothing when no car is driven.
+fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
+    let Some(d) = driving else {
+        return Vec::new();
+    };
+    let (w, h) = (extent.width as f32, extent.height as f32);
+    let mph = d.car.speed.hypot(d.car.slide) / frostbite::powertrain::MPH;
+    let (big, small) = (h * 0.09, h * 0.03);
+    let right = w - h * 0.05;
+    let baseline = h * 0.93;
+    vec![
+        Label {
+            text: format!("{:.0}", mph.min(999.0)),
+            at: [right - small * 2.2, baseline],
+            size: big,
+            align: Align::Right,
+        },
+        Label {
+            text: "MPH".into(),
+            at: [right, baseline],
+            size: small,
+            align: Align::Right,
+        },
+    ]
 }
 
 /// The sky textures `times` needs for the domes `wanted` (by time): each dome's
@@ -596,7 +651,7 @@ fn headless(
         let begin = Instant::now();
         let now = times.at(clock_after(o.clock, o.day_minutes, at));
         let pixels = target
-            .render(|cmd| renderer.record(cmd, &camera, extent, &now))
+            .render(|cmd| renderer.record(cmd, &camera, extent, &now, &[]))
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -672,6 +727,7 @@ fn renderer(
     Ok(Drawn {
         zone: renderer,
         sky,
+        text: text(gpu, store, format),
     })
 }
 
@@ -1216,8 +1272,9 @@ fn shot(
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
     let now = times.at(o.clock);
+    let labels = hud(driving, extent);
     let pixels = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &now))
+        .render(|cmd| renderer.record(cmd, &camera, extent, &now, &labels))
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -1538,11 +1595,12 @@ impl View {
         }
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
         let moves = self.renderer.zone.take_moves();
+        let labels = hud(self.driving.as_ref(), extent);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
             |cmd| renderer.zone.upload_moves(cmd, &moves),
-            |cmd, extent| renderer.record(cmd, camera, extent, lit),
+            |cmd, extent| renderer.record(cmd, camera, extent, lit, &labels),
         )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
