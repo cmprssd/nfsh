@@ -39,9 +39,11 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::drive::{self, Driving, Input};
+use crate::engine::Engine;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
+use crate::sound::Speaker;
 
 /// The window's first size, and the screenshot's.
 const SIZE: (u32, u32) = (1280, 720);
@@ -1124,9 +1126,28 @@ struct View {
     driving: Option<Driving>,
     /// The gamepads, when driving and the system has them.
     pads: Option<Pads>,
+    /// The driven car's engine on the sound output, when driving and there is one.
+    speaker: Option<Speaker>,
     last_frame: Instant,
     /// Frame times and GPU times since the title was last updated.
     shown: (Instant, Vec<f64>, Vec<f32>),
+}
+
+/// The driven car's engine on the default sound output; none, and why said, where it
+/// can't be read or there is no output: the car still drives.
+fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
+    let reading = Instant::now();
+    let sound = frostbite::audio::EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR)
+        .inspect_err(|e| eprintln!("  engine sound: {e}"))
+        .ok()?;
+    let (layers, idle) = (sound.layers.len(), sound.idle.len());
+    let read = reading.elapsed().as_secs_f64();
+    let idle_rpm = d.handling.powertrain.idle;
+    let s = Speaker::open(move |rate| Engine::new(sound, idle_rpm, rate))
+        .inspect_err(|e| eprintln!("  engine sound off: {e}"))
+        .ok()?;
+    eprintln!("  engine sound: {layers} layers, {idle} idle recordings, read in {read:.2} s");
+    Some(s)
 }
 
 /// The gamepads, through gilrs: the one last touched drives, alongside the keys.
@@ -1230,6 +1251,7 @@ impl App<'_> {
             window,
             keys: Keys::default(),
             pads: self.driving.as_ref().and_then(|_| Pads::new()),
+            speaker: self.driving.as_ref().and_then(|d| speaker(self.store, d)),
             driving: self.driving.take(),
             last_frame: now,
             shown: (now, Vec::new(), Vec::new()),
@@ -1272,6 +1294,9 @@ impl View {
                         input = input.with(pads.input());
                     }
                     d.step(input, dt.as_secs_f32().min(0.1));
+                    if let Some(s) = &self.speaker {
+                        s.set(d.car.rpm, input.throttle);
+                    }
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.
                     for (i, instance, local) in d.instances() {

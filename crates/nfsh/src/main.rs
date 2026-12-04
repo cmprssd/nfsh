@@ -9,6 +9,7 @@
 mod camera;
 mod drive;
 mod ebx;
+mod engine;
 mod fly;
 mod import;
 mod install;
@@ -18,6 +19,7 @@ mod mesh;
 mod path;
 mod replay;
 mod sizes;
+mod sound;
 mod texture;
 mod verify;
 mod view;

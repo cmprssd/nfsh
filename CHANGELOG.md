@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-04
+
+### Added
+
+- **The driven car sounds like its engine.** In `nfsh view --drive`, the GT-R plays its
+  own engine recordings from the owner's install on the default sound output: the
+  engine, exhaust and intake rise and fall in pitch with the rpm, cycle by cycle, the
+  throttle blends the recordings made on and off the throttle, and at rest it idles.
+  With no sound device, or with `--shot`, it drives in silence as before. No
+  ignition, gear-change or tyre sounds yet.
+
 ## [0.78.0] - 2026-12-04
 
 ### Changed

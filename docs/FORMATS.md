@@ -1820,6 +1820,65 @@ same sample count. Decoding four assets' 32 chunks and naming the language spoke
 (speech recognition, outside the repo) found 8 different languages in each asset, the
 English one always the chunk `loc/en` lists.
 
+## Engine sound
+
+A car's engine sound is a sound patch, `audio/vehicles/cars/<car>/<car>_engineexhaust`
+(`<car>` the vehicle's name without `car_`: `nissan_gtr_2017`), whose imports name its
+recordings: Octane assets under `octanedata/` and wave assets under `renders/` (idle,
+ignition, shutdown), with the shared graph (`audio/vehicles/shared/nfs20_engineexhaust`)
+and parameters known only by name hash (not read yet). Each recording is one chunk, named by its
+asset's `Chunks[0].ChunkId` in the GUID byte order the tables use for chunk ids.
+
+The GT-R's layers are tone and noise from the engine (`eng`), the exhaust (`exh`) and the
+intake (`int`), recorded accelerating (`accel`: all six) and off the throttle (`decel`:
+`eng` and `exh`, no `int`). An `OctaneAsset` gives `MinRpm`, `MaxRpm`, `SampleRate`,
+`LengthS`, `IsNoise`, version 2.1.
+
+### EA-XAS
+
+The codec of both: 4.75 bits a sample, in groups of 19 bytes for 32 samples. A group is a
+little-endian header word, then 15 bytes of nibbles. The word's low 16 bits, their low
+nibble cleared, are the first sample, and that nibble picks the predictor; its high 16
+bits, likewise, are the second sample, and their low nibble is the shift. Each of the 30
+nibbles (high nibble first) is a signed 4-bit value placed at the top of a 32-bit word and
+shifted right by 8 plus the shift; the sample is that plus the prediction, plus 128,
+shifted right by 8 and clamped to 16 bits. The predictions, in 256ths of the previous
+sample and the one before: (0, 0), (240, 0), (460, -208), (392, -220).
+
+### Octane assets
+
+A recording of the engine sweeping from `MinRpm` to `MaxRpm` (up for `accel`, down for
+`decel`), cut into grains of exactly one engine cycle (two turns): a grain of `n` samples
+at rate `r` is at `120 r / n` rpm (the GT-R's first exhaust grain, 2085 samples at
+24,000 Hz, is 1381 rpm; the sound repeats at that length). Little-endian:
+
+| field | |
+|-------|--|
+| magic | `Octn21` |
+| flags | u16: `0x8000` on noise layers |
+| rpm | f32 min, f32 max (`MinRpm`, `MaxRpm`) |
+| marks | u32 count (50) |
+| grains | u32 count (the GT-R's exhaust tone: 395 accel, 369 decel) |
+| samples | u32 count |
+| rate | u32 (24,000 for tones, 48,000 for noise) |
+| unknown | u32: 0 in `accel` assets, a position near the end in `decel` ones |
+| marks | u32 each: where the sweep reaches `min + (k + 1) (max - min) / count` |
+| boundaries | u32 each, grains + 1: from 0 up to the sample count |
+| samples | EA-XAS groups, one channel, to the end |
+
+### SPS streams
+
+A wave asset's chunk (`NewWaveAsset`, the idle renders; also the cinematic dialogue's) is
+a run of blocks, each a kind byte and a 24-bit big-endian size that counts its own 4-byte
+header. A header block (`0x48`) holds two big-endian words: bits 24 to 27 of the first
+are the codec (4: EA-XAS in frames; the cinematic dialogue uses EALayer3), 18 to 23 the channels less one,
+0 to 17 the rate; bits 0 to 28 of the second are the sample count (bit 29 a loop, whose
+start follows). Data blocks (`0x44`) hold a big-endian sample count and that many
+samples' frames of 128 samples: one channel's frame is 76 bytes, the four groups' header
+words first, then 15 rows of four bytes, byte `g` of each row group `g`'s. An end block
+(`0x45`) closes the stream. The GT-R's idle exhaust is 390,237 samples at 48,000 Hz,
+mono, in 41 data blocks.
+
 ## nfsh's store (our own format)
 
 What `nfsh import` writes: a folder with an index and a few packs.
