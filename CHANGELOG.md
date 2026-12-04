@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-12-04
+
+### Added
+
+- **The cop and the driven car collide.** With `--cop` the two cars' bodies meet as
+  boxes: they are pushed apart and bounce off each other, the impulse the walls give
+  but between two moving cars (an eighth of the speed between them comes back, the
+  tuning's `VehicleVsVehicleBounceScalar`), turning each as the blow's place says.
+- **A pursuit ends in a bust or an escape**, on Heat's own values
+  (`gameplay/tweakables/chase_*`, `gameplay/cops/pursuitoutofrangetimelimit`,
+  `copsearchduration`): held within 7 m of the cop below 9 m/s (kept up within 10 m
+  below 13 m/s) for 5.2 s, the player is busted; more than 150 m away for 5 s, then
+  30 s more while the cop searches, they have escaped. `pursuit: busted at 23.4 s` or
+  `pursuit: escaped at 61.0 s` is printed and the cop pulls up.
+
 ## [0.81.0] - 2026-12-04
 
 ### Added

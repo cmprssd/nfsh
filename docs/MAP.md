@@ -31,7 +31,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   the finish), its lines on stderr.
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
-  target, close to `FOLLOW` behind) and its lines on stderr (`Pursuit`).
+  target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
+  `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm and throttle by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),

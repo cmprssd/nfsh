@@ -1802,7 +1802,23 @@ day, a night and a cargo tag), with their liveries in
   `surrendergamemode`, `interceptgamemode`, `busthandlinggamemode`) and roadblocks by
   heat level (`roadblocks/roadblockgrouptag_heat1` to `heat10`); `gameplay/ai/`
   the cops' driving traits (`copracingtrait_cargo`, `mediumcopracingtrait_cargo`,
-  `hardcopracingtrait_cargo`). None of these is read yet.
+  `hardcopracingtrait_cargo`). Not read yet but for the values below.
+- **The pursuit's values** are each a `TweakableVarAsset` partition of its own, a
+  `DefaultValue` string read as a float (`VarType` `TweakableVarType_Float`):
+  `gameplay/cops/playerminspeedforchasestart` 5, `chase_surrendertimelimit` 12,
+  `copsearchduration` 30, `pursuitoutofrangetimelimit` 5,
+  `pursuitoutoflineofsighttimelimit` 3. Busting
+  (`gameplay/cops/gamemodes/bustinglogic`, a `LogicPrefabBlueprint` around one
+  `BustingLogicEntityData` whose fields are all 0 in the data and wired to the
+  tweakables by property connections; `gameplay/tweakables/chase_bustingvariables`
+  lists them) takes `gameplay/tweakables/chase_startbustdistance` 7 and
+  `chase_startbustspeed` 9, `chase_endbustdistance` 10 and `chase_endbustspeed` 13,
+  `chase_bustingtime` 5.2, `chasefarbustdistance` 50, `bustingmovementtrackerradius` 12,
+  `chase_bustingtimelimitincrash` 2, and `gameplay/gamemodes/acceleratingtimetoescapebusting`
+  1; the entity's own `BustTransitionDelay` is 0.5. Units are taken as metres, m/s and
+  seconds. No distance for "out of range" was found: the range's countdown
+  (`gamemodes/pursuitoutofrangecountdownplb`) and `pursuittargetlostlogic` are
+  schematics whose comparisons are in the executable.
 
 ### Car materials
 
