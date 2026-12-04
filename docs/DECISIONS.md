@@ -2063,3 +2063,68 @@ next.
   numbers; a store test reads the GT-R's powertrain from the owner's data; `--drive
   --shot` headless on zone 495 as before. Not driven live (no window, no pad).
 
+
+## 2026-12-04: The driven car's tyres and body
+
+- **Split** (decided by Claude, pending review): this step makes the car a rigid body
+  on four tyres on the level. Suspension (springs, dampers, pitch and roll) and
+  collision with the zone's kerbs and walls are the next steps.
+- **The body** is planar: position, velocity along and across the heading, heading
+  and yaw rate. Its turning inertia is that of a box of `InertiaBoxVehiclePhysics`'
+  width and length (the GT-R's 3700 kg·m²). The wheels sit half the track either side
+  (from the wheels' centres, 0.79 m on the GT-R) and the axles so that the centre of
+  mass carries `FrontWeightBias` on the front. The drawn car's origin is taken to be
+  the centre of mass (0.08 m out on the GT-R).
+- **Fixed time step**: 1/120 s ticks, the frame time carried over, so a drive is the
+  same at any frame rate (tested at 30 and 120 frames a second).
+- **How the curves' numbers draw a curve** (our reading of their names, decided by
+  Claude, pending review): a `LongGripCurve` is straight from 0 to `PeakGrip` at
+  `SpinRatioForPeakGrip`, straight on to `FinalGrip` at `SpinRatioForFinalGrip`, then
+  flat. A `LateralGripCurve` is a cubic from 0 to `PeakGrip` at
+  `SlipAngleForPeakGrip` degrees, arriving flat and leaving 0 at `InitialGripRate`
+  times the straight line's slope, then flat (`SlipForPeakGrip`, 0.5 on every curve
+  seen, unused). So the GT-R's front tyre is soft (0.225, peak at 20°) and its rear
+  stiff (0.85, peak at 10°): it understeers into a corner and stays straight under
+  power, which the other reading (the rate dividing the slope) would reverse. An
+  influence is 0 below its minimum, `Maximum…Influence` at its large end, rising as
+  its `…InfluencePower` between; it blends a grip between its zero-slip and its
+  large-slip curve.
+- **The wheels aren't spun up and down by their inertia** (stiff at 120 Hz, decided
+  by Claude, pending review): each tick a tyre is asked for its torque over its
+  radius and settles at the least spin ratio that gives it; asked for more than its
+  most, it spins (or locks) up from its peak by one spin ratio per
+  `TorqueRatioToSlipRatioConstant` of the share it can't take, and gives that spin
+  ratio's grip. The engine's speed still comes from the road speed (a spinning wheel
+  doesn't rev it). Slip angles are taken against at least 2 m/s, so a car barely
+  moving doesn't see huge angles; `LateralRelaxationLength` isn't used yet. Each
+  tyre's resistance (brake, rolling, engine friction) and lateral force are held to
+  what stops its quarter of the car in a tick, so the car comes to rest instead of
+  shaking.
+- **Anti-lock brakes**: each brake is held to what the tyre's most braking grip
+  leaves after the engine's friction and rolling, as Heat's default ABS
+  (`ABSTorqueRatioLowerBound` 0.98 to `…UpperBound` 1.02 of the torque the tyre can
+  take) does. Traction control and ESC are off in Heat's defaults, and off here.
+- **The drive is split by `TorqueSplit`** between the axles and evenly between left
+  and right (open differentials; the tuning's differential settings are later work).
+- **No load transfer** (decided by Claude, pending review): each tyre carries its
+  share of the weight by `FrontWeightBias` at the car's speed, not shifted by the
+  acceleration. With transfer through a centre of mass 0.39 m up (`TumbleLocalCOG`'s
+  0.236 m over the origin, plus the 0.15 m ride), the GT-R at full lock and 25 m/s
+  off the throttle spun round within two seconds: the engine's friction and the
+  steered wheels' drag move enough load forward that its front tyres out-turn its
+  rear, and Heat's cars don't spin under a held key. Heat sets each car's balance
+  in `FrontWeightBias` by speed, and its body motion (`xcarconfig`'s dive, squat and
+  roll) looks visual. Load transfer can come back with the suspension, if that
+  step's own springs and the aids make it stable.
+- **What it gives the GT-R**: 0-100 km/h and top speed as before (about 3 s, 330
+  km/h); braking about 1.6 g, no tyre locked; at 25 m/s on full lock it turns at up
+  to about 1.7 g and settles into a steady turn, at 60 m/s (lock closed to 7.6°)
+  likewise; thrown sideways it straightens in under two seconds; pushed at rest it
+  stops.
+- **Checked**: unit tests of the curves, the influences, where a tyre settles, and the
+  driving (cornering, mirror symmetry, a slide dying away, braking, frame-rate
+  independence); a store test reads both GT-R tyres from the owner's data and matches
+  the numbers above; `--drive --shot` headless on zone 495 (`--camera
+  3780,83.5,3010,40,-4 --orbit 90`), the car drawn as before. Not driven live (no
+  window, no pad); the original not run (the curves' shapes are settled from the
+  data's values, not compared with Heat driving).

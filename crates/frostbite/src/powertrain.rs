@@ -9,6 +9,7 @@
 
 use crate::ebx::{Partition, Value};
 use crate::level::{elements, field, float, vec3};
+use crate::tyre::Tyre;
 use crate::{Result, bail};
 
 /// Newton-metres in a pound-foot.
@@ -172,6 +173,11 @@ pub struct Powertrain {
     /// The driven wheels' rolling radius (half `DiameterRear`, or `DiameterFront` for
     /// front-wheel drive), metres.
     pub wheel_radius: f32,
+    /// The front and rear tyres' grip.
+    pub tyres: [Tyre; 2],
+    /// `InertiaBoxVehiclePhysics`: the box whose turning the body's is, width, height
+    /// and length, metres.
+    pub inertia_box: [f32; 3],
 }
 
 /// The first instance of `p`.
@@ -276,7 +282,18 @@ impl Powertrain {
         else {
             bail!("{}: no InertiaBoxVehiclePhysics", t.chassis.name);
         };
-        let [width, height] = [float(t.chassis, boxed, "x")?, float(t.chassis, boxed, "y")?];
+        let inertia_box = [
+            float(t.chassis, boxed, "x")?,
+            float(t.chassis, boxed, "y")?,
+            float(t.chassis, boxed, "z")?,
+        ];
+        if inertia_box.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            bail!(
+                "{}: InertiaBoxVehiclePhysics is {inertia_box:?}",
+                t.chassis.name
+            );
+        }
+        let [width, height, _] = inertia_box;
         let drag_area = positive(t.aero, "DragCoefficient")? * width * height;
         let p = Self {
             torque: curve(t.engine, "Torque")?,
@@ -297,6 +314,8 @@ impl Powertrain {
             braking: (grip(t.tire_front, true)? + grip(t.tire_rear, true)?) / 2.0,
             drag_area,
             wheel_radius: positive(t.tire, diameter)? / 2.0,
+            tyres: [Tyre::parse(t.tire_front)?, Tyre::parse(t.tire_rear)?],
+            inertia_box,
         };
         if p.torque.peak() <= 0.0 || p.max_rpm <= p.idle || drag_area.is_nan() || drag_area <= 0.0 {
             bail!("{}: no torque, rev range or drag", t.engine.name);
@@ -396,6 +415,8 @@ impl Powertrain {
             braking: 1.8,
             drag_area: 0.25 * 1.906 * 1.358,
             wheel_radius: 0.7077 / 2.0,
+            tyres: [Tyre::gtr_front(), Tyre::gtr_rear()],
+            inertia_box: [1.906, 1.358, 4.675],
         }
     }
 }

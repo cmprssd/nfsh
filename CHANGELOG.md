@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-04
+
+### Changed
+
+- **The driven car grips and slides on four tyres.** In `nfsh view --drive`, the GT-R
+  is a rigid body: each tyre pushes along and across itself as its tuning's grip
+  curves allow, by how much it spins and how far it slips sideways, each taking from
+  the other. It corners at up to about 1.7 g, slides when pushed past that and
+  straightens out when released. The front tyres steer, the drive is split 40/60
+  front to rear, and the brakes are anti-lock. The physics runs in fixed 1/120 s
+  steps, so a drive comes out the same at any frame rate. No suspension or collision
+  yet.
+
 ## [0.75.0] - 2026-12-04
 
 ### Changed
