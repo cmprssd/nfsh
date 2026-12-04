@@ -447,8 +447,8 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
 }
 
 /// What the driver reads over a frame `extent` big: the speed in mph at the bottom
-/// right, as Heat's HUD has it, and a race's clock at the top centre; nothing when no
-/// car is driven.
+/// right, as Heat's HUD has it, a race's clock at the top centre and the career's bank
+/// and rep at the top right; nothing when no car is driven.
 fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
     let Some(d) = driving else {
         return Vec::new();
@@ -459,6 +459,9 @@ fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
     let right = w - h * 0.05;
     let baseline = h * 0.93;
     let mut labels = d.race.as_ref().map_or_else(Vec::new, |r| race_hud(r, w, h));
+    if let Some(c) = &d.career {
+        labels.extend(career_hud(c, w, h));
+    }
     labels.extend([
         Label {
             text: format!("{:.0}", mph.min(999.0)),
@@ -497,6 +500,27 @@ fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
             at: [w / 2.0, h * 0.145],
             size: h * 0.03,
             align: Align::Center,
+        },
+    ]
+}
+
+/// A career's labels over a frame `w` by `h`, at the top right: the bank (`$123,456`)
+/// and, under it, the rep and the level it has reached (`REP 4,200  LV 3`).
+fn career_hud(c: &crate::career::Career, w: f32, h: f32) -> Vec<Label> {
+    use crate::career::grouped;
+    let right = w - h * 0.05;
+    vec![
+        Label {
+            text: format!("${}", grouped(c.save.bank)).replace("$-", "-$"),
+            at: [right, h * 0.1],
+            size: h * 0.05,
+            align: Align::Right,
+        },
+        Label {
+            text: format!("REP {}  LV {}", grouped(c.save.rep), c.level()),
+            at: [right, h * 0.145],
+            size: h * 0.03,
+            align: Align::Right,
         },
     ]
 }
@@ -1827,6 +1851,39 @@ mod tests {
             .map(|l| l.text)
             .collect();
         assert_eq!(texts, ["1:30.00", "FINISHED"]);
+    }
+
+    #[test]
+    fn a_career_reads_its_bank_and_rep_at_the_top_right() {
+        use crate::career::{Career, Save};
+        use frostbite::progression::Progression;
+        let progression = Progression {
+            rep_thresholds: vec![0, 1000, 5000],
+            bank_by_level: vec![0],
+            rep_by_level: vec![0],
+            place_scales: vec![],
+            base_fine: 0,
+            initial_bank: 123_456,
+            cars: vec![],
+            starters: vec![],
+        };
+        let mut save = Save::new(&progression, "car_nissan_gtr_2017");
+        save.rep = 4200;
+        let mut c = Career {
+            save,
+            path: None,
+            progression,
+        };
+        let labels = career_hud(&c, 1280.0, 720.0);
+        let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["$123,456", "REP 4,200  LV 2"]);
+        assert!(
+            labels
+                .iter()
+                .all(|l| l.align == Align::Right && l.at[0] == 1280.0 - 36.0)
+        );
+        c.save.bank = -1500;
+        assert_eq!(career_hud(&c, 1280.0, 720.0)[0].text, "-$1,500");
     }
 
     #[test]

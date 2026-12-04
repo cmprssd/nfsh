@@ -2606,3 +2606,16 @@ nfsh draws text over the frame, starting with the speed when driving.
 - **Checked**: unit tests on the labels' text and place and on centred layout; a
   headless `view STORE 544 --drive --race d7_circuitrace_01 --shot` shows "0:00.00" and
   "GATE 0/13" legibly at the top centre, the speed unchanged at the bottom right.
+
+## 2026-12-04: The career's bank and rep at the top right (decided by Claude, pending review)
+
+`view --drive` shows the career over the frame whenever one is in play.
+
+- **Where**: the bank top right, large, and `REP n  LV l` small under it, right-aligned
+  with the speed below; Heat's own layout (a Rime UI screen) isn't read.
+- **When**: only when `Driving::career` holds one: a kept save, or a new career during
+  a race or chase (the case where it can earn). A free drive with no save shows none.
+- **Numbers**: thousands grouped by commas (`career::grouped`), a debt as `-$1,500`.
+- **Checked**: unit tests on the labels' text and place and on the grouping; a headless
+  `NFSH_SAVE=… view STORE 495 --drive --shot` with bank 123456 and rep 4200 shows
+  "$123,456" and "REP 4,200  LV 3" legibly at the top right.
