@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
 
 /// What the frame loop tells the sound thread, as f32 bits: the rpm and throttle, the
-/// skid (and the brakes on, 0 or 1), and the fastest blow not yet heard (taken by the
+/// skid (and the brakes on, 0 or 1), and the fastest blows not yet heard (taken by the
 /// sound thread, so a blow between two buffers isn't lost).
 #[derive(Default)]
 struct Controls {
@@ -22,7 +23,8 @@ struct Controls {
     lateral: AtomicU32,
     spin: AtomicU32,
     braking: AtomicU32,
-    blow: AtomicU32,
+    wall_blow: AtomicU32,
+    car_blow: AtomicU32,
 }
 
 fn load(a: &AtomicU32) -> f32 {
@@ -45,7 +47,10 @@ impl Fill {
         self.engine
             .render(load(&c.rpm), load(&c.throttle), &mut self.mono);
         if let Some(e) = &mut self.effects {
-            e.strike(f32::from_bits(c.blow.swap(0, Ordering::Relaxed)));
+            e.strike(Blows {
+                wall: f32::from_bits(c.wall_blow.swap(0, Ordering::Relaxed)),
+                car: f32::from_bits(c.car_blow.swap(0, Ordering::Relaxed)),
+            });
             let skid = Skid {
                 lateral: load(&c.lateral),
                 spin: load(&c.spin),
@@ -122,9 +127,9 @@ impl Speaker {
         (self.controls.throttle).store(throttle.to_bits(), Ordering::Relaxed);
     }
 
-    /// The tyres' skid, and a blow closing at `blow` m/s (0 for none), for the sound
-    /// thread's next buffer: the fastest blow since it last took one is played.
-    pub fn effects(&self, skid: Skid, blow: f32) {
+    /// The tyres' skid, and the blows against a wall and a car, for the sound
+    /// thread's next buffer: the fastest of each since it last took them is played.
+    pub fn effects(&self, skid: Skid, blows: Blows) {
         let c = &self.controls;
         c.lateral.store(skid.lateral.to_bits(), Ordering::Relaxed);
         c.spin.store(skid.spin.to_bits(), Ordering::Relaxed);
@@ -133,8 +138,10 @@ impl Speaker {
             Ordering::Relaxed,
         );
         // A non-negative f32's bits order as the number does.
-        if blow.is_finite() && blow > 0.0 {
-            c.blow.fetch_max(blow.to_bits(), Ordering::Relaxed);
+        for (at, blow) in [(&c.wall_blow, blows.wall), (&c.car_blow, blows.car)] {
+            if blow.is_finite() && blow > 0.0 {
+                at.fetch_max(blow.to_bits(), Ordering::Relaxed);
+            }
         }
     }
 }

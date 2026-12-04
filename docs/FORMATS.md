@@ -1958,8 +1958,40 @@ up), `_lock` (locked), `_grip` and `_roll_slow`/`_fast`, all EA-XAS mono at 48,0
 behind the seek prefix. The collision sounds under `audio/collisions/` (the metal blows
 `impacts_car/imp_car`, 79 variations; the guardrail's
 `props/propimpact_metal_solid_barrier_low_speed` and `_high_speed`; the scrapes) are
-nearly all codec 6, EA's layer 3, which nfsh doesn't read yet; `lfe/impact_lfe` is the
-one in PCM.
+nearly all codec 6, EA's layer 3 (below); `lfe/impact_lfe` is the one in PCM. All 92
+wall and car impacts are MPEG-1 mono at 48,000 Hz, from half a second to two and a
+half.
+
+### EA layer 3
+
+Worked out 2026-12-04 on the collision sounds; `frostbite::ealayer3` reads it. A codec 6
+stream's data blocks hold, after their sample count, EA frames back to back (none
+crosses a block), each **one MPEG layer III granule** (576 samples a channel); a block's
+count is its granules' samples. Read most significant bit first, a frame is:
+
+- a 16-bit word: a flag for an extended frame, a stereo flag, 2 reserved bits, and the
+  frame's size in bytes (12 bits, this word included);
+- if extended, 32 more bits: an offset mode (2), offset samples (10), a count of PCM
+  samples (10) and the size of the granule part below in bytes (10);
+- the granule part: the MPEG header's version (2: 3 MPEG-1, 2 MPEG-2, 0 MPEG-2.5),
+  rate index (2), channel mode (2, 3 mono) and mode extension (2); the granule's index
+  (1 bit, 0 or 1; MPEG-1 frames pair them); for a second MPEG-1 granule each channel's
+  `scfsi` (4 bits); then per channel the standard granule side information,
+  `part2_3_length` (12 bits) and the rest (47 bits MPEG-1, 51 MPEG-2); then each
+  channel's main data, `part2_3_length` bits each, back to back, padded to a byte;
+- the PCM samples, big-endian 16-bit, channels interleaved.
+
+So a granule is self-contained: no bit reservoir. Put back into a standard frame (the
+header, `main_data_begin`, the side information of both granules, their main data) it
+decodes as plain MPEG audio; nfsh rebuilds every frame at the top bitrate and reaches
+back into the last frame's free tail only when a frame's main data doesn't fit.
+
+Every one of Heat's impacts starts with two extended frames of 576 PCM samples each,
+offset mode 0: **the PCM stands in for those granules' decoded output** (the decoder's
+first frame, its warm-up), and the third granule's decoded output follows on with no
+seam (checked: the jump at sample 1,152 is no larger than at the samples around it).
+The decoded samples run to a whole granule; the stream header's count cuts them.
+Offset modes other than 0 aren't met and are refused.
 
 ## Races
 

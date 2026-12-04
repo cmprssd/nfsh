@@ -2417,3 +2417,41 @@ decided by Claude, pending review.
   A headless `--drive --shot` opens no sound device, so it doesn't read them (as for
   the engine); the store test stands for that run. Not heard live (no window opened
   unattended).
+
+## 2026-12-04: Metal blows, and EA's layer 3 (decided by Claude, pending review)
+
+Blows now play Heat's metal impacts, decoded from EA's layer 3 (SPS codec 6, FORMATS
+"EA layer 3"). The calls below were decided by Claude, pending review.
+
+- **The layer III maths come from a crate, `symphonia-bundle-mp3`** (MPL-2.0, pure
+  Rust, with `symphonia-core`; default features off but `mp3`), not written here:
+  the Huffman tables, requantising and filter bank are a standard's tables, bulky and
+  easy to get wrong by hand, and the crate is maintained and fuzzed. nfsh's own code
+  is the part that is EA's: reading EA's frames and rebuilding standard ones
+  (`frostbite::ealayer3`, about 300 lines). The rebuilt frames are always at the top
+  bitrate, so the bit reservoir is used only when a pair of granules overflows one.
+  `puremp3` (smaller, MIT) was passed over as unmaintained since 2019.
+- **The PCM prefetch stands in for its granules' decoded output.** No impact has an
+  offset mode but 0, and with that rule each decodes to the header's count (cut from
+  whole granules) with no seam where the PCM ends; other offset modes are refused
+  rather than guessed. Heat wasn't run; the check is the decoded audio's continuity
+  and counts against the stream headers.
+- **A blow is told apart by what it struck**: `Car::blow` holds the fastest blow
+  against a wall and against a car separately (`drive::Blows`), and the sound thread
+  takes both. A wall blow plays the guardrail's `_low_speed` impacts below 6 m/s and
+  `_high_speed` from it (Heat's own switch is in its sound graph, not read; 6 m/s is
+  the middle of the blows' 1 to 12 m/s range); a car blow plays `imp_car`. Every blow
+  keeps `impact_lfe` under its impact, at 0.5 of full scale to the impact's 0.8, both
+  scaled by the blow's gain. The 120 ms gap is per kind, so a wall scrape doesn't
+  swallow a hit from the cop; eight sounds play at most (a blow is two).
+- **16 of `imp_car`'s 79 variations are read**: in turn they don't repeat within a
+  pursuit's run of hits, at a fifth of the memory (each is about 100 KB decoded) and
+  load time. All four slow and nine fast guardrail impacts are read.
+- **Checked**: unit tests on the decoder (a hand-built stream: the PCM in place of
+  the first two granules and silence after; a stream ending on a first granule; a
+  wrong size or a cut frame refused) and on the standard header rebuilt; a store test
+  decoding the wall and car impacts (rate, lengths, levels); the mix tests (each kind
+  plays its impact over a thump, the thumps take turns, a kind with no recordings
+  still thumps). All 92 wall and car impacts were decoded once, by hand, without an
+  error. Not heard: the devbox has no listener; the next step for the blows is the
+  scrapes (`audio/collisions/scrapes`) along a wall.

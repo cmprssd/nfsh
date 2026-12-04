@@ -56,13 +56,14 @@ pub struct Wave {
     pub samples: Vec<i16>,
 }
 
-/// The SPS codecs read: EA-XAS v1 and 16-bit big-endian PCM.
+/// The SPS codecs read: EA-XAS v1, 16-bit big-endian PCM and EA's layer 3 (v2).
 const XAS: u32 = 4;
 const PCM16BE: u32 = 2;
+const LAYER3: u32 = 6;
 /// How far into a chunk a seekable wave's prefix may run before its stream starts.
 const MOST_PREFIX: usize = 256;
 
-/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1 or 16-bit PCM, one
+/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3, one
 /// channel: a header block (`0x48`) giving the codec, channels, rate and sample count,
 /// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
 /// starts with a prefix (a first byte `0x01`), skipped to the first header block.
@@ -90,10 +91,10 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         ((format >> 18) & 0x3F) + 1,
         format & 0x3_FFFF,
     );
-    if ![XAS, PCM16BE].contains(&codec) || channels != 1 {
+    if ![XAS, PCM16BE, LAYER3].contains(&codec) || channels != 1 {
         bail!(
-            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) and \
-             PCM (2) mono are read"
+            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4), \
+             PCM (2) and EA layer 3 (6) mono are read"
         );
     }
     if rate == 0 {
@@ -102,6 +103,7 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
     r.bytes(size - 12)?;
     let total = (count & 0x1FFF_FFFF) as usize;
     let mut samples = Vec::with_capacity(total.min(data.len() * 2));
+    let mut layer3 = Vec::new();
     loop {
         let (kind, size) = block(&mut r)?;
         let body = r.bytes(size - 4)?;
@@ -113,6 +115,7 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
                 let (pairs, _) = bytes.as_chunks::<2>();
                 samples.extend(pairs.iter().map(|&p| i16::from_be_bytes(p)));
             }
+            0x44 if codec == LAYER3 => layer3.extend_from_slice(body.get(4..).unwrap_or(&[])),
             0x44 => {
                 let mut b = Reader::new(body);
                 let n = b.u32_be()? as usize;
@@ -131,6 +134,20 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
             0x45 => break,
             _ => bail!("SPS stream: unknown block {kind:#04x}"),
         }
+    }
+    if codec == LAYER3 {
+        let (decoded, at, chans) = crate::ealayer3::decode(&layer3)?;
+        if (at, chans) != (rate, 1) {
+            bail!("SPS stream: {rate} Hz mono, its layer 3 frames {at} Hz with {chans} channels");
+        }
+        if decoded.len() < total {
+            bail!(
+                "SPS stream: {} samples, the header says {total}",
+                decoded.len()
+            );
+        }
+        samples = decoded;
+        samples.truncate(total);
     }
     if samples.len() != total {
         bail!(
@@ -339,10 +356,16 @@ fn variations(
 pub const SKID_LATERAL: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_lat1";
 pub const SKID_PEEL: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_peel";
 pub const SKID_LOCK: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_lock";
-/// The wave asset of a blow's low thump, every collision's: the only collision sound
-/// in PCM; the metal impacts (`audio/collisions/impacts_car/imp_car`, the guardrail's
-/// barrier sounds) are in EA's layer 3 codec, not read yet.
-pub const BLOW: &str = "audio/collisions/lfe/impact_lfe";
+/// The wave asset of a blow's low thump, every collision's, under its metal impact.
+pub const THUMP: &str = "audio/collisions/lfe/impact_lfe";
+/// The wave assets of the metal impacts (EA layer 3): a car against a car, and against
+/// a guardrail, slow and fast.
+pub const CAR_IMPACT: &str = "audio/collisions/impacts_car/imp_car";
+pub const WALL_SLOW: &str = "audio/collisions/props/propimpact_metal_solid_barrier_low_speed";
+pub const WALL_FAST: &str = "audio/collisions/props/propimpact_metal_solid_barrier_high_speed";
+/// The most car impacts read of `CAR_IMPACT`'s 79: enough that a run of blows doesn't
+/// repeat, a fraction of the memory and load time (decided by Claude, pending review).
+pub const MOST_CAR_IMPACTS: usize = 16;
 
 /// A car's sounds beside its engine: its tyres' skid loops and its blows' variations.
 #[derive(Debug, Clone, PartialEq)]
@@ -350,7 +373,10 @@ pub struct CarEffects {
     pub lateral: Wave,
     pub peel: Wave,
     pub lock: Wave,
-    pub blows: Vec<Wave>,
+    pub thumps: Vec<Wave>,
+    pub car_impacts: Vec<Wave>,
+    pub wall_slow: Vec<Wave>,
+    pub wall_fast: Vec<Wave>,
 }
 
 impl CarEffects {
@@ -369,7 +395,10 @@ impl CarEffects {
             lateral,
             peel,
             lock,
-            blows: waves(BLOW, usize::MAX)?,
+            thumps: waves(THUMP, usize::MAX)?,
+            car_impacts: waves(CAR_IMPACT, MOST_CAR_IMPACTS)?,
+            wall_slow: waves(WALL_SLOW, usize::MAX)?,
+            wall_fast: waves(WALL_FAST, usize::MAX)?,
         })
     }
 }
@@ -543,10 +572,24 @@ mod tests {
                 w.rate
             );
         }
-        assert_eq!(e.blows.len(), 9);
+        assert_eq!(e.thumps.len(), 9);
         assert_eq!(
-            (e.blows[0].rate, e.blows[0].samples.len()),
+            (e.thumps[0].rate, e.thumps[0].samples.len()),
             (48_000, 33_145)
         );
+        // The metal impacts, EA layer 3: as many as listed, each a half to two and a half seconds of
+        // sound at 48,000 Hz, reaching near full scale.
+        let counts = [&e.car_impacts, &e.wall_slow, &e.wall_fast].map(|v| v.len());
+        assert_eq!(counts, [MOST_CAR_IMPACTS, 4, 9]);
+        for w in e.car_impacts.iter().chain(&e.wall_slow).chain(&e.wall_fast) {
+            assert_eq!(w.rate, 48_000);
+            assert!(
+                (16_000..200_000).contains(&w.samples.len()),
+                "{}",
+                w.samples.len()
+            );
+            let peak = w.samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            assert!(peak > 8_000, "{peak}");
+        }
     }
 }

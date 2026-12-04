@@ -369,17 +369,21 @@ impl Driving {
         }
     }
 
-    /// The blow heard since the last call, as a closing speed in m/s: the driven
+    /// The blows heard since the last call, as closing speeds in m/s: the driven
     /// car's own, or the cop's softened by its distance (half as loud at
     /// [`BLOW_HALF_AT`]); both cleared.
-    pub fn take_blow(&mut self) -> f32 {
+    pub fn take_blow(&mut self) -> Blows {
         let own = std::mem::take(&mut self.car.blow);
         let Some(cop) = &mut self.cop else {
             return own;
         };
         let theirs = std::mem::take(&mut cop.driving.car.blow);
         let gap = pursuit::distance(cop.driving.car.position, self.car.position);
-        own.max(theirs / (1.0 + gap.max(0.0) / BLOW_HALF_AT))
+        let soften = 1.0 + gap.max(0.0) / BLOW_HALF_AT;
+        Blows {
+            wall: own.wall.max(theirs.wall / soften),
+            car: own.car.max(theirs.car / soften),
+        }
     }
 
     /// Each of the car's instances where it is now, with its box in its own space.
@@ -515,9 +519,17 @@ pub struct Car {
     pub spin: [f32; 4],
     /// Each tyre's slip angle at the last step, degrees, in the same order.
     pub slip: [f32; 4],
-    /// The fastest a point of the car closed on what it struck (a wall or a car),
-    /// m/s, since this was last taken ([`Driving::take_blow`]): what a blow sounds by.
-    pub blow: f32,
+    /// The fastest a point of the car closed on a wall and on a car, m/s, since this
+    /// was last taken ([`Driving::take_blow`]): what a blow sounds by.
+    pub blow: Blows,
+}
+
+/// The fastest blows against a wall and against a car, closing speeds in m/s (0 for
+/// none).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Blows {
+    pub wall: f32,
+    pub car: f32,
 }
 
 /// `x`'s sign, 0 for 0 (where `signum` gives 1).
@@ -553,7 +565,7 @@ impl Car {
             rpm: 0.0,
             spin: [0.0; 4],
             slip: [0.0; 4],
-            blow: 0.0,
+            blow: Blows::default(),
         }
     }
 
@@ -808,7 +820,7 @@ impl Car {
         if into >= 0.0 {
             return;
         }
-        self.blow = self.blow.max(-into);
+        self.blow.wall = self.blow.wall.max(-into);
         let j = -(1.0 + RESTITUTION) * into / (1.0 / m + lever(n).powi(2) / inertia);
         push(n, j, &mut v, &mut omega);
         let t = [-n[1], n[0]];
@@ -1121,8 +1133,8 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
         };
     let into = dot(relative(va, wa, vb, wb), n);
     if into < 0.0 {
-        a.car.blow = a.car.blow.max(-into);
-        b.car.blow = b.car.blow.max(-into);
+        a.car.blow.car = a.car.blow.car.max(-into);
+        b.car.blow.car = b.car.blow.car.max(-into);
         let j = -(1.0 + CAR_RESTITUTION) * into / share(n);
         push(n, j, &mut va, &mut wa, &mut vb, &mut wb);
         let t = [-n[1], n[0]];
@@ -2136,7 +2148,8 @@ pub(crate) mod tests {
         assert!(car.position[2] > 25.0, "{:?}", car.position);
         // The blow is heard at the speed it closed at: below the 25 m/s it set off
         // at, the engine's friction, drag and rolling having slowed it on the way.
-        assert!((15.0..25.0).contains(&car.blow), "{}", car.blow);
+        assert!((15.0..25.0).contains(&car.blow.wall), "{:?}", car.blow);
+        assert_eq!(car.blow.car, 0.0);
         // Driving on into it keeps it there.
         let nose = drive(
             &mut car,

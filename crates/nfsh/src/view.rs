@@ -1261,7 +1261,9 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let effects = frostbite::audio::CarEffects::read(store)
         .inspect_err(|e| eprintln!("  skid and blow sounds: {e}"))
         .ok();
-    let blows = effects.as_ref().map_or(0, |e| e.blows.len());
+    let blows = effects.as_ref().map_or(0, |e| {
+        e.car_impacts.len() + e.wall_slow.len() + e.wall_fast.len()
+    });
     let read = reading.elapsed().as_secs_f64();
     let idle_rpm = d.handling.powertrain.idle;
     let s = Speaker::open(move |rate| {

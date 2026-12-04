@@ -1,12 +1,13 @@
 //! The driven car's sounds beside its engine, from Heat's shared recordings
 //! (frostbite::audio::CarEffects): its tyres skidding, looped and raised by how far
-//! they slip, and its blows, a one-shot each, as loud as the blow was fast. Rendered
+//! they slip, and its blows, a metal impact over a low thump, as loud as the blow
+//! was fast: a guardrail's (slow or fast) against a wall, a car's against a car. Rendered
 //! into a buffer, like the engine, so a test can listen without a sound device.
 
 use frostbite::audio::{CarEffects, Wave};
 use frostbite::vehicle::Handling;
 
-use crate::drive::Car;
+use crate::drive::{Blows, Car};
 use crate::engine::{CROSSFADE, Voice};
 
 /// A tyre's skid starts at this share of its slip angle for peak grip, and is at
@@ -24,11 +25,18 @@ const BLOW: [f32; 2] = [1.0, 12.0];
 /// Seconds after a blow's sound starts before a softer blow starts another: a car
 /// pressed along a wall is struck every tick.
 const BLOW_GAP: f32 = 0.12;
-/// At most this many blows sound at once; a new one replaces the oldest.
-const MOST_BLOWS: usize = 4;
-/// How loud a skid and a blow are at full voice, a recording at full scale being 1.
+/// At most this many sounds of blows play at once (a blow is two: its impact and its
+/// thump); a new one replaces the oldest.
+const MOST_BLOWS: usize = 8;
+/// From this closing speed, m/s, a blow against a wall plays the guardrail's fast
+/// impacts, below it the slow ones (decided by Claude, pending review: Heat's own
+/// switch is in its sound graph, not read).
+const WALL_FAST_FROM: f32 = 6.0;
+/// How loud a skid, a blow's impact and its thump are at full voice, a recording at
+/// full scale being 1.
 const SKID_LEVEL: f32 = 0.45;
 const BLOW_LEVEL: f32 = 0.8;
+const THUMP_LEVEL: f32 = 0.5;
 /// A skid's pitch at full voice over its pitch at the start.
 const SKID_RISE: f32 = 0.15;
 /// Seconds the skids' levels take to move two thirds of the way to a new value.
@@ -129,9 +137,16 @@ impl Loop {
     }
 }
 
-/// A blow playing: which variation, how far in, how loud.
+/// The sets of a blow's recordings, indices into `Effects::sets`.
+const THUMPS: usize = 0;
+const CAR: usize = 1;
+const WALL_SLOW: usize = 2;
+const WALL_FAST: usize = 3;
+
+/// A blow's sound playing: which set and variation, how far in, how loud.
 #[derive(Debug, Clone, Copy)]
 struct Struck {
+    set: usize,
     wave: usize,
     pos: f64,
     gain: f32,
@@ -142,13 +157,14 @@ pub struct Effects {
     lateral: Loop,
     peel: Loop,
     lock: Loop,
-    blows: Vec<Wave>,
+    /// The thumps, car impacts and guardrail impacts, slow and fast.
+    sets: [Vec<Wave>; 4],
     playing: Vec<Struck>,
-    /// The next variation to play, and seconds since the last blow started with its
-    /// gain.
-    next: usize,
-    since: f32,
-    last_gain: f32,
+    /// Each set's next variation to play; per blow against a wall and a car, seconds
+    /// since the last started, with its gain.
+    next: [usize; 4],
+    since: [f32; 2],
+    last_gain: [f32; 2],
     out_rate: f32,
 }
 
@@ -158,38 +174,62 @@ impl Effects {
             lateral: Loop::new(sounds.lateral),
             peel: Loop::new(sounds.peel),
             lock: Loop::new(sounds.lock),
-            blows: (sounds.blows.into_iter())
-                .filter(|w| !w.samples.is_empty() && w.rate > 0)
-                .collect(),
+            sets: [
+                sounds.thumps,
+                sounds.car_impacts,
+                sounds.wall_slow,
+                sounds.wall_fast,
+            ]
+            .map(|set| {
+                (set.into_iter())
+                    .filter(|w| !w.samples.is_empty() && w.rate > 0)
+                    .collect()
+            }),
             playing: Vec::new(),
-            next: 0,
-            since: f32::INFINITY,
-            last_gain: 0.0,
+            next: [0; 4],
+            since: [f32::INFINITY; 2],
+            last_gain: [0.0; 2],
             out_rate: out_rate.max(1) as f32,
         }
     }
 
-    /// Starts the sound of a blow closing at `speed` m/s, if it is heard: unless it
-    /// comes within [`BLOW_GAP`] of the last and is no louder.
-    pub fn strike(&mut self, speed: f32) {
-        let gain = blow_gain(speed);
-        if gain <= 0.0 || self.blows.is_empty() {
-            return;
+    /// Starts the sounds of the blows against a wall and a car, each heard by its
+    /// closing speed: unless it comes within [`BLOW_GAP`] of the last of its kind and
+    /// is no louder.
+    pub fn strike(&mut self, blows: Blows) {
+        let wall = if blows.wall >= WALL_FAST_FROM {
+            WALL_FAST
+        } else {
+            WALL_SLOW
+        };
+        for (kind, speed, impact) in [(0, blows.wall, wall), (1, blows.car, CAR)] {
+            let gain = blow_gain(speed);
+            if gain <= 0.0 || (self.since[kind] < BLOW_GAP && gain <= self.last_gain[kind]) {
+                continue;
+            }
+            self.play(impact, gain * BLOW_LEVEL);
+            self.play(THUMPS, gain * THUMP_LEVEL);
+            (self.since[kind], self.last_gain[kind]) = (0.0, gain);
         }
-        if self.since < BLOW_GAP && gain <= self.last_gain {
+    }
+
+    /// Starts set `set`'s next variation at `gain`, if it has any.
+    fn play(&mut self, set: usize, gain: f32) {
+        let n = self.sets[set].len();
+        if n == 0 {
             return;
         }
         if self.playing.len() >= MOST_BLOWS {
             self.playing.remove(0);
         }
-        let wave = self.next % self.blows.len();
-        self.next = (wave + 1) % self.blows.len();
+        let wave = self.next[set] % n;
+        self.next[set] = (wave + 1) % n;
         self.playing.push(Struck {
+            set,
             wave,
             pos: 0.0,
             gain,
         });
-        (self.since, self.last_gain) = (0.0, gain);
     }
 
     /// Adds into `out` (mono) the tyres skidding as `skid` says and the blows
@@ -213,15 +253,17 @@ impl Effects {
             mix += self.lock.next(lock, pitch(lock), r, follow, fade);
             mix *= SKID_LEVEL;
             for s in &mut self.playing {
-                let w = &self.blows[s.wave];
-                mix += crate::engine::at(&w.samples, s.pos) * s.gain * BLOW_LEVEL;
+                let w = &self.sets[s.set][s.wave];
+                mix += crate::engine::at(&w.samples, s.pos) * s.gain;
                 s.pos += f64::from(w.rate as f32 / r);
             }
             *o += mix;
         }
-        let blows = &self.blows;
-        (self.playing).retain(|s| s.pos < blows[s.wave].samples.len() as f64);
-        self.since += out.len() as f32 / r;
+        let sets = &self.sets;
+        (self.playing).retain(|s| s.pos < sets[s.set][s.wave].samples.len() as f64);
+        for since in &mut self.since {
+            *since += out.len() as f32 / r;
+        }
     }
 }
 
@@ -245,7 +287,10 @@ mod tests {
             lateral: tone(),
             peel: tone(),
             lock: tone(),
-            blows: vec![tone(); 3],
+            thumps: vec![tone(); 3],
+            car_impacts: vec![tone(); 2],
+            wall_slow: vec![tone()],
+            wall_fast: vec![tone(); 2],
         };
         Effects::new(sounds, 48_000)
     }
@@ -259,7 +304,10 @@ mod tests {
         let mut e = effects();
         let mut out = vec![0.0; 4800];
         e.render(Skid::default(), &mut out);
-        e.strike(0.5);
+        e.strike(Blows {
+            wall: 0.5,
+            car: 0.5,
+        });
         e.render(Skid::default(), &mut out);
         assert_eq!(peak(&out), 0.0);
     }
@@ -298,17 +346,21 @@ mod tests {
         assert!(blow_gain(4.0) < blow_gain(8.0));
         let (mut soft, mut hard) = (effects(), effects());
         let (mut a, mut b) = (vec![0.0; 4800], vec![0.0; 4800]);
-        soft.strike(3.0);
-        hard.strike(30.0);
+        let wall = |speed| Blows {
+            wall: speed,
+            car: 0.0,
+        };
+        soft.strike(wall(3.0));
+        hard.strike(wall(30.0));
         soft.render(Skid::default(), &mut a);
         hard.render(Skid::default(), &mut b);
         assert!(0.0 < peak(&a) && peak(&a) < peak(&b));
-        assert!(peak(&b) <= BLOW_LEVEL + 1e-3);
+        assert!(peak(&b) <= BLOW_LEVEL + THUMP_LEVEL + 1e-3);
         // A blow every tick along a wall, softer than the first, starts no more.
         for _ in 0..10 {
-            hard.strike(3.0);
+            hard.strike(wall(3.0));
         }
-        assert_eq!(hard.playing.len(), 1);
+        assert_eq!(hard.playing.len(), 2);
         // The one-second recording ends, and the voice with it.
         let mut rest = vec![0.0; 48_000];
         hard.render(Skid::default(), &mut rest);
@@ -316,6 +368,35 @@ mod tests {
         let mut after = vec![0.0; 4800];
         hard.render(Skid::default(), &mut after);
         assert_eq!(peak(&after), 0.0);
+    }
+
+    #[test]
+    fn a_blow_plays_its_kinds_impact_over_a_thump() {
+        let sets = |e: &Effects| e.playing.iter().map(|s| s.set).collect::<Vec<_>>();
+        let mut e = effects();
+        e.strike(Blows {
+            wall: 3.0,
+            car: 0.0,
+        });
+        assert_eq!(sets(&e), [WALL_SLOW, THUMPS]);
+        let mut e = effects();
+        e.strike(Blows {
+            wall: 9.0,
+            car: 4.0,
+        });
+        assert_eq!(sets(&e), [WALL_FAST, THUMPS, CAR, THUMPS]);
+        // The thumps take turns.
+        let waves: Vec<_> = e.playing.iter().map(|s| (s.set, s.wave)).collect();
+        assert_eq!(waves[1], (THUMPS, 0));
+        assert_eq!(waves[3], (THUMPS, 1));
+        // A kind with no recordings still plays its thump.
+        let mut bare = effects();
+        bare.sets[CAR].clear();
+        bare.strike(Blows {
+            wall: 0.0,
+            car: 30.0,
+        });
+        assert_eq!(sets(&bare), [THUMPS]);
     }
 
     #[test]
