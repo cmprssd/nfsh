@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-04
+
+### Changed
+
+- **The driven car accelerates, shifts and brakes as its tuning says.** In
+  `nfsh view --drive`, the GT-R's engine torque curve drives it through its six gears
+  and final drive, an automatic gearbox shifting at the tuning's engine speeds; its
+  brakes' torque stops it; both are held to the tyres' grip, against drag and, off the
+  throttle, the engine's friction. It reaches 100 km/h in about 3 s and tops out near
+  330 km/h, where drag holds it. Stopped, the brake held selects reverse, as before.
+  The arcade constants are gone.
+
 ## [0.74.0] - 2026-12-04
 
 ### Added

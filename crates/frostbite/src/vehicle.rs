@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform, vec3};
+use crate::powertrain::{MPH, Powertrain, Tuning};
 use crate::store::Store;
 use crate::{Result, bail};
 
@@ -23,17 +24,20 @@ use crate::{Result, bail};
 /// cars whose body mesh, tuning and textures the store was seen to hold whole.
 pub const DEFAULT_CAR: &str = "car_nissan_gtr_2017";
 
-/// What the arcade driving takes from a car's tuning.
+/// What driving takes from a car's tuning.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Handling {
     /// `ChassisConfig.Mass`, in kilograms.
     pub mass: f32,
     /// `ChassisConfig.WheelBase`, from front axle to rear, in metres.
     pub wheelbase: f32,
-    /// `AerodynamicsConfig.TopSpeed`, read as km/h and given in m/s.
+    /// `AerodynamicsConfig.TopSpeed`, read as mph and given in m/s: a ceiling (230 mph
+    /// for nearly every car), not the speed the car's power reaches.
     pub top_speed: f32,
     /// `SteeringConfig.MaxSteeringAngle`, the front wheels' furthest turn, in degrees.
     pub max_steer: f32,
+    /// Its engine, gearbox, brakes, grip and drag.
+    pub powertrain: Powertrain,
 }
 
 /// A drivable car: its name (`car_nissan_gtr_2017`), body mesh, handling, and the
@@ -94,8 +98,13 @@ impl Car {
 
 impl Handling {
     /// The handling in a car's chassis, aerodynamics and steering partitions, each
-    /// read from its first instance.
-    pub fn parse(chassis: &Partition, aero: &Partition, steering: &Partition) -> Result<Self> {
+    /// read from its first instance, with its `powertrain`.
+    pub fn parse(
+        chassis: &Partition,
+        aero: &Partition,
+        steering: &Partition,
+        powertrain: Powertrain,
+    ) -> Result<Self> {
         let value = |p: &Partition, name: &str| -> Result<f32> {
             let Some(i) = p.instances.first() else {
                 bail!("{}: no instances", p.name);
@@ -109,8 +118,9 @@ impl Handling {
         Ok(Self {
             mass: value(chassis, "Mass")?,
             wheelbase: value(chassis, "WheelBase")?,
-            top_speed: value(aero, "TopSpeed")? / 3.6,
+            top_speed: value(aero, "TopSpeed")? * MPH,
             max_steer: value(steering, "MaxSteeringAngle")?,
+            powertrain,
         })
     }
 }
@@ -560,22 +570,48 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
     let car = car.to_lowercase();
     let mesh_data = ebx(store, &format!("vehicles/player/{car}/{car}_mesh"))?;
     let mesh = mesh_of(&Partition::parse(&mesh_data)?)?;
-    let tuning = |system: &str| {
-        ebx(
-            store,
-            &format!("vehicles/tuning/{car}/{car}_{system}config"),
-        )
+    let tuning = |system: &str| ebx(store, &format!("vehicles/tuning/{car}/{car}_{system}"));
+    let systems = [
+        "chassisconfig",
+        "aerodynamicsconfig",
+        "steeringconfig",
+        "engineconfig",
+        "transmissionconfig",
+        "brakesconfig",
+        "tireconfig",
+        "analyticaltireconfigfront",
+        "analyticaltireconfigrear",
+    ];
+    let data = systems.map(tuning);
+    let mut parsed = Vec::new();
+    for d in &data {
+        parsed.push(Partition::parse(d.as_ref().map_err(Clone::clone)?)?);
+    }
+    let [
+        chassis,
+        aero,
+        steering,
+        engine,
+        transmission,
+        brakes,
+        tire,
+        front,
+        rear,
+    ] = &parsed[..]
+    else {
+        bail!("{car}: tuning partitions missing");
     };
-    let (chassis, aero, steering) = (
-        tuning("chassis")?,
-        tuning("aerodynamics")?,
-        tuning("steering")?,
-    );
-    let handling = Handling::parse(
-        &Partition::parse(&chassis)?,
-        &Partition::parse(&aero)?,
-        &Partition::parse(&steering)?,
-    )?;
+    let powertrain = Powertrain::parse(&Tuning {
+        chassis,
+        aero,
+        engine,
+        transmission,
+        brakes,
+        tire,
+        tire_front: front,
+        tire_rear: rear,
+    })?;
+    let handling = Handling::parse(chassis, aero, steering, powertrain)?;
     // The parts and paint are for the look: a car without them still drives.
     let (parts, wheels, left_out) =
         fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
@@ -646,12 +682,14 @@ mod tests {
                 &Partition::parse(c).unwrap(),
                 &Partition::parse(a).unwrap(),
                 &Partition::parse(s).unwrap(),
+                Powertrain::gtr(),
             )
         };
         let h = parse(&chassis, &aero, &steering).unwrap();
         assert_eq!(h.mass, 1740.0);
         assert_eq!(h.wheelbase, 2.782);
-        assert!((h.top_speed - 63.89).abs() < 0.01);
+        // 230 mph.
+        assert!((h.top_speed - 102.82).abs() < 0.01);
         assert_eq!(h.max_steer, 35.0);
         // A missing or nonsensical value is an error, not a car that can't move.
         let still = partition(
@@ -705,6 +743,7 @@ mod tests {
                 wheelbase: 1.0,
                 top_speed: 1.0,
                 max_steer: 1.0,
+                powertrain: Powertrain::gtr(),
             },
             parts: Vec::new(),
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],

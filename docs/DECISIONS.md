@@ -2029,3 +2029,37 @@ next.
   headless on zone 495 as before. No gamepad is attached to the devbox, so a live pad
   wasn't driven; nor was the Windows build checked (the cross check fails on main
   already, at zstd-sys's C build).
+
+## 2026-12-04: The driven car's powertrain
+
+- **Units settled from the data, not the original running**: torque in lb-ft (the
+  2000 Civic Type R's `Torque` peak is 118 and the McLaren F1's 479.5, their makers'
+  figures in lb-ft; in N·m they would be 26% low), speeds in mph. `TopSpeed` is 230 on
+  nearly every car, a Bel Air's as a Ferrari's, so it is a ceiling, not the car's top
+  speed; the Regera's 255 is its claimed 410 km/h. The earlier reading of it as km/h
+  (0.71.0) was wrong and is replaced.
+- **Curves are cubic splines**, z each point's second derivative: the GT-R's torque
+  points satisfy the spline's continuity equations to four figures.
+- **The model** (decided by Claude, pending review): one dimension along the heading.
+  Engine speed from the wheels through the gear and final drive, never under idle
+  (the clutch slips at launch); the torque times the pedal through the gear's ratio
+  and efficiency to the driven wheels' rolling radius, cut at `MaxRpm`; an automatic
+  gearbox up at `GearUpRPM` under throttle and down under `GearDownRPM`, each change
+  `GearChangeTime` with no drive. Off the throttle, `EngineFrictionTorque` times
+  `EngineBrakingVsGear` slows it through the gears. The brakes are four wheels' torque
+  from `…BrakeTorqueVsSpeed`. Drive is held to the driven tyres' peak longitudinal
+  grip times their load (all four for four-wheel drive, else the axle's share from
+  `FrontWeightBias`), braking and engine friction to the braking grip times the
+  weight. Drag is `DragCoefficient` times the physics box's width and height (the
+  GT-R's 0.65 m²) in sea-level air; rolling resistance a road tyre's 0.015 of the
+  weight (the tuning's `RollingResistanceScalarVSpeed` scales a base not found). Tyre
+  slip, load transfer, the clutch and differentials, nitrous, and the shift curves
+  (`UpShiftThrottle` and the like) are later work; steering is unchanged.
+- **What it gives the GT-R**: 0-100 km/h in about 3 s (the real car's is 2.9 s), top
+  speed about 330 km/h in sixth, held by drag short of the limiter's 349 km/h (the
+  real car's is 315 km/h), braking about 1.6 g from the brakes' torque, under the
+  tyres' 1.8. Reverse runs to its limiter, about 80 km/h.
+- **Checked**: unit tests of the curves, gears and driving against the GT-R's tuning
+  numbers; a store test reads the GT-R's powertrain from the owner's data; `--drive
+  --shot` headless on zone 495 as before. Not driven live (no window, no pad).
+

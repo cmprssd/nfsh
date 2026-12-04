@@ -1695,7 +1695,27 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
   slots (`Source`) to their wheel (`Target`). The car faces +z, and its right wheels
   are at −x: the rear-right slots link to the wheel at x −0.80, and the front-left
   rim's badge faces +x.
-- **Its tuning**, `vehicles/tuning/<car>/<car>_<system>config` (see `vehicle.rs`).
+- **Its tuning**, `vehicles/tuning/<car>/<car>_<system>config` (see `vehicle.rs` and
+  `powertrain.rs`), one `RaceVehicle<System>ConfigData` each: `chassis`, `aerodynamics`,
+  `steering`, `engine`, `transmission`, `brakes`, `tire`, and the tyres' grip in
+  `analyticaltireconfigfront` and `…rear`.
+  - **Curves** are `Vec3[]`s: element 0 the lower corner (x, y, z = 1), element 1 the
+    upper (x, y, z = the number of points, 8 in every one seen), then the points, x and y
+    from 0 to 1 within the corners and z the cubic spline's second derivative there in
+    those units (the GT-R's torque points satisfy the spline's continuity equations).
+    Repeated x makes a step.
+  - **Units are mixed**: torque in lb-ft (`Torque`, `EngineFrictionTorque`, the brakes'
+    `…BrakeTorqueVsSpeed` per wheel), speed in mph (`TopSpeed`, 230 for nearly every
+    car and 255 for the Regera, a ceiling; the speed axes of the brake, aero and weight
+    curves, 0 to 250), rpm, kilograms and metres. Settled from the data: the 2000
+    Civic Type R's peak torque is 118 and the McLaren F1's 479.5, their makers' lb-ft.
+  - **`Gears`** (`GearData[]`): reverse, neutral, then the forward gears, `TopGear` of
+    them used (some list a spare after it); each a `GearRatio`, `GearEfficiency`,
+    `GearUpRPM` and `GearDownRPM`. `FinalGear` the final drive; `TorqueSplit` the front
+    wheels' share (0 rear-wheel drive, 1 front, the GT-R 0.4).
+  - **Grip**: `LongGripforZeroSlipAngle` and `BrakingLongGripforZeroSlipAngle`
+    (`LongGripCurve`: `PeakGrip`, `FinalGrip` and the spin ratios for them), the GT-R's
+    rear 1.7 and 1.8, times the load.
 
 The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car's
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on
