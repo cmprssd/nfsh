@@ -26,7 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the road and ground heights under it, chase camera,
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).

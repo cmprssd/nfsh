@@ -1,7 +1,7 @@
 //! Driving one car in `nfsh view --drive`: a rigid body on four tyres, driven by its
 //! tuned powertrain (engine, gears, brakes, drag), gripping and sliding as its tyres'
-//! tuning says (no suspension or collision yet), kept on the scene's surfaces,
-//! and a camera that follows it. Its parts are placed with it, its wheels turning as
+//! tuning says (no suspension yet), kept on the scene's surfaces and out of its
+//! walls, and a camera that follows it. Its parts are placed with it, its wheels turning as
 //! it rolls and its front ones as it steers.
 
 use frostbite::carshaders;
@@ -107,6 +107,8 @@ pub struct Driving {
     pub spin: Vec<f32>,
     /// How far above the surface the car's origin stands, in metres.
     pub ride: f32,
+    /// What the walls see of it.
+    pub body: Body,
     /// The body's and each placed part's instance, with its box in its own space.
     pub pieces: Vec<Piece>,
     /// Where the car is: its transform on the surface, raised by its ride height.
@@ -179,11 +181,29 @@ impl Driving {
                 eprintln!("  car part left off: {e}");
             }
         }
+        // The body and its parts, wheels and all, as fitted: what hits a wall.
+        let mut reach = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        for piece in &pieces {
+            let t = match piece.part.and_then(|k| car.parts.get(k)) {
+                Some(p) => place_part(p, &car.wheels, 0.0, &spin),
+                None => Transform::IDENTITY,
+            };
+            for corner in 0..8 {
+                let v = [0, 1, 2].map(|k| piece.local[(corner >> k) & 1][k]);
+                let w = [0, 1, 2]
+                    .map(|k| t.right[k] * v[0] + t.up[k] * v[1] + t.forward[k] * v[2] + t.trans[k]);
+                for k in 0..3 {
+                    reach[0][k] = reach[0][k].min(w[k]);
+                    reach[1][k] = reach[1][k].max(w[k]);
+                }
+            }
+        }
+        let body = Body::of(reach, ride);
         for why in &car.left_out {
             eprintln!("  car part left out: {why}");
         }
         eprintln!(
-            "  car: {} ({:.0} kg, {:.0} lb-ft, {} gears, final drive {}, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
+            "  car: {} ({:.0} kg, {:.0} lb-ft, {} gears, final drive {}, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m, body {:.2}×{:.2} m) at {:.1?}; {} surface and {} wall triangles around it, gathered in {:.2} s",
             car.name,
             h.mass,
             h.powertrain.torque.peak(),
@@ -194,8 +214,11 @@ impl Driving {
             pieces.len() - 1,
             car.wheels.len(),
             ride,
+            2.0 * body.half[0],
+            2.0 * body.half[1],
             state.position,
             surface.len(),
+            surface.wall_count(),
             gathered
         );
         Ok(Self {
@@ -206,6 +229,7 @@ impl Driving {
             wheels: car.wheels,
             spin,
             ride,
+            body,
             pieces,
             world,
             orbit: 0.0,
@@ -225,6 +249,7 @@ impl Driving {
         while self.lag >= TICK {
             self.lag -= TICK;
             self.car.step(&self.handling, input, TICK);
+            self.car.collide(&self.surface, &self.body, &self.handling);
             let rolled = self.car.speed * TICK;
             for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
                 if w.radius > 0.0 {
@@ -535,6 +560,104 @@ impl Car {
         self.position[2] += v[1] * dt;
     }
 
+    /// Keeps the car out of `surface`'s walls: each wall between [`CLIMB`] above
+    /// the car's ground and its roof that `body`'s footprint overlaps pushes the car
+    /// out of it the shortest way, and takes the car's velocity into it at the point
+    /// of contact ([`RESTITUTION`] of it back), with [`WALL_FRICTION`] along it,
+    /// turning the car as the blow's place says against its tuning's collision
+    /// inertia box. A wall is seen in plan, across the car's height band: a
+    /// segment. Returns how many walls it touched.
+    pub fn collide(&mut self, surface: &Surface, body: &Body, h: &Handling) -> usize {
+        let (forward, right) = self.axes();
+        let (f, r) = ([forward[0], forward[2]], [right[0], right[2]]);
+        let y = self.position[1];
+        let band = [y + CLIMB.max(body.bottom), y + body.top];
+        if band[1] <= band[0] {
+            return 0;
+        }
+        let at = |c: [f32; 2], p: [f32; 2]| {
+            [
+                c[0] + f[0] * p[1] + r[0] * p[0],
+                c[1] + f[1] * p[1] + r[1] * p[0],
+            ]
+        };
+        let centre = |car: &Car| at([car.position[0], car.position[2]], body.centre);
+        let reach = body.half[0].hypot(body.half[1]) + 0.1;
+        let c = centre(self);
+        let walls = surface.walls_in([c[0] - reach, c[1] - reach], [c[0] + reach, c[1] + reach]);
+        let m = h.mass.max(1.0);
+        let [bw, _, bl] = h.powertrain.collision_box;
+        let inertia = (m * (bw * bw + bl * bl) / 12.0).max(1.0);
+        let mut touched = 0;
+        for wall in walls {
+            let Some(seg) = across(wall, band) else {
+                continue;
+            };
+            let c = centre(self);
+            let Some((n, depth)) = overlap(c, f, r, body.half, seg) else {
+                continue;
+            };
+            touched += 1;
+            self.position[0] += n[0] * depth;
+            self.position[2] += n[1] * depth;
+            // Where the blow lands, from the centre of mass: the box's deepest point
+            // into the wall, or the wall's end deepest into the box.
+            let c = centre(self);
+            let corner = [-1.0f32, 1.0]
+                .iter()
+                .flat_map(|&a| [-1.0f32, 1.0].map(|b| [a, b]))
+                .map(|[a, b]| {
+                    [
+                        c[0] + (r[0] * a * body.half[0] + f[0] * b * body.half[1]),
+                        c[1] + (r[1] * a * body.half[0] + f[1] * b * body.half[1]),
+                    ]
+                })
+                .chain(seg)
+                .filter(|p| inside(*p, c, f, r, body.half, 0.01))
+                .min_by(|a, b| dot(*a, n).total_cmp(&dot(*b, n)))
+                .unwrap_or(c);
+            let arm = [corner[0] - self.position[0], corner[1] - self.position[2]];
+            self.hit(n, arm, m, inertia);
+        }
+        touched
+    }
+
+    /// The car's velocity on the level (x, z) and its turn, rad/s about up.
+    fn motion(&self) -> ([f32; 2], f32) {
+        let (forward, right) = self.axes();
+        let v = [0, 2].map(|k| forward[k] * self.speed + right[k] * self.slide);
+        (v, self.yaw_rate.to_radians())
+    }
+
+    /// Takes the car's velocity into the wall whose normal (out of it, towards the
+    /// car) is `n`, at `arm` from its centre of mass: an impulse along `n` and one of
+    /// friction along the wall, each turning it as well.
+    fn hit(&mut self, n: [f32; 2], arm: [f32; 2], m: f32, inertia: f32) {
+        let (mut v, mut omega) = self.motion();
+        // A turn about up moves a point at (x, z) by (z, -x) per radian.
+        let point = |v: [f32; 2], omega: f32| [v[0] + omega * arm[1], v[1] - omega * arm[0]];
+        let lever = |d: [f32; 2]| arm[1] * d[0] - arm[0] * d[1];
+        let push = |d: [f32; 2], j: f32, v: &mut [f32; 2], omega: &mut f32| {
+            *v = [v[0] + d[0] * j / m, v[1] + d[1] * j / m];
+            *omega += lever(d) * j / inertia;
+        };
+        let into = dot(point(v, omega), n);
+        if into >= 0.0 {
+            return;
+        }
+        let j = -(1.0 + RESTITUTION) * into / (1.0 / m + lever(n).powi(2) / inertia);
+        push(n, j, &mut v, &mut omega);
+        let t = [-n[1], n[0]];
+        let along = dot(point(v, omega), t);
+        let jt = (-along / (1.0 / m + lever(t).powi(2) / inertia))
+            .clamp(-WALL_FRICTION * j, WALL_FRICTION * j);
+        push(t, jt, &mut v, &mut omega);
+        let (forward, right) = self.axes();
+        self.speed = v[0] * forward[0] + v[1] * forward[2];
+        self.slide = v[0] * right[0] + v[1] * right[2];
+        self.yaw_rate = omega.to_degrees();
+    }
+
     /// Sets the car on `surface`: its height at the middle, and its pitch and roll from
     /// the heights under its axles and sides. Where there is no surface it keeps its
     /// height and stays level.
@@ -585,6 +708,129 @@ impl Car {
     }
 }
 
+/// The lowest a wall stands above the car's ground and still stops it, in metres:
+/// a kerb's face below this is driven over, onto its top (decided by Claude, pending
+/// review: about the tyres' sidewall).
+pub const CLIMB: f32 = 0.25;
+/// Of the car's speed into a wall, what comes back out of it (decided by Claude,
+/// pending review: the tuning's `VehicleVsVehicleBounceScalar` is 0.125 between cars;
+/// nothing was found for walls).
+pub const RESTITUTION: f32 = 0.1;
+/// The friction between the car's body and a wall, of the blow (decided by Claude,
+/// pending review: painted metal on concrete).
+pub const WALL_FRICTION: f32 = 0.3;
+
+/// The car's body as the walls see it: its footprint, a box in its own space (x
+/// right, z forward, from its centre of mass), and the heights above the ground its
+/// sides span.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Body {
+    /// The footprint's centre, right and forward of the centre of mass.
+    pub centre: [f32; 2],
+    /// Its half width and half length.
+    pub half: [f32; 2],
+    pub bottom: f32,
+    pub top: f32,
+}
+
+impl Body {
+    /// The body of the drawn car whose box in its own space is `local`, its origin
+    /// `ride` metres above the ground.
+    pub fn of(local: Bounds, ride: f32) -> Self {
+        let [lo, hi] = local;
+        Body {
+            centre: [(lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0],
+            half: [(hi[0] - lo[0]) / 2.0, (hi[2] - lo[2]) / 2.0].map(|v| v.max(0.1)),
+            bottom: (ride + lo[1]).max(0.0),
+            top: (ride + hi[1]).max(CLIMB + 0.1),
+        }
+    }
+}
+
+fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+/// Wall triangle `t` cut to the heights `band`, seen in plan: the segment (x, z)
+/// between the cut's furthest apart points; `None` if it is outside the band or
+/// next to nothing.
+fn across(t: &[[f32; 3]; 3], band: [f32; 2]) -> Option<[[f32; 2]; 2]> {
+    let lo = t.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
+    let hi = t.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max);
+    if hi <= band[0] || lo >= band[1] {
+        return None;
+    }
+    // The triangle's edges cut at each band height, and its corners within it.
+    let mut points: Vec<[f32; 2]> = Vec::with_capacity(6);
+    for k in 0..3 {
+        let (a, b) = (t[k], t[(k + 1) % 3]);
+        if (band[0]..=band[1]).contains(&a[1]) {
+            points.push([a[0], a[2]]);
+        }
+        for y in band {
+            if (a[1] - y) * (b[1] - y) < 0.0 {
+                let s = (y - a[1]) / (b[1] - a[1]);
+                points.push([a[0] + (b[0] - a[0]) * s, a[2] + (b[2] - a[2]) * s]);
+            }
+        }
+    }
+    let mut best = (0.0, None);
+    for (i, a) in points.iter().enumerate() {
+        for b in &points[i + 1..] {
+            let d = (a[0] - b[0]).hypot(a[1] - b[1]);
+            if d > best.0 {
+                best = (d, Some([*a, *b]));
+            }
+        }
+    }
+    best.1.filter(|_| best.0 > 0.01)
+}
+
+/// Whether `p` is within the box at `c` with axes `f` (forward) and `r` (right) and
+/// half sizes `half` (along r, along f), grown by `slack`.
+fn inside(p: [f32; 2], c: [f32; 2], f: [f32; 2], r: [f32; 2], half: [f32; 2], slack: f32) -> bool {
+    let d = [p[0] - c[0], p[1] - c[1]];
+    dot(d, r).abs() <= half[0] + slack && dot(d, f).abs() <= half[1] + slack
+}
+
+/// How the box at `c` (axes `f` forward, `r` right, half sizes `half` along r and
+/// f) overlaps segment `seg`: the shortest way out, a unit direction, and how far,
+/// or `None` if they don't overlap. The way out is to the side of the segment the
+/// box's centre is on, so a car is never pushed through a wall it has hit.
+fn overlap(
+    c: [f32; 2],
+    f: [f32; 2],
+    r: [f32; 2],
+    half: [f32; 2],
+    seg: [[f32; 2]; 2],
+) -> Option<([f32; 2], f32)> {
+    let d = [seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]];
+    let len = d[0].hypot(d[1]);
+    if len.is_nan() || len <= 0.0 {
+        return None;
+    }
+    let normal = [-d[1] / len, d[0] / len];
+    let mut best: Option<([f32; 2], f32)> = None;
+    for axis in [r, f, normal] {
+        let reach = half[0] * dot(axis, r).abs() + half[1] * dot(axis, f).abs();
+        let (a, b) = (dot(seg[0], axis), dot(seg[1], axis));
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mid = dot(c, axis);
+        let (out, depth) = if mid >= (lo + hi) / 2.0 {
+            (axis, hi - (mid - reach))
+        } else {
+            ([-axis[0], -axis[1]], mid + reach - lo)
+        };
+        if depth.is_nan() || depth <= 0.0 {
+            return None;
+        }
+        if best.is_none_or(|(_, d)| depth < d) {
+            best = Some((out, depth));
+        }
+    }
+    best
+}
+
 /// The chase camera's place: metres behind the car and above it, and its pitch.
 const CHASE_BACK: f32 = 7.0;
 const CHASE_UP: f32 = 2.4;
@@ -610,9 +856,11 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 /// The side of the surface's cells, in metres.
 const CELL: f32 = 8.0;
 
-/// The scene's surfaces a car drives on around a point, for their heights: the
-/// triangles of its roads and ground at each placement's first LOD, those not near
-/// vertical, in a square around the point.
+/// The scene's solid surfaces in a square around a point: roads and the ground at
+/// each placement's first LOD, and what stands on them up to [`HEADROOM`] above at
+/// its [`SOLID_LOD`]. Those not near vertical are driven on, for their heights
+/// (roads, ground, kerbs, pavements), and the near vertical ones are walls the car
+/// hits ([`Car::collide`]). Leaves, far trees, decals and the car are not solid.
 pub struct Surface {
     /// The square's corner (x, z) and its side in cells.
     min: [f32; 2],
@@ -620,6 +868,9 @@ pub struct Surface {
     triangles: Vec<[[f32; 3]; 3]>,
     /// The triangles over each cell, row by row.
     cells: Vec<Vec<u32>>,
+    /// The near vertical triangles, what the car hits, and those by each cell.
+    walls: Vec<[[f32; 3]; 3]>,
+    wall_cells: Vec<Vec<u32>>,
 }
 
 impl Surface {
@@ -633,6 +884,8 @@ impl Surface {
             side,
             triangles: Vec::new(),
             cells: vec![Vec::new(); side * side],
+            walls: Vec::new(),
+            wall_cells: vec![Vec::new(); side * side],
         };
         let boxes = cull::instance_bounds(scene);
         let near = |i: usize| {
@@ -640,59 +893,79 @@ impl Surface {
                 b[0][0] <= max[0] && b[1][0] >= min[0] && b[0][2] <= max[1] && b[1][2] >= min[1]
             })
         };
-        for d in &scene.draws {
-            // Roads and the ground: what a car drives on. Kerbs, pavements and the
-            // rest are for collision to settle, with physics.
-            if !matches!(
-                d.shading,
-                Shading::Asphalt(_) | Shading::Grey { .. } | Shading::Ground
-            ) {
-                continue;
-            }
-            let first = d.first_instance as usize;
-            for i in first..first + d.instance_count as usize {
-                let first_lod = scene.lods.get(i).map_or(0, |l| l.first);
-                if d.lod != first_lod || !near(i) {
+        // Roads and the ground first, then what stands on them, as far as the car
+        // can reach of it: the rest is overhead (upper floors, roofs, signs).
+        let mut ground = 0;
+        for pass in [true, false] {
+            for d in &scene.draws {
+                if !solid(&d.shading) || road_or_ground(&d.shading) != pass {
                     continue;
                 }
-                let Some(m) = scene.instances.get(i) else {
-                    continue;
-                };
-                // As the shader places a vertex: x·right + y·up + z·forward + origin.
-                let place = |v: [f32; 3]| {
-                    [0, 1, 2]
-                        .map(|k| m[k] * v[0] + m[4 + k] * v[1] + m[8 + k] * v[2] + m[4 * k + 3])
-                };
-                let start = d.first_index as usize;
-                let end = (start + d.index_count as usize).min(scene.indices.len());
-                for t in scene.indices[start..end].as_chunks::<3>().0 {
-                    let vertex = |k: usize| {
-                        let at = i64::from(t[k]) + i64::from(d.vertex_offset);
-                        usize::try_from(at)
-                            .ok()
-                            .and_then(|at| scene.positions.get(at))
-                            .copied()
-                    };
-                    let (Some(a), Some(b), Some(c)) = (vertex(0), vertex(1), vertex(2)) else {
+                let first = d.first_instance as usize;
+                for i in first..first + d.instance_count as usize {
+                    let lod = scene.lods.get(i).map_or(0, |l| {
+                        let coarser = if pass { 0 } else { SOLID_LOD };
+                        (l.first + coarser)
+                            .min(l.count.saturating_sub(1))
+                            .max(l.first)
+                    });
+                    if d.lod != lod || !near(i) {
+                        continue;
+                    }
+                    let Some(m) = scene.instances.get(i) else {
                         continue;
                     };
-                    s.add([place(a), place(b), place(c)]);
+                    // As the shader places a vertex: x·right + y·up + z·forward + origin.
+                    let place = |v: [f32; 3]| {
+                        [0, 1, 2]
+                            .map(|k| m[k] * v[0] + m[4 + k] * v[1] + m[8 + k] * v[2] + m[4 * k + 3])
+                    };
+                    let start = d.first_index as usize;
+                    let end = (start + d.index_count as usize).min(scene.indices.len());
+                    for t in scene.indices[start..end].as_chunks::<3>().0 {
+                        let vertex = |k: usize| {
+                            let at = i64::from(t[k]) + i64::from(d.vertex_offset);
+                            usize::try_from(at)
+                                .ok()
+                                .and_then(|at| scene.positions.get(at))
+                                .copied()
+                        };
+                        let (Some(a), Some(b), Some(c)) = (vertex(0), vertex(1), vertex(2)) else {
+                            continue;
+                        };
+                        let t = [place(a), place(b), place(c)];
+                        if !pass {
+                            let low = t.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
+                            let (x, z) = (
+                                (t[0][0] + t[1][0] + t[2][0]) / 3.0,
+                                (t[0][2] + t[1][2] + t[2][2]) / 3.0,
+                            );
+                            if s.highest(x, z, low + STEP, ground)
+                                .is_some_and(|g| low > g + HEADROOM)
+                            {
+                                continue;
+                            }
+                        }
+                        s.add(t);
+                    }
                 }
             }
+            ground = s.triangles.len();
         }
         s
     }
 
-    /// Adds triangle `t` (in world space) to the cells under it, unless it is near
-    /// vertical (a wall) or degenerate.
+    /// Adds triangle `t` (in world space) to the cells under it, as a wall if it is
+    /// near vertical; a degenerate one is left out.
     fn add(&mut self, t: [[f32; 3]; 3]) {
         let e1 = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
         let e2 = [0, 1, 2].map(|k| t[2][k] - t[0][k]);
         let n = cross(e1, e2);
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if len.is_nan() || len <= 0.0 || n[1].abs() < 0.3 * len {
+        if len.is_nan() || len <= 0.0 || t.iter().flatten().any(|v| !v.is_finite()) {
             return;
         }
+        let wall = n[1].abs() < 0.3 * len;
         let cell = |v: f32, min: f32| ((v - min) / CELL).floor();
         let range = |k: usize, m: usize| {
             let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
@@ -704,17 +977,52 @@ impl Surface {
         let (Some((x0, x1)), Some((z0, z1))) = (range(0, 0), range(2, 1)) else {
             return;
         };
-        let index = self.triangles.len() as u32;
-        self.triangles.push(t);
+        let (triangles, cells) = if wall {
+            (&mut self.walls, &mut self.wall_cells)
+        } else {
+            (&mut self.triangles, &mut self.cells)
+        };
+        let index = triangles.len() as u32;
+        triangles.push(t);
         for row in z0..=z1 {
             for column in x0..=x1 {
-                self.cells[row * self.side + column].push(index);
+                cells[row * self.side + column].push(index);
             }
         }
     }
 
+    /// The walls over the cells that the square from `lo` to `hi` (x, z) touches,
+    /// each once.
+    pub fn walls_in(&self, lo: [f32; 2], hi: [f32; 2]) -> Vec<&[[f32; 3]; 3]> {
+        let side = self.side as f32;
+        let cell = |v: f32, m: usize| ((v - self.min[m]) / CELL).floor().clamp(0.0, side - 1.0);
+        let outside = |m: usize| hi[m] < self.min[m] || lo[m] >= self.min[m] + side * CELL;
+        if outside(0) || outside(1) || lo.iter().chain(&hi).any(|v| !v.is_finite()) {
+            return Vec::new();
+        }
+        let (x0, x1) = (cell(lo[0], 0) as usize, cell(hi[0], 0) as usize);
+        let (z0, z1) = (cell(lo[1], 1) as usize, cell(hi[1], 1) as usize);
+        let mut found: Vec<u32> = (z0..=z1)
+            .flat_map(|row| (x0..=x1).map(move |column| row * self.side + column))
+            .flat_map(|c| self.wall_cells[c].iter().copied())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found.iter().map(|&i| &self.walls[i as usize]).collect()
+    }
+
+    /// How many walls it holds.
+    pub fn wall_count(&self) -> usize {
+        self.walls.len()
+    }
+
     /// The highest surface at (`x`, `z`) no higher than `ceiling`, if any.
     pub fn height(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
+        self.highest(x, z, ceiling, usize::MAX)
+    }
+
+    /// As [`Surface::height`], of the first `count` triangles only.
+    fn highest(&self, x: f32, z: f32, ceiling: f32, count: usize) -> Option<f32> {
         let column = ((x - self.min[0]) / CELL).floor();
         let row = ((z - self.min[1]) / CELL).floor();
         let side = self.side as f32;
@@ -723,6 +1031,7 @@ impl Surface {
         }
         let cell = &self.cells[row as usize * self.side + column as usize];
         cell.iter()
+            .filter(|&&i| (i as usize) < count)
             .filter_map(|&i| on(&self.triangles[i as usize], x, z))
             .filter(|&y| y <= ceiling)
             .reduce(f32::max)
@@ -732,6 +1041,37 @@ impl Surface {
     pub fn len(&self) -> usize {
         self.triangles.len()
     }
+}
+
+/// Whether what is drawn so is a road or the ground.
+fn road_or_ground(shading: &Shading) -> bool {
+    matches!(
+        shading,
+        Shading::Grey { .. } | Shading::Asphalt(_) | Shading::Ground
+    )
+}
+
+/// How many LODs past its first a solid placement other than roads and the ground is
+/// gathered at, or its last if it has fewer (decided by Claude, pending review: at
+/// the first, zone 495's surroundings held 16 million triangles, gathered in 32 s;
+/// at this, 4 million in 2.4 s, the shapes of kerbs and barriers kept).
+const SOLID_LOD: u8 = 2;
+
+/// How far above the road or ground under it a solid surface may start and still be
+/// gathered, in metres: above the car's roof on a kerb, with room to spare.
+const HEADROOM: f32 = 2.0;
+
+/// Whether what is drawn so is solid, to drive on or hit: not leaves, far trees,
+/// decals or the car's own paint and glass.
+fn solid(shading: &Shading) -> bool {
+    matches!(
+        shading,
+        Shading::Colour
+            | Shading::Grey { .. }
+            | Shading::Asphalt(_)
+            | Shading::Ground
+            | Shading::Parallax(_)
+    )
 }
 
 /// The height of triangle `t` at (`x`, `z`), if that point is over it.
@@ -960,6 +1300,7 @@ mod tests {
             wheels: Vec::new(),
             spin: Vec::new(),
             ride: 0.15,
+            body: body(),
             pieces: Vec::new(),
             world: Transform::IDENTITY,
             orbit: 0.0,
@@ -1139,6 +1480,194 @@ mod tests {
         assert!((h - 5.75).abs() < 1e-4, "{h}");
     }
 
+    /// The GT-R's footprint, about as drawn: 1.9 by 4.7 m, from 0.1 to 1.4 m.
+    fn body() -> Body {
+        Body::of([[-0.95, -0.05, -2.35], [0.95, 1.25, 2.35]], 0.15)
+    }
+
+    /// A scene of quads (corners in order, world space), each drawn as given.
+    fn quads(list: &[([[f32; 3]; 4], Shading)]) -> Scene {
+        let mut s = Scene {
+            instances: vec![[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
+            lods: vec![Lods::ONE],
+            ..Default::default()
+        };
+        for (q, shading) in list {
+            let base = s.positions.len() as i32;
+            s.positions.extend_from_slice(q);
+            s.draws.push(Draw {
+                first_index: s.indices.len() as u32,
+                index_count: 6,
+                vertex_offset: base,
+                first_instance: 0,
+                instance_count: 1,
+                lod: 0,
+                texture: None,
+                layers: [None; 6],
+                normal_map: None,
+                shading: *shading,
+            });
+            s.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        }
+        s
+    }
+
+    /// Flat ground 200 m square at height 0.
+    fn ground() -> ([[f32; 3]; 4], Shading) {
+        let e = 100.0;
+        (
+            [[-e, 0.0, -e], [e, 0.0, -e], [e, 0.0, e], [-e, 0.0, e]],
+            Shading::Ground,
+        )
+    }
+
+    /// A wall across x from -`half` to `half` at `z`, from `lo` to `hi` high.
+    fn wall_at(z: f32, half: f32, lo: f32, hi: f32) -> ([[f32; 3]; 4], Shading) {
+        (
+            [[-half, lo, z], [half, lo, z], [half, hi, z], [-half, hi, z]],
+            Shading::Colour,
+        )
+    }
+
+    /// Drives `car` on `surface` for `seconds` with `input` held, colliding each
+    /// tick and setting it on the surface each frame of 4 ticks; the furthest its
+    /// nose reached along +z.
+    fn drive(car: &mut Car, surface: &Surface, input: Input, seconds: f32) -> f32 {
+        let (h, b) = (gtr(), body());
+        let mut nose = f32::NEG_INFINITY;
+        for i in 0..(seconds / TICK).round() as usize {
+            car.step(&h, input, TICK);
+            car.collide(surface, &b, &h);
+            if i % 4 == 0 {
+                car.transform(surface, &h);
+            }
+            let (forward, right) = car.axes();
+            for a in [-1.0, 1.0] {
+                let z = car.position[2]
+                    + forward[2] * (b.centre[1] + b.half[1])
+                    + right[2] * (b.centre[0] + a * b.half[0]);
+                nose = nose.max(z);
+            }
+        }
+        nose
+    }
+
+    #[test]
+    fn a_wall_stops_the_car() {
+        let scene = quads(&[ground(), wall_at(30.0, 20.0, -0.5, 1.5)]);
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        assert_eq!((surface.len(), surface.wall_count()), (2, 2));
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.speed = 25.0;
+        let nose = drive(&mut car, &surface, Input::default(), 3.0);
+        // Never more than a tick's travel into it, and it doesn't go through.
+        assert!(nose < 30.0 + 0.25, "{nose}");
+        assert!(car.position[2] < 30.0, "{:?}", car.position);
+        // It stops there, bounced a little off it, not stuck to it or flung.
+        assert!(car.speed.abs() < 3.0, "{}", car.speed);
+        assert!(car.position[2] > 25.0, "{:?}", car.position);
+        // Driving on into it keeps it there.
+        let nose = drive(
+            &mut car,
+            &surface,
+            Input::keys(true, false, false, false),
+            2.0,
+        );
+        assert!(nose < 30.0 + 0.1, "{nose}");
+    }
+
+    #[test]
+    fn a_glancing_blow_slides_the_car_along_the_wall() {
+        let scene = quads(&[ground(), wall_at(30.0, 90.0, -0.5, 1.5)]);
+        let surface = Surface::new(&scene, [0.0; 2], 100.0);
+        // 15° into the wall at 25 m/s.
+        let mut car = Car::new([0.0, 0.0, 15.0], 75.0);
+        car.speed = 25.0;
+        let nose = drive(&mut car, &surface, Input::default(), 2.0);
+        assert!(nose < 30.0 + 0.25, "{nose}");
+        // It goes on along the wall (+x), slowed by the blow and the friction,
+        // turned towards running along it.
+        let (v, _) = car.motion();
+        assert!(v[0] > 10.0 && v[0] < 25.0, "{v:?}");
+        assert!(car.position[2] < 30.0, "{:?}", car.position);
+        assert!(
+            car.heading > 30.0 && car.heading < 150.0 || car.heading < 15.0,
+            "{}",
+            car.heading
+        );
+    }
+
+    #[test]
+    fn a_kerb_lifts_the_car_and_a_step_or_beam_overhead_does_not_stop_it() {
+        // A kerb 0.15 m high from z = 20 to 22: its face, below the climb, and top.
+        let kerb_top = (
+            [
+                [-20.0, 0.15, 20.0],
+                [20.0, 0.15, 20.0],
+                [20.0, 0.15, 22.0],
+                [-20.0, 0.15, 22.0],
+            ],
+            Shading::Colour,
+        );
+        let beam = wall_at(40.0, 20.0, 2.0, 3.0);
+        let scene = quads(&[ground(), wall_at(20.0, 20.0, 0.0, 0.15), kerb_top, beam]);
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        let h = gtr();
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.speed = 10.0;
+        let mut top = 0.0f32;
+        let light = Input {
+            throttle: 0.3,
+            ..Input::default()
+        };
+        for _ in 0..(3.0 / TICK) as usize {
+            car.step(&h, light, TICK);
+            assert_eq!(car.collide(&surface, &body(), &h), 0);
+            let t = car.transform(&surface, &h);
+            if (20.5..21.5).contains(&car.position[2]) {
+                top = top.max(t.trans[1]);
+            }
+        }
+        assert!((top - 0.15).abs() < 1e-4, "{top} {:?}", car.position);
+        // Past the beam, back down on the ground.
+        assert!(
+            car.position[2] > 41.0 && car.position[1].abs() < 1e-4,
+            "{:?}",
+            car.position
+        );
+        // A step as high as the bumper stops it.
+        let scene = quads(&[ground(), wall_at(20.0, 20.0, 0.0, 0.4)]);
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.speed = 10.0;
+        let nose = drive(&mut car, &surface, Input::default(), 3.0);
+        assert!(nose < 20.0 + 0.1, "{nose}");
+    }
+
+    #[test]
+    fn the_shortest_way_out_is_away_from_the_wall_the_car_is_in_front_of() {
+        let (f, r) = ([0.0, 1.0], [1.0, 0.0]);
+        // A wall across z = 2, the box's front edge at 2.35: out back along -z.
+        let (n, depth) =
+            overlap([0.0, 0.0], f, r, [0.95, 2.35], [[-5.0, 2.0], [5.0, 2.0]]).unwrap();
+        assert!(
+            (n[0] - 0.0).abs() < 1e-6 && (n[1] + 1.0).abs() < 1e-6 && (depth - 0.35).abs() < 1e-5
+        );
+        assert_eq!(
+            overlap([0.0, 0.0], f, r, [0.95, 2.35], [[-5.0, 3.0], [5.0, 3.0]]),
+            None
+        );
+        // A triangle cut to a band: its edges where they cross it.
+        let t = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]];
+        let seg = across(&t, [1.0, 2.0]).unwrap();
+        let xs = [seg[0][0].min(seg[1][0]), seg[0][0].max(seg[1][0])];
+        assert!(
+            (xs[0] - 0.0).abs() < 1e-5 && (xs[1] - 3.0).abs() < 1e-5,
+            "{seg:?}"
+        );
+        assert_eq!(across(&t, [5.0, 6.0]), None);
+    }
+
     fn mesh() -> Mesh {
         Mesh {
             name: "wheel".into(),
@@ -1218,6 +1747,7 @@ mod tests {
             wheels: WHEELS.to_vec(),
             spin: vec![0.0; 2],
             ride: 0.15,
+            body: body(),
             pieces: Vec::new(),
             world: Transform::IDENTITY,
             orbit: 0.0,
