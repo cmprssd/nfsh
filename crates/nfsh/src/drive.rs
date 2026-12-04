@@ -1,11 +1,12 @@
 //! Driving one car in `nfsh view --drive`: arcade kinematics (throttle, brake, steer;
 //! no physics yet) with the car's own handling values, kept on the scene's surfaces,
-//! and a camera that follows it.
+//! and a camera that follows it. Its parts are placed with it, its wheels turning as
+//! it rolls and its front ones as it steers.
 
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
-use frostbite::vehicle::{self, Handling};
+use frostbite::vehicle::{self, Handling, Part, Wheel};
 use nfsh_render::Camera;
 use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
@@ -43,13 +44,31 @@ pub struct Input {
 pub const REACH: f32 = 1000.0;
 
 /// The car driven in the scene: its state and handling, the surfaces it drives on,
-/// and its instance in the scene, with its box in its own space.
+/// its parts and wheels, and its instances in the scene.
 pub struct Driving {
     pub car: Car,
     pub handling: Handling,
     pub surface: Surface,
+    pub parts: Vec<Part>,
+    pub wheels: Vec<Wheel>,
+    /// Each wheel's turn about its axle, in radians.
+    pub spin: Vec<f32>,
+    /// How far above the surface the car's origin stands, in metres.
+    pub ride: f32,
+    /// The body's and each placed part's instance, with its box in its own space.
+    pub pieces: Vec<Piece>,
+    /// Where the car is: its transform on the surface, raised by its ride height.
+    pub world: Transform,
+    /// Degrees the chase camera is swung round the car, as [`Car::chase`] takes.
+    pub orbit: f32,
+}
+
+/// One instance of the car in the scene: the body (no part) or one of its parts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
     pub instance: usize,
     pub local: Bounds,
+    pub part: Option<usize>,
 }
 
 impl Driving {
@@ -64,8 +83,6 @@ impl Driving {
     ) -> Result<Self, String> {
         let car = vehicle::read(store, vehicle::DEFAULT_CAR).map_err(|e| e.to_string())?;
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
-        let model = scene::lods(&mut meshes, &car.mesh, None)
-            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
         let gathering = std::time::Instant::now();
         let surface = Surface::new(scene, [start[0], start[2]], REACH);
         let gathered = gathering.elapsed().as_secs_f64();
@@ -75,17 +92,47 @@ impl Driving {
             .unwrap_or(y);
         let mut state = Car::new([x, ground, z], heading);
         let h = car.handling;
-        let transform = state.transform(&surface, &h);
-        let instance = scene::place(scene, &car.mesh.name, model, &transform)
-            .ok_or_else(|| format!("{}: no triangles", car.mesh.name))?;
-        let local = cull::local_bounds(scene, instance).ok_or("the car has no box")?;
+        let ride = car.ride_height();
+        let world = raised(state.transform(&surface, &h), ride);
+        let spin = vec![0.0; car.wheels.len()];
+        let mut pieces = Vec::new();
+        let mut put = |name: &str,
+                       mesh: &frostbite::level::Mesh,
+                       transform: &Transform,
+                       part: Option<usize>|
+         -> Result<(), String> {
+            let model = scene::lods(&mut meshes, mesh, None).map_err(|e| format!("{name}: {e}"))?;
+            let instance = scene::place(scene, name, model, transform)
+                .ok_or_else(|| format!("{name}: no triangles"))?;
+            let local = cull::local_bounds(scene, instance).ok_or("no box")?;
+            pieces.push(Piece {
+                instance,
+                local,
+                part,
+            });
+            Ok(())
+        };
+        put(&car.mesh.name, &car.mesh, &world, None)?;
+        for (k, p) in car.parts.iter().enumerate() {
+            let t = place_part(p, &car.wheels, 0.0, &spin).then(&world);
+            // A part that can't be drawn is left off, not the car.
+            if let Err(e) = put(&p.mesh.name, &p.mesh, &t, Some(k)) {
+                eprintln!("  car part left off: {e}");
+            }
+        }
+        for why in &car.left_out {
+            eprintln!("  car part left out: {why}");
+        }
         eprintln!(
-            "  car: {} ({:.0} kg, top speed {:.0} km/h, wheelbase {:.2} m, steering {:.0}°) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
+            "  car: {} ({:.0} kg, top speed {:.0} km/h, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
             car.name,
             h.mass,
             h.top_speed * 3.6,
             h.wheelbase,
             h.max_steer,
+            pieces.len() - 1,
+            car.wheels.len(),
+            ride,
             state.position,
             surface.len(),
             gathered
@@ -94,16 +141,80 @@ impl Driving {
             car: state,
             handling: h,
             surface,
-            instance,
-            local,
+            parts: car.parts,
+            wheels: car.wheels,
+            spin,
+            ride,
+            pieces,
+            world,
+            orbit: 0.0,
         })
     }
 
-    /// Drives the car `dt` seconds with `input` held; returns its instance there.
-    pub fn step(&mut self, input: Input, dt: f32) -> Instance {
+    /// Drives the car `dt` seconds with `input` held: it moves, and its wheels turn
+    /// by as far as it rolled.
+    pub fn step(&mut self, input: Input, dt: f32) {
         self.car.step(&self.handling, input, dt);
-        scene::instance(&self.car.transform(&self.surface, &self.handling))
+        let rolled = self.car.speed * dt;
+        for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
+            if w.radius > 0.0 {
+                *a = (*a + rolled / w.radius).rem_euclid(std::f32::consts::TAU);
+            }
+        }
+        self.world = raised(self.car.transform(&self.surface, &self.handling), self.ride);
     }
+
+    /// Each of the car's instances where it is now, with its box in its own space.
+    pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
+        let t = |p: &Piece| match p.part.and_then(|k| self.parts.get(k)) {
+            Some(part) => {
+                place_part(part, &self.wheels, self.car.steer, &self.spin).then(&self.world)
+            }
+            None => self.world,
+        };
+        (self.pieces.iter())
+            .map(|p| (p.instance, scene::instance(&t(p)), p.local))
+            .collect()
+    }
+}
+
+/// `t` moved `ride` metres along its up.
+fn raised(mut t: Transform, ride: f32) -> Transform {
+    t.trans = [0, 1, 2].map(|k| t.trans[k] + t.up[k] * ride);
+    t
+}
+
+/// Where `part` is in the car's space: a wheel's part turned `spin` (radians, by
+/// wheel) about the axle if it spins, then `steer` degrees about up if its wheel is a
+/// front one (positive towards the car's heading's turn, as [`Car::steer`]), at its
+/// wheel's centre; any other part where it is fitted.
+pub fn place_part(part: &Part, wheels: &[Wheel], steer: f32, spin: &[f32]) -> Transform {
+    let Some((w, wheel)) = part.wheel.and_then(|w| Some((w, wheels.get(w)?))) else {
+        return part.transform;
+    };
+    let mut t = part.transform;
+    if part.spins {
+        // Rolling forward (+z), the top of the wheel goes forward: y towards z.
+        let (s, c) = spin.get(w).copied().unwrap_or(0.0).sin_cos();
+        t = t.then(&Transform {
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, c, s],
+            forward: [0.0, -s, c],
+            trans: [0.0; 3],
+        });
+    }
+    if wheel.front {
+        // As the car's heading: from +z towards +x.
+        let (s, c) = steer.to_radians().sin_cos();
+        t = t.then(&Transform {
+            right: [c, 0.0, -s],
+            up: [0.0, 1.0, 0.0],
+            forward: [s, 0.0, c],
+            trans: [0.0; 3],
+        });
+    }
+    t.trans = [0, 1, 2].map(|k| t.trans[k] + wheel.centre[k]);
+    t
 }
 
 /// Where the car is and how it moves.
@@ -212,16 +323,15 @@ impl Car {
         }
     }
 
-    /// The camera behind and above the car, looking along its heading.
-    pub fn chase(&self, camera: &mut Camera) {
-        let (forward, _) = self.axes();
+    /// The camera behind and above the car, looking at it: along its heading, or
+    /// swung `orbit` degrees round it, looking that much to the right of its heading
+    /// (90: from its left side).
+    pub fn chase(&self, camera: &mut Camera, orbit: f32) {
+        let yaw = self.heading + orbit;
+        let (s, c) = yaw.to_radians().sin_cos();
         let [x, y, z] = self.position;
-        camera.origin = [
-            x - forward[0] * CHASE_BACK,
-            y + CHASE_UP,
-            z - forward[2] * CHASE_BACK,
-        ];
-        camera.yaw = self.heading;
+        camera.origin = [x - s * CHASE_BACK, y + CHASE_UP, z - c * CHASE_BACK];
+        camera.yaw = yaw.rem_euclid(360.0);
         camera.pitch = CHASE_PITCH;
     }
 }
@@ -299,10 +409,10 @@ impl Surface {
                 let Some(m) = scene.instances.get(i) else {
                     continue;
                 };
+                // As the shader places a vertex: x·right + y·up + z·forward + origin.
                 let place = |v: [f32; 3]| {
-                    [0, 4, 8].map(|row| {
-                        m[row] * v[0] + m[row + 1] * v[1] + m[row + 2] * v[2] + m[row + 3]
-                    })
+                    [0, 1, 2]
+                        .map(|k| m[k] * v[0] + m[4 + k] * v[1] + m[8 + k] * v[2] + m[4 * k + 3])
                 };
                 let start = d.first_index as usize;
                 let end = (start + d.index_count as usize).min(scene.indices.len());
@@ -392,6 +502,7 @@ fn on(t: &[[f32; 3]; 3], x: f32, z: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frostbite::level::Mesh;
     use nfsh_render::scene::{Draw, Lods};
 
     const GTR: Handling = Handling {
@@ -522,5 +633,108 @@ mod tests {
         let mut away = Car::new([500.0, 3.0, 500.0], 0.0);
         let t = away.transform(&surface, &GTR);
         assert_eq!((t.trans[1], t.up), (3.0, [0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn a_rotated_placement_is_driven_on_where_it_is_drawn() {
+        // The ramp turned a quarter round, its rise along +z now along +x.
+        let mut scene = ramp([100.0, 5.0, 200.0]);
+        scene.instances[0] = [
+            0.0, 0.0, -1.0, 100.0, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0, 0.0, 200.0,
+        ];
+        let surface = Surface::new(&scene, [100.0, 200.0], 50.0);
+        let h = surface.height(105.0, 200.0, 100.0).unwrap();
+        assert!((h - 5.75).abs() < 1e-4, "{h}");
+    }
+
+    fn mesh() -> Mesh {
+        Mesh {
+            name: "wheel".into(),
+            kind: "RigidMeshAsset".into(),
+            partition: [0; 16],
+        }
+    }
+
+    /// The GT-R's front left and rear right wheels, as its blueprint has them.
+    const WHEELS: [Wheel; 2] = [
+        Wheel {
+            centre: [0.781, 0.192, 1.391],
+            front: true,
+            radius: 0.34,
+        },
+        Wheel {
+            centre: [-0.799, 0.192, -1.391],
+            front: false,
+            radius: 0.34,
+        },
+    ];
+
+    fn part(wheel: usize, spins: bool) -> Part {
+        Part {
+            mesh: mesh(),
+            transform: Transform::IDENTITY,
+            wheel: Some(wheel),
+            spins,
+        }
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4)
+    }
+
+    #[test]
+    fn the_wheels_go_at_their_centres_and_the_front_ones_steer() {
+        let still = [0.0; 2];
+        // Straight, a wheel's part is at its centre, as fitted.
+        let t = place_part(&part(0, true), &WHEELS, 0.0, &still);
+        assert!(close(t.trans, WHEELS[0].centre));
+        assert!(close(t.right, [1.0, 0.0, 0.0]) && close(t.forward, [0.0, 0.0, 1.0]));
+        // Steered right, the front wheel turns as the heading would: its forward
+        // towards +x. Its centre stays.
+        let t = place_part(&part(0, true), &WHEELS, 30.0, &still);
+        assert!(close(t.trans, WHEELS[0].centre));
+        assert!(close(t.forward, [0.5, 0.0, 0.866_025_4]));
+        // The rear wheel doesn't steer.
+        let t = place_part(&part(1, true), &WHEELS, 30.0, &still);
+        assert!(close(t.forward, [0.0, 0.0, 1.0]) && close(t.trans, WHEELS[1].centre));
+        // A part on no wheel stays where it was fitted.
+        let body = Part {
+            wheel: None,
+            transform: Transform {
+                trans: [0.0, 0.5, 2.0],
+                ..Transform::IDENTITY
+            },
+            ..part(0, true)
+        };
+        assert_eq!(place_part(&body, &WHEELS, 30.0, &still), body.transform);
+    }
+
+    #[test]
+    fn the_wheels_roll_with_the_car_and_calipers_dont() {
+        let quarter = [std::f32::consts::FRAC_PI_2; 2];
+        // A quarter turn rolling forward: the wheel's top (its up) comes forward.
+        let t = place_part(&part(1, true), &WHEELS, 0.0, &quarter);
+        assert!(close(t.up, [0.0, 0.0, 1.0]) && close(t.forward, [0.0, -1.0, 0.0]));
+        let caliper = place_part(&part(1, false), &WHEELS, 0.0, &quarter);
+        assert!(close(caliper.up, [0.0, 1.0, 0.0]));
+        // Driving turns each wheel by the distance over its radius.
+        let mut d = Driving {
+            car: Car::new([0.0; 3], 0.0),
+            handling: GTR,
+            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0),
+            parts: vec![part(0, true)],
+            wheels: WHEELS.to_vec(),
+            spin: vec![0.0; 2],
+            ride: 0.15,
+            pieces: Vec::new(),
+            world: Transform::IDENTITY,
+            orbit: 0.0,
+        };
+        d.car.speed = 10.0;
+        d.step(Input::default(), 0.01);
+        let rolled = d.car.position[2];
+        assert!((d.spin[0] - rolled / 0.34).abs() < 1e-5, "{:?}", d.spin);
+        // The car stands its ride height above where it is.
+        assert!((d.world.trans[1] - 0.15).abs() < 1e-6);
     }
 }

@@ -276,7 +276,7 @@ pub(crate) fn field<'a>(p: &Partition<'a>, o: Object, name: &str) -> Result<Opti
     Ok(None)
 }
 
-fn class_ref(p: &Partition, o: Object, name: &str) -> Result<Ref> {
+pub(crate) fn class_ref(p: &Partition, o: Object, name: &str) -> Result<Ref> {
     match field(p, o, name)? {
         Some(Value::Class(r)) => Ok(r),
         Some(other) => bail!("{}: {name} is {other:?}, not a reference", p.name),
@@ -314,7 +314,7 @@ pub(crate) fn vec3(p: &Partition, v: Option<Value>) -> Result<[f32; 3]> {
 }
 
 /// A `LinearTransform` value.
-fn transform(p: &Partition, v: Option<Value>) -> Result<Transform> {
+pub(crate) fn transform(p: &Partition, v: Option<Value>) -> Result<Transform> {
     let Some(Value::Struct(o)) = v else {
         bail!("{}: {v:?} is not a LinearTransform", p.name);
     };

@@ -1937,3 +1937,39 @@ next.
   `--camera 3780,83.5,3010,40,-4`) shows the car on the track from behind, and a draw
   test on the device moves an instance and finds it drawn and culled where it moved.
   Driving in the window wasn't tried: it needs the owner's desktop.
+
+## 2026-12-04: The car's parts and wheels
+
+- **The stock parts are the car item's sub-items** (`items/<car>/<car>`), each fitted
+  by the first of its `MeshBlueprintPermutations`, matched to the blueprint's slot
+  whose `CustomizableMeshInfos` list a mesh with the item's `MeshGuid` as its
+  `BlueprintGuid` (and, for a wheel's part, the same corner tag). The permutations'
+  offsets and restrictions (a bumper moved a few millimetres when another part is
+  fitted) are not applied yet. Why: the item is what the game sells the car with; the
+  first permutation is its own default. Decided by Claude, pending review.
+- **A mesh blueprint is found by its bundle's name less `_Bundle`**, and checked by
+  its instance's GUID: the store indexes partitions by their own GUID, while items
+  name the blueprint's instance. Every one of the GT-R's 37 parts resolves this way.
+  Decided by Claude, pending review.
+- **The wheels are where `RaceWheelComponentData` puts them**, and a slot's wheel is
+  the one its `LinkConnection` targets. A front wheel is one ahead of the origin
+  (z > 0). Rims, tyres and discs turn with the distance rolled over the tyre's radius;
+  calipers only steer. Decided by Claude, pending review.
+- **A tyre is scaled to its rim**: of its sizes (`TireMeshInfos`), the one whose
+  inside is nearest the rim's diameter, scaled evenly so its inside is the rim's
+  (0.497 → 0.54 m on the GT-R, outside 0.68 m). Heat may instead keep the sidewall
+  and stretch only the inside; the shot looks right, and the executable's code would
+  settle it. Decided by Claude, pending review.
+- **The car stands at its wheels' radius less their centres' height** (0.15 m on the
+  GT-R, its body 0.11 m off the ground), rather than its origin on the road. Decided
+  by Claude, pending review.
+- **The car's right is −x in its own space** (its rear-right parts link to the wheel
+  at x −0.80), while nfsh's camera puts +x on the right. The car is placed as its data
+  says, as the zones' meshes are; whether the world itself is shown mirrored is a
+  separate check, added to the later tasks.
+- **Checked headless**: `--drive --shot` on the speedway (zone 495, `--camera
+  3780,83.5,3010,40,-4`) from behind, and with `--orbit 90` and `--orbit 200`, shows the
+  bumpers, lights, mirrors, spoiler, exhausts, rims with their spokes, tyres and
+  calipers on the body, the wheels on the ground. Still grey: the materials are the
+  next PR.
+

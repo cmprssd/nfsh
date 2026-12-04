@@ -19,14 +19,15 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy the store into an install of kept languages and tiers.
-- `ebx.rs`: `nfsh ebx`, one ebx partition as text.
+- `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
-- `drive.rs`: `view --drive`: arcade car kinematics, the road and ground heights under it, chase camera.
+- `drive.rs`: `view --drive`: arcade car kinematics, the road and ground heights under it, chase camera,
+  the car's parts and wheels placed each frame (`place_part`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -60,7 +61,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space.
-- `vehicle.rs`: a car's ebx: its body mesh and handling (mass, wheelbase, top speed, steering lock).
+- `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
+  stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots).
 
 ## nfsh's store (`crates/frostbite/src`)
 
