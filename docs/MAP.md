@@ -69,7 +69,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   permutations, texture names, what the engine supplies (`supplied`).
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned),
   overlays, what an output is made from, the constants a read or an output comes from.
-- `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient.
+- `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
+  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`).
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space; a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),

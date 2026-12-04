@@ -79,7 +79,8 @@ usage: nfsh sizes-trial STORE
   Recompresses a sample of the texture and mesh chunks with their fields gathered, and
   the textures split into a frame per tier (top mip, second, third, the rest), and
   compares with what they store now. Nothing is written.
-usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
+usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
+                 [--day-minutes N] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
                  [--drive [--orbit DEG] [--cop]] [--race RACE]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
@@ -87,10 +88,12 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-s
   ground under them from the store in the folder STORE, textured and lit, with the time of
   day's sky behind them, in a window: mouse
   to look, W A S D to move, Space and C up and down, Shift to go faster, N to switch
-  between midday and tealnight, Esc to quit;
+  between day and night, Esc to quit;
   the title shows the time of day, the frame rate and frame time. With --shot, one
   frame of the whole of them is drawn without a window and written to the file PNG.
-  --vsync waits for the display; --night starts at tealnight; --no-sky leaves the
+  --vsync waits for the display; --time starts the clock at HH:MM (default 13:00,
+  midday), --night at 02:00 (tealnight), and --day-minutes runs it, a game day every N
+  real minutes, the light and sky blended between Heat's times of day; --no-sky leaves the
   sky out (black, its textures not loaded); --camera starts at the
   point X,Y,Z turned YAW degrees from +z towards +x and PITCH up, rather than above
   the zone. --path flies the camera path in FILE (lines of T X Y Z YAW PITCH, time

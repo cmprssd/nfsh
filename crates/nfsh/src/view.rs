@@ -1,8 +1,10 @@
 //! `nfsh view`: a streaming zone of Palm City and the zones around it (`--rings`), with
 //! the roads and ground under them, textured and lit, in a window to fly
 //! through: mouse to look, W A S D to move, Space and C up and down, Shift to go
-//! faster, N to switch between midday and tealnight, Esc to quit. The title shows
-//! the time of day, the frame rate and frame time. With `--shot`, one frame is drawn
+//! faster, N to switch between day and night, Esc to quit. The title shows
+//! the time of day, the frame rate and frame time. `--time HH:MM` sets the clock
+//! (13:00 by default, 02:00 with `--night`) and `--day-minutes N` runs it, one game day
+//! every N real minutes; the light and sky are blended between Heat's times of day. With `--shot`, one frame is drawn
 //! without a window and written as a PNG. With `--path`, the camera flies a recorded
 //! path (crate::path) instead, and the frame times along it and the time to the first
 //! frame are printed at its end; `--headless` draws that path without a window, and
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant};
 use frostbite::layers;
 use frostbite::level::{ART_ZONE, Level, WORLD_ART, Zone};
 use frostbite::level::{add_within, xz_bounds};
-use frostbite::lighting::{self, Lighting, Sky as SkyData};
+use frostbite::lighting::{self, Clock, Lighting, Sky as SkyData};
 use frostbite::mesh::Meshes;
 use frostbite::race::Race;
 use frostbite::staging::{Bytes, Ring};
@@ -64,6 +66,9 @@ const HEADLESS_STEP: f64 = 1.0 / 60.0;
 const FRAMES_EVERY: usize = 2;
 /// How many rings of bordering zones are drawn around the one named, by default.
 const RINGS: usize = 1;
+/// The hours the clock starts at by day and with `--night`, and N jumps between: the
+/// keys where midday and tealnight are drawn alone.
+const DAY_NIGHT: (f32, f32) = (13.0, 2.0);
 
 pub struct Options {
     pub store: PathBuf,
@@ -72,8 +77,10 @@ pub struct Options {
     pub rings: usize,
     pub shot: Option<PathBuf>,
     pub vsync: bool,
-    /// Start at tealnight rather than midday.
-    pub night: bool,
+    /// Where the clock starts: `--time`, else 02:00 with `--night`, else 13:00.
+    pub clock: Clock,
+    /// Real minutes per game day (`--day-minutes`); 0 holds the clock still.
+    pub day_minutes: f32,
     /// Leave the sky out (black behind everything), its textures not loaded.
     pub no_sky: bool,
     /// Where the camera starts, and its yaw and pitch in degrees, rather than the
@@ -107,7 +114,8 @@ fn camera(s: &str) -> Option<[f32; 5]> {
     v.iter().all(|n| n.is_finite()).then_some(v)
 }
 
-/// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
+/// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
+/// [--day-minutes N] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--drive [--orbit DEG] [--race RACE] [--cop]]`: a path is not a screenshot, only a
 /// path is drawn headless, only a headless path writes its frames, a path is neither
@@ -117,10 +125,19 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
+    let (mut time, mut day_minutes) = (None, 0.0);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--vsync" => vsync = true,
+            "--time" => time = Some(Clock::parse(it.next()?)?),
+            "--day-minutes" => {
+                day_minutes = it
+                    .next()?
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|m| m.is_finite() && *m >= 0.0)?
+            }
             "--night" => night = true,
             "--no-sky" => no_sky = true,
             "--rings" => rings = it.next()?.parse().ok()?,
@@ -147,16 +164,19 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (orbit.is_some() && !drive)
         || (cop && !drive)
         || (race.is_some() && path.is_some())
+        || (night && time.is_some())
     {
         return None;
     }
+    let clock = time.unwrap_or(Clock::new(if night { DAY_NIGHT.1 } else { DAY_NIGHT.0 }));
     Some(Options {
         store: store.into(),
         zone: zone.clone(),
         rings,
         shot,
         vsync,
-        night,
+        clock,
+        day_minutes,
         no_sky,
         camera: start,
         path,
@@ -200,21 +220,32 @@ fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32)
     }
 }
 
-/// The times of day the viewer switches between: their names, light and sky.
+const N: usize = lighting::TIMES.len();
+
+/// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
+/// names, light and sky.
 struct Times {
-    names: [&'static str; 2],
-    lights: [Light; 2],
-    /// Each time's sky, exposed for its light; none when it has none or it can't be
-    /// read.
-    skies: [Option<(sky::Look, SkyData)>; 2],
+    names: [&'static str; N],
+    lightings: [Lighting; N],
+    /// Each time's sky; none when it has none or it can't be read.
+    skies: [Option<SkyData>; N],
+}
+
+/// The light and the sky at one time on the clock, ready to draw.
+struct Now {
+    /// The time of day's name, or the hour and the two it is between.
+    label: String,
+    light: Light,
+    /// The skies drawn, each with its look and share.
+    skies: Vec<(usize, sky::Look, f32)>,
 }
 
 impl Times {
-    /// Midday and tealnight from `store`; a time whose lighting can't be read is lit
+    /// Heat's times of day from `store`; a time whose lighting can't be read is lit
     /// by [`Lighting::FALLBACK`], one whose sky can't is drawn without one, and each
     /// says so.
     fn read(store: &Store) -> Self {
-        let read = |name: &str, partition: &str| {
+        let read = |(name, partition): (&'static str, &str)| {
             let l = Lighting::read(store, partition).unwrap_or_else(|e| {
                 eprintln!("  {name}: {e}; lit by a default sun instead");
                 Lighting::FALLBACK
@@ -223,27 +254,74 @@ impl Times {
                 eprintln!("  {name}'s sky: {e}; none drawn");
                 None
             });
-            (Light::new(&l), sky.map(|s| (sky::Look::new(&s, &l), s)))
+            (name, l, sky)
         };
-        let [(day, day_sky), (night, night_sky)] = [
-            read("midday", lighting::MIDDAY),
-            read("tealnight", lighting::TEALNIGHT),
-        ];
+        let read = lighting::TIMES.map(read);
         Self {
-            names: ["midday", "tealnight"],
-            lights: [day, night],
-            skies: [day_sky, night_sky],
+            names: read.map(|r| r.0),
+            lightings: read.map(|r| r.1),
+            skies: read.map(|r| r.2),
         }
     }
 
-    /// Which times' skies a viewer starting at `o`'s time needs: that one, or both
-    /// when it can switch; none without a sky.
-    fn wanted(o: &Options, switches: bool) -> [bool; 2] {
-        let night = o.night;
-        [
-            !o.no_sky && (switches || !night),
-            !o.no_sky && (switches || night),
-        ]
+    /// The light and skies at `clock`: the two times it is between, blended. Each
+    /// sky is exposed for its own time and weighted by how near that time is (one
+    /// exposed for the blended light would wash midday's out at dusk), its sun disc
+    /// where the blended sun is.
+    fn at(&self, clock: Clock) -> Now {
+        let (a, b, t) = clock.blend();
+        let l = Lighting::blend(&self.lightings[a], &self.lightings[b], t);
+        let label = if t <= 0.0 {
+            self.names[a].to_string()
+        } else if a == b {
+            format!("{} {}", clock.label(), self.names[a])
+        } else {
+            format!("{} {} to {}", clock.label(), self.names[a], self.names[b])
+        };
+        let shares = if a == b {
+            vec![(a, 1.0)]
+        } else {
+            vec![(a, 1.0 - t), (b, t)]
+        };
+        let skies = shares
+            .into_iter()
+            .filter(|&(_, w)| w > 0.0)
+            .filter_map(|(i, w)| {
+                let look = sky::Look::new(self.skies[i].as_ref()?, &self.lightings[i]);
+                Some((
+                    i,
+                    sky::Look {
+                        sun: l.sun_direction(),
+                        ..look
+                    },
+                    w,
+                ))
+            })
+            .collect();
+        Now {
+            label,
+            light: Light::new(&l),
+            skies,
+        }
+    }
+
+    /// Which times' skies a viewer at `o`'s clock needs: the one or two it is
+    /// between, or all when the clock runs or the viewer can switch; none without a
+    /// sky.
+    fn wanted(o: &Options, switches: bool) -> [bool; N] {
+        let (a, b, t) = o.clock.blend();
+        let all = switches || o.day_minutes > 0.0;
+        std::array::from_fn(|i| !o.no_sky && (all || (i == a && t < 1.0) || (i == b && t > 0.0)))
+    }
+}
+
+/// The clock `elapsed` real seconds after `start`, at `day_minutes` real minutes per
+/// game day (0 holds it still).
+fn clock_after(start: Clock, day_minutes: f32, elapsed: f64) -> Clock {
+    if day_minutes > 0.0 {
+        Clock::new(start.hours + (elapsed * 24.0 / (f64::from(day_minutes) * 60.0)) as f32)
+    } else {
+        start
     }
 }
 
@@ -254,32 +332,24 @@ struct Drawn {
 }
 
 impl Drawn {
-    /// Records the zone and its sky at `times`' `time`, inside rendering begun at
-    /// `extent`.
-    fn record(
-        &self,
-        cmd: vk::CommandBuffer,
-        camera: &Camera,
-        extent: vk::Extent2D,
-        times: &Times,
-        time: usize,
-    ) {
-        self.zone.record(cmd, camera, extent, &times.lights[time]);
+    /// Records the zone and its sky at `now`, inside rendering begun at `extent`.
+    fn record(&self, cmd: vk::CommandBuffer, camera: &Camera, extent: vk::Extent2D, now: &Now) {
+        self.zone.record(cmd, camera, extent, &now.light);
         if let Some(sky) = &self.sky {
-            sky.record(cmd, camera, time);
+            sky.record_mix(cmd, camera, &now.skies);
         }
     }
 }
 
 /// The sky textures `times` needs for the domes `wanted` (by time): each dome's
 /// panorama, gradient and mask, in that order, those it names.
-fn sky_textures(times: &Times, wanted: [bool; 2]) -> Vec<[u8; 16]> {
+fn sky_textures(times: &Times, wanted: [bool; N]) -> Vec<[u8; 16]> {
     times
         .skies
         .iter()
         .zip(wanted)
         .filter_map(|(sky, wanted)| sky.as_ref().filter(|_| wanted))
-        .flat_map(|(_, s)| [s.panorama, s.gradient, s.mask])
+        .flat_map(|s| [s.panorama, s.gradient, s.mask])
         .flatten()
         .collect()
 }
@@ -291,7 +361,7 @@ fn skies(
     gpu: &std::sync::Arc<Gpu>,
     times: &Times,
     format: vk::Format,
-    wanted: [bool; 2],
+    wanted: [bool; N],
     mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
 ) -> Option<Sky> {
     if !wanted.contains(&true) {
@@ -306,14 +376,16 @@ fn skies(
         .skies
         .iter()
         .zip(wanted)
-        .map(|(sky, wanted)| {
-            let (look, data) = sky.as_ref().filter(|_| wanted)?;
+        .zip(&times.lightings)
+        .map(|((sky, wanted), lighting)| {
+            let data = sky.as_ref().filter(|_| wanted)?;
+            let look = sky::Look::new(data, lighting);
             let textures = sky::Textures {
                 panorama: load(data.panorama),
                 gradient: load(data.gradient),
                 mask: load(data.mask),
             };
-            Some((*look, textures))
+            Some((look, textures))
         })
         .collect();
     let count = domes.iter().flatten().count();
@@ -422,18 +494,19 @@ fn headless(
     let renderer = renderer(&gpu, store, scene, Target::COLOR_FORMAT, times, wanted)?;
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
     let extent = target.color.extent;
-    let time = usize::from(o.night);
     let frames = (path.duration() / HEADLESS_STEP).floor() as usize + 1;
     if let Some(dir) = &o.frames {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let (mut first, mut ms) = (None, Vec::with_capacity(frames));
     for i in 0..frames {
-        let [x, y, z, yaw, pitch] = path.at(i as f64 * HEADLESS_STEP);
+        let at = i as f64 * HEADLESS_STEP;
+        let [x, y, z, yaw, pitch] = path.at(at);
         let camera = Camera::new([x, y, z], yaw, pitch, SIZE.0, SIZE.1);
         let begin = Instant::now();
+        let now = times.at(clock_after(o.clock, o.day_minutes, at));
         let pixels = target
-            .render(|cmd| renderer.record(cmd, &camera, extent, times, time))
+            .render(|cmd| renderer.record(cmd, &camera, extent, &now))
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -452,7 +525,7 @@ fn headless(
         load_line(started, first.unwrap_or(started)),
         stats.line(),
         gpu.name,
-        times.names[usize::from(o.night)]
+        times.at(o.clock).label
     ))
 }
 
@@ -469,7 +542,7 @@ fn renderer(
     scene: &Scene,
     format: vk::Format,
     times: &Times,
-    skies_wanted: [bool; 2],
+    skies_wanted: [bool; N],
 ) -> Result<Drawn, String> {
     let start = Instant::now();
     let disk = frostbite::cas::read_so_far();
@@ -538,7 +611,7 @@ fn upload<'scope>(
     scene: &Scene,
     format: vk::Format,
     times: &Times,
-    skies_wanted: [bool; 2],
+    skies_wanted: [bool; N],
     scope: &'scope std::thread::Scope<'scope, '_>,
 ) -> Result<(ZoneRenderer, Option<Sky>, Split), String> {
     let start = Instant::now();
@@ -1046,16 +1119,15 @@ fn shot(
     times: &Times,
     png: &Path,
 ) -> Result<String, String> {
-    let night = o.night;
     let gpu = Gpu::new_headless().map_err(|e| e.to_string())?;
     let wanted = Times::wanted(o, false);
     let renderer = renderer(&gpu, store, scene, Target::COLOR_FORMAT, times, wanted)?;
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
-    let time = usize::from(night);
+    let now = times.at(o.clock);
     let pixels = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, times, time))
+        .render(|cmd| renderer.record(cmd, &camera, extent, &now))
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -1064,7 +1136,7 @@ fn shot(
         SIZE.0,
         SIZE.1,
         gpu.name,
-        times.names[usize::from(night)],
+        now.label,
         camera.origin,
         camera.yaw,
         camera.pitch
@@ -1101,7 +1173,7 @@ fn window(
         scene,
         driving,
         times,
-        night: o.night,
+        clock: o.clock,
         view: None,
         error: None,
         frames: 0,
@@ -1120,7 +1192,7 @@ fn window(
             .ok_or("the window closed before a frame was drawn")?;
         let stats = Stats::of(&app.path_ms).ok_or("the window closed before the path was timed")?;
         let present = if o.vsync { "vsync" } else { "no vsync" };
-        let time = times.names[usize::from(o.night)];
+        let time = times.at(o.clock).label;
         return Ok(format!(
             "{}{} (window, {present}, {time})\n",
             load_line(started, first.0),
@@ -1142,8 +1214,8 @@ struct App<'a> {
     /// The car to drive, until the window opens and its view takes it.
     driving: Option<Driving>,
     times: &'a Times,
-    /// Tealnight rather than midday.
-    night: bool,
+    /// The time of day, advanced each frame when the clock runs.
+    clock: Clock,
     view: Option<View>,
     error: Option<String>,
     /// Frames presented and the time between them, for the summary at the end.
@@ -1308,15 +1380,14 @@ impl App<'_> {
 }
 
 impl View {
-    /// Moves the camera, draws and presents a frame at `times`' `time`, and updates
+    /// Moves the camera, draws and presents a frame lit as `lit`, and updates
     /// the title. Returns the time since the previous frame.
     /// With `path` (the path and when its first frame began), the camera is where the
     /// path is at this time instead of where the keys take it.
     fn frame(
         &mut self,
         title: &str,
-        times: &Times,
-        time: usize,
+        lit: &Now,
         path: Option<(&CameraPath, Instant)>,
     ) -> nfsh_render::Result<Duration> {
         let now = Instant::now();
@@ -1360,7 +1431,7 @@ impl View {
         match self.frames.present(
             &self.swapchain,
             |cmd| renderer.zone.upload_moves(cmd, &moves),
-            |cmd, extent| renderer.record(cmd, camera, extent, times, time),
+            |cmd, extent| renderer.record(cmd, camera, extent, lit),
         )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
@@ -1455,7 +1526,11 @@ impl ApplicationHandler for App<'_> {
                 let k = &mut view.keys;
                 match code {
                     KeyCode::Escape if down => event_loop.exit(),
-                    KeyCode::KeyN if down => self.night = !self.night,
+                    KeyCode::KeyN if down => {
+                        let day = (6.5..19.5).contains(&self.clock.hours);
+                        let (d, n) = DAY_NIGHT;
+                        self.clock = Clock::new(if day { n } else { d });
+                    }
                     KeyCode::KeyW | KeyCode::ArrowUp => k.forward = down,
                     KeyCode::KeyS | KeyCode::ArrowDown => k.back = down,
                     KeyCode::KeyA | KeyCode::ArrowLeft => k.left = down,
@@ -1467,16 +1542,17 @@ impl ApplicationHandler for App<'_> {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let time = usize::from(self.night);
-                let title = format!("{} | {}", self.title, self.times.names[time]);
+                let at = self.times.at(self.clock);
+                let title = format!("{} | {}", self.title, at.label);
                 let now = Instant::now();
                 let path = self
                     .path
                     .map(|p| (p, self.first_frame.map_or(now, |f| f.1)));
-                let dt = match view.frame(&title, self.times, time, path) {
+                let dt = match view.frame(&title, &at, path) {
                     Ok(dt) => dt,
                     Err(e) => return self.fail(event_loop, e),
                 };
+                self.clock = clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
                 self.frames += 1;
                 self.total += dt;
                 if let Some(path) = self.path {
@@ -1546,6 +1622,15 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_runs_a_game_day_in_its_minutes() {
+        let noon = Clock::new(12.0);
+        assert_eq!(clock_after(noon, 0.0, 1e6), noon);
+        // Two real minutes a day: a real minute is twelve hours.
+        assert!((clock_after(noon, 2.0, 60.0).hours - 0.0).abs() < 1e-4);
+        assert!((clock_after(noon, 2.0, 30.0).hours - 18.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn options_take_a_store_a_zone_and_flags() {
         let o = options(&args("D:/store 495 --shot z.png --vsync --night")).unwrap();
         assert_eq!(
@@ -1553,13 +1638,13 @@ mod tests {
             (PathBuf::from("D:/store"), "495")
         );
         assert_eq!(
-            (o.shot, o.vsync, o.night),
-            (Some(PathBuf::from("z.png")), true, true)
+            (o.shot, o.vsync, o.clock),
+            (Some(PathBuf::from("z.png")), true, Clock::new(2.0))
         );
         let o = options(&args("store levels/mainlevel/worldart_zs_12")).unwrap();
         assert_eq!(
-            (o.shot, o.vsync, o.night, o.camera),
-            (None, false, false, None)
+            (o.shot, o.vsync, o.clock, o.camera),
+            (None, false, Clock::new(13.0), None)
         );
         // One ring of zones around it unless told otherwise.
         assert_eq!(o.rings, 1);
@@ -1575,12 +1660,35 @@ mod tests {
         assert!(options(&args("store 495 --camera 1,2,3,4,NaN")).is_none());
         // The sky is on unless turned off; a viewer that can switch times wants both.
         let o = options(&args("store 495 --night --no-sky")).unwrap();
-        assert!(o.no_sky && o.night);
-        assert_eq!(Times::wanted(&o, true), [false, false]);
+        assert!(o.no_sky);
+        assert_eq!(Times::wanted(&o, true), [false; N]);
+        // Times are midday, tealnight, morning (lighting::TIMES).
         let o = options(&args("store 495 --night")).unwrap();
         assert!(!o.no_sky);
-        assert_eq!(Times::wanted(&o, false), [false, true]);
-        assert_eq!(Times::wanted(&o, true), [true, true]);
+        assert_eq!(o.clock, Clock::new(2.0));
+        assert_eq!(Times::wanted(&o, false), [false, true, false]);
+        assert_eq!(Times::wanted(&o, true), [true; N]);
+        let o = options(&args("store 495")).unwrap();
+        assert_eq!((o.clock, o.day_minutes), (Clock::new(13.0), 0.0));
+        assert_eq!(Times::wanted(&o, false), [true, false, false]);
+        // Between two times, both their skies; a running clock wants them all.
+        let o = options(&args("store 495 --time 17:00")).unwrap();
+        assert_eq!(Times::wanted(&o, false), [true, false, true]);
+        let o = options(&args("store 495 --time 17:00 --day-minutes 2")).unwrap();
+        assert_eq!(o.day_minutes, 2.0);
+        assert_eq!(Times::wanted(&o, false), [true; N]);
+        for bad in [
+            "--time 25:00",
+            "--time",
+            "--night --time 13:00",
+            "--day-minutes -1",
+            "--day-minutes NaN",
+        ] {
+            assert!(
+                options(&args(&format!("store 495 {bad}"))).is_none(),
+                "{bad}"
+            );
+        }
         let o = options(&args("store 495 --path p.path --headless --night")).unwrap();
         assert_eq!((o.path, o.headless), (Some(PathBuf::from("p.path")), true));
         let o = options(&args("store 495 --path p.path")).unwrap();
