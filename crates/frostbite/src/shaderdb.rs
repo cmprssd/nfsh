@@ -14,6 +14,8 @@ use crate::{Error, Result, bail};
 
 /// Palm City's shader database, a res.
 pub const MAINLEVEL: &str = "levels/mainlevel/mainlevel/shaderdb";
+/// The cars' shader database (`vehicles/shaders/...`), a res.
+pub const VEHICLES: &str = "vehicles/globalvehiclesharedbundle/shaderdb";
 
 /// The parameter blocks' count, and where the first starts.
 const BLOCK_COUNT_AT: usize = 0x18;
@@ -28,15 +30,35 @@ const CONSTANT: usize = 60;
 const CONSTANT_NAME: usize = 32;
 /// Where a constant's default `Vec4` starts: after its name, hash, slot word and count.
 const CONSTANT_DEFAULT: usize = CONSTANT_NAME + 12;
-/// Where Palm City's file holds the programs and their count, then the permutations
-/// and theirs; the sections between the blocks and them are not worked out, so these
-/// are not found from the file.
-const PROGRAM_COUNT_AT: usize = 0x39_8338;
+/// Where a file holds its programs' count (the programs follow it), then its
+/// permutations' (theirs follow 8 bytes on); the sections between the blocks and them
+/// are not worked out, so these are not found from the file but known per file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub program_count_at: usize,
+    pub permutation_count_at: usize,
+}
+
+impl Layout {
+    /// Palm City's ([`MAINLEVEL`]).
+    pub const MAINLEVEL: Self = Self {
+        program_count_at: 0x39_8338,
+        permutation_count_at: 0x3D_0808,
+    };
+    /// The cars' ([`VEHICLES`]): 707 blocks, 782 programs, 10228 permutations.
+    pub const VEHICLES: Self = Self {
+        program_count_at: 0xB_4590,
+        permutation_count_at: 0xB_D840,
+    };
+
+    fn permutations(&self) -> usize {
+        self.permutation_count_at + 8
+    }
+}
+
 /// A program's record: 16 bytes, its GUID, then 16 bytes.
 const PROGRAM: usize = 48;
 const PROGRAM_GUID: usize = 16;
-const PERMUTATION_COUNT_AT: usize = 0x3D_0808;
-const PERMUTATIONS: usize = 0x3D_0810;
 /// A permutation's record, and where in it its parameter block and its program
 /// (bytecode) are; after all of them, a second record of each, starting with its
 /// shader's name hash.
@@ -137,7 +159,17 @@ pub struct ShaderDb {
 }
 
 impl ShaderDb {
+    /// Palm City's file ([`Layout::MAINLEVEL`]).
     pub fn parse(data: &[u8]) -> Result<Self> {
+        Self::parse_with(data, Layout::MAINLEVEL)
+    }
+
+    pub fn parse_with(data: &[u8], layout: Layout) -> Result<Self> {
+        let (program_count_at, permutation_count_at, permutations_at) = (
+            layout.program_count_at,
+            layout.permutation_count_at,
+            layout.permutations(),
+        );
         let count = Reader::at(data, BLOCK_COUNT_AT)?.u32_le()? as usize;
         let mut blocks = Vec::with_capacity(count.min(data.len() / BLOCK_HEADER));
         let mut constants = Vec::with_capacity(blocks.capacity());
@@ -148,12 +180,15 @@ impl ShaderDb {
             constants.push(block.2);
             at += block.0;
         }
-        if at > PROGRAM_COUNT_AT {
+        if at > program_count_at {
             bail!("the blocks end at {at:#x}, past the programs");
         }
-        let mut r = Reader::at(data, PROGRAM_COUNT_AT)?;
+        if program_count_at >= permutation_count_at {
+            bail!("the programs at {program_count_at:#x} are past the permutations");
+        }
+        let mut r = Reader::at(data, program_count_at)?;
         let count = r.u32_le()? as usize;
-        if count > (PERMUTATION_COUNT_AT - r.pos()) / PROGRAM {
+        if count > (permutation_count_at - r.pos()) / PROGRAM {
             bail!("{count} programs run past the permutations");
         }
         let programs = (0..count)
@@ -163,13 +198,13 @@ impl ShaderDb {
                     .expect("16"))
             })
             .collect::<Result<Vec<[u8; 16]>>>()?;
-        let count = Reader::at(data, PERMUTATION_COUNT_AT)?.u32_le()? as usize;
+        let count = Reader::at(data, permutation_count_at)?.u32_le()? as usize;
         let names = count
             .checked_mul(PERMUTATION)
-            .and_then(|n| n.checked_add(PERMUTATIONS))
+            .and_then(|n| n.checked_add(permutations_at))
             .filter(|&end| end <= data.len())
             .ok_or_else(|| Error(format!("{count} permutations run past the end")))?;
-        let mut first = Reader::at(data, PERMUTATIONS)?;
+        let mut first = Reader::at(data, permutations_at)?;
         let mut second = Reader::at(data, names)?;
         let mut permutations = Vec::with_capacity(count);
         for p in 0..count {
@@ -200,16 +235,38 @@ impl ShaderDb {
 
     /// Reads Palm City's shader database from `store`.
     pub fn read(store: &Store) -> Result<Self> {
+        Self::read_named(store, MAINLEVEL, Layout::MAINLEVEL)
+    }
+
+    /// Reads the cars' shader database from `store`.
+    pub fn read_vehicles(store: &Store) -> Result<Self> {
+        Self::read_named(store, VEHICLES, Layout::VEHICLES)
+    }
+
+    fn read_named(store: &Store, name: &str, layout: Layout) -> Result<Self> {
         let asset = store
-            .res(MAINLEVEL)
-            .ok_or_else(|| Error(format!("{MAINLEVEL}: not in the store")))?;
+            .res(name)
+            .ok_or_else(|| Error(format!("{name}: not in the store")))?;
         let data = store.entries()?.read(asset.location)?;
-        Self::parse(&data).map_err(|e| Error(format!("{MAINLEVEL}: {e}")))
+        Self::parse_with(&data, layout).map_err(|e| Error(format!("{name}: {e}")))
     }
 
     /// The permutations of the shader whose name hash is `shader`.
     pub fn permutations_of(&self, shader: u32) -> impl Iterator<Item = &Permutation> {
         self.permutations.iter().filter(move |p| p.shader == shader)
+    }
+
+    /// The parameter block, of the permutations of the shader whose name hash is
+    /// `shader`, that names the most constants and textures (the first of those
+    /// naming as many): its depth-only permutations' blocks name none.
+    pub fn fullest_block(&self, shader: u32) -> Option<usize> {
+        let size = |b: usize| self.constants[b].len() + self.blocks[b].len();
+        self.permutations_of(shader)
+            .map(|p| p.block as usize)
+            .fold(None, |best, b| match best {
+                Some(a) if size(a) >= size(b) => Some(a),
+                _ => Some(b),
+            })
     }
 
     /// The textures the shader whose name hash is `shader` binds, in every
@@ -349,7 +406,7 @@ pub(crate) mod tests {
         for b in blocks {
             d.extend_from_slice(&block(b));
         }
-        d.resize(PROGRAM_COUNT_AT, 0);
+        d.resize(Layout::MAINLEVEL.program_count_at, 0);
         let programs = 100 + permutations.len();
         d.extend_from_slice(&(programs as u32).to_le_bytes());
         for i in 0..programs {
@@ -358,10 +415,10 @@ pub(crate) mod tests {
             record[PROGRAM_GUID + 15] = 0xEE;
             d.extend_from_slice(&record);
         }
-        d.resize(PERMUTATIONS, 0);
+        d.resize(Layout::MAINLEVEL.permutations(), 0);
         put(
             &mut d,
-            PERMUTATION_COUNT_AT,
+            Layout::MAINLEVEL.permutation_count_at,
             &(permutations.len() as u32).to_le_bytes(),
         );
         for (i, &(_, block)) in permutations.iter().enumerate() {
@@ -512,17 +569,25 @@ pub(crate) mod tests {
         let d = sample(&[&[(7, 3)]], &[(0xA, 0)]);
         assert!(ShaderDb::parse(&d[..d.len() - 1]).is_err());
         let mut far = d.clone();
-        put(&mut far, PERMUTATIONS + BLOCK_AT, &1u32.to_le_bytes());
+        put(
+            &mut far,
+            Layout::MAINLEVEL.permutations() + BLOCK_AT,
+            &1u32.to_le_bytes(),
+        );
         assert!(ShaderDb::parse(&far).is_err(), "a block out of range");
         let mut program = d.clone();
         put(
             &mut program,
-            PERMUTATIONS + PROGRAM_AT,
+            Layout::MAINLEVEL.permutations() + PROGRAM_AT,
             &9999u32.to_le_bytes(),
         );
         assert!(ShaderDb::parse(&program).is_err(), "a program out of range");
         let mut many = d.clone();
-        put(&mut many, PROGRAM_COUNT_AT, &u32::MAX.to_le_bytes());
+        put(
+            &mut many,
+            Layout::MAINLEVEL.program_count_at,
+            &u32::MAX.to_le_bytes(),
+        );
         assert!(
             ShaderDb::parse(&many).is_err(),
             "programs past the permutations"

@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-04
+
+### Added
+
+- **The driven car is drawn in its colours.** The GT-R takes its paint as sold (its
+  item's `DefaultPaint`, a burnt orange), its badges, engine bay, interior, light
+  housings, brake discs and licence plate their own textures, the chassis and the trim
+  the maps their shaders bind (the trim from Heat's swatch atlas), calipers their
+  bronze, grilles, rims and tyres their shaders' colours, the tail lights red, the side
+  markers amber and the headlights clear. Read from the cars' own shader database,
+  whose defaults the materials leave to it. Windows are drawn opaque and near black,
+  metal trim lighter than in Heat (no metalness yet), and the paint covers the body's
+  black trim too: those are next.
+
 ## [0.72.0] - 2026-12-04
 
 ### Added

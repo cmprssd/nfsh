@@ -2,6 +2,7 @@
 //! our own reading of the files (see `docs/FORMATS.md`). Every reader checks bounds and
 //! returns an [`Error`] on malformed input; none of them panic.
 
+pub mod carshaders;
 pub mod cas;
 pub mod copy;
 pub mod dbobject;

@@ -54,6 +54,9 @@ pub enum Shading {
     /// The texture's red channel as a grey, times `tint`: a road's asphalt when its
     /// layers are not all there.
     Grey { tint: [f32; 3] },
+    /// One colour, linear RGB, no texture: a car's paint, calipers, rims, tyres and
+    /// glass ([`car_look`]).
+    Solid { colour: [f32; 3] },
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
     /// The ground: the vertex colour (sRGB-encoded), with [`Scene::detail`]'s layers
@@ -315,6 +318,111 @@ pub fn asphalt_layers(m: &Material, noise: Option<[u8; 16]>) -> [Option<[u8; 16]
     let mut layers = ASPHALT_LAYERS.map(|name| m.texture(name));
     layers[3] = layers[3].or(noise);
     layers
+}
+
+/// The cars' glass, seen from outside (linear): windows drawn opaque, near black
+/// (decided by Claude, pending review: Heat's glass is see-through).
+pub const CAR_GLASS: [f32; 3] = [0.02, 0.02, 0.022];
+/// A tyre's rubber (linear; decided by Claude, pending review).
+pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
+
+/// How material `m` of a car's shader (`vehicles/shaders/...`) is drawn, with what it
+/// leaves to its shader filled in ([`frostbite::carshaders::Shaders::fill`]); `None`
+/// for any other shader. The paint is its `Ext_Carpaint_Diffuse`, calipers their
+/// `Ext_Caliper_Diffuse`, grilles their `DiffuseColor` or `Diffuse`, rims their
+/// `Ext_Rim_Main_Diffuse`, lights' glass the clear, red or orange glass colour its
+/// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), windows [`CAR_GLASS`], tyres [`CAR_RUBBER`], each one colour;
+/// licence plates their `Ext_T_LicensePlate_Diffuse`; the rest their `T_Diffuse`,
+/// else the one colour map (`…_d`) their shader binds (the chassis' and the trim's
+/// swatches), else grey. The trim's swatch atlas (`swatches_d`, 16 by 16 cells) is
+/// read at the second texture coordinates ([`CarLook::second`]).
+pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
+    let shader = shader.to_lowercase();
+    let name = shader.strip_prefix("vehicles/shaders/")?;
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let solid = |colour: [f32; 3]| {
+        Some(CarLook {
+            texture: None,
+            shading: Shading::Solid { colour },
+            second: false,
+        })
+    };
+    let vector = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| m.vector(n))
+            .map(|v| [v[0], v[1], v[2]])
+    };
+    let coloured = |names: &[&str]| vector(names).and_then(solid);
+    let by = |param: &str| m.texture(param).map(CarLook::colour);
+    if name.contains("carpaint") {
+        return coloured(&["Ext_Carpaint_Diffuse"]);
+    }
+    if name.starts_with("cs_pbr_caliper_") {
+        return coloured(&["Ext_Caliper_Diffuse"]);
+    }
+    if name.starts_with("cs_pbr_grille") {
+        return coloured(&["DiffuseColor", "Diffuse"]);
+    }
+    if name == "cs_rim" {
+        return coloured(&["Ext_Rim_Main_Diffuse", "_Rim_DefaultColor"]);
+    }
+    if name.starts_with("cs_lglass") || name.starts_with("cs_pbr_lightglass") {
+        // The material's name says which glass it is: `M_LGlass_InnerRed_Max`,
+        // `M_LightGlass_Orange_SetB_Low`.
+        let section = section.to_lowercase();
+        return coloured(if section.contains("red") {
+            &["C_RedGlass", "RedGlass"]
+        } else if section.contains("orange") {
+            &["C_OrangeGlass", "OrangeGlass"]
+        } else {
+            &["C_ClearGlass", "HeadLightColor"]
+        });
+    }
+    if name.starts_with("cs_pbr_glass") {
+        return solid(CAR_GLASS);
+    }
+    if name.starts_with("cs_pbr_tire") {
+        return solid(CAR_RUBBER);
+    }
+    if name.starts_with("cs_pbr_licenseplate") {
+        return by("Ext_T_LicensePlate_Diffuse");
+    }
+    by("T_Diffuse").or_else(|| {
+        let mut maps = m
+            .textures
+            .iter()
+            .filter(|t| t.name.ends_with("_d") && t.texture.is_some());
+        match (maps.next(), maps.next()) {
+            (Some(t), None) => Some(CarLook {
+                second: t.name == CAR_SWATCHES,
+                ..CarLook::colour(t.texture?)
+            }),
+            _ => None,
+        }
+    })
+}
+
+/// The trim's swatch atlas, as [`frostbite::carshaders::Shaders::fill`] names it.
+pub const CAR_SWATCHES: &str = "swatches_d";
+
+/// How one of a car's materials is drawn ([`car_look`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CarLook {
+    pub texture: Option<[u8; 16]>,
+    pub shading: Shading,
+    /// Whether the texture is read at the second texture coordinates (`TEXCOORD1`).
+    pub second: bool,
+}
+
+impl CarLook {
+    fn colour(texture: [u8; 16]) -> Self {
+        Self {
+            texture: Some(texture),
+            shading: Shading::Colour,
+            second: false,
+        }
+    }
 }
 
 /// What a zone draws, and what it could not.
@@ -646,6 +754,8 @@ fn add_model(
             .map(&mut index);
         let mut layers = [None; 6];
         let shading = match s.shading {
+            // One colour needs no texture.
+            Shading::Solid { .. } => s.shading,
             // What has no texture is drawn plain grey.
             _ if texture.is_none() => Shading::Colour,
             // The height is in the normal map, which needs the frame.
@@ -813,7 +923,9 @@ pub fn lods(meshes: &mut Meshes, mesh: &Mesh, noise: Option<[u8; 16]>) -> frostb
 #[derive(Debug)]
 pub struct Plan {
     switches: Switches,
-    materials: Vec<Material>,
+    /// The mesh's materials, as its asset names them: a car's are filled in from
+    /// their shaders before decoding ([`frostbite::carshaders`]).
+    pub materials: Vec<Material>,
     /// The LODs to decode, each with its number, until one fails: the first an
     /// install keeps, then as many as the mesh switches between.
     lods: Vec<(u8, frostbite::mesh::Lod, frostbite::Result<StoredChunk>)>,
@@ -911,20 +1023,32 @@ fn lod_sections(
             if frostbite::texture::shadow_only(shader) {
                 return None;
             }
-            let look = material.and_then(|m| look(shader, m));
+            let car = material.and_then(|m| car_look(shader, &s.name, m));
+            let look = car.map(|c| (c.texture, c.shading)).or_else(|| {
+                material
+                    .and_then(|m| look(shader, m))
+                    .map(|(t, s)| (Some(t), s))
+            });
+            let second = car.is_some_and(|c| c.second);
+
             let (layers, normal_map) = match (look, material) {
                 (Some((_, Shading::Asphalt(_))), Some(m)) => (asphalt_layers(m, noise), None),
-                (Some((_, Shading::Grey { .. })), _) => ([None; 6], None),
+                (Some((_, Shading::Grey { .. } | Shading::Solid { .. })), _) => ([None; 6], None),
                 (Some((_, Shading::Vista)), Some(m)) => ([None; 6], m.texture("_NT")),
                 _ => ([None; 6], material.and_then(|m| m.texture("Normal"))),
             };
-            Some(lod.section(s, data).map(|geometry| Section {
-                lod: k,
-                geometry,
-                texture: look.map(|l| l.0),
-                layers,
-                normal_map,
-                shading: look.map(|l| l.1).unwrap_or_default(),
+            Some(lod.section(s, data).map(|mut geometry| {
+                if second && geometry.uvs2.is_some() {
+                    geometry.uvs = geometry.uvs2.take();
+                }
+                Section {
+                    lod: k,
+                    geometry,
+                    texture: look.and_then(|l| l.0),
+                    layers,
+                    normal_map,
+                    shading: look.map(|l| l.1).unwrap_or_default(),
+                }
             }))
         })
         .collect()
@@ -984,6 +1108,104 @@ mod tests {
         s.texture = Some([texture; 16]);
         s.shading = shading;
         s
+    }
+
+    #[test]
+    fn a_cars_materials_are_drawn_in_their_shaders_colours_and_maps() {
+        let m = |vectors: &[(&str, [f32; 4])], textures: &[(&str, u8)]| Material {
+            vectors: vectors.iter().map(|&(n, v)| (n.into(), v)).collect(),
+            textures: (textures.iter())
+                .map(|&(n, t)| TextureParameter {
+                    name: n.into(),
+                    texture: Some([t; 16]),
+                })
+                .collect(),
+            ..Material::default()
+        };
+        let look = |shader: &str, section: &str, m: &Material| {
+            car_look(&format!("Vehicles/Shaders/{shader}"), section, m)
+                .map(|l| (l.texture, l.shading, l.second))
+        };
+        let solid = |colour| Some((None, Shading::Solid { colour }, false));
+        let paint = m(&[("Ext_Carpaint_Diffuse", [0.443, 0.086, 0.01, 1.0])], &[]);
+        assert_eq!(
+            look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &paint),
+            solid([0.443, 0.086, 0.01])
+        );
+        let caliper = m(&[("Ext_Caliper_Diffuse", [0.3, 0.1, 0.0, 1.0])], &[]);
+        assert_eq!(
+            look("cs_pbr_caliper_high", "", &caliper),
+            solid([0.3, 0.1, 0.0])
+        );
+        let glass = m(
+            &[
+                ("C_ClearGlass", [0.9; 4]),
+                ("C_RedGlass", [0.8, 0.0, 0.0, 0.0]),
+                ("C_OrangeGlass", [0.7, 0.2, 0.0, 0.0]),
+            ],
+            &[],
+        );
+        assert_eq!(
+            look("Roboto/CS_LGlass", "M_LGlass_InnerRed_Max", &glass),
+            solid([0.8, 0.0, 0.0])
+        );
+        assert_eq!(
+            look("Roboto/CS_LGlass", "M_LGlass_InnerClear_Low", &glass),
+            solid([0.9; 3])
+        );
+        assert_eq!(look("cs_pbr_glass_max", "", &paint), solid(CAR_GLASS));
+        assert_eq!(look("cs_pbr_tire_max", "", &paint), solid(CAR_RUBBER));
+        // Its own map first, else the one map its shader binds; the trim's swatches
+        // at the second coordinates.
+        let badge = m(
+            &[],
+            &[("T_Normalmap", 1), ("T_Diffuse", 2), ("noisemap", 3)],
+        );
+        assert_eq!(
+            look("cs_pbr_badge_max", "", &badge),
+            Some((Some([2; 16]), Shading::Colour, false))
+        );
+        let chassis = m(
+            &[],
+            &[("shared_car_chassis_d", 4), ("shared_car_chassis_n", 5)],
+        );
+        assert_eq!(
+            look("cs_pbr_chassis_max", "", &chassis),
+            Some((Some([4; 16]), Shading::Colour, false))
+        );
+        let trim = m(&[], &[("swatches_d", 6), ("swatches_m", 7)]);
+        assert_eq!(
+            look("cs_pbr_opaque_max", "", &trim),
+            Some((Some([6; 16]), Shading::Colour, true))
+        );
+        let two = m(&[], &[("a_d", 6), ("b_d", 7)]);
+        assert_eq!(
+            look("cs_pbr_opaque_max", "", &two),
+            None,
+            "which is unclear"
+        );
+        assert_eq!(car_look("shaders/props", "", &badge), None, "not a car's");
+    }
+
+    #[test]
+    fn one_colour_is_drawn_without_a_texture() {
+        let mut s = triangle();
+        s.shading = Shading::Solid {
+            colour: [0.5, 0.1, 0.0],
+        };
+        let zone = Zone {
+            meshes: vec![mesh("paint")],
+            placements: vec![at(0, 0.0)],
+            ..Zone::default()
+        };
+        let scene = build(&zone, |_| Ok(Model::whole(vec![s.clone()])));
+        assert_eq!(scene.draws[0].texture, None);
+        assert_eq!(
+            scene.draws[0].shading,
+            Shading::Solid {
+                colour: [0.5, 0.1, 0.0]
+            }
+        );
     }
 
     #[test]
@@ -1764,7 +1986,7 @@ mod tests {
             count[match d.shading {
                 Shading::Colour | Shading::Ground | Shading::Parallax(_) => 0,
                 Shading::Cutout | Shading::Vista => 1,
-                Shading::Grey { .. } => 2,
+                Shading::Grey { .. } | Shading::Solid { .. } => 2,
                 Shading::Asphalt(_) => 3,
                 Shading::Decal { .. } => 4,
             }] += 1;

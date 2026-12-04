@@ -22,7 +22,7 @@ var<immediate> push: Push;
 
 // How a draw's colour comes from its texture (zone.rs, Look).
 struct Look {
-    // Multiplies the colour; w = 1: the texture's red as grey.
+    // Multiplies the colour; w = 1: the texture's red as grey; w = 2: this alone.
     tint: vec4<f32>,
     // A decal's opacity: the texture's blue and alpha weighted by select.xy,
     // times opacity.x.
@@ -201,7 +201,12 @@ fn linear(x: f32) -> f32 {
     return select(pow((x + 0.055) / 1.055, 2.4), x / 12.92, x <= 0.04045);
 }
 
+// The texture's colour, or its red as grey (tint.w 1), times the tint; the tint alone
+// (tint.w 2: one colour, scene.rs Shading::Solid).
 fn albedo(c: vec4<f32>) -> vec3<f32> {
+    if look.tint.w > 1.5 {
+        return look.tint.rgb;
+    }
     return select(c.rgb, vec3(c.r), look.tint.w > 0.5) * look.tint.rgb;
 }
 

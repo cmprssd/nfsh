@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
-use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform};
+use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform, vec3};
 use crate::store::Store;
 use crate::{Result, bail};
 
@@ -47,6 +47,9 @@ pub struct Car {
     pub wheels: Vec<Wheel>,
     /// The parts that couldn't be fitted, and why.
     pub left_out: Vec<String>,
+    /// Its paint as sold, linear RGB: the item's `DefaultPaint`, which the paint
+    /// shaders take as `Ext_Carpaint_Diffuse`; `None` when the item has none.
+    pub paint: Option<[f32; 3]>,
 }
 
 /// One of a car's parts: its mesh and where it goes.
@@ -573,9 +576,12 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         &Partition::parse(&aero)?,
         &Partition::parse(&steering)?,
     )?;
-    // The parts are for the look: a car without them still drives.
+    // The parts and paint are for the look: a car without them still drives.
     let (parts, wheels, left_out) =
         fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
+    let paint = ebx(store, &format!("items/{car}/{car}"))
+        .ok()
+        .and_then(|d| default_paint(&Partition::parse(&d).ok()?));
     Ok(Car {
         name: car,
         mesh,
@@ -583,7 +589,15 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         parts,
         wheels,
         left_out,
+        paint,
     })
+}
+
+/// The `DefaultPaint` of the car item in `p` (its first instance), if it has one.
+pub fn default_paint(p: &Partition) -> Option<[f32; 3]> {
+    let o = p.object(p.instances.first()?);
+    let v = field(p, o, "DefaultPaint").ok()??;
+    vec3(p, Some(v)).ok()
 }
 
 #[cfg(test)]
@@ -695,6 +709,7 @@ mod tests {
             parts: Vec::new(),
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],
             left_out: Vec::new(),
+            paint: None,
         };
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();

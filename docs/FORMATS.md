@@ -1701,6 +1701,43 @@ The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car'
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on
 the GT-R, its inside sized to the rim), the origin stands 0.15 m above the ground.
 
+### Car materials
+
+Worked out on 2026-12-04 from the GT-R's 37 meshes, its item and the programs. A car's
+materials name few parameters: the paint (`CS_PBR_CarPaint_Max`) and the windows only
+`Ext_T_Livery_*` (`default_black`) and a damage mask, the chassis and the trim
+(`CS_PBR_Opaque_Max`) none or that mask alone. The rest is their shader's, in the
+cars' own shader database, `vehicles/globalvehiclesharedbundle/shaderdb` (not Palm
+City's): the same layout ("Terrain layers"), 707 blocks, then 782 programs (count at
+0xB4590) and 10228 permutations (count at 0xBD840). A shader's permutations have
+several blocks (a depth-only one names nothing); the fullest names its constants with
+their defaults and the textures it binds itself, by name hash. `Ext_` constants are set
+by the game.
+
+- **Paint**: `Ext_Carpaint_Diffuse` (default 0.5 grey), which the game sets from the
+  car item's `DefaultPaint` (GT-R: 0.443, 0.086, 0.01); the program takes it as it is
+  (linear, no gamma step), and only where the vertex's selector is 0.99 or more; under
+  that it reads the trim swatches (`trimswatches_da`, cell `SwatchNum` × selector).
+  The item's `Material` (0.19, 0, 0) times `IndexMulitplier` (16) picks the paint type
+  (gloss, metallic, ...) in a switch.
+- **Trim** (`CS_PBR_Opaque_Max`, `M_Opaque_ChromeSmooth_Max` and the like): the
+  shader's `swatches_d` (16 by 16 cells, 64 px each: greys, chrome, colours), read at
+  `(v4.w, v5.w)`, the second texture coordinates (`TEXCOORD1`; the program's detail
+  and rain read `(v2.w, v3.w)` times their tiling, `TEXCOORD0`).
+- **Chassis**: the shader's `shared_car_chassis_d` (`UsePaintColor` 0).
+- **Light glass** (`Roboto/CS_LGlass`, `CS_PBR_LightGlass_*`): the program chooses
+  `C_ClearGlass`, `C_RedGlass`, `C_OrangeGlass` or `C_MiscGlass` by a per-vertex
+  index; the material's name says which (`M_LGlass_InnerRed_Max`,
+  `M_LightGlass_Orange_SetB_Low`), and a red one sets its own `C_RedGlass`. The
+  vertex colour's alpha comes in fifths (0.2 to 0.8) and differs left and right: the
+  light's function, not its glass.
+- **One colour**: calipers `Ext_Caliper_Diffuse` (the material's, 0.314, 0.089,
+  0.006), grilles `DiffuseColor` or `Diffuse`, rims `Ext_Rim_Main_Diffuse` (0.527),
+  tyres a texture-less rubber with `shared_tire_01_m`, windows `Ext_WindowTint` (1, so
+  clear) over what is behind them.
+- **Own textures**: `T_Diffuse` (badges, engine, interior, light buckets, brake discs,
+  rim badges), `Ext_T_LicensePlate_Diffuse`.
+
 ## Cinematic dialogue
 
 A real-time cinematic's lines are a `LocalizedWaveAsset` under

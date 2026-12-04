@@ -1973,3 +1973,33 @@ next.
   calipers on the body, the wheels on the ground. Still grey: the materials are the
   next PR.
 
+## 2026-12-04: The car's materials
+
+- **The cars' shader database is read with its own offsets** (programs' count at
+  0xB4590, permutations' at 0xBD840), as Palm City's is with its own: the sections
+  between the blocks and the programs are still not worked out. Found by where its
+  permutations' name records start (each shader's name hash 32 bytes apart) and the
+  program count that fits before them. Decided by Claude, pending review.
+- **A material takes its shader's fullest block**: the constants it doesn't set at their
+  defaults, and the textures the shader binds named as the texture is
+  (`shared_car_chassis_d`), since blocks bind textures by name hash, not by parameter.
+  Decided by Claude, pending review.
+- **The paint is the item's `DefaultPaint`, linear**, drawn as one colour over the
+  whole paint section: the program's swatch branch (where the vertex's selector is
+  under 0.99: the body's black trim) and the paint types are left for later. Decided
+  by Claude, pending review.
+- **Light glass is coloured by its material's name** (red, orange, else clear), not by
+  the program's per-vertex index, whose input the vertex program would tell; the
+  vertex colour's alpha was tried and is the light's function (left and right
+  differ). Decided by Claude, pending review.
+- **Windows are opaque and near black** (0.02), **tyres a rubber 0.03**, both linear:
+  Heat's windows are see-through and its tyres take their `_m` map; a blend pass and
+  the material maps are later work. Decided by Claude, pending review.
+- **Metal swatches are drawn as their colour**, lighter than Heat draws them (its
+  metals take their colour as reflectance, `swatches_m` the metalness). Decided by
+  Claude, pending review.
+- **Checked headless** (`--drive --shot`, zone 495, `--camera 3780,83.5,3010,40,-4`,
+  with `--orbit 0`, `90` and `200`; the original not run): the body orange, the
+  windows dark, the tail lights red, the side markers amber, the headlights clear,
+  rims silver, calipers bronze, badges and plate textured; the lower trim and exhaust
+  tips light grey.
