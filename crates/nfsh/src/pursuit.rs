@@ -70,10 +70,55 @@ pub fn chase(cop: &Car, h: &Handling, target: &Car) -> Input {
     }
 }
 
-/// The pursuit's clock and when it last said how far the cop is.
+/// The player is being busted once within this many metres of the cop and slower
+/// than [`START_BUST_SPEED`] (`Gameplay/Tweakables/Chase_StartBustDistance`).
+pub const START_BUST_DISTANCE: f32 = 7.0;
+/// m/s (`Chase_StartBustSpeed`).
+pub const START_BUST_SPEED: f32 = 9.0;
+/// Busting goes on while within this many metres and slower than [`END_BUST_SPEED`]
+/// (`Chase_EndBustDistance`, `Chase_EndBustSpeed`).
+pub const END_BUST_DISTANCE: f32 = 10.0;
+pub const END_BUST_SPEED: f32 = 13.0;
+/// Seconds of busting to be busted (`Chase_BustingTime`).
+pub const BUSTING_TIME: f32 = 5.2;
+/// How fast the busting runs back down out of it, against the time it fills in
+/// (`Gameplay/GameModes/AcceleratingTimeToEscapeBusting`).
+pub const ESCAPE_BUSTING_RATE: f32 = 1.0;
+/// Further from the cop than this many metres, the player is out of its range
+/// (decided by Claude, pending review: no distance was found in the data; about
+/// three times `ChaseFarBustDistance`, 50 m).
+pub const RANGE: f32 = 150.0;
+/// Seconds out of range before the cop loses the player and searches
+/// (`Gameplay/Cops/PursuitOutOfRangeTimeLimit`).
+pub const OUT_OF_RANGE_TIME: f32 = 5.0;
+/// Seconds the cop searches before the player has escaped
+/// (`Gameplay/Cops/CopSearchDuration`).
+pub const SEARCH_TIME: f32 = 30.0;
+
+/// Where a pursuit stands.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Phase {
+    /// The cop has the player in range.
+    #[default]
+    Chase,
+    /// Out of range this many seconds.
+    OutOfRange(f32),
+    /// Lost, the cop searching this many seconds.
+    Search(f32),
+    Busted,
+    Escaped,
+}
+
+/// The pursuit's clock, where it stands, how far the busting has run, and when it
+/// last said how far the cop is.
 #[derive(Debug, Clone, Default)]
 pub struct Pursuit {
     pub ticks: u64,
+    pub phase: Phase,
+    /// Seconds of busting run, up to [`BUSTING_TIME`].
+    pub busting: f32,
+    /// Whether the player is in the busting band now.
+    held: bool,
     reported: u64,
 }
 
@@ -83,16 +128,62 @@ impl Pursuit {
         format!("pursuit: started, {car} {gap:.0} m behind")
     }
 
-    /// One [`TICK`] with the cop `gap` metres from the target: a line every
-    /// [`REPORT_EVERY`] seconds saying how far.
-    pub fn tick(&mut self, gap: f32) -> Option<String> {
+    /// Whether the pursuit is over, busted or escaped.
+    pub fn over(&self) -> bool {
+        matches!(self.phase, Phase::Busted | Phase::Escaped)
+    }
+
+    /// One [`TICK`] with the cop `gap` metres from the player, who is going `speed`
+    /// m/s: busting runs up while the player is held slow near the cop (started
+    /// inside [`START_BUST_DISTANCE`] below [`START_BUST_SPEED`], kept inside
+    /// [`END_BUST_DISTANCE`] below [`END_BUST_SPEED`]) and back down out of it; out
+    /// of [`RANGE`] for [`OUT_OF_RANGE_TIME`] the cop searches, and after
+    /// [`SEARCH_TIME`] more the player has escaped; back in range, the chase goes
+    /// on. Says so when it ends, and how far the cop is every [`REPORT_EVERY`]
+    /// seconds until then.
+    pub fn tick(&mut self, gap: f32, speed: f32) -> Option<String> {
+        if self.over() {
+            return None;
+        }
         self.ticks += 1;
+        let t = self.ticks as f64 * f64::from(TICK);
+        let speed = speed.abs();
+        let (gap, speed) = (
+            if gap.is_nan() { f32::INFINITY } else { gap },
+            if speed.is_nan() { f32::INFINITY } else { speed },
+        );
+        self.held = if self.held {
+            gap < END_BUST_DISTANCE && speed < END_BUST_SPEED
+        } else {
+            gap < START_BUST_DISTANCE && speed < START_BUST_SPEED
+        };
+        self.busting = if self.held {
+            self.busting + TICK
+        } else {
+            self.busting - TICK * ESCAPE_BUSTING_RATE
+        }
+        .clamp(0.0, BUSTING_TIME);
+        self.phase = match self.phase {
+            _ if self.busting >= BUSTING_TIME => Phase::Busted,
+            _ if gap <= RANGE => Phase::Chase,
+            Phase::Chase => Phase::OutOfRange(TICK),
+            Phase::OutOfRange(s) if s + TICK >= OUT_OF_RANGE_TIME => Phase::Search(0.0),
+            Phase::OutOfRange(s) => Phase::OutOfRange(s + TICK),
+            Phase::Search(s) if s + TICK >= SEARCH_TIME => Phase::Escaped,
+            Phase::Search(s) => Phase::Search(s + TICK),
+            done => done,
+        };
+        match self.phase {
+            Phase::Busted => return Some(format!("pursuit: busted at {t:.1} s")),
+            Phase::Escaped => return Some(format!("pursuit: escaped at {t:.1} s")),
+            _ => {}
+        }
         let every = (REPORT_EVERY / f64::from(TICK)).round() as u64;
         if self.ticks - self.reported < every {
             return None;
         }
         self.reported = self.ticks;
-        let t = self.ticks as f64 * f64::from(TICK);
+        let gap = if gap.is_finite() { gap } else { f32::NAN };
         Some(format!("pursuit: {t:.0} s, cop {gap:.1} m away"))
     }
 }
@@ -175,7 +266,9 @@ mod tests {
     fn the_distance_is_said_every_few_seconds() {
         let mut p = Pursuit::default();
         let every = (REPORT_EVERY / f64::from(TICK)).round() as usize;
-        let lines: Vec<String> = (0..every * 2 + 1).filter_map(|_| p.tick(12.34)).collect();
+        let lines: Vec<String> = (0..every * 2 + 1)
+            .filter_map(|_| p.tick(12.34, 30.0))
+            .collect();
         assert_eq!(
             lines,
             [
@@ -187,5 +280,63 @@ mod tests {
             p.start_line("car_x", 29.6),
             "pursuit: started, car_x 30 m behind"
         );
+    }
+
+    /// Ticks `p` for `seconds` with the cop `gap` metres off and the player at
+    /// `speed`; the lines said.
+    fn run(p: &mut Pursuit, seconds: f32, gap: f32, speed: f32) -> Vec<String> {
+        (0..(seconds / TICK).round() as usize)
+            .filter_map(|_| p.tick(gap, speed))
+            .filter(|l| !l.contains(" m away"))
+            .collect()
+    }
+
+    #[test]
+    fn a_player_held_still_by_the_cop_is_busted() {
+        let mut p = Pursuit::default();
+        assert_eq!(
+            run(&mut p, BUSTING_TIME - 0.1, 5.0, 0.0),
+            Vec::<String>::new()
+        );
+        assert_eq!(run(&mut p, 0.2, 5.0, 0.0), ["pursuit: busted at 5.2 s"]);
+        assert_eq!(p.phase, Phase::Busted);
+        // Over: nothing more is said, and the clock stops.
+        assert_eq!(run(&mut p, 10.0, 500.0, 50.0), Vec::<String>::new());
+        assert!(p.over());
+    }
+
+    #[test]
+    fn busting_needs_the_player_slow_and_close_and_runs_back_down() {
+        let mut p = Pursuit::default();
+        // Close but fast, or slow but too far to start: no busting.
+        run(&mut p, 10.0, 5.0, START_BUST_SPEED + 1.0);
+        run(&mut p, 10.0, START_BUST_DISTANCE + 1.0, 0.0);
+        assert_eq!(p.busting, 0.0);
+        // Started, it goes on out to the end band...
+        run(&mut p, 3.0, 5.0, 0.0);
+        run(&mut p, 1.0, END_BUST_DISTANCE - 0.5, END_BUST_SPEED - 0.5);
+        assert!((p.busting - 4.0).abs() < 0.05, "{}", p.busting);
+        // ...and runs back down once the player gets away.
+        run(&mut p, 2.0, 30.0, 30.0);
+        assert!((p.busting - 2.0).abs() < 0.05, "{}", p.busting);
+        assert_eq!(p.phase, Phase::Chase);
+    }
+
+    #[test]
+    fn a_player_out_of_range_long_enough_escapes() {
+        let mut p = Pursuit::default();
+        let far = RANGE + 50.0;
+        run(&mut p, OUT_OF_RANGE_TIME - 0.5, far, 60.0);
+        assert!(matches!(p.phase, Phase::OutOfRange(_)), "{:?}", p.phase);
+        // Back in range: the chase goes on, and it starts again.
+        run(&mut p, 1.0, 20.0, 60.0);
+        assert_eq!(p.phase, Phase::Chase);
+        let lines = run(&mut p, OUT_OF_RANGE_TIME + SEARCH_TIME + 1.0, far, 60.0);
+        assert_eq!(lines, ["pursuit: escaped at 40.5 s"]);
+        assert_eq!(p.phase, Phase::Escaped);
+        // A NaN distance counts as out of range, not as caught.
+        let mut p = Pursuit::default();
+        run(&mut p, 10.0, f32::NAN, f32::NAN);
+        assert!(matches!(p.phase, Phase::Search(_)), "{:?}", p.phase);
     }
 }

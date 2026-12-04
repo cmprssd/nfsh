@@ -309,10 +309,33 @@ impl Driving {
             self.tick(input);
             if let Some(cop) = &mut self.cop {
                 let d = &mut cop.driving;
-                let chasing = pursuit::chase(&d.car, &d.handling, &self.car);
-                d.tick(chasing);
+                // Once the pursuit is over the cop pulls up (in reverse the
+                // throttle brakes).
+                let held = if cop.pursuit.over() {
+                    let v = d.car.speed;
+                    Input {
+                        brake: if v >= STOPPED { 1.0 } else { 0.0 },
+                        throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
+                        steer: 0.0,
+                    }
+                } else {
+                    pursuit::chase(&d.car, &d.handling, &self.car)
+                };
+                d.tick(held);
+                collide_cars(
+                    Meeting {
+                        car: &mut self.car,
+                        body: &self.body,
+                        handling: &self.handling,
+                    },
+                    Meeting {
+                        car: &mut d.car,
+                        body: &d.body,
+                        handling: &d.handling,
+                    },
+                );
                 let gap = pursuit::distance(d.car.position, self.car.position);
-                if let Some(line) = cop.pursuit.tick(gap) {
+                if let Some(line) = cop.pursuit.tick(gap, self.car.speed) {
                     eprintln!("{line}");
                 }
             }
@@ -695,9 +718,7 @@ impl Car {
         let reach = body.half[0].hypot(body.half[1]) + 0.1;
         let c = centre(self);
         let walls = surface.walls_in([c[0] - reach, c[1] - reach], [c[0] + reach, c[1] + reach]);
-        let m = h.mass.max(1.0);
-        let [bw, _, bl] = h.powertrain.collision_box;
-        let inertia = (m * (bw * bw + bl * bl) / 12.0).max(1.0);
+        let (m, inertia) = mass_and_inertia(h);
         let mut touched = 0;
         for wall in walls {
             let Some(seg) = across(wall, band) else {
@@ -732,6 +753,14 @@ impl Car {
         touched
     }
 
+    /// Sets the car's velocity on the level (x, z) and its turn, rad/s about up.
+    fn set_motion(&mut self, v: [f32; 2], omega: f32) {
+        let (forward, right) = self.axes();
+        self.speed = v[0] * forward[0] + v[1] * forward[2];
+        self.slide = v[0] * right[0] + v[1] * right[2];
+        self.yaw_rate = omega.to_degrees();
+    }
+
     /// The car's velocity on the level (x, z) and its turn, rad/s about up.
     fn motion(&self) -> ([f32; 2], f32) {
         let (forward, right) = self.axes();
@@ -762,10 +791,7 @@ impl Car {
         let jt = (-along / (1.0 / m + lever(t).powi(2) / inertia))
             .clamp(-WALL_FRICTION * j, WALL_FRICTION * j);
         push(t, jt, &mut v, &mut omega);
-        let (forward, right) = self.axes();
-        self.speed = v[0] * forward[0] + v[1] * forward[2];
-        self.slide = v[0] * right[0] + v[1] * right[2];
-        self.yaw_rate = omega.to_degrees();
+        self.set_motion(v, omega);
     }
 
     /// Rides the body `dt` seconds (best [`TICK`]) on its springs, dampers and
@@ -935,6 +961,157 @@ pub const RESTITUTION: f32 = 0.1;
 /// The friction between the car's body and a wall, of the blow (decided by Claude,
 /// pending review: painted metal on concrete).
 pub const WALL_FRICTION: f32 = 0.3;
+
+/// Of two cars' speed into each other, what comes back out (the tuning's
+/// `VehicleVsVehicleBounceScalar`, 0.125 on the cars read).
+pub const CAR_RESTITUTION: f32 = 0.125;
+/// The friction between two cars' bodies, of the blow (decided by Claude, pending
+/// review: as [`WALL_FRICTION`]).
+pub const CAR_FRICTION: f32 = 0.3;
+
+/// The car `h`'s mass, kg, and its turning inertia about up from its tuning's
+/// collision inertia box, kg m².
+fn mass_and_inertia(h: &Handling) -> (f32, f32) {
+    let m = h.mass.max(1.0);
+    let [bw, _, bl] = h.powertrain.collision_box;
+    (m, (m * (bw * bw + bl * bl) / 12.0).max(1.0))
+}
+
+/// One car of two meeting: its state, body and handling.
+pub struct Meeting<'a> {
+    pub car: &'a mut Car,
+    pub body: &'a Body,
+    pub handling: &'a Handling,
+}
+
+/// Where `car`'s box is in plan: its centre and its forward and right axes.
+fn plan(car: &Car, body: &Body) -> ([f32; 2], [f32; 2], [f32; 2]) {
+    let (forward, right) = car.axes();
+    let (f, r) = ([forward[0], forward[2]], [right[0], right[2]]);
+    let c = [
+        car.position[0] + f[0] * body.centre[1] + r[0] * body.centre[0],
+        car.position[2] + f[1] * body.centre[1] + r[1] * body.centre[0],
+    ];
+    (c, f, r)
+}
+
+/// The corners of the box at `c` with axes `f`, `r` and half sizes `half`.
+fn corners(c: [f32; 2], f: [f32; 2], r: [f32; 2], half: [f32; 2]) -> [[f32; 2]; 4] {
+    [[-1.0f32, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]].map(|[a, b]| {
+        [
+            c[0] + r[0] * a * half[0] + f[0] * b * half[1],
+            c[1] + r[1] * a * half[0] + f[1] * b * half[1],
+        ]
+    })
+}
+
+/// Two cars' bodies meeting, seen in plan as boxes where their height bands
+/// overlap: they are pushed apart along the shortest way out, each by its share of
+/// the depth (the heavier moves less), and their velocities into each other at the
+/// point of contact are taken out ([`CAR_RESTITUTION`] of it back), with
+/// [`CAR_FRICTION`] across it, an equal and opposite impulse on each that turns it
+/// as the blow's place says against its collision inertia box: the impulse
+/// [`Car::collide`] gives against a wall, between two bodies that both move.
+/// Returns whether they touched.
+pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
+    let (ya, yb) = (a.car.position[1], b.car.position[1]);
+    if ya + a.body.top <= yb + b.body.bottom || yb + b.body.top <= ya + a.body.bottom {
+        return false;
+    }
+    let (ca, fa, ra) = plan(a.car, a.body);
+    let (cb, fb, rb) = plan(b.car, b.body);
+    let d = [ca[0] - cb[0], ca[1] - cb[1]];
+    // The separating axes: each box's two; the shallowest overlap is the way out,
+    // turned to point from b to a.
+    let mut best: Option<([f32; 2], f32)> = None;
+    for axis in [ra, fa, rb, fb] {
+        let reach = |f: [f32; 2], r: [f32; 2], half: [f32; 2]| {
+            half[0] * dot(axis, r).abs() + half[1] * dot(axis, f).abs()
+        };
+        let along = dot(d, axis);
+        let depth = reach(fa, ra, a.body.half) + reach(fb, rb, b.body.half) - along.abs();
+        if depth.is_nan() || depth <= 0.0 {
+            return false;
+        }
+        let out = if along >= 0.0 {
+            axis
+        } else {
+            [-axis[0], -axis[1]]
+        };
+        if best.is_none_or(|(_, d)| depth < d) {
+            best = Some((out, depth));
+        }
+    }
+    let Some((n, depth)) = best else {
+        return false;
+    };
+    let ((ma, ia), (mb, ib)) = (mass_and_inertia(a.handling), mass_and_inertia(b.handling));
+    let (sa, sb) = (mb / (ma + mb), ma / (ma + mb));
+    a.car.position[0] += n[0] * depth * sa;
+    a.car.position[2] += n[1] * depth * sa;
+    b.car.position[0] -= n[0] * depth * sb;
+    b.car.position[2] -= n[1] * depth * sb;
+    // Where the blow lands: amid the corners of either box inside the other (two
+    // faces meeting square have two each, so the blow lands in their middle); else
+    // midway between them.
+    let (ca, fa, ra) = plan(a.car, a.body);
+    let (cb, fb, rb) = plan(b.car, b.body);
+    let inside_other: Vec<[f32; 2]> = (corners(ca, fa, ra, a.body.half).into_iter())
+        .filter(|p| inside(*p, cb, fb, rb, b.body.half, 0.05))
+        .chain(
+            corners(cb, fb, rb, b.body.half)
+                .into_iter()
+                .filter(|p| inside(*p, ca, fa, ra, a.body.half, 0.05)),
+        )
+        .collect();
+    let point = if inside_other.is_empty() {
+        [(ca[0] + cb[0]) / 2.0, (ca[1] + cb[1]) / 2.0]
+    } else {
+        let k = inside_other.len() as f32;
+        let sum = inside_other
+            .iter()
+            .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
+        [sum[0] / k, sum[1] / k]
+    };
+    let arm_a = [point[0] - a.car.position[0], point[1] - a.car.position[2]];
+    let arm_b = [point[0] - b.car.position[0], point[1] - b.car.position[2]];
+    let (mut va, mut wa) = a.car.motion();
+    let (mut vb, mut wb) = b.car.motion();
+    // A turn about up moves a point at (x, z) by (z, -x) per radian.
+    let at = |v: [f32; 2], w: f32, arm: [f32; 2]| [v[0] + w * arm[1], v[1] - w * arm[0]];
+    let lever = |arm: [f32; 2], d: [f32; 2]| arm[1] * d[0] - arm[0] * d[1];
+    let relative = |va: [f32; 2], wa: f32, vb: [f32; 2], wb: f32| {
+        let (pa, pb) = (at(va, wa, arm_a), at(vb, wb, arm_b));
+        [pa[0] - pb[0], pa[1] - pb[1]]
+    };
+    let share = |d: [f32; 2]| {
+        1.0 / ma + 1.0 / mb + lever(arm_a, d).powi(2) / ia + lever(arm_b, d).powi(2) / ib
+    };
+    let push =
+        |d: [f32; 2], j: f32, va: &mut [f32; 2], wa: &mut f32, vb: &mut [f32; 2], wb: &mut f32| {
+            *va = [va[0] + d[0] * j / ma, va[1] + d[1] * j / ma];
+            *wa += lever(arm_a, d) * j / ia;
+            *vb = [vb[0] - d[0] * j / mb, vb[1] - d[1] * j / mb];
+            *wb -= lever(arm_b, d) * j / ib;
+        };
+    let into = dot(relative(va, wa, vb, wb), n);
+    if into < 0.0 {
+        let j = -(1.0 + CAR_RESTITUTION) * into / share(n);
+        push(n, j, &mut va, &mut wa, &mut vb, &mut wb);
+        let t = [-n[1], n[0]];
+        let along = dot(relative(va, wa, vb, wb), t);
+        let jt = (-along / share(t)).clamp(-CAR_FRICTION * j, CAR_FRICTION * j);
+        push(t, jt, &mut va, &mut wa, &mut vb, &mut wb);
+        if [va[0], va[1], wa, vb[0], vb[1], wb]
+            .iter()
+            .all(|x| x.is_finite())
+        {
+            a.car.set_motion(va, wa);
+            b.car.set_motion(vb, wb);
+        }
+    }
+    true
+}
 
 /// The car's body as the walls see it: its footprint, a box in its own space (x
 /// right, z forward, from its centre of mass), and the heights above the ground its
@@ -1780,6 +1957,140 @@ mod tests {
             }
         }
         nose
+    }
+
+    /// Whether the two GT-R bodies at `a` and `b` overlap in plan, by more than a
+    /// millimetre.
+    fn overlapping(a: &Car, b: &Car) -> bool {
+        let bd = body();
+        let shrunk = Body {
+            half: bd.half.map(|h| h - 0.001),
+            ..bd
+        };
+        let (h, mut a, mut b) = (gtr(), *a, *b);
+        collide_cars(
+            Meeting {
+                car: &mut a,
+                body: &shrunk,
+                handling: &h,
+            },
+            Meeting {
+                car: &mut b,
+                body: &shrunk,
+                handling: &h,
+            },
+        )
+    }
+
+    /// Steps the two cars `seconds` with nothing held, meeting each tick on flat
+    /// ground; whether they ever overlapped after a tick.
+    fn meet(a: &mut Car, b: &mut Car, seconds: f32) -> bool {
+        let (h, bd) = (gtr(), body());
+        let mut overlapped = false;
+        for _ in 0..(seconds / TICK).round() as usize {
+            a.step(&h, Input::default(), TICK);
+            b.step(&h, Input::default(), TICK);
+            collide_cars(
+                Meeting {
+                    car: a,
+                    body: &bd,
+                    handling: &h,
+                },
+                Meeting {
+                    car: b,
+                    body: &bd,
+                    handling: &h,
+                },
+            );
+            overlapped |= overlapping(a, b);
+        }
+        overlapped
+    }
+
+    #[test]
+    fn two_cars_that_meet_push_apart_without_overlapping() {
+        // Head on, each at 15 m/s, 20 m apart.
+        let mut a = Car::new([0.0, 0.0, 0.0], 0.0);
+        let mut b = Car::new([0.0, 0.0, 20.0], 180.0);
+        a.speed = 15.0;
+        b.speed = 15.0;
+        assert!(!meet(&mut a, &mut b, 3.0));
+        // They stopped each other and bounced a little apart, still in line.
+        assert!(
+            a.speed.abs() < 3.0 && b.speed.abs() < 3.0,
+            "{} {}",
+            a.speed,
+            b.speed
+        );
+        assert!(b.position[2] - a.position[2] >= 2.0 * body().half[1] - 0.01);
+        assert!(
+            a.position[0].abs() < 0.01 && a.yaw_rate.abs() < 0.1,
+            "{a:?}"
+        );
+
+        // Rear-ended, just touching: momentum is kept, and of the speed between
+        // them CAR_RESTITUTION comes back: equal masses share it out.
+        let (h, bd) = (gtr(), body());
+        let mut a = Car::new([0.0, 0.0, 0.0], 0.0);
+        let mut b = Car::new([0.0, 0.0, 2.0 * bd.half[1] - 0.01], 0.0);
+        a.speed = 20.0;
+        assert!(collide_cars(
+            Meeting {
+                car: &mut a,
+                body: &bd,
+                handling: &h
+            },
+            Meeting {
+                car: &mut b,
+                body: &bd,
+                handling: &h
+            },
+        ));
+        let (ea, eb) = (
+            10.0 * (1.0 - CAR_RESTITUTION),
+            10.0 * (1.0 + CAR_RESTITUTION),
+        );
+        assert!((a.speed - ea).abs() < 1e-3 && (b.speed - eb).abs() < 1e-3);
+        assert!(!overlapping(&a, &b));
+
+        // T-boned off centre: the one hit turns.
+        let mut a = Car::new([-6.0, 0.0, 1.5], 90.0);
+        let mut b = Car::new([0.0, 0.0, 0.0], 0.0);
+        a.speed = 15.0;
+        assert!(!meet(&mut a, &mut b, 0.5));
+        assert!(b.yaw_rate.abs() > 5.0, "{}", b.yaw_rate);
+        assert!(b.slide > 1.0, "{}", b.slide);
+    }
+
+    #[test]
+    fn cars_apart_or_at_other_heights_do_not_meet() {
+        let (h, bd) = (gtr(), body());
+        let mut a = Car::new([0.0, 0.0, 0.0], 0.0);
+        let mut b = Car::new([2.5, 0.0, 0.0], 0.0);
+        let meets = |a: &mut Car, b: &mut Car| {
+            collide_cars(
+                Meeting {
+                    car: a,
+                    body: &bd,
+                    handling: &h,
+                },
+                Meeting {
+                    car: b,
+                    body: &bd,
+                    handling: &h,
+                },
+            )
+        };
+        assert!(!meets(&mut a, &mut b));
+        // Side by side but one on a bridge above.
+        b.position = [1.0, 5.0, 0.0];
+        assert!(!meets(&mut a, &mut b));
+        // On top of each other, a NaN speed: pushed apart, the speeds left alone.
+        b.position = [0.0, 0.0, 1.0];
+        b.speed = f32::NAN;
+        assert!(meets(&mut a, &mut b));
+        assert!(a.position.iter().all(|x| x.is_finite()));
+        assert_eq!(a.speed, 0.0);
     }
 
     #[test]

@@ -2313,3 +2313,41 @@ Claude, pending review.
   owner's data (1700 kg, 487 lb-ft, 8 parts, 4 wheels). Headless `--drive --race
   d7_circuitrace_01 --cop --shot` on zone 544 shows it on the road 30 m behind the
   GT-R. Not driven live (no window opened unattended).
+
+## 2026-12-04: Cars colliding, and a pursuit's end
+
+With `--cop` the driven car and the cop collide (`drive::collide_cars`), and the pursuit
+ends in a bust or an escape (`pursuit::Pursuit`, FORMATS "Police cars"). Values are
+Heat's where its data has them; the rules joining them were decided by Claude, pending
+review, since how Heat applies them is in its executable.
+
+- **Two boxes, one impulse.** Each car's `Body` box in plan, where their height bands
+  overlap; the separating axes are the boxes' four; they are pushed apart by the
+  shallowest overlap, the heavier moving less; the blow lands amid the corners of
+  either box inside the other (two square faces give their middle, so a head-on hit
+  doesn't spin them); the impulse along the normal takes `VehicleVsVehicleBounceScalar`
+  (0.125) of the closing speed back, with friction 0.3 across, equal and opposite on the
+  two, each turning against its collision inertia box. The cop's tick runs, then the
+  collision, then the pursuit's tick.
+- **Busting.** Heat's start and end bands are taken as a hysteresis: busting starts
+  within 7 m below 9 m/s and goes on within 10 m below 13 m/s; it runs up to 5.2 s and
+  runs back down at 1× (`AcceleratingTimeToEscapeBusting`) out of the band; full, the
+  player is busted. Not used yet: `ChaseFarBustDistance`, `BustingMovementTrackerRadius`,
+  `BustingTimeLimitInCrash`, `BustTransitionDelay`, `Chase_SurrenderTimeLimit` (a
+  voluntary surrender), `PlayerMinSpeedForChaseStart` (the pursuit still starts at once).
+- **Escape.** Out of range for `PursuitOutOfRangeTimeLimit` (5 s) the cop has lost the
+  player and searches for `CopSearchDuration` (30 s); back in range at any point the
+  chase goes on; the search run out, they have escaped. The range is 150 m: no distance
+  was found in the data (about three times `ChaseFarBustDistance`). Line of sight isn't
+  checked (no visibility test against the world yet); the 3 s
+  `PursuitOutOfLineOfSightTimeLimit` waits for it.
+- **After the end** the pursuit's clock stops and the cop brakes to a stop and stays
+  there; nothing else changes (no heat, rep or fine yet).
+- **Checked**: unit tests: two cars head on push apart and stop each other without
+  overlapping after any tick or turning; a rear-end hit keeps momentum and returns 0.125
+  of the speed between them; an off-centre T-bone turns the car hit; cars apart or on
+  different levels don't meet, and a NaN speed is left alone. A player held still by the
+  cop is busted at 5.2 s; busting needs them slow and close and runs back down; one out
+  of range escapes after 35 s of it, a return to range resets that, and a NaN distance
+  counts as out of range. Headless `--drive --race d7_circuitrace_01 --cop --shot` on
+  zone 544 still draws (14.5 s). Not driven live (no window opened unattended).
