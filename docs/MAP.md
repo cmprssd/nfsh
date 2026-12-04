@@ -24,7 +24,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).

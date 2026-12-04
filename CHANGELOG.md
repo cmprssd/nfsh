@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.92.0] - 2026-12-04
+
+### Added
+
+- **The career on screen.** When a career is played (`view --drive` with a kept save,
+  or a race or chase), its bank (`$123,456`) and rep with the level reached
+  (`REP 4,200  LV 3`) show at the top right in Heat's HUD font.
+
 ## [0.91.0] - 2026-12-04
 
 ### Added

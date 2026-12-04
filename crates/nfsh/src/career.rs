@@ -238,6 +238,23 @@ pub fn store(path: &Path, save: &Save) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// `n` with its thousands grouped by commas, as Heat's HUD shows money and rep
+/// (`123,456`; `-1,500`).
+pub fn grouped(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut s = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if n < 0 {
+        s.push('-');
+    }
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            s.push(',');
+        }
+        s.push(c);
+    }
+    s
+}
+
 /// A career being played: the save, where it is kept, and Heat's values.
 pub struct Career {
     pub save: Save,
@@ -393,6 +410,21 @@ pub fn listing(c: &Career) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_group_their_thousands() {
+        let cases = [
+            (0, "0"),
+            (999, "999"),
+            (1000, "1,000"),
+            (123_456, "123,456"),
+        ];
+        for (n, text) in cases {
+            assert_eq!(grouped(n), text);
+        }
+        assert_eq!(grouped(-1_234_567), "-1,234,567");
+        assert_eq!(grouped(i64::MIN), "-9,223,372,036,854,775,808");
+    }
 
     fn progression() -> Progression {
         Progression {
