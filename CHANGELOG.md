@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-04
+
+### Added
+
+- **The driven car has its parts and wheels.** The GT-R's stock parts, read from its
+  item's sub-items and matched to its blueprint's customisation slots (bumpers,
+  fenders, skirts, hood, boot, mirrors, spoiler, diffuser, exhausts, lights, rims,
+  tyres, brake discs and calipers: 37 meshes), are placed on its body, and its four
+  wheels at the centres its blueprint gives. The wheels turn as the car rolls (the
+  distance over the tyre's radius, 0.34 m) and the front ones as it steers; the car
+  stands on them, 0.15 m up. Tyres are sized to their rims. Still drawn grey: the car's
+  materials are next.
+- `nfsh view --drive --orbit DEG` swings the chase camera round the car (90: at its
+  side), for shots of it.
+- `nfsh ebx` takes a partition's GUID as well as its name.
+
+### Fixed
+
+- The car drove on a rotated road or ground placement as if it were turned the other
+  way: the surface under it applied the placement's rotation transposed.
+
 ## [0.71.0] - 2026-12-04
 
 ### Added

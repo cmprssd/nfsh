@@ -3,9 +3,19 @@
 //! less the parts a player swaps: bumpers, wheels, spoilers) and one of tuning
 //! assets (`vehicles/tuning/<car>/`, a partition per system: chassis, engine,
 //! aerodynamics, steering and so on), which its `RaceVehicleConfig` brings together.
+//!
+//! The parts a car is sold with are the sub-items of its item (`items/<car>/<car>`):
+//! bumpers, lights, mirrors, wheels, tyres and so on, each naming the blueprints of
+//! its meshes by GUID, and for a wheel the corner it goes on. The car's blueprint
+//! (`vehicles/player/<car>/<car>`) has a customisation slot for each part, listing
+//! the meshes that can go there (`CustomizableMeshInfo`s, each with its blueprint's
+//! GUID and bundle), and its wheels (`RaceWheelComponentData`, their centres); a
+//! link joins each wheel's rim, tyre, brake disc and caliper slots to their wheel.
 
-use crate::ebx::Partition;
-use crate::level::{Mesh, float};
+use std::collections::HashMap;
+
+use crate::ebx::{Partition, Ref, Value};
+use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform};
 use crate::store::Store;
 use crate::{Result, bail};
 
@@ -26,12 +36,57 @@ pub struct Handling {
     pub max_steer: f32,
 }
 
-/// A drivable car: its name (`car_nissan_gtr_2017`), body mesh and handling.
+/// A drivable car: its name (`car_nissan_gtr_2017`), body mesh, handling, and the
+/// parts and wheels it is sold with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Car {
     pub name: String,
     pub mesh: Mesh,
     pub handling: Handling,
+    pub parts: Vec<Part>,
+    pub wheels: Vec<Wheel>,
+    /// The parts that couldn't be fitted, and why.
+    pub left_out: Vec<String>,
+}
+
+/// One of a car's parts: its mesh and where it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub mesh: Mesh,
+    /// In the car's space; for a wheel's part, in its wheel's (centred on it, x along
+    /// the axle), turned and scaled as it is fitted.
+    pub transform: Transform,
+    /// The wheel (an index into [`Car::wheels`]) the part goes round with, if any.
+    pub wheel: Option<usize>,
+    /// Whether it turns about the axle as the wheel rolls (a rim, tyre or brake disc;
+    /// not a caliper).
+    pub spins: bool,
+}
+
+/// One of a car's wheels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wheel {
+    /// Its centre in the car's space (which faces +z, its left at +x).
+    pub centre: [f32; 3],
+    /// Whether it steers.
+    pub front: bool,
+    /// Its rolling radius, the tyre's outside, in metres.
+    pub radius: f32,
+}
+
+/// The rolling radius taken for a wheel whose tyre isn't found: a road car's.
+pub const DEFAULT_RADIUS: f32 = 0.33;
+
+impl Car {
+    /// How far above the ground the car's origin stands: its wheels' radius less
+    /// their centres' height, on average; none for a car without wheels.
+    pub fn ride_height(&self) -> f32 {
+        if self.wheels.is_empty() {
+            return 0.0;
+        }
+        let sum: f32 = self.wheels.iter().map(|w| w.radius - w.centre[1]).sum();
+        (sum / self.wheels.len() as f32).max(0.0)
+    }
 }
 
 impl Handling {
@@ -84,6 +139,419 @@ fn mesh_of(p: &Partition) -> Result<Mesh> {
     bail!("{}: no mesh asset", p.name)
 }
 
+/// The partition `guid` of `store`, decompressed, and its name.
+fn ebx_by_guid(store: &Store, guid: &[u8; 16]) -> Result<(String, Vec<u8>)> {
+    let Some(at) = store.partitions(guid)?.next() else {
+        bail!("no partition {guid:02x?} in the store");
+    };
+    let Some((_, asset)) = store.ebx_at(at) else {
+        bail!("partition {guid:02x?} is listed but not held");
+    };
+    let data = store.entries()?.read(asset.location)?;
+    Ok((asset.name.clone(), data))
+}
+
+/// The partition GUID of import `r` of `p`, if `r` is an import.
+fn imported(p: &Partition, r: Ref) -> Option<[u8; 16]> {
+    match r {
+        Ref::Import(i) => p.imports.get(i).map(|i| i.partition),
+        _ => None,
+    }
+}
+
+/// A mesh blueprint an item fits: its GUID, the corner it goes on (the tag's
+/// partition) if it names one, and whether it is turned half round (the mesh made
+/// for the other side).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub blueprint: [u8; 16],
+    pub tag: Option<[u8; 16]>,
+    pub turned: bool,
+}
+
+/// What an item is, for fitting it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Role {
+    Body,
+    /// A rim: front or rear, and its diameter in metres.
+    Rim {
+        front: bool,
+        diameter: f32,
+    },
+    /// A tyre: front or rear, its meshes' widths and diameters (inside, outside).
+    Tyre {
+        front: bool,
+        inner: f32,
+        outer: f32,
+        width: f32,
+    },
+}
+
+/// One of a car's stock items: what it fits and what it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub fits: Vec<Fit>,
+    pub role: Role,
+}
+
+/// The meshes of one `MeshDescription` array.
+fn fits(p: &Partition, descriptions: &[Value]) -> Result<Vec<Fit>> {
+    let mut out = Vec::new();
+    for d in descriptions {
+        let Value::Struct(o) = *d else { continue };
+        let Some(Value::Guid(blueprint)) = field(p, o, "MeshGuid")? else {
+            continue;
+        };
+        let tag = match field(p, o, "Tag")? {
+            Some(Value::Class(r)) => imported(p, r),
+            _ => None,
+        };
+        let turned = matches!(field(p, o, "Rotate")?, Some(Value::Bool(true)));
+        out.push(Fit {
+            blueprint,
+            tag,
+            turned,
+        });
+    }
+    Ok(out)
+}
+
+impl Item {
+    /// The item in `p` (its first instance), `None` when it fits no mesh (an engine,
+    /// a tag, a slider). A tyre fits the meshes of its size whose inside is nearest
+    /// `rim` (the rim's diameter on its axle), else its first.
+    pub fn parse(p: &Partition, rim: impl Fn(bool) -> Option<f32>) -> Result<Option<Self>> {
+        let Some(i) = p.instances.first() else {
+            return Ok(None);
+        };
+        let o = p.object(i);
+        let front = match field(p, o, "Location")? {
+            Some(Value::Enum(v, ty)) => p.enum_member(ty, v) != Some("ItemPosition_Rear"),
+            _ => true,
+        };
+        let kind = p.type_name(i.type_index);
+        let first = || -> Result<Vec<Fit>> {
+            let Ok(permutations) = elements(p, o, "MeshBlueprintPermutations") else {
+                return Ok(Vec::new());
+            };
+            let Some(Value::Struct(m)) = permutations.first().copied() else {
+                return Ok(Vec::new());
+            };
+            fits(p, &elements(p, m, "Meshes")?)
+        };
+        let item = if kind == "TiresItemData" {
+            let mut best: Option<(f32, Item)> = None;
+            for info in elements(p, o, "TireMeshInfos")? {
+                let Value::Struct(t) = info else { continue };
+                let inner = float(p, t, "InnerDiameter")?;
+                let item = Item {
+                    fits: fits(p, &elements(p, t, "Meshes")?)?,
+                    role: Role::Tyre {
+                        front,
+                        inner,
+                        outer: float(p, t, "OuterDiameter")?,
+                        width: float(p, t, "Width")?,
+                    },
+                };
+                let off = rim(front).map_or(0.0, |d| (d - inner).abs());
+                if best.as_ref().is_none_or(|(b, _)| off < *b) {
+                    best = Some((off, item));
+                }
+            }
+            best.map(|(_, item)| item)
+        } else if kind == "RimsItemData" {
+            Some(Item {
+                fits: first()?,
+                role: Role::Rim {
+                    front,
+                    diameter: float(p, o, "Diameter")?,
+                },
+            })
+        } else {
+            Some(Item {
+                fits: first()?,
+                role: Role::Body,
+            })
+        };
+        Ok(item.filter(|i| !i.fits.is_empty()))
+    }
+}
+
+/// A customisation slot of a car's blueprint: where its mesh goes, the corner it is
+/// on, the meshes that can go there (imports of the blueprint), and the wheel it goes
+/// round with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub transform: Transform,
+    pub tag: Option<[u8; 16]>,
+    pub infos: Vec<[u8; 16]>,
+    pub wheel: Option<usize>,
+    pub spins: bool,
+}
+
+/// The slots and wheels of a car's blueprint `p`, the wheels' radii left at
+/// [`DEFAULT_RADIUS`].
+pub fn slots(p: &Partition) -> Result<(Vec<Slot>, Vec<Wheel>)> {
+    let n = p.instances.len();
+    // Each instance's parent, the instance whose Components list it.
+    let mut parent = vec![None; n];
+    for (k, i) in p.instances.iter().enumerate() {
+        if let Ok(children) = elements(p, p.object(i), "Components") {
+            for c in children {
+                if let Value::Class(Ref::Internal(c)) = c
+                    && c < n
+                    && c != k
+                {
+                    parent[c] = Some(k);
+                }
+            }
+        }
+    }
+    let own = |k: usize| -> Transform {
+        let o = p.object(&p.instances[k]);
+        field(p, o, "Transform")
+            .ok()
+            .flatten()
+            .and_then(|v| transform(p, Some(v)).ok())
+            .unwrap_or(Transform::IDENTITY)
+    };
+    // Its transform in the car's space, up its parents (at most n of them: a cycle
+    // stops there).
+    let placed = |k: usize| {
+        let mut t = own(k);
+        let mut at = parent[k];
+        for _ in 0..n {
+            let Some(up) = at else { break };
+            t = t.then(&own(up));
+            at = parent[up];
+        }
+        t
+    };
+    let mut wheels = Vec::new();
+    let mut wheel_of = vec![None; n];
+    for (k, i) in p.instances.iter().enumerate() {
+        if p.type_name(i.type_index) == "RaceWheelComponentData" {
+            let centre = placed(k).trans;
+            wheel_of[k] = Some(wheels.len());
+            wheels.push(Wheel {
+                centre,
+                front: centre[2] > 0.0,
+                radius: DEFAULT_RADIUS,
+            });
+        }
+    }
+    // Links from a slot to its wheel.
+    let mut linked = vec![None; n];
+    if let Some(root) = p.instances.first()
+        && let Ok(links) = elements(p, p.object(root), "LinkConnections")
+    {
+        for l in links {
+            let Value::Struct(o) = l else { continue };
+            let (Ok(Ref::Internal(s)), Ok(Ref::Internal(t))) =
+                (class_ref(p, o, "Source"), class_ref(p, o, "Target"))
+            else {
+                continue;
+            };
+            if s < n && t < n && wheel_of[t].is_some() {
+                linked[s] = wheel_of[t];
+            }
+        }
+    }
+    let mut slots = Vec::new();
+    for (k, i) in p.instances.iter().enumerate() {
+        let o = p.object(i);
+        let Ok(infos) = elements(p, o, "CustomizableMeshInfos") else {
+            continue;
+        };
+        let infos = infos
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::Class(r) => imported(p, r),
+                _ => None,
+            })
+            .collect();
+        let tag = match field(p, o, "Tag")? {
+            Some(Value::Class(r)) => imported(p, r),
+            _ => None,
+        };
+        let kind = p.type_name(i.type_index);
+        slots.push(Slot {
+            // A wheel's parts are placed by their wheel, from its centre.
+            transform: if linked[k].is_some() {
+                own(k)
+            } else {
+                placed(k)
+            },
+            tag,
+            infos,
+            wheel: linked[k],
+            spins: kind != "CaliperCustomizationComponentData",
+        });
+    }
+    Ok((slots, wheels))
+}
+
+/// A `CustomizableMeshInfo`'s blueprint: its GUID and the blueprint's name (its
+/// owning bundle's, less `_Bundle`).
+fn info(store: &Store, guid: &[u8; 16]) -> Result<([u8; 16], String)> {
+    let (name, data) = ebx_by_guid(store, guid)?;
+    let p = Partition::parse(&data)?;
+    let Some(i) = p.instances.first() else {
+        bail!("{name}: no instances");
+    };
+    let o = p.object(i);
+    let Some(Value::Guid(blueprint)) = field(&p, o, "BlueprintGuid")? else {
+        bail!("{name}: no BlueprintGuid");
+    };
+    let Some(Value::Struct(bundle)) = field(&p, o, "OwningBundleReference")? else {
+        bail!("{name}: no OwningBundleReference");
+    };
+    let Some(Value::String(Some(bundle))) = field(&p, bundle, "Name")? else {
+        bail!("{name}: its bundle has no name");
+    };
+    let len = bundle.len();
+    let named = bundle
+        .get(len.saturating_sub(7)..)
+        .is_some_and(|s| s.eq_ignore_ascii_case("_bundle"));
+    if !named {
+        bail!("{name}: bundle {bundle} doesn't end in _Bundle");
+    }
+    Ok((blueprint, bundle[..len - 7].to_string()))
+}
+
+/// The mesh the blueprint `name` (whose instance is `guid`) shows.
+fn blueprint_mesh(store: &Store, name: &str, guid: &[u8; 16]) -> Result<Mesh> {
+    let data = ebx(store, name)?;
+    let p = Partition::parse(&data)?;
+    if p.instances.first().and_then(|i| i.guid) != Some(*guid) {
+        bail!("{name} is not blueprint {guid:02x?}");
+    }
+    for i in &p.instances {
+        if let Ok(Ref::Import(m)) = class_ref(&p, p.object(i), "Mesh")
+            && let Some(import) = p.imports.get(m)
+        {
+            let (_, data) = ebx_by_guid(store, &import.partition)?;
+            return mesh_of(&Partition::parse(&data)?);
+        }
+    }
+    bail!("{name}: no mesh")
+}
+
+/// The car's stock parts and its wheels, from its item and blueprint. A part whose
+/// mesh can't be found is left out, and listed in the second value.
+pub fn fit(store: &Store, car: &str) -> Result<(Vec<Part>, Vec<Wheel>, Vec<String>)> {
+    let item = ebx(store, &format!("items/{car}/{car}"))?;
+    let item = Partition::parse(&item)?;
+    let Some(root) = item.instances.first() else {
+        bail!("{}: no instances", item.name);
+    };
+    let mut parsed = Vec::new();
+    for sub in elements(&item, item.object(root), "SubItems")? {
+        let Value::Class(r) = sub else { continue };
+        if let Some(guid) = imported(&item, r)
+            && let Ok((_, data)) = ebx_by_guid(store, &guid)
+        {
+            parsed.push(data);
+        }
+    }
+    let partitions: Vec<Partition> = parsed
+        .iter()
+        .filter_map(|d| Partition::parse(d).ok())
+        .collect();
+    // Rims first: a tyre is chosen for its rim.
+    let mut rims: HashMap<bool, f32> = HashMap::new();
+    let mut items = Vec::new();
+    for p in &partitions {
+        if let Some(i) = Item::parse(p, |_| None)?
+            && let Role::Rim { front, diameter } = i.role
+        {
+            rims.insert(front, diameter);
+        }
+    }
+    for p in &partitions {
+        if let Some(i) = Item::parse(p, |front| rims.get(&front).copied())? {
+            items.push(i);
+        }
+    }
+
+    let blueprint = ebx(store, &format!("vehicles/player/{car}/{car}"))?;
+    let blueprint = Partition::parse(&blueprint)?;
+    let (slots, mut wheels) = slots(&blueprint)?;
+    let mut infos: HashMap<[u8; 16], Option<([u8; 16], String)>> = HashMap::new();
+    let mut parts = Vec::new();
+    let mut missing = Vec::new();
+    for item in &items {
+        for f in &item.fits {
+            let mut found = None;
+            'slots: for s in &slots {
+                if f.tag.is_some() && s.tag != f.tag {
+                    continue;
+                }
+                for g in &s.infos {
+                    let i = infos.entry(*g).or_insert_with(|| info(store, g).ok());
+                    if let Some((bp, name)) = i
+                        && *bp == f.blueprint
+                    {
+                        found = Some((s, name.clone()));
+                        break 'slots;
+                    }
+                }
+            }
+            let Some((slot, name)) = found else {
+                missing.push(format!("blueprint {:02x?}: no slot lists it", f.blueprint));
+                continue;
+            };
+            let mesh = match blueprint_mesh(store, &name, &f.blueprint) {
+                Ok(m) => m,
+                Err(e) => {
+                    missing.push(e.to_string());
+                    continue;
+                }
+            };
+            let fitted = fitted(item.role, f.turned, &rims);
+            if let (Role::Tyre { .. }, Some(w)) = (item.role, slot.wheel)
+                && let Some(wheel) = wheels.get_mut(w)
+            {
+                wheel.radius = fitted.1;
+            }
+            parts.push(Part {
+                mesh,
+                transform: fitted.0.then(&slot.transform),
+                wheel: slot.wheel,
+                spins: slot.spins,
+            });
+        }
+    }
+    Ok((parts, wheels, missing))
+}
+
+/// How a mesh of `role` is fitted: turned half round about up if `turned`, a tyre
+/// scaled to its rim (its inside to the rim's diameter, its width with it, decided
+/// by Claude, pending review); and a tyre's rolling radius (else [`DEFAULT_RADIUS`]).
+pub fn fitted(role: Role, turned: bool, rims: &HashMap<bool, f32>) -> (Transform, f32) {
+    let mut t = Transform::IDENTITY;
+    let mut radius = DEFAULT_RADIUS;
+    if let Role::Tyre {
+        front,
+        inner,
+        outer,
+        ..
+    } = role
+        && inner > 0.0
+    {
+        let scale = rims.get(&front).map_or(1.0, |d| d / inner);
+        t.right = [scale, 0.0, 0.0];
+        t.up = [0.0, scale, 0.0];
+        t.forward = [0.0, 0.0, scale];
+        radius = outer / 2.0 * scale;
+    }
+    if turned {
+        t.right = t.right.map(|x| -x);
+        t.forward = t.forward.map(|x| -x);
+    }
+    (t, radius)
+}
+
 /// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`.
 pub fn read(store: &Store, car: &str) -> Result<Car> {
     let car = car.to_lowercase();
@@ -105,10 +573,16 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         &Partition::parse(&aero)?,
         &Partition::parse(&steering)?,
     )?;
+    // The parts are for the look: a car without them still drives.
+    let (parts, wheels, left_out) =
+        fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
     Ok(Car {
         name: car,
         mesh,
         handling,
+        parts,
+        wheels,
+        left_out,
     })
 }
 
@@ -173,5 +647,57 @@ mod tests {
         );
         assert!(parse(&chassis, &still, &steering).is_err());
         assert!(parse(&chassis, &steering, &steering).is_err());
+    }
+
+    #[test]
+    fn a_tyre_fits_its_rim_and_a_turned_part_faces_the_other_way() {
+        let rims = HashMap::from([(true, 0.54), (false, 0.54)]);
+        let tyre = Role::Tyre {
+            front: true,
+            inner: 0.497,
+            outer: 0.626,
+            width: 0.254,
+        };
+        // Its inside grows to the rim's 0.54 m, and its outside with it.
+        let (t, radius) = fitted(tyre, false, &rims);
+        let scale = 0.54 / 0.497;
+        assert!((t.up[1] - scale).abs() < 1e-6 && (t.right[0] - scale).abs() < 1e-6);
+        assert!((radius - 0.313 * scale).abs() < 1e-5);
+        // Turned half round about up: right and forward reversed, up kept.
+        let (t, radius) = fitted(Role::Body, true, &rims);
+        assert_eq!(
+            (t.right, t.up, t.forward),
+            ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0])
+        );
+        assert_eq!(radius, DEFAULT_RADIUS);
+    }
+
+    #[test]
+    fn the_car_stands_on_its_wheels() {
+        let wheel = |y: f32, radius: f32| Wheel {
+            centre: [0.8, y, 1.4],
+            front: true,
+            radius,
+        };
+        let mut car = Car {
+            name: "car".into(),
+            mesh: Mesh {
+                name: "body".into(),
+                kind: "CompositeMeshAsset".into(),
+                partition: [0; 16],
+            },
+            handling: Handling {
+                mass: 1.0,
+                wheelbase: 1.0,
+                top_speed: 1.0,
+                max_steer: 1.0,
+            },
+            parts: Vec::new(),
+            wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],
+            left_out: Vec::new(),
+        };
+        assert!((car.ride_height() - 0.14).abs() < 1e-6);
+        car.wheels.clear();
+        assert_eq!(car.ride_height(), 0.0);
     }
 }

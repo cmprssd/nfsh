@@ -84,6 +84,9 @@ pub struct Options {
     pub frames: Option<PathBuf>,
     /// Drive a car from the camera's start, the camera following it.
     pub drive: bool,
+    /// Degrees the chase camera is swung round the car from behind it (90: at its
+    /// left side, as [`crate::drive::Car::chase`]).
+    pub orbit: f32,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -97,14 +100,14 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 }
 
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
-/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]] [--drive]`: a path is
-/// not a screenshot, only a path is drawn headless, only a headless path writes its
-/// frames, and a path is not driven.
+/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]] [--drive [--orbit DEG]]`:
+/// a path is not a screenshot, only a path is drawn headless, only a headless path writes
+/// its frames, and a path is not driven.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
-    let mut drive = false;
+    let (mut drive, mut orbit) = (false, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -118,6 +121,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--headless" => headless = true,
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
+            "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
             _ if a.starts_with("--") => return None,
             _ => positional.push(a),
         }
@@ -129,6 +133,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (headless && path.is_none())
         || (frames.is_some() && !headless)
         || (drive && path.is_some())
+        || (orbit.is_some() && !drive)
     {
         return None;
     }
@@ -145,6 +150,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         headless,
         frames,
         drive,
+        orbit: orbit.unwrap_or(0.0),
     })
 }
 
@@ -161,7 +167,7 @@ fn start_camera(
         None => scene::overview(scene, width, height),
     };
     if let Some(d) = driving {
-        d.car.chase(&mut camera);
+        d.car.chase(&mut camera, d.orbit);
     }
     camera
 }
@@ -333,7 +339,9 @@ pub fn run(o: &Options) -> Result<String, String> {
     let mut scene = load(&store, &name, o.rings).map_err(|e| e.to_string())?;
     let driving = if o.drive {
         let (start, heading) = car_start(o, &scene);
-        Some(Driving::new(&store, &mut scene, start, heading)?)
+        let mut d = Driving::new(&store, &mut scene, start, heading)?;
+        d.orbit = o.orbit;
+        Some(d)
     } else {
         None
     };
@@ -1211,13 +1219,13 @@ impl View {
                         left: k.left,
                         right: k.right,
                     };
-                    let instance = d.step(input, dt.as_secs_f32().min(0.1));
+                    d.step(input, dt.as_secs_f32().min(0.1));
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.
-                    self.renderer
-                        .zone
-                        .move_instance(d.instance, instance, &d.local);
-                    d.car.chase(&mut self.camera);
+                    for (i, instance, local) in d.instances() {
+                        self.renderer.zone.move_instance(i, instance, &local);
+                    }
+                    d.car.chase(&mut self.camera, d.orbit);
                 }
                 None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
             },
@@ -1475,6 +1483,11 @@ mod tests {
         );
         assert!(!options(&args("store 495")).unwrap().drive);
         assert!(options(&args("store 495 --drive --path p.path")).is_none());
+        // The chase camera swings round the car only when there is one.
+        let o = options(&args("store 495 --drive --orbit 90 --shot z.png")).unwrap();
+        assert_eq!(o.orbit, 90.0);
+        assert!(options(&args("store 495 --orbit 90")).is_none());
+        assert!(options(&args("store 495 --drive --orbit x")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());
         assert!(options(&args("store 495 --fast")).is_none());

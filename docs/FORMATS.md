@@ -1661,6 +1661,46 @@ radii and scale heights (Rayleigh 5.8, 13.5, 33.1 per 10⁶ m, Mie 4 per 10⁶ m
 g = 0.785, Earth 6,390 km, atmosphere 6,480 km), `HdriRotation` (32 and 277) and
 `SkyEnvmap8BitTexScale` (0.25).
 
+## Cars
+
+A car (`car_nissan_gtr_2017`) is three groups of ebx:
+
+- **Its item**, `items/<car>/<car>` (`RaceVehicleItemData`). Its `SubItems` are the
+  parts it is sold with, one partition each: bumpers, fenders, skirts, hood, boot,
+  mirrors, spoiler, diffuser, exhausts, head and tail lights (`..._seta`), the rims
+  front and rear (`RimsItemData`), the tyres (`TiresItemData`,
+  `items/shared_tires/shared_tire_regular_default_f`/`_r`), brake discs and calipers,
+  and items with no mesh (engine, drivetrain, sliders, licence plate).
+  `MeshBlueprintPermutations[0].Meshes` lists a part's meshes: `MeshGuid` (the GUID of
+  a mesh blueprint's instance, not of a partition), `Tag` (the corner a wheel's mesh
+  goes on: `vehicles/frontleft`, `frontright`, `rearleft`, `rearright`) and `Rotate`
+  (the mesh made for the other side, turned half round). A rim has its `Diameter`
+  (0.54 m on the GT-R) and `Width`; a tyre has `TireMeshInfos`, one per size, each
+  with its meshes, `InnerDiameter` (0.497, 0.436, 0.366), `OuterDiameter` (0.626) and
+  `Width` (0.254). `Location` is `ItemPosition_Front` or `_Rear`.
+- **Its blueprint**, `vehicles/player/<car>/<car>` (`RaceVehicleBlueprint`, 255
+  instances on the GT-R). Each customisation slot (`MeshCustomizationComponentData`,
+  `RimCustomizationComponentData`, `TireCustomizationComponentData`,
+  `BrakeDiscCustomizationComponentData`, `CaliperCustomizationComponentData`) has its
+  `Transform`, its `Tag`, and `CustomizableMeshInfos`: imports of the meshes that can
+  go there. Each such `CustomizableMeshInfo` partition (`..._cmi`) has the
+  `BlueprintGuid` an item's `MeshGuid` names, and `OwningBundleReference.Name`, the
+  bundle of that blueprint: the blueprint is the ebx of that name less `_Bundle`
+  (`.../Car_Nissan_GTR_2017_WheelFL_SetA`, or a shared one such as
+  `Vehicles/SharedCustomizedParts/Tires/Shared_Tire_Race01_FL`), a
+  `CustomizableMeshBlueprint` whose `MeshProxyEntityData.Mesh` imports the mesh.
+  The four wheels are `RaceWheelComponentData`, their `Transform` the wheel's centre
+  (GT-R: x ±0.78 to ±0.80, y 0.19, z ±1.39; `Config` names the front or rear wheel
+  tuning). The root's `LinkConnections` join each wheel's rim, tyre, disc and caliper
+  slots (`Source`) to their wheel (`Target`). The car faces +z, and its right wheels
+  are at −x: the rear-right slots link to the wheel at x −0.80, and the front-left
+  rim's badge faces +x.
+- **Its tuning**, `vehicles/tuning/<car>/<car>_<system>config` (see `vehicle.rs`).
+
+The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car's
+origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on
+the GT-R, its inside sized to the rim), the origin stands 0.15 m above the ground.
+
 ## Cinematic dialogue
 
 A real-time cinematic's lines are a `LocalizedWaveAsset` under
