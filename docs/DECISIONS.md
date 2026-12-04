@@ -2569,3 +2569,27 @@ Heat wasn't run; the cars come from its starter templates, the rules are simple 
   career owns the chosen starter, the first starter by default, a starter sells back);
   live with a scratch save: the GT-R refused, the 180SX started and saved, then a second
   start refused.
+
+## 2026-12-04: Text in Heat's own font, rasterized by fontdue (decided by Claude, pending review)
+
+nfsh draws text over the frame, starting with the speed when driving.
+
+- **Heat's font, not a built-in one**: the store holds Heat's UI fonts as plain TrueType
+  files (FORMATS "UI fonts"), so the HUD is set in DIN Pro Cond Black as Heat's is. The
+  built-in bitmap font planned as a fallback isn't needed; with no font read, no text
+  is drawn and stderr says why.
+- **fontdue** (MIT/Apache/Zlib, pure Rust, no default features) rasterizes it, once at
+  64 px, printable ASCII only, into a 512-wide coverage atlas; larger text is magnified
+  from it. Other characters draw as `?` until a screen needs them. No kerning: HUD text
+  is mostly numbers, whose digits are tabular.
+- **One draw per glyph**, its quad in push constants: a HUD is tens of glyphs, so no
+  per-frame vertex buffer (and no frames-in-flight bookkeeping) is needed.
+- **Heat's text effects** (`ui/fonts/effects/`) aren't read; a soft drop shadow keeps
+  white text legible on bright ground.
+- **Where the speed goes**: bottom right, the number large and `MPH` small after it, as
+  Heat's speedometer reads; its exact layout (a Rime UI screen) isn't read. Camera paths
+  draw no HUD, so the bench numbers stay comparable.
+- **Checked**: unit tests on glyph layout (pen, baseline, scale, right alignment, `?` for
+  unknown characters); store tests read the font and rasterize it (tabular digits,
+  capitals on the baseline); a headless `view STORE 495 --drive --shot` shows "0 MPH"
+  legibly at the bottom right.

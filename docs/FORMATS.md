@@ -2094,6 +2094,26 @@ are small single-instance assets, read by name:
   template's own `BuyPrice` 200 and `SellPrice` 100 aren't used. Its
   `PropertyModifications` carry the paint, plate text (`77 B18`) and showroom figures.
 
+## UI fonts
+
+Worked out 2026-12-04; `frostbite::font` reads it. Heat's UI text is set in DIN Pro
+Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
+
+- **`ui/fonts/<face>/<face>-ttf`** (`DINPro-Cond-Black-TTF`), a `RimeTtfAsset`:
+  `FontFamilyName` (`DINPro-CondBlack`), `Italic` and `Bold` false, and `FontResource`,
+  a res (type hash `063994c5`, its meta all zero, named as the ebx) that is the TrueType
+  file itself, unchanged: version 1.0 (`00 01 00 00`), 14 tables (106,088 bytes for the
+  black face). Its digits are tabular.
+- **`ui/fonts/<face>/cond-black-m`** and the other sizes (`xs` to `xxxl`, `chat`), each a
+  `RimeFontStyle`: a colour, and a `FontLookup` per language naming the TTF asset to
+  use; `LanguageOverrides` change the point size for some (Arabic, 32 points for `m`).
+- **Other languages' faces** merge DIN with another font into one file
+  (`ui/fonts/traditionalchinese/dinpro-condblack+ar_heiti2_bold_b5`, 4.2 MB;
+  `ui/fonts/arabic/lotus-bold+dinpro-condblack`); `ui/fonts/effects/` holds the text
+  effects (drop shadows, glows, outlines), not followed yet.
+- `systems/debugrenderer/font` and `systems/postprocess/minifont` are the engine's own
+  debug fonts, not the HUD's.
+
 ## nfsh's store (our own format)
 
 What `nfsh import` writes: a folder with an index and a few packs.
