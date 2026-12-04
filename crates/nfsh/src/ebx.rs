@@ -26,6 +26,9 @@ fn parse_guid(text: &str) -> Option<[u8; 16]> {
 /// GUIDs) from the store in `dir` and prints it.
 pub fn run(dir: &Path, name: &str) -> Result<String> {
     let store = Store::open(dir)?;
+    if name.contains('*') {
+        return Ok(list(&store, name));
+    }
     let by_guid = parse_guid(name).and_then(|g| store.partition_name(&g));
     let name = by_guid.unwrap_or(name);
     let Some(asset) = store.ebx(name) else {
@@ -45,6 +48,38 @@ pub fn run(dir: &Path, name: &str) -> Result<String> {
         })
         .collect();
     text(&p, &names)
+}
+
+/// Whether `name` matches `glob`, ignoring case: `*` stands for any run of characters.
+fn matches(glob: &str, name: &str) -> bool {
+    let (glob, name) = (glob.to_lowercase(), name.to_lowercase());
+    let mut parts = glob.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let last = parts.pop();
+    for part in parts {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    last.is_none_or(|l| rest.ends_with(l))
+}
+
+/// Every ebx name in the store matching `glob`, sorted, one a line.
+fn list(store: &Store, glob: &str) -> String {
+    let mut names: Vec<&str> = (store.superbundles.iter())
+        .flat_map(|sb| &sb.bundles)
+        .flat_map(|b| &b.bundle.ebx)
+        .map(|e| e.name.as_str())
+        .filter(|n| matches(glob, n))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names.iter().map(|n| format!("{n}\n")).collect()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -150,6 +185,19 @@ fn value(p: &Partition, out: &mut String, v: Value, depth: usize) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glob_matches_runs_of_characters_ignoring_case() {
+        assert!(matches(
+            "audio/*skid*",
+            "Audio/Vehicles/Shared/skid_asphalt"
+        ));
+        assert!(matches("*_impact", "a_b_impact"));
+        assert!(!matches("*_impact", "a_impact_b"));
+        assert!(!matches("ab*b", "ab"));
+        assert!(matches("a*b*c", "aXbYc"));
+        assert!(!matches("a*c*b", "abc"));
+    }
 
     #[test]
     fn a_guid_is_read_as_this_command_prints_it() {

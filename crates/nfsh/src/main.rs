@@ -9,6 +9,7 @@
 mod camera;
 mod drive;
 mod ebx;
+mod effects;
 mod engine;
 mod fly;
 mod import;
@@ -59,7 +60,8 @@ usage: nfsh ebx STORE NAME
   Prints the ebx partition NAME (e.g. levels/mainlevel/staticworld) from the store
   in the folder STORE as text: its imports (with their partitions' names, where the
   store lists them), then each instance with its fields.
-  NAME may be a partition's GUID as this prints them (32 hex digits).
+  NAME may be a partition's GUID as this prints them (32 hex digits), or a glob
+  with `*` (e.g. 'audio/*skid*'): the names it matches, one a line.
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as

@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-04
+
+### Added
+
+- **Tyre skids and blows.** `nfsh view --drive` plays Heat's dry-asphalt tyre loops
+  beside the engine: the sideways slide (`wheel_asphalt_dry_lat1`) rising with the
+  tyres' slip angles past their angle for peak grip, and the wheelspin (`_peel`) or,
+  braking, the lock (`_lock`) with their spin ratios, each pitched up a little as it
+  grows. A blow against a wall or the cop's car (or the cop's against a wall, softer
+  with its distance) plays a one-shot as loud as the blow closed fast, from 1 to
+  12 m/s. The blow is Heat's low thump (`impact_lfe`) for now: its metal impacts are
+  in EA's layer 3 codec, not read yet.
+- `nfsh ebx STORE 'audio/*skid*'`: the ebx names a `*` glob matches, one a line.
+- SPS streams in 16-bit PCM, and seekable waves' chunks (a prefix before the stream).
+
 ## [0.83.0] - 2026-12-04
 
 ### Added

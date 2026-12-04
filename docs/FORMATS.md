@@ -1944,6 +1944,23 @@ words first, then 15 rows of four bytes, byte `g` of each row group `g`'s. An en
 (`0x45`) closes the stream. The GT-R's idle exhaust is 390,237 samples at 48,000 Hz,
 mono, in 41 data blocks.
 
+Codec 2 is 16-bit big-endian PCM: a data block's count, then that many samples. A wave
+asset with several `Chunks` holds variations, each its own stream (the blow thump
+`audio/collisions/lfe/impact_lfe` has nine, PCM at 48,000 Hz). A seekable wave's chunk
+(the tyre loops) starts with a prefix whose first byte is `0x01`, its format word again
+and a seek point, 44 or 48 bytes; the stream follows at the first header block.
+
+### Tyres and blows
+
+A car's tyre loops are shared, per surface, under `audio/cars/tires/1_hashtag/<surface>/`:
+on dry asphalt `wheel_asphalt_dry_lat1` to `lat3` (sliding sideways), `_peel` (spinning
+up), `_lock` (locked), `_grip` and `_roll_slow`/`_fast`, all EA-XAS mono at 48,000 Hz
+behind the seek prefix. The collision sounds under `audio/collisions/` (the metal blows
+`impacts_car/imp_car`, 79 variations; the guardrail's
+`props/propimpact_metal_solid_barrier_low_speed` and `_high_speed`; the scrapes) are
+nearly all codec 6, EA's layer 3, which nfsh doesn't read yet; `lfe/impact_lfe` is the
+one in PCM.
+
 ## Races
 
 Worked out 2026-12-04 on `d7_sprintrace_16` and `d7_circuitrace_01`, then read on every

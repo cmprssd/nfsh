@@ -7,7 +7,7 @@
 use frostbite::audio::{EngineSound, Octane, Pedal, Wave};
 
 /// Seconds a jump between grains, or an idle recording's loop, crossfades over.
-const CROSSFADE: f32 = 0.004;
+pub(crate) const CROSSFADE: f32 = 0.004;
 /// Seconds the throttle and rpm take to move about two thirds of the way to a new
 /// value: the car steps at 120 Hz, the sound at the device's rate.
 const SMOOTHING: f32 = 0.03;
@@ -18,17 +18,17 @@ const LEVEL: f32 = 0.35;
 
 /// A read position in a recording, with the crossfade that follows a jump.
 #[derive(Debug, Clone, Copy, Default)]
-struct Voice {
+pub(crate) struct Voice {
     /// Samples into the recording.
-    pos: f64,
+    pub(crate) pos: f64,
     /// Where the voice it replaces was, and how far it has faded (1 = gone).
-    old: f64,
-    fade: f32,
+    pub(crate) old: f64,
+    pub(crate) fade: f32,
 }
 
 impl Voice {
     /// The sample at the voice, crossfaded with the one it replaced.
-    fn sample(&self, w: &[i16]) -> f32 {
+    pub(crate) fn sample(&self, w: &[i16]) -> f32 {
         let new = at(w, self.pos);
         if self.fade >= 1.0 {
             return new;
@@ -37,7 +37,7 @@ impl Voice {
     }
 
     /// Moves both positions on by `step` and the fade by `fade_step`.
-    fn advance(&mut self, step: f64, fade_step: f32) {
+    pub(crate) fn advance(&mut self, step: f64, fade_step: f32) {
         self.pos += step;
         if self.fade < 1.0 {
             self.old += step;
@@ -46,13 +46,13 @@ impl Voice {
     }
 
     /// Jumps to `to`, fading out of where the voice was.
-    fn jump(&mut self, to: f64) {
+    pub(crate) fn jump(&mut self, to: f64) {
         (self.old, self.pos, self.fade) = (self.pos, to, 0.0);
     }
 }
 
 /// Sample `pos` of `w`, between two samples linearly; silence outside it.
-fn at(w: &[i16], pos: f64) -> f32 {
+pub(crate) fn at(w: &[i16], pos: f64) -> f32 {
     if pos.is_nan() || pos < 0.0 {
         return 0.0;
     }
