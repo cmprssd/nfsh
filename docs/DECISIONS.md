@@ -2003,3 +2003,29 @@ next.
   windows dark, the tail lights red, the side markers amber, the headlights clear,
   rims silver, calipers bronze, badges and plate textured; the lower trim and exhaust
   tips light grey.
+
+## 2026-12-04: The gamepad
+
+- **gilrs reads the gamepads** (0.11, default features off, `xinput` on: its Linux
+  backend is evdev through udev and inotify, its Windows one XInput, smaller than its
+  default Windows Gaming Input, which pulls the `windows` crate). The only new
+  dependency, as the handoff asked. Decided by Claude, pending review.
+- **Left stick across steers, right trigger is the throttle, left trigger the brake**,
+  the usual layout of driving games (Heat's own bindings not read yet). Other buttons (handbrake, nitrous, camera)
+  wait for the systems they drive.
+- **`drive::Input` is analog**: throttle and brake 0..1, steer -1..1. The two pedals
+  act as one, throttle minus brake, so both floored coast as both keys held did, and a
+  light pedal scales the keys' acceleration and braking. The top speed stays the same
+  at any throttle (arcade, until the engine's torque curve drives it). Decided by
+  Claude, pending review.
+- **A dead zone of 12% of each stick's and trigger's travel**, the rest scaled back to
+  the full range so the pedal rises from 0 without a step. Out-of-range and NaN values
+  are clamped (NaN as 0): a misbehaving pad must not stop the game. Decided by Claude,
+  pending review.
+- **Keys and pad together**: each pedal as far as either presses it, the steering
+  summed within the lock. The pad last touched drives (the first connected one until
+  then). No gamepad support on the system (no udev) leaves the keys alone.
+- **Checked**: the mapping and the analog driving by unit tests; `--drive --shot`
+  headless on zone 495 as before. No gamepad is attached to the devbox, so a live pad
+  wasn't driven; nor was the Windows build checked (the cross check fails on main
+  already, at zstd-sys's C build).

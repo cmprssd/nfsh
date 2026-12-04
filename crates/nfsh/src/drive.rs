@@ -32,13 +32,63 @@ const HALF_TRACK: f32 = 0.9;
 /// kerb, not a bridge overhead.
 pub const STEP: f32 = 0.6;
 
-/// What the driver holds.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// What the driver holds: the pedals from 0 (released) to 1 (floored) and the
+/// steering from -1 (full left) to 1 (full right). Keys give the ends, a gamepad
+/// anything between.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Input {
-    pub throttle: bool,
-    pub brake: bool,
-    pub left: bool,
-    pub right: bool,
+    pub throttle: f32,
+    pub brake: f32,
+    pub steer: f32,
+}
+
+impl Input {
+    /// The keys held: full throttle, brake or lock.
+    pub fn keys(throttle: bool, brake: bool, left: bool, right: bool) -> Self {
+        let f = |b: bool| f32::from(u8::from(b));
+        Input {
+            throttle: f(throttle),
+            brake: f(brake),
+            steer: f(right) - f(left),
+        }
+    }
+
+    /// The keys and a gamepad together: each pedal as far as either presses it, the
+    /// steering both added and kept within the lock. Values out of range, or not
+    /// numbers, are brought into it.
+    pub fn with(self, other: Input) -> Self {
+        let pedal = |a: f32, b: f32| clamp(a.max(b), 0.0, 1.0);
+        Input {
+            throttle: pedal(self.throttle, other.throttle),
+            brake: pedal(self.brake, other.brake),
+            steer: clamp(self.steer + other.steer, -1.0, 1.0),
+        }
+    }
+}
+
+/// `x` within `lo..=hi`, a NaN as 0 (a misbehaving device must not stop the car).
+fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.clamp(lo, hi) }
+}
+
+/// How far a stick or trigger must move before it counts, of its full travel: a worn
+/// stick at rest rarely reads 0 (decided by Claude, pending review).
+pub const DEAD_ZONE: f32 = 0.12;
+
+/// A gamepad's state as [`Input`]: the left stick across steers, the right trigger is
+/// the throttle and the left one the brake, each with [`DEAD_ZONE`] cut off its rest
+/// and the rest of its travel scaled back to the full range. `stick_x` is -1..1
+/// (right positive), the triggers 0..1.
+pub fn pad(stick_x: f32, right_trigger: f32, left_trigger: f32) -> Input {
+    let live = |x: f32| {
+        let x = clamp(x, -1.0, 1.0);
+        (x.abs() - DEAD_ZONE).max(0.0) / (1.0 - DEAD_ZONE) * x.signum()
+    };
+    Input {
+        throttle: live(right_trigger).max(0.0),
+        brake: live(left_trigger).max(0.0),
+        steer: live(stick_x),
+    }
 }
 
 /// How far around the car's start its surfaces are gathered, in metres along x and z.
@@ -279,31 +329,38 @@ impl Car {
     /// rear axle, as a bicycle with the car's wheelbase does.
     pub fn step(&mut self, h: &Handling, input: Input, dt: f32) {
         let v = self.speed;
-        let a = match (input.throttle, input.brake) {
-            (true, false) if v >= 0.0 => ACCELERATION * (1.0 - (v / h.top_speed).powi(2)),
+        // The two pedals as one: throttle positive, brake negative; both floored
+        // cancel, as the keys held together coast.
+        let input = Input::default().with(input);
+        let p = input.throttle - input.brake;
+        let a = if p > 0.0 && v >= 0.0 {
+            p * ACCELERATION * (1.0 - (v / h.top_speed).powi(2))
+        } else if p > 0.0 {
             // Throttle while rolling back brakes first.
-            (true, false) => BRAKING,
-            (false, true) if v > 0.0 => -BRAKING,
-            (false, true) => -ACCELERATION * (1.0 - (v / REVERSE_TOP).powi(2)).max(0.0),
+            p * BRAKING
+        } else if p < 0.0 && v > 0.0 {
+            p * BRAKING
+        } else if p < 0.0 {
+            p * ACCELERATION * (1.0 - (v / REVERSE_TOP).powi(2)).max(0.0)
+        } else if v == 0.0 {
             // (`signum` of a car at rest is 1: it stays at rest.)
-            _ if v == 0.0 => 0.0,
-            _ => -COASTING * v.signum(),
+            0.0
+        } else {
+            -COASTING * v.signum()
         };
         let next = v + a * dt;
         // Coasting and braking stop at rest rather than go through it.
         let through = v != 0.0 && next.signum() != v.signum();
-        let coasting = !(input.throttle ^ input.brake);
-        let braking_forward = input.brake && v > 0.0;
-        let throttle_back = input.throttle && v < 0.0;
+        let coasting = p == 0.0;
+        let braking_forward = p < 0.0 && v > 0.0;
+        let throttle_back = p > 0.0 && v < 0.0;
         self.speed = if through && (coasting || braking_forward || throttle_back) {
             0.0
         } else {
             next.clamp(-REVERSE_TOP, h.top_speed)
         };
 
-        let wanted = (f32::from(u8::from(input.right)) - f32::from(u8::from(input.left)))
-            * h.max_steer
-            / (1.0 + self.speed.abs() / STEER_HALVED_AT);
+        let wanted = input.steer * h.max_steer / (1.0 + self.speed.abs() / STEER_HALVED_AT);
         let turn = STEER_RATE * dt;
         self.steer += (wanted - self.steer).clamp(-turn, turn);
 
@@ -542,12 +599,7 @@ mod tests {
     };
 
     fn held(throttle: bool, brake: bool, left: bool, right: bool) -> Input {
-        Input {
-            throttle,
-            brake,
-            left,
-            right,
-        }
+        Input::keys(throttle, brake, left, right)
     }
 
     fn run(car: &mut Car, input: Input, seconds: f32) {
@@ -608,6 +660,94 @@ mod tests {
         run(&mut car, held(false, false, false, true), 1.0);
         run(&mut car, Input::default(), 1.0);
         assert_eq!(car.steer, 0.0);
+    }
+
+    #[test]
+    fn the_pad_maps_its_stick_and_triggers_past_the_dead_zone() {
+        // At rest, and within the dead zone, nothing is held.
+        assert_eq!(pad(0.0, 0.0, 0.0), Input::default());
+        assert_eq!(
+            pad(DEAD_ZONE * 0.9, DEAD_ZONE, -DEAD_ZONE),
+            Input::default()
+        );
+        // Full travel is the full range, left stick across steers, right trigger
+        // drives, left trigger brakes.
+        let full = pad(1.0, 1.0, 1.0);
+        assert_eq!((full.steer, full.throttle, full.brake), (1.0, 1.0, 1.0));
+        assert_eq!(pad(-1.0, 0.0, 0.0).steer, -1.0);
+        // Past the dead zone it rises from 0, in proportion, without a step.
+        let half = pad(0.0, (1.0 + DEAD_ZONE) / 2.0, 0.0).throttle;
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
+        assert!(pad(0.0, DEAD_ZONE + 0.01, 0.0).throttle < 0.02);
+        assert!((pad(-0.56, 0.0, 0.0).steer + 0.5).abs() < 1e-6);
+        // Out of range or not a number, it stays in range.
+        let wild = pad(f32::NAN, 7.0, -3.0);
+        assert_eq!((wild.steer, wild.throttle, wild.brake), (0.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn keys_and_pad_together() {
+        let keys = Input::keys(true, false, true, false);
+        assert_eq!((keys.throttle, keys.brake, keys.steer), (1.0, 0.0, -1.0));
+        let both = keys.with(pad(1.0, 0.0, 0.5));
+        // Each pedal as far as either; the steering summed, within the lock.
+        assert_eq!(both.throttle, 1.0);
+        assert!(both.brake > 0.0 && both.brake < 1.0);
+        assert_eq!(both.steer, 0.0);
+        assert_eq!(
+            Input::keys(false, false, false, true)
+                .with(pad(1.0, 0.0, 0.0))
+                .steer,
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_light_pedal_is_gentler_and_half_lock_turns_less() {
+        let speed = |throttle: f32| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            run(
+                &mut car,
+                Input {
+                    throttle,
+                    ..Input::default()
+                },
+                1.0,
+            );
+            car.speed
+        };
+        assert!((speed(0.5) - speed(1.0) / 2.0).abs() < 0.1);
+        // Both pedals floored coast, as the keys held together do.
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.speed = 10.0;
+        run(
+            &mut car,
+            Input {
+                throttle: 1.0,
+                brake: 1.0,
+                steer: 0.0,
+            },
+            1.0,
+        );
+        assert!(
+            (car.speed - (10.0 - COASTING)).abs() < 0.05,
+            "{}",
+            car.speed
+        );
+        let heading = |steer: f32| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            car.speed = 10.0;
+            run(
+                &mut car,
+                Input {
+                    steer,
+                    ..Input::default()
+                },
+                1.0,
+            );
+            car.heading
+        };
+        assert!(heading(0.5) > 0.0 && heading(0.5) < heading(1.0));
     }
 
     /// A scene of one placed quad, 20 m square, rising 1 m along +z, at height 5.

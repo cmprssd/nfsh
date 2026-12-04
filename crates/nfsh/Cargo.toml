@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 frostbite = { path = "../frostbite" }
+gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }
 nfsh-render = { path = "../render" }
 png = "0.18.1"
 winit = "0.30.13"
