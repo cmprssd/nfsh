@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.86.0] - 2026-12-04
+
+### Added
+
+- **Wind and scrapes.** `nfsh view --drive` plays Heat's wind past the car
+  (`aerodynamics/veh_aero_intense`), silent below 10 mph and at full voice from 150 by
+  the square, its pitch 0.9 to 1.1 from 10 to 200 mph, as Heat's `AerodynamicsPatch`
+  says; and the metal scraping along a guardrail
+  (`scrapes/impact_scrape_vehiclemetaltometal`) while the car slides along a wall, by
+  how fast it slides.
+- SPS streams in PCM with several channels are read, mixed down to one; a seekable
+  wave's prefix may run to 4 KB (the scrapes' seek tables run past 256 bytes).
+
 ## [0.85.0] - 2026-12-04
 
 ### Added

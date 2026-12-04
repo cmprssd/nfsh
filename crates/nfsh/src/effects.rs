@@ -1,8 +1,10 @@
 //! The driven car's sounds beside its engine, from Heat's shared recordings
 //! (frostbite::audio::CarEffects): its tyres skidding, looped and raised by how far
 //! they slip, and its blows, a metal impact over a low thump, as loud as the blow
-//! was fast: a guardrail's (slow or fast) against a wall, a car's against a car. Rendered
-//! into a buffer, like the engine, so a test can listen without a sound device.
+//! was fast: a guardrail's (slow or fast) against a wall, a car's against a car; the
+//! wind past it, risen with its speed as Heat's `AerodynamicsPatch` says; and its metal
+//! scraping while it slides along a wall. Rendered into a buffer, like the engine, so a
+//! test can listen without a sound device.
 
 use frostbite::audio::{CarEffects, Wave};
 use frostbite::vehicle::Handling;
@@ -39,6 +41,25 @@ const BLOW_LEVEL: f32 = 0.8;
 const THUMP_LEVEL: f32 = 0.5;
 /// A skid's pitch at full voice over its pitch at the start.
 const SKID_RISE: f32 = 0.15;
+/// Miles per hour in a metre per second: `AerodynamicsPatch` turns the car's speed into
+/// mph before its curves.
+const MPH: f32 = 2.23694;
+/// The patch's wind loop: silent to the first mph, at full voice from the second, by
+/// the square between; its pitch from the first factor at the first mph to the second
+/// at the second. The patch also shakes both with an LFO that grows with speed, not
+/// read (decided by Claude, pending review: its output range is unknown).
+const WIND_MPH: [f32; 2] = [10.0, 150.0];
+const WIND_PITCH: [f32; 2] = [0.9, 1.1];
+const WIND_PITCH_MPH: [f32; 2] = [10.0, 200.0];
+/// A scrape, sliding along a wall at this many m/s, starts to be heard, and is at
+/// full voice at the second; it goes on this many seconds after the car last touched
+/// the wall, so the frames between touches don't break it (decided by Claude, pending
+/// review: Heat's scrape graph not read).
+const SCRAPE: [f32; 2] = [0.5, 12.0];
+const SCRAPE_HOLD: f32 = 0.1;
+/// How loud the wind and a scrape are at full voice (decided by Claude, pending review).
+const WIND_LEVEL: f32 = 0.4;
+const SCRAPE_LEVEL: f32 = 0.5;
 /// Seconds the skids' levels take to move two thirds of the way to a new value.
 const SMOOTHING: f32 = 0.04;
 
@@ -98,6 +119,20 @@ pub fn blow_gain(speed: f32) -> f32 {
     smoothstep(BLOW, speed)
 }
 
+/// `x`'s place from `edge[0]` to `edge[1]`, 0 to 1; 0 for NaN.
+fn ramp(edge: [f32; 2], x: f32) -> f32 {
+    let t = ((x - edge[0]) / (edge[1] - edge[0])).clamp(0.0, 1.0);
+    if t.is_nan() { 0.0 } else { t }
+}
+
+/// How loud the wind is at `speed` m/s, 0 to 1, and its pitch.
+pub fn wind(speed: f32) -> (f32, f32) {
+    let mph = speed.abs() * MPH;
+    let gain = ramp(WIND_MPH, mph).powi(2);
+    let pitch = WIND_PITCH[0] + (WIND_PITCH[1] - WIND_PITCH[0]) * ramp(WIND_PITCH_MPH, mph);
+    (gain, pitch)
+}
+
 /// A recording looped, with a crossfade where it starts over.
 struct Loop {
     wave: Wave,
@@ -152,11 +187,16 @@ struct Struck {
     gain: f32,
 }
 
-/// The skids and blows, rendered at a rate.
+/// The skids, blows, wind and scrape, rendered at a rate.
 pub struct Effects {
     lateral: Loop,
     peel: Loop,
     lock: Loop,
+    wind: Loop,
+    scrape: Loop,
+    /// The scrape's level by the last slide along a wall, and seconds since it.
+    scrape_gain: f32,
+    since_scrape: f32,
     /// The thumps, car impacts and guardrail impacts, slow and fast.
     sets: [Vec<Wave>; 4],
     playing: Vec<Struck>,
@@ -174,6 +214,10 @@ impl Effects {
             lateral: Loop::new(sounds.lateral),
             peel: Loop::new(sounds.peel),
             lock: Loop::new(sounds.lock),
+            wind: Loop::new(sounds.wind),
+            scrape: Loop::new(sounds.wall_scrape),
+            scrape_gain: 0.0,
+            since_scrape: f32::INFINITY,
             sets: [
                 sounds.thumps,
                 sounds.car_impacts,
@@ -195,8 +239,11 @@ impl Effects {
 
     /// Starts the sounds of the blows against a wall and a car, each heard by its
     /// closing speed: unless it comes within [`BLOW_GAP`] of the last of its kind and
-    /// is no louder.
+    /// is no louder. A slide along a wall keeps the scrape going, by its speed.
     pub fn strike(&mut self, blows: Blows) {
+        if blows.scrape > 0.0 {
+            (self.scrape_gain, self.since_scrape) = (smoothstep(SCRAPE, blows.scrape), 0.0);
+        }
         let wall = if blows.wall >= WALL_FAST_FROM {
             WALL_FAST
         } else {
@@ -232,9 +279,9 @@ impl Effects {
         });
     }
 
-    /// Adds into `out` (mono) the tyres skidding as `skid` says and the blows
-    /// playing.
-    pub fn render(&mut self, skid: Skid, out: &mut [f32]) {
+    /// Adds into `out` (mono) the tyres skidding as `skid` says, the blows playing,
+    /// the wind at `speed` m/s and the scrape while it lasts.
+    pub fn render(&mut self, skid: Skid, speed: f32, out: &mut [f32]) {
         let skid = skid.clamped();
         let follow = 1.0 - (-1.0 / (SMOOTHING * self.out_rate)).exp();
         let fade = 1.0 / (CROSSFADE * self.out_rate);
@@ -245,6 +292,12 @@ impl Effects {
         };
         let r = self.out_rate;
         let pitch = |level: f32| 1.0 + SKID_RISE * level;
+        let (wind, wind_pitch) = wind(speed);
+        let scrape = if self.since_scrape < SCRAPE_HOLD {
+            self.scrape_gain
+        } else {
+            0.0
+        };
         for o in out.iter_mut() {
             let mut mix = self
                 .lateral
@@ -252,6 +305,8 @@ impl Effects {
             mix += self.peel.next(peel, pitch(peel), r, follow, fade);
             mix += self.lock.next(lock, pitch(lock), r, follow, fade);
             mix *= SKID_LEVEL;
+            mix += WIND_LEVEL * self.wind.next(wind, wind_pitch, r, follow, fade);
+            mix += SCRAPE_LEVEL * self.scrape.next(scrape, 1.0, r, follow, fade);
             for s in &mut self.playing {
                 let w = &self.sets[s.set][s.wave];
                 mix += crate::engine::at(&w.samples, s.pos) * s.gain;
@@ -261,7 +316,7 @@ impl Effects {
         }
         let sets = &self.sets;
         (self.playing).retain(|s| s.pos < sets[s.set][s.wave].samples.len() as f64);
-        for since in &mut self.since {
+        for since in self.since.iter_mut().chain([&mut self.since_scrape]) {
             *since += out.len() as f32 / r;
         }
     }
@@ -291,6 +346,8 @@ mod tests {
             car_impacts: vec![tone(); 2],
             wall_slow: vec![tone()],
             wall_fast: vec![tone(); 2],
+            wind: tone(),
+            wall_scrape: tone(),
         };
         Effects::new(sounds, 48_000)
     }
@@ -303,12 +360,13 @@ mod tests {
     fn no_slip_and_no_blow_is_silent() {
         let mut e = effects();
         let mut out = vec![0.0; 4800];
-        e.render(Skid::default(), &mut out);
+        e.render(Skid::default(), 0.0, &mut out);
         e.strike(Blows {
             wall: 0.5,
             car: 0.5,
+            ..Blows::default()
         });
-        e.render(Skid::default(), &mut out);
+        e.render(Skid::default(), 0.0, &mut out);
         assert_eq!(peak(&out), 0.0);
     }
 
@@ -321,7 +379,7 @@ mod tests {
             spin: 1.0,
             braking: false,
         };
-        e.render(skid, &mut out);
+        e.render(skid, 0.0, &mut out);
         assert!(out.iter().all(|s| s.is_finite()));
         // Two loops at full voice, each at most the level; heard once smoothed in,
         // through the loops' restarts.
@@ -334,7 +392,7 @@ mod tests {
             spin: 1e9,
             braking: true,
         };
-        e.render(wild, &mut out);
+        e.render(wild, 0.0, &mut out);
         assert!(out.iter().all(|s| s.is_finite()) && peak(&out) <= 3.0 * SKID_LEVEL);
     }
 
@@ -349,11 +407,12 @@ mod tests {
         let wall = |speed| Blows {
             wall: speed,
             car: 0.0,
+            ..Blows::default()
         };
         soft.strike(wall(3.0));
         hard.strike(wall(30.0));
-        soft.render(Skid::default(), &mut a);
-        hard.render(Skid::default(), &mut b);
+        soft.render(Skid::default(), 0.0, &mut a);
+        hard.render(Skid::default(), 0.0, &mut b);
         assert!(0.0 < peak(&a) && peak(&a) < peak(&b));
         assert!(peak(&b) <= BLOW_LEVEL + THUMP_LEVEL + 1e-3);
         // A blow every tick along a wall, softer than the first, starts no more.
@@ -363,10 +422,10 @@ mod tests {
         assert_eq!(hard.playing.len(), 2);
         // The one-second recording ends, and the voice with it.
         let mut rest = vec![0.0; 48_000];
-        hard.render(Skid::default(), &mut rest);
+        hard.render(Skid::default(), 0.0, &mut rest);
         assert!(hard.playing.is_empty());
         let mut after = vec![0.0; 4800];
-        hard.render(Skid::default(), &mut after);
+        hard.render(Skid::default(), 0.0, &mut after);
         assert_eq!(peak(&after), 0.0);
     }
 
@@ -377,12 +436,14 @@ mod tests {
         e.strike(Blows {
             wall: 3.0,
             car: 0.0,
+            ..Blows::default()
         });
         assert_eq!(sets(&e), [WALL_SLOW, THUMPS]);
         let mut e = effects();
         e.strike(Blows {
             wall: 9.0,
             car: 4.0,
+            ..Blows::default()
         });
         assert_eq!(sets(&e), [WALL_FAST, THUMPS, CAR, THUMPS]);
         // The thumps take turns.
@@ -395,8 +456,93 @@ mod tests {
         bare.strike(Blows {
             wall: 0.0,
             car: 30.0,
+            ..Blows::default()
         });
         assert_eq!(sets(&bare), [THUMPS]);
+    }
+
+    #[test]
+    fn the_wind_rises_with_speed_as_the_patch_says() {
+        assert_eq!(wind(0.0), (0.0, WIND_PITCH[0]));
+        assert_eq!(wind(f32::NAN).0, 0.0);
+        // 10 mph is where it starts, 150 where it is at full voice; by the square.
+        assert_eq!(wind(10.0 / MPH).0, 0.0);
+        assert!((wind(80.0 / MPH).0 - 0.25).abs() < 1e-3);
+        assert_eq!(wind(150.0 / MPH).0, 1.0);
+        assert_eq!(wind(-150.0 / MPH).0, 1.0);
+        assert!((wind(200.0 / MPH).1 - WIND_PITCH[1]).abs() < 1e-6);
+        // Heard louder at speed, bounded by its level.
+        let loudness = |speed: f32| {
+            let mut e = effects();
+            let mut out = vec![0.0; 48_000];
+            e.render(Skid::default(), speed, &mut out);
+            assert!(out.iter().all(|s| s.is_finite()));
+            peak(&out[24_000..])
+        };
+        let (still, slow, fast) = (loudness(0.0), loudness(20.0), loudness(60.0));
+        assert_eq!(still, 0.0);
+        assert!(0.0 < slow && slow < fast, "{slow} {fast}");
+        assert!(fast <= WIND_LEVEL + 1e-3);
+    }
+
+    #[test]
+    fn a_scrape_plays_only_while_sliding_along_a_wall() {
+        let mut e = effects();
+        let along = |scrape| Blows {
+            scrape,
+            ..Blows::default()
+        };
+        // Pressed along a wall, a touch every 10 ms buffer: heard, bounded.
+        let mut out = vec![0.0; 480];
+        let mut heard = 0.0f32;
+        for _ in 0..50 {
+            e.strike(along(15.0));
+            out.fill(0.0);
+            e.render(Skid::default(), 0.0, &mut out);
+            heard = heard.max(peak(&out));
+        }
+        assert!(heard > 0.5 * SCRAPE_LEVEL && heard <= SCRAPE_LEVEL + 1e-3);
+        // A frame between touches doesn't break it.
+        out.fill(0.0);
+        e.render(Skid::default(), 0.0, &mut out);
+        assert!(peak(&out) > 0.5 * SCRAPE_LEVEL);
+        // Off the wall it fades out and stays silent.
+        let mut after = vec![0.0; 48_000];
+        for chunk in after.chunks_mut(480) {
+            e.render(Skid::default(), 0.0, chunk);
+        }
+        assert_eq!(peak(&after[24_000..]), 0.0);
+        // A square blow with no slide doesn't scrape.
+        let mut e = effects();
+        e.strike(along(0.0));
+        let mut out = vec![0.0; 4800];
+        e.render(Skid::default(), 0.0, &mut out);
+        assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn everything_at_once_stays_bounded() {
+        let mut e = effects();
+        let mut out = vec![0.0; 48_000];
+        let skid = Skid {
+            lateral: 1.0,
+            spin: 1.0,
+            braking: false,
+        };
+        for chunk in out.chunks_mut(480) {
+            e.strike(Blows {
+                wall: 30.0,
+                car: 30.0,
+                scrape: 30.0,
+            });
+            e.render(skid, 1e9, chunk);
+        }
+        assert!(out.iter().all(|s| s.is_finite()));
+        let most = 2.0 * SKID_LEVEL
+            + WIND_LEVEL
+            + SCRAPE_LEVEL
+            + MOST_BLOWS as f32 * BLOW_LEVEL.max(THUMP_LEVEL);
+        assert!(peak(&out) <= most + 1e-3);
     }
 
     #[test]

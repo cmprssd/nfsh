@@ -1944,11 +1944,15 @@ words first, then 15 rows of four bytes, byte `g` of each row group `g`'s. An en
 (`0x45`) closes the stream. The GT-R's idle exhaust is 390,237 samples at 48,000 Hz,
 mono, in 41 data blocks.
 
-Codec 2 is 16-bit big-endian PCM: a data block's count, then that many samples. A wave
+Codec 2 is 16-bit big-endian PCM: a data block's count, then that many samples' frames,
+each frame's channels interleaved (the wind loop `veh_aero_intense` has four: 502,740
+frames at 48,000 Hz, 9,728 to a block; nfsh averages them to one). A wave
 asset with several `Chunks` holds variations, each its own stream (the blow thump
 `audio/collisions/lfe/impact_lfe` has nine, PCM at 48,000 Hz). A seekable wave's chunk
 (the tyre loops) starts with a prefix whose first byte is `0x01`, its format word again
-and a seek point, 44 or 48 bytes; the stream follows at the first header block.
+and a seek point, 44 or 48 bytes; the stream follows at the first header block. With
+more seek points it runs longer: 300 bytes for `scrapes_car_on_car_wb`, 752 for
+`impact_scrape_vehiclemetaltometal`.
 
 ### Tyres and blows
 
@@ -1960,7 +1964,16 @@ behind the seek prefix. The collision sounds under `audio/collisions/` (the meta
 `props/propimpact_metal_solid_barrier_low_speed` and `_high_speed`; the scrapes) are
 nearly all codec 6, EA's layer 3 (below); `lfe/impact_lfe` is the one in PCM. All 92
 wall and car impacts are MPEG-1 mono at 48,000 Hz, from half a second to two and a
-half.
+half. The scrapes are `scrapes/impact_scrape_vehiclemetalto{metal,concrete,wood,vehiclemetal}`
+(one each; to metal 21,360 samples) and `scrapes_car_on_car_wb` (six).
+
+The wind past a car is `audio/cars/carboltons/aerodynamics/AerodynamicsPatch`, a sound
+graph looping `veh_aero_intense` (and `veh_aero_jumping` in the air). Its
+`PhysicsNodeData` velocity, the larger of it and a received value, is turned into mph
+(×2.23694); a `ScaleClamp` maps 10 to 150 mph to 0 to 1, squared by a `Power` node, for
+the loop's amplitude (with a dB value sent from elsewhere and an LFO whose amplitude and
+rate, 0 to 20 Hz, rise from 0 to 120 mph); another maps 10 to 200 mph to a pitch of 0.9
+to 1.1, shaken by the same LFO. Its grain size falls from 0.5 s to 0.1 s by 100 mph.
 
 ### EA layer 3
 

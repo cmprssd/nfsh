@@ -33,9 +33,10 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
-- `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`) and blows by their closing
-  speed and kind (`Effects::strike`: a guardrail or car impact over a thump), rendered beside the engine.
-- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid and blows by `view.rs`.
+- `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
+  speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
+  (`wind`) and the scrape along a wall, rendered beside the engine.
+- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows and scrape by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
@@ -87,7 +88,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`decode`), the PCM prefetch in place of the first granules.
 - `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings),
-  its tyre loops and blow sounds (`CarEffects::read`).
+  its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.

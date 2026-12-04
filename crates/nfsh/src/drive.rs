@@ -383,6 +383,7 @@ impl Driving {
         Blows {
             wall: own.wall.max(theirs.wall / soften),
             car: own.car.max(theirs.car / soften),
+            scrape: own.scrape.max(theirs.scrape / soften),
         }
     }
 
@@ -519,17 +520,19 @@ pub struct Car {
     pub spin: [f32; 4],
     /// Each tyre's slip angle at the last step, degrees, in the same order.
     pub slip: [f32; 4],
-    /// The fastest a point of the car closed on a wall and on a car, m/s, since this
-    /// was last taken ([`Driving::take_blow`]): what a blow sounds by.
+    /// The fastest a point of the car closed on a wall and on a car, m/s, and slid
+    /// along a wall, since this was last taken ([`Driving::take_blow`]): what a blow
+    /// and a scrape sound by.
     pub blow: Blows,
 }
 
-/// The fastest blows against a wall and against a car, closing speeds in m/s (0 for
-/// none).
+/// The fastest blows against a wall and against a car, closing speeds in m/s, and the
+/// fastest the car's touching point slid along a wall, m/s (0 for none).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Blows {
     pub wall: f32,
     pub car: f32,
+    pub scrape: f32,
 }
 
 /// `x`'s sign, 0 for 0 (where `signum` gives 1).
@@ -828,6 +831,8 @@ impl Car {
         let jt = (-along / (1.0 / m + lever(t).powi(2) / inertia))
             .clamp(-WALL_FRICTION * j, WALL_FRICTION * j);
         push(t, jt, &mut v, &mut omega);
+        // What friction left of the slide is what scrapes.
+        self.blow.scrape = self.blow.scrape.max(dot(point(v, omega), t).abs());
         self.set_motion(v, omega);
     }
 
@@ -2150,6 +2155,8 @@ pub(crate) mod tests {
         // at, the engine's friction, drag and rolling having slowed it on the way.
         assert!((15.0..25.0).contains(&car.blow.wall), "{:?}", car.blow);
         assert_eq!(car.blow.car, 0.0);
+        // Square on, it barely slides along the wall: no scrape to speak of.
+        assert!(car.blow.scrape < 1.0, "{:?}", car.blow);
         // Driving on into it keeps it there.
         let nose = drive(
             &mut car,
@@ -2179,6 +2186,28 @@ pub(crate) mod tests {
             "{}",
             car.heading
         );
+    }
+
+    #[test]
+    fn a_car_steered_along_a_wall_scrapes_it() {
+        let scene = quads(&[ground(), wall_at(30.0, 200.0, -0.5, 1.5)]);
+        let surface = Surface::new(&scene, [0.0; 2], 200.0);
+        // 15° into the wall at 25 m/s, close to it.
+        let mut car = Car::new([0.0, 0.0, 26.0], 75.0);
+        car.speed = 25.0;
+        drive(&mut car, &surface, Input::default(), 0.5);
+        // It struck it, and slides along it at most the speed it came in at.
+        assert!(car.blow.wall > 0.5, "{:?}", car.blow);
+        assert!((5.0..25.0).contains(&car.blow.scrape), "{:?}", car.blow);
+        // Held against it by the steering, it scrapes on, tick after tick.
+        let press = Input::keys(true, false, true, false);
+        let mut touches = 0;
+        for _ in 0..60 {
+            car.blow = Blows::default();
+            drive(&mut car, &surface, press, TICK);
+            touches += usize::from(car.blow.scrape > 0.5);
+        }
+        assert!(touches > 30, "{touches} of 60 ticks, {:?}", car.blow);
     }
 
     #[test]
