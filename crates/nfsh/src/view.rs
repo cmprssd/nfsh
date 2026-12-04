@@ -208,6 +208,45 @@ fn start_camera(
     camera
 }
 
+/// The career a race or pursuit pays into, from its save; none, saying why, when
+/// Heat's progression values can't be read.
+fn career(store: &Store) -> Option<crate::career::Career> {
+    use crate::career::{Career, Save, default_path, load};
+    let progression = match frostbite::progression::Progression::read(store) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("career: none ({e})");
+            return None;
+        }
+    };
+    let path = default_path();
+    let fresh = || Save::new(&progression, frostbite::vehicle::DEFAULT_CAR);
+    let save = match &path {
+        Some(p) => {
+            let (save, said) = load(p, fresh);
+            eprintln!("{said}");
+            save
+        }
+        None => {
+            eprintln!("career: no home folder; not saved");
+            fresh()
+        }
+    };
+    let c = Career {
+        save,
+        path,
+        progression,
+    };
+    eprintln!(
+        "career: ${} bank, {} rep (level {}), {} car(s)",
+        c.save.bank,
+        c.save.rep,
+        c.level(),
+        c.save.cars.len()
+    );
+    Some(c)
+}
+
 /// Where the car starts and its heading: the race's grid, else the camera's start, else
 /// over the middle of the scene's placements, facing +z.
 fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32) {
@@ -448,6 +487,9 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         if o.cop {
             d.add_cop(&store, &mut scene)?;
+        }
+        if d.race.is_some() || d.cop.is_some() {
+            d.career = career(&store);
         }
         Some(d)
     } else {
