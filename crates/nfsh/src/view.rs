@@ -103,8 +103,8 @@ pub struct Options {
     pub race: Option<String>,
     /// A police car chases the driven car ([`crate::pursuit`]).
     pub cop: bool,
-    /// The car driven (`car_ford_mustang_1965`); default: the career's, else
-    /// [`frostbite::vehicle::DEFAULT_CAR`].
+    /// The car driven (`car_ford_mustang_1965`); default: the career's (a new one's
+    /// first starter), else [`frostbite::vehicle::DEFAULT_CAR`] when there is none.
     pub car: Option<String>,
 }
 
@@ -227,7 +227,7 @@ fn career(store: &Store) -> Option<(crate::career::Career, bool)> {
         }
     };
     let path = default_path();
-    let fresh = || Save::new(&progression, frostbite::vehicle::DEFAULT_CAR);
+    let fresh = || Save::new(&progression, crate::career::first_starter(&progression));
     let (save, kept) = match &path {
         Some(p) => {
             let (save, kept, said) = load(p, fresh);
@@ -261,9 +261,9 @@ fn chosen_car(
     career: Option<&(crate::career::Career, bool)>,
 ) -> Result<(String, String, String), String> {
     let kept = career.filter(|(_, kept)| *kept).map(|(c, _)| c);
-    let car = match (asked, kept) {
+    let car = match (asked, career) {
         (Some(a), _) => a.to_string(),
-        (None, Some(c)) => c.save.car().to_string(),
+        (None, Some((c, _))) => c.save.car().to_string(),
         (None, None) => frostbite::vehicle::DEFAULT_CAR.to_string(),
     };
     if let Some(c) = kept
@@ -277,7 +277,7 @@ fn chosen_car(
                 .unwrap_or_default()
         ));
     }
-    let offer = career.and_then(|(c, _)| c.progression.offer(&car));
+    let offer = career.and_then(|(c, _)| c.progression.car(&car));
     Ok(match offer {
         Some(o) => (o.car.clone(), o.folder.clone(), o.model.clone()),
         None => (car.clone(), car.clone(), car),
@@ -1731,6 +1731,7 @@ mod tests {
             base_fine: 0,
             initial_bank: 0,
             cars: vec![spider],
+            starters: vec![],
         };
         let mut save = Save::new(&progression, "car_nissan_gtr_2017");
         save.cars.push("car_ferrari_458spider_2011".into());
@@ -1755,10 +1756,13 @@ mod tests {
         assert_eq!(chosen_car(Some(gtr), Some(&kept)), Ok(own(gtr)));
         let e = chosen_car(Some("car_ford_mustang_1965"), Some(&kept)).unwrap_err();
         assert!(e.contains("isn't owned"), "{e}");
-        // A new career doesn't refuse.
+        // A new career doesn't refuse, and drives its own car by default.
         let new = (kept.0, false);
         assert!(chosen_car(Some("car_ford_mustang_1965"), Some(&new)).is_ok());
-        assert_eq!(chosen_car(None, Some(&new)), Ok(own(gtr)));
+        assert_eq!(
+            chosen_car(None, Some(&new)).unwrap().0,
+            "car_ferrari_458spider_2011"
+        );
     }
 
     #[test]

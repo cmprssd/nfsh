@@ -27,7 +27,7 @@ pub struct Save {
 const MAX_BYTES: u64 = 64 * 1024;
 
 impl Save {
-    /// A new career: Heat's opening bank, no rep, and the car nfsh drives.
+    /// A new career: Heat's opening bank, no rep, and `car`.
     pub fn new(p: &Progression, car: &str) -> Self {
         Self {
             bank: p.initial_bank.max(0),
@@ -35,6 +35,22 @@ impl Save {
             cars: vec![car.to_string()],
             driven: None,
         }
+    }
+
+    /// A new career started with the starter `car`: refused when a career is kept
+    /// (`kept`) or `car` isn't one of Heat's starters.
+    pub fn start(p: &Progression, kept: bool, car: &str) -> Result<Self, String> {
+        if kept {
+            return Err("a career is kept already; move its save aside to start anew".into());
+        }
+        let Some(o) = p.starter(car) else {
+            let names: Vec<&str> = p.starters.iter().map(|o| o.car.as_str()).collect();
+            return Err(format!(
+                "{car}: not a starter car (the starters: {})",
+                names.join(", ")
+            ));
+        };
+        Ok(Self::new(p, &o.car))
     }
 
     pub fn owns(&self, car: &str) -> bool {
@@ -90,7 +106,7 @@ impl Save {
             return Err(format!("{car}: the last car can't be sold"));
         }
         let o = p
-            .offer(car)
+            .car(car)
             .ok_or_else(|| format!("{car}: the dealership doesn't buy it"))?;
         let sold = self.cars.remove(at);
         if self.driven.as_deref() == Some(sold.as_str()) {
@@ -153,6 +169,14 @@ fn is_name(s: &str) -> bool {
     s.starts_with("car_")
         && s.len() <= 128
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The car a career made without a choice starts with: Heat's first starter, by name
+/// (decided by Claude, pending review), else [`frostbite::vehicle::DEFAULT_CAR`].
+pub fn first_starter(p: &Progression) -> &str {
+    p.starters
+        .first()
+        .map_or(frostbite::vehicle::DEFAULT_CAR, |o| o.car.as_str())
 }
 
 /// Where the save is: `$NFSH_SAVE`, else `~/.nfsh/career.txt`.
@@ -288,15 +312,16 @@ impl Career {
     }
 }
 
-/// `nfsh career STORE [buy CAR | sell CAR]`: the career kept in [`default_path`],
-/// with Heat's values from the store: its bank, rep, level and cars, and what the
-/// dealership sells at its level; buying or selling a car first, saved.
+/// `nfsh career STORE [start CAR | buy CAR | sell CAR]`: the career kept in
+/// [`default_path`], with Heat's values from the store: its bank, rep, level and cars,
+/// and what the dealership sells at its level; starting a new one with a starter car,
+/// or buying or selling a car, first, saved.
 pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
     let store = frostbite::store::Store::open(store).map_err(|e| e.to_string())?;
     let progression = Progression::read(&store).map_err(|e| e.to_string())?;
     let path = default_path().ok_or("career: no home folder to keep it in")?;
-    let (save, _, said) = load(&path, || {
-        Save::new(&progression, frostbite::vehicle::DEFAULT_CAR)
+    let (save, kept, said) = load(&path, || {
+        Save::new(&progression, first_starter(&progression))
     });
     eprintln!("{said}");
     let mut c = Career {
@@ -309,6 +334,10 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
         let car = car.to_ascii_lowercase();
         let level = c.level();
         let done = match what {
+            "start" => Save::start(&c.progression, kept, &car).map(|s| {
+                c.save = s;
+                format!("started a career with {car}")
+            }),
             "buy" => c
                 .save
                 .buy(&c.progression, level, &car)
@@ -317,7 +346,7 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
                 .save
                 .sell(&c.progression, &car)
                 .map(|o| format!("sold {} for ${}", o.car, o.sell)),
-            _ => Err(format!("{what}: not buy or sell")),
+            _ => Err(format!("{what}: not start, buy or sell")),
         }?;
         if let Some(e) = c.keep() {
             return Err(e);
@@ -377,6 +406,10 @@ mod tests {
                 offer("car_nissan_gtr_2017", 1, 30000, 20000),
                 offer("car_ford_mustang_1965", 2, 23500, 15500),
                 offer("car_porsche_991turbos_2018_icon", 1, 9000, 6000),
+            ],
+            starters: vec![
+                offer("car_bmw_m3e30evo2_1988", 0, 200, 100),
+                offer("car_ford_mustang_1965", 2, 23500, 15500),
             ],
         }
     }
@@ -564,6 +597,30 @@ mod tests {
         assert_eq!(sold.car(), "car_nissan_gtr_2017");
         assert!(Save::parse("bank 0\nrep 0\ncar car_a\ndriven ../x\n").is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_career_starts_with_a_starter_only() {
+        let p = progression();
+        let s = Save::start(&p, false, "car_ford_mustang_1965").unwrap();
+        assert_eq!((s.bank, s.rep), (0, 0));
+        assert_eq!(s.cars, ["car_ford_mustang_1965"]);
+        let e = Save::start(&p, false, "car_nissan_gtr_2017").unwrap_err();
+        assert!(e.contains("not a starter"), "{e}");
+        assert!(e.contains("car_bmw_m3e30evo2_1988"), "{e}");
+        let e = Save::start(&p, true, "car_ford_mustang_1965").unwrap_err();
+        assert!(e.contains("kept already"), "{e}");
+        // Made without a choice: the first starter; none read: the GT-R.
+        assert_eq!(first_starter(&p), "car_bmw_m3e30evo2_1988");
+        let none = Progression {
+            starters: vec![],
+            ..p.clone()
+        };
+        assert_eq!(first_starter(&none), frostbite::vehicle::DEFAULT_CAR);
+        // A starter the dealership doesn't sell still sells back.
+        let mut s = Save::start(&p, false, "car_bmw_m3e30evo2_1988").unwrap();
+        s.cars.push("car_nissan_gtr_2017".into());
+        assert_eq!(s.sell(&p, "car_bmw_m3e30evo2_1988").unwrap().sell, 100);
     }
 
     #[test]
