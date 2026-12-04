@@ -28,6 +28,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
+- `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
+  the finish), its lines on stderr.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm and throttle by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
@@ -64,7 +66,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned),
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient.
-- `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space.
+- `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space; a
+  partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
   stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots), paint.
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
@@ -74,6 +77,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   where a tyre settles under a torque (`Tyre::along`).
 - `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings).
+- `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
+  (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)

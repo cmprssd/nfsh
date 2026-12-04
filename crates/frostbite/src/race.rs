@@ -1,0 +1,476 @@
+//! A race event's route: where its grid stands and the checkpoint gates in the order
+//! they are driven, read from the event's `gameplay/gamemodes/<race>_spatials`
+//! partition (see `docs/FORMATS.md`, "Races").
+
+use crate::ebx::{Partition, Ref, Value};
+use crate::level::{Transform, class_ref, elements, field, instance_object, transform};
+use crate::store::Store;
+use crate::{Result, bail};
+
+/// Where the races' route partitions are, and how their names end.
+pub const PREFIX: &str = "gameplay/gamemodes/";
+pub const SUFFIX: &str = "_spatials";
+
+/// A checkpoint's trigger box, half its size across the road and up: the checkpoint
+/// blueprint's `checkpointutility_scaleableobb` (its main box), unscaled.
+pub const HALF_WIDTH: f32 = 25.0;
+pub const HALF_HEIGHT: f32 = 15.0;
+
+/// One checkpoint: its placement. `right` is the way the road is driven through it,
+/// `forward` across the road (where its two flags stand, 22 m either side).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gate {
+    pub at: Transform,
+}
+
+impl Gate {
+    /// How far `p` is past the gate's line, along the way it is driven.
+    pub fn past(&self, p: [f32; 3]) -> f32 {
+        dot(sub(p, self.at.trans), self.at.right)
+    }
+
+    /// Whether driving from `from` to `to` goes through the gate: across its line,
+    /// either way (Heat's checkpoint counts on entering its box; a few face against
+    /// the route), within its box.
+    pub fn crossed(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let (a, b) = (self.past(from), self.past(to));
+        if (a < 0.0) == (b < 0.0) {
+            return false;
+        }
+        let t = a / (a - b);
+        let q: [f32; 3] = std::array::from_fn(|k| from[k] + t * (to[k] - from[k]));
+        let d = sub(q, self.at.trans);
+        dot(d, self.at.forward).abs() <= HALF_WIDTH && dot(d, self.at.up).abs() <= HALF_HEIGHT
+    }
+}
+
+/// A race: its name (`d7_circuitrace_01`), its grid and its gates in driving order;
+/// the last gate is the finish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Race {
+    pub name: String,
+    /// The grid's locator: the leading car's place, `forward` the way it faces.
+    pub grid: Transform,
+    pub gates: Vec<Gate>,
+}
+
+impl Race {
+    /// The race `name` from `store`.
+    pub fn read(store: &Store, name: &str) -> Result<Self> {
+        let name = name.to_ascii_lowercase();
+        let partition = partition(&name);
+        let Some(asset) = store.ebx(&partition) else {
+            bail!("no race {name} (no ebx {partition})");
+        };
+        let data = store
+            .entries()?
+            .read(asset.location)
+            .map_err(|e| crate::Error(format!("{partition}: {e}")))?;
+        let p = Partition::parse(&data)?;
+        let (grid, gates) = parse(&p)?;
+        Ok(Self { name, grid, gates })
+    }
+
+    /// The grid's heading in degrees, as the cars take it: 0 faces +z, 90 +x.
+    pub fn heading(&self) -> f32 {
+        let f = self.grid.forward;
+        f[0].atan2(f[2]).to_degrees()
+    }
+
+    /// How long the route is through its gates from the grid, in metres.
+    pub fn length(&self) -> f32 {
+        let mut at = self.grid.trans;
+        let mut sum = 0.0;
+        for g in &self.gates {
+            sum += dist(at, g.at.trans);
+            at = g.at.trans;
+        }
+        sum
+    }
+}
+
+/// The partition holding the route of the race `name`.
+pub fn partition(name: &str) -> String {
+    format!("{PREFIX}{name}{SUFFIX}")
+}
+
+/// Every race in `store` with a route partition, by name, sorted.
+pub fn names(store: &Store) -> Vec<String> {
+    let mut out: Vec<String> = (store.superbundles.iter())
+        .flat_map(|sb| &sb.bundles)
+        .flat_map(|b| &b.bundle.ebx)
+        .filter_map(|e| {
+            let n = e.name.to_ascii_lowercase();
+            let race = n.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+            (!race.contains('/')).then(|| race.to_owned())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The grid and the gates in driving order from a route partition: its blueprint's
+/// `LocatorEntityData` and `CheckpointReferenceObjectData`, as [`route`] orders them.
+pub fn parse(p: &Partition) -> Result<(Transform, Vec<Gate>)> {
+    let Some(root) = p.instances.first() else {
+        bail!("{}: no instances", p.name);
+    };
+    let mut grid = None;
+    let mut listed = Vec::new();
+    for v in elements(p, p.object(root), "Objects")? {
+        let Value::Class(Ref::Internal(i)) = v else {
+            listed.push(None);
+            continue;
+        };
+        let o = instance_object(p, i)?;
+        match p.type_name(o.type_index).as_str() {
+            "CheckpointReferenceObjectData" => {
+                class_ref(p, o, "Blueprint")?;
+                let at = transform(p, field(p, o, "BlueprintTransform")?)?;
+                // One of Heat's checkpoints is placed at NaN: it can't be reached, and
+                // is left out as if never listed.
+                if finite(&at) {
+                    listed.push(Some(Gate { at }));
+                }
+            }
+            "LocatorEntityData" => {
+                grid.get_or_insert(transform(p, field(p, o, "Transform")?)?);
+                listed.push(None);
+            }
+            _ => listed.push(None),
+        }
+    }
+    let Some(grid) = grid else {
+        bail!("{}: no grid locator", p.name);
+    };
+    let gates = route(grid.trans, &listed);
+    if gates.is_empty() {
+        bail!("{}: no checkpoints", p.name);
+    }
+    if !finite(&grid) {
+        bail!("{}: the grid at {:?}", p.name, grid.trans);
+    }
+    Ok((grid, gates))
+}
+
+/// The gates in driving order, from the blueprint's object list (`None` for what is
+/// not a gate). The list holds them nearly in order as one run, the longest; any
+/// listed apart from it (added later, as it looks) goes where it lengthens the route
+/// from `grid` least, before one of the run's gates: the run's last gate stays the
+/// finish. Then [`refine`] mends the run's few swaps.
+pub fn route(grid: [f32; 3], listed: &[Option<Gate>]) -> Vec<Gate> {
+    let (mut best, mut start) = ((0, 0), 0);
+    for (k, g) in listed.iter().enumerate() {
+        if g.is_none() {
+            start = k + 1;
+        } else if k + 1 - start > best.1 - best.0 {
+            best = (start, k + 1);
+        }
+    }
+    let mut gates: Vec<Gate> = listed[best.0..best.1].iter().flatten().copied().collect();
+    let apart = (listed[..best.0].iter()).chain(&listed[best.1..]).flatten();
+    for g in apart {
+        let p = g.at.trans;
+        let cost = |k: usize| {
+            let before = if k == 0 { grid } else { gates[k - 1].at.trans };
+            let after = gates[k].at.trans;
+            dist(before, p) + dist(p, after) - dist(before, after)
+        };
+        let Some(k) = (0..gates.len()).min_by(|&a, &b| cost(a).total_cmp(&cost(b))) else {
+            continue;
+        };
+        gates.insert(k, *g);
+    }
+    refine(grid, &mut gates);
+    gates
+}
+
+/// What driving from `from` to the gate `g` costs the route: the step's length, and
+/// as much again less how far it goes the way the gate faces (`right`), so a step
+/// straight through costs its length and one against the gate three times it.
+fn step_cost(from: [f32; 3], g: &Gate) -> f32 {
+    let step = sub(g.at.trans, from);
+    2.0 * dot(step, step).sqrt() - dot(step, g.at.right)
+}
+
+fn route_cost(grid: [f32; 3], gates: &[Gate]) -> f32 {
+    let mut at = grid;
+    let mut sum = 0.0;
+    for g in gates {
+        sum += step_cost(at, g);
+        at = g.at.trans;
+    }
+    sum
+}
+
+/// Moves single gates, the finish kept last, while a move lowers the route's cost
+/// ([`step_cost`]): Heat's lists have a few gates out of turn (d7_circuitrace_01's
+/// first two are swapped: the second stands straight ahead of the grid, facing the way
+/// it faces).
+pub fn refine(grid: [f32; 3], gates: &mut Vec<Gate>) {
+    let n = gates.len();
+    if n < 3 {
+        return;
+    }
+    let mut cost = route_cost(grid, gates);
+    for _ in 0..n {
+        let mut moved = false;
+        for from in 0..n - 1 {
+            let g = gates.remove(from);
+            let (mut best, mut best_cost) = (from, cost);
+            for to in 0..n - 1 {
+                gates.insert(to, g);
+                let c = route_cost(grid, gates);
+                if c < best_cost - 1e-3 {
+                    (best, best_cost) = (to, c);
+                }
+                gates.remove(to);
+            }
+            gates.insert(best, g);
+            if best != from {
+                (cost, moved) = (best_cost, true);
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+fn finite(t: &Transform) -> bool {
+    [t.right, t.up, t.forward, t.trans]
+        .iter()
+        .flatten()
+        .all(|x| x.is_finite())
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| a[k] - b[k])
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    dot(sub(a, b), sub(a, b)).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ebx::tests::{Builder, F, V};
+
+    /// A gate at (x, 0, z) driven through towards +x (`right`), its flags across z.
+    fn gate(x: f32, z: f32) -> Gate {
+        Gate {
+            at: Transform {
+                right: [1.0, 0.0, 0.0],
+                up: [0.0, 1.0, 0.0],
+                forward: [0.0, 0.0, 1.0],
+                trans: [x, 0.0, z],
+            },
+        }
+    }
+
+    #[test]
+    fn a_gate_is_crossed_within_its_box() {
+        let g = gate(10.0, 0.0);
+        assert!(g.crossed([9.0, 0.0, 0.0], [10.0, 0.0, 0.0]));
+        assert!(g.crossed([9.5, 1.0, 24.0], [10.5, 1.0, 24.0]));
+        assert!(g.crossed([11.0, 0.0, 0.0], [9.0, 0.0, 0.0]));
+        // Short of it, beside it, over it.
+        assert!(!g.crossed([8.0, 0.0, 0.0], [9.9, 0.0, 0.0]));
+        assert!(!g.crossed([9.0, 0.0, 26.0], [11.0, 0.0, 26.0]));
+        assert!(!g.crossed([9.0, 16.0, 0.0], [11.0, 16.0, 0.0]));
+        // Already past it: no second crossing.
+        assert!(!g.crossed([10.0, 0.0, 0.0], [11.0, 0.0, 0.0]));
+        assert_eq!(g.past([12.0, 5.0, 3.0]), 2.0);
+    }
+
+    #[test]
+    fn the_longest_run_is_the_route_and_strays_go_where_they_fit() {
+        let (a, b, c, d) = (
+            gate(100.0, 0.0),
+            gate(200.0, 0.0),
+            gate(300.0, 0.0),
+            gate(400.0, 0.0),
+        );
+        // c listed apart, after something else: it goes between b and d.
+        let listed = [None, Some(a), Some(b), Some(d), None, Some(c)];
+        assert_eq!(route([0.0; 3], &listed), vec![a, b, c, d]);
+        // One beyond the finish still comes before it: the run's last gate finishes.
+        let listed = [Some(a), Some(b), None, Some(c)];
+        assert_eq!(route([0.0; 3], &listed), vec![a, c, b]);
+        // One behind the first goes first.
+        let listed = [Some(b), Some(c), None, Some(a)];
+        assert_eq!(route([0.0; 3], &listed), vec![a, b, c]);
+        assert!(route([0.0; 3], &[None, None]).is_empty());
+        // Two listed out of turn are put back, the finish kept last; one gate facing
+        // against the way is kept where the route is shortest.
+        let listed = [Some(b), Some(a), Some(c), Some(d)];
+        assert_eq!(route([0.0; 3], &listed), vec![a, b, c, d]);
+        let mut turned = b;
+        turned.at.right = [-1.0, 0.0, 0.0];
+        let listed = [Some(a), Some(turned), Some(c)];
+        assert_eq!(route([0.0; 3], &listed), vec![a, turned, c]);
+    }
+
+    fn v3(v: [f32; 3]) -> V {
+        V::Struct(v.map(V::F32).to_vec())
+    }
+
+    fn lt(t: Transform) -> V {
+        V::Struct(vec![v3(t.right), v3(t.up), v3(t.forward), v3(t.trans)])
+    }
+
+    /// A route partition as Heat lays one out: the blueprint, its objects, a spline
+    /// between the grid and the gates.
+    fn route_partition(gates: &[Gate], grid: Transform) -> Vec<u8> {
+        let ltf = F::Struct("LinearTransform");
+        let mut b = Builder::default()
+            .ty(
+                "Vec3",
+                false,
+                &[("x", F::F32), ("y", F::F32), ("z", F::F32)],
+            )
+            .ty(
+                "LinearTransform",
+                false,
+                &[
+                    ("right", F::Struct("Vec3")),
+                    ("up", F::Struct("Vec3")),
+                    ("forward", F::Struct("Vec3")),
+                    ("trans", F::Struct("Vec3")),
+                ],
+            )
+            .array("DataContainer[]", F::Ref)
+            .ty(
+                "SpatialPrefabBlueprint",
+                true,
+                &[("Objects", F::Array("DataContainer[]"))],
+            )
+            .ty(
+                "CheckpointReferenceObjectData",
+                true,
+                &[("BlueprintTransform", ltf), ("Blueprint", F::Ref)],
+            )
+            .ty("LocatorEntityData", true, &[("Transform", ltf)])
+            .ty("ScriptedSplineEntityData", true, &[])
+            .import([7; 16], [8; 16]);
+        // Instances 1..: the locator, the spline, then the gates.
+        let mut objects = vec![V::Ref(2), V::Ref(3)];
+        objects.extend((0..gates.len()).map(|k| V::Ref(4 + k as u32)));
+        b = b
+            .instance("SpatialPrefabBlueprint", [1; 16], vec![V::Array(objects)])
+            .instance("LocatorEntityData", [2; 16], vec![lt(grid)])
+            .instance("ScriptedSplineEntityData", [3; 16], vec![]);
+        for (k, g) in gates.iter().enumerate() {
+            let guid = [10 + k as u8; 16];
+            b = b.instance(
+                "CheckpointReferenceObjectData",
+                guid,
+                vec![lt(g.at), V::Ref(0x8000_0000)],
+            );
+        }
+        b.build("Gameplay/GameModes/Test_Spatials", [9; 16])
+    }
+
+    #[test]
+    fn reads_the_grid_and_the_gates_from_a_route_partition() {
+        let gates = [gate(100.0, 5.0), gate(200.0, -5.0)];
+        let grid = Transform {
+            right: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [1.0, 0.0, 0.0],
+            trans: [0.0, 1.0, 0.0],
+        };
+        let data = route_partition(&gates, grid);
+        let p = Partition::parse(&data).unwrap();
+        let (read_grid, read) = parse(&p).unwrap();
+        assert_eq!(read_grid, grid);
+        assert_eq!(read, gates.to_vec());
+        let race = Race {
+            name: "test".into(),
+            grid,
+            gates: read,
+        };
+        assert_eq!(race.heading(), 90.0);
+        let expected = (100.0f32 * 100.0 + 1.0 + 25.0).sqrt() + 100.0f32.hypot(10.0);
+        assert!((race.length() - expected).abs() < 1e-2, "{}", race.length());
+        // Without gates, it is no race.
+        let data = route_partition(&[], grid);
+        assert!(parse(&Partition::parse(&data).unwrap()).is_err());
+    }
+
+    /// Reads the races from the store `NFSH_STORE` points at: two checked by hand
+    /// against their partitions (2026-12-04), then every route partition.
+    #[test]
+    fn reads_the_races_of_palm_city() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let near = |a: [f32; 3], b: [f32; 3]| dist(a, b) < 1.0;
+
+        // A night circuit by the docks: the grid faces south (-z); twelve gates in one
+        // run, the thirteenth listed after the splines.
+        let c = Race::read(&store, "D7_CircuitRace_01").unwrap();
+        assert_eq!(c.gates.len(), 13);
+        assert!(
+            near(c.grid.trans, [5424.0, 63.0, -670.0]),
+            "{:?}",
+            c.grid.trans
+        );
+        assert!((c.heading().abs() - 178.3).abs() < 0.5, "{}", c.heading());
+        // The first, 147 m straight ahead and facing that way, though listed second.
+        assert!(near(c.gates[0].at.trans, [5411.0, 64.0, -817.0]));
+        assert!(near(c.gates[1].at.trans, [5535.0, 64.0, -857.0]));
+        // The finish, 33 m behind the grid: the line a lap ends on.
+        assert!(near(c.gates[12].at.trans, [5421.0, 64.0, -637.0]));
+        // The stray goes between the eleventh's neighbours, not at the end.
+        let stray = c
+            .gates
+            .iter()
+            .position(|g| near(g.at.trans, [5254.0, 64.0, -323.0]));
+        assert_eq!(stray, Some(10));
+
+        // A sprint from the east of the city to the speedway: 27 gates, 8.3 km.
+        let s = Race::read(&store, "d7_sprintrace_16").unwrap();
+        assert_eq!(s.gates.len(), 27);
+        assert!(near(s.grid.trans, [4908.8, 75.7, -1731.1]));
+        assert!(near(s.gates[0].at.trans, [4611.0, 64.0, -1763.0]));
+        assert!(near(s.gates[26].at.trans, [3809.0, 80.0, 3277.0]));
+        let length = s.length();
+        assert!(length > 8000.0 && length < 8700.0, "{length}");
+
+        // Every route partition: a grid and gates, nearly all facing the way the route
+        // goes to them (`right` within 90° of the step): 2,741 of 2,841 on 2026-12-04,
+        // from 2,486 in the lists' own order.
+        let names = names(&store);
+        assert!(names.len() > 100, "{}", names.len());
+        let (mut read, mut gates, mut along, mut failed) = (0, 0, 0, Vec::new());
+        for n in &names {
+            match Race::read(&store, n) {
+                Ok(r) => {
+                    read += 1;
+                    gates += r.gates.len();
+                    let mut at = r.grid.trans;
+                    for g in &r.gates {
+                        along += usize::from(dot(sub(g.at.trans, at), g.at.right) > 0.0);
+                        at = g.at.trans;
+                    }
+                }
+                Err(e) => failed.push(format!("{n}: {e}")),
+            }
+        }
+        eprintln!(
+            "{read} of {} races read, {gates} gates, {along} met the way they face; failed: {failed:?}",
+            names.len()
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(along * 100 >= gates * 95, "{along} of {gates}");
+    }
+}

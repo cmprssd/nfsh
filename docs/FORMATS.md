@@ -1879,6 +1879,49 @@ words first, then 15 rows of four bytes, byte `g` of each row group `g`'s. An en
 (`0x45`) closes the stream. The GT-R's idle exhaust is 390,237 samples at 48,000 Hz,
 mono, in 41 data blocks.
 
+## Races
+
+Worked out 2026-12-04 on `d7_sprintrace_16` and `d7_circuitrace_01`, then read on every
+race; `frostbite::race` reads it. Each authored event has a handful of partitions under
+`gameplay/gamemodes/`, named after it (`d7_sprintrace_16`: chapter, mode, number):
+`<race>_esp` (the event: a `SpatialPrefabBlueprint` whose `EventDetailsEntityData` imports
+its categories, `categories/sprintrace` or `circuitrace`, `nightevent`, and its
+`gamemodeids/` id; a `GameplayInfoEntityData` takes the rest, the lap count among it, from
+`gameplay/gameplayinfo/`, not followed yet), `<race>_assets` (the grid's props: tripods,
+crowd cars, flares, ground art), `<race>_sequence` (the intro) and **`<race>_spatials`,
+the route**. 157 races have one.
+
+The route partition's first instance is a `SpatialPrefabBlueprint` whose `Objects` hold:
+
+| object | what it is |
+|--------|------------|
+| `LocatorEntityData` (one) | the grid: `Transform` is the leading car's place, `forward` the way it faces |
+| `CheckpointReferenceObjectData` | a gate: `BlueprintTransform` places `gameplay/checkpoints/checkpointspatial_onenter_lateralflags` (or a variant) |
+| `SpatialPrefabReferenceObjectData` | spawn grids (`spawnlocators/locatorgrid_*`) and corner ribbons |
+| `ScriptedSplineEntityData` | one cubic Bézier each (`MatrixFormCubicBezier`, distance table `T0`-`T7`), the ribbons' curves |
+
+**A gate's axes:** `right` is the way the road is driven through it (it points along the
+route's step to the gate for 96% of them), `forward` across the road, `up` up. The
+checkpoint blueprint places Heat's flags (`prf_prop_sanctioned_racenav_checkpointflag_02`,
+a base and a flag mesh) and a `checkpoint_parallelcylinder_01` at 22 m either side
+along `forward`, and its trigger, `checkpointutility_scaleableobb`, a box 5 m along the
+road, 30 m tall and 50 m across (`HalfExtents` 2.5, 15, 25; a wider 200 m one beside it),
+scaled per gate by the interface (not read). The blueprint's interface feeds every gate the
+same few values through `PropertyConnections`; its field ids are name hashes, its values
+boxed (a boxed value record: offset from the boxed values' start, type index, kind).
+
+**The order is the list's, nearly.** No field numbers the gates: the `Objects` list holds
+them in driving order as one run (the longest), the last the finish (for a circuit the
+start line, a few metres behind the grid: one lap ends there). Gates listed apart from the
+run (after the splines; d7_circuitrace_01 has one, d7_sprintrace_16 two) were added later,
+it seems, and belong where they lengthen the route least. Within the run a few are out
+of turn (d7_circuitrace_01 lists its first two swapped: the true first stands 147 m
+straight ahead of the grid, facing the way it faces). The reader mends them by moving
+single gates, the finish kept last, while that lowers the route's cost: each step's
+length, plus as much again less how far the step goes along the gate's `right`. On the
+157 races, 2,486 of 2,841 gates face their step in the list's order, 2,741 after. One
+gate of `d4_sprintrace_20` is placed at NaN; it is left out.
+
 ## nfsh's store (our own format)
 
 What `nfsh import` writes: a folder with an index and a few packs.

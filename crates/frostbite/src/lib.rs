@@ -19,6 +19,7 @@ pub mod mesh;
 pub mod oodle;
 pub mod plan;
 pub mod powertrain;
+pub mod race;
 pub mod reader;
 pub mod sb;
 pub mod scatter;
