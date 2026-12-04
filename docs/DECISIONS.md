@@ -2171,3 +2171,46 @@ apart. The calls below were decided by Claude, pending review.
 - **Not yet**: the surfaces are gathered once around the start, 1 km each way; beyond,
   the car keeps its height and meets nothing. Regathering as the car moves is later
   work.
+
+## 2026-12-04: The driven car's suspension
+
+The car in `nfsh view --drive` now rides on springs, dampers and anti-roll bars
+(`Car::suspend` in `crates/nfsh/src/drive.rs`, read by `crates/frostbite/src/suspension.rs`).
+The calls below were decided by Claude, pending review.
+
+- **Units** (our reading; the original wasn't run): `SpringSpecs` and `SwaySpecs` in
+  lb/in, `ShockSpecs` and `ShockExtSpecs` in lb·s/in, `ShockValving` in mm/s,
+  `TravelSpecs` in cm, as a car setup sheet gives them. With these the GT-R's front
+  corner (about 460 kg) springs at 1.8 Hz, its dampers at about 0.45 of critical
+  compressing and 0.8 extending, and a hard turn rolls it about 3°: what a road
+  sports car does. Springs are 333 to 414 on every car seen whatever its mass (a
+  739 kg Beetle and a 2200 kg Raptor alike), so a light car rides stiff; taken as
+  the data says.
+- **The model**: the body heaves, pitches and rolls (three degrees of freedom) over
+  four wheel contacts, the ground under each wheel found as the body's height was
+  before. Each spring is preloaded with its wheel's share of the weight (so the body
+  stands at the same height as before at rest), grows stiffer by
+  `SpringProgression` per inch compressed; the anti-roll bar pushes by the
+  difference between an axle's two wheels; the dampers work against the body's own
+  motion at each corner, not the ground's (a kerb's face is a step in one tick: a
+  damper on the ground's rate would kick the body), digressive past their knee. A
+  wheel extended past half its travel hangs; compressed past it, the body is lifted
+  to it. The body turns against `InertiaBoxVehiclePhysics`' box about its width and
+  length, and its acceleration acts at the centre of mass's height (`TumbleLocalCOG`
+  plus the ride height, 0.39 m on the GT-R) over the ground, not over a roll centre
+  (`RollCenter` isn't read yet). Pitch and roll are held within 0.5 rad (no
+  tipping over); a state that isn't a number resets onto the ground.
+- **Load transfer stays out** ("No load transfer" above): the tyres still carry
+  their fixed shares of the weight, so the driving is the same as 0.77.0's and a
+  wheel in the air still grips. The springs' forces are there to take as loads when
+  the aids that keep it stable are in.
+- **Drawn**: the body's transform takes its pitch and roll; each wheel's parts rise
+  into the body by its spring's compression (within its travel). `xcarconfig`'s
+  visual dive, squat and roll scalars aren't applied on top.
+- **Checked**: unit tests of the units and forces; a store test reads the GT-R's
+  suspension from the owner's data; on test tracks the body stands still at rest,
+  a 0.15 m kerb taken at 10 m/s pitches it 1° to 6° nose up then down and it
+  settles level within 2 s, braking from 25 m/s dips the nose 0.5° to 3°, full
+  throttle squats it, a hard turn rolls it 1° to 6° out of the turn (mirror
+  symmetric), and on a 1 in 20 ramp it settles at the ramp's slope. `--drive --shot`
+  headless on zone 495 draws the car as before. Not driven live (no window, no pad).

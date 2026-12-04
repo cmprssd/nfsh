@@ -18,6 +18,7 @@ use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform, vec3};
 use crate::powertrain::{MPH, Powertrain, Tuning};
 use crate::store::Store;
+use crate::suspension::Suspension;
 use crate::{Result, bail};
 
 /// The car `nfsh view --drive` drives: a Nissan GT-R (2017), the first of the player
@@ -43,6 +44,8 @@ pub struct Handling {
     pub half_track: f32,
     /// Its engine, gearbox, brakes, grip and drag.
     pub powertrain: Powertrain,
+    /// Its springs, dampers and anti-roll bars.
+    pub suspension: Suspension,
 }
 
 /// A drivable car: its name (`car_nissan_gtr_2017`), body mesh, handling, and the
@@ -109,6 +112,7 @@ impl Handling {
         aero: &Partition,
         steering: &Partition,
         powertrain: Powertrain,
+        suspension: Suspension,
     ) -> Result<Self> {
         let value = |p: &Partition, name: &str| -> Result<f32> {
             let Some(i) = p.instances.first() else {
@@ -127,6 +131,7 @@ impl Handling {
             max_steer: value(steering, "MaxSteeringAngle")?,
             half_track: HALF_TRACK,
             powertrain,
+            suspension,
         })
     }
 }
@@ -587,6 +592,7 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         "tireconfig",
         "analyticaltireconfigfront",
         "analyticaltireconfigrear",
+        "suspensionconfig",
     ];
     let data = systems.map(tuning);
     let mut parsed = Vec::new();
@@ -603,6 +609,7 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         tire,
         front,
         rear,
+        suspension,
     ] = &parsed[..]
     else {
         bail!("{car}: tuning partitions missing");
@@ -617,7 +624,8 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         tire_front: front,
         tire_rear: rear,
     })?;
-    let mut handling = Handling::parse(chassis, aero, steering, powertrain)?;
+    let suspension = Suspension::parse(suspension, chassis)?;
+    let mut handling = Handling::parse(chassis, aero, steering, powertrain, suspension)?;
     // The parts and paint are for the look: a car without them still drives.
     let (parts, wheels, left_out) =
         fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
@@ -694,6 +702,7 @@ mod tests {
                 &Partition::parse(a).unwrap(),
                 &Partition::parse(s).unwrap(),
                 Powertrain::gtr(),
+                Suspension::gtr(),
             )
         };
         let h = parse(&chassis, &aero, &steering).unwrap();
@@ -756,6 +765,7 @@ mod tests {
                 max_steer: 1.0,
                 half_track: HALF_TRACK,
                 powertrain: Powertrain::gtr(),
+                suspension: Suspension::gtr(),
             },
             parts: Vec::new(),
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],

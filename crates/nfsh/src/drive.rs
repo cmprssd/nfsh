@@ -1,7 +1,7 @@
 //! Driving one car in `nfsh view --drive`: a rigid body on four tyres, driven by its
 //! tuned powertrain (engine, gears, brakes, drag), gripping and sliding as its tyres'
-//! tuning says (no suspension yet), kept on the scene's surfaces and out of its
-//! walls, and a camera that follows it. Its parts are placed with it, its wheels turning as
+//! tuning says, riding on its springs and dampers over the scene's surfaces and kept
+//! out of its walls, and a camera that follows it. Its parts are placed with it, its wheels turning as
 //! it rolls and its front ones as it steers.
 
 use frostbite::carshaders;
@@ -146,10 +146,10 @@ impl Driving {
         let ground = (surface.height(x, z, y))
             .or_else(|| surface.height(x, z, f32::INFINITY))
             .unwrap_or(y);
-        let mut state = Car::new([x, ground, z], heading);
+        let state = Car::new([x, ground, z], heading);
         let h = car.handling;
         let ride = car.ride_height();
-        let world = raised(state.transform(&surface, &h), ride);
+        let world = raised(state.transform(), ride);
         let spin = vec![0.0; car.wheels.len()];
         let mut pieces = Vec::new();
         // Without the cars' shaders the car is drawn as its materials name it alone.
@@ -250,6 +250,7 @@ impl Driving {
             self.lag -= TICK;
             self.car.step(&self.handling, input, TICK);
             self.car.collide(&self.surface, &self.body, &self.handling);
+            (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
             let rolled = self.car.speed * TICK;
             for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
                 if w.radius > 0.0 {
@@ -257,14 +258,19 @@ impl Driving {
                 }
             }
         }
-        self.world = raised(self.car.transform(&self.surface, &self.handling), self.ride);
+        self.world = raised(self.car.transform(), self.ride);
     }
 
     /// Each of the car's instances where it is now, with its box in its own space.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
         let t = |p: &Piece| match p.part.and_then(|k| self.parts.get(k)) {
             Some(part) => {
-                place_part(part, &self.wheels, self.car.steer, &self.spin).then(&self.world)
+                let mut t = place_part(part, &self.wheels, self.car.steer, &self.spin);
+                // A wheel's parts rise into the body as its spring compresses.
+                if let Some(w) = part.wheel.and_then(|w| self.wheels.get(w)) {
+                    t.trans[1] += self.car.travel[corner(w)];
+                }
+                t.then(&self.world)
             }
             None => self.world,
         };
@@ -295,6 +301,13 @@ fn dressed(
         }
     }
     scene::decode(plan, &mut store.entries()?, store, None)
+}
+
+/// Which of [`Car::travel`]'s corners `wheel` is at: front left, front right, rear
+/// left, rear right, its right towards the car's +x as [`Car::transform`] draws it.
+fn corner(wheel: &Wheel) -> usize {
+    let axle = if wheel.front { 0 } else { 2 };
+    axle + usize::from(wheel.centre[0] > 0.0)
 }
 
 /// `t` moved `ride` metres along its up.
@@ -339,8 +352,21 @@ pub fn place_part(part: &Part, wheels: &[Wheel], steer: f32, spin: &[f32]) -> Tr
 /// Where the car is and how it moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Car {
-    /// Its centre of mass on the level (the drawn car's origin is taken to be there).
+    /// Its centre of mass on the level (the drawn car's origin is taken to be there),
+    /// its height that of the ground it stands on at rest: the body rises and sinks
+    /// on its springs ([`Car::suspend`]).
     pub position: [f32; 3],
+    /// The body's speed up, m/s.
+    pub climb: f32,
+    /// The body's pitch, radians, nose up; and how fast it pitches, rad/s.
+    pub pitch: f32,
+    pub pitch_rate: f32,
+    /// The body's roll, radians, its right side up; and how fast it rolls, rad/s.
+    pub roll: f32,
+    pub roll_rate: f32,
+    /// How far each wheel's spring is compressed past where it stands at rest,
+    /// metres (negative extended), front left, front right, rear left, rear right.
+    pub travel: [f32; 4],
     /// Degrees from +z towards +x, as the camera's yaw.
     pub heading: f32,
     /// Its velocity along the heading, in m/s; negative in reverse.
@@ -380,6 +406,12 @@ impl Car {
     pub fn new(position: [f32; 3], heading: f32) -> Self {
         Self {
             position,
+            climb: 0.0,
+            pitch: 0.0,
+            pitch_rate: 0.0,
+            roll: 0.0,
+            roll_rate: 0.0,
+            travel: [0.0; 4],
             heading,
             speed: 0.0,
             slide: 0.0,
@@ -467,22 +499,14 @@ impl Car {
         self.steer += (wanted - self.steer).clamp(-turn, turn);
 
         let m = h.mass;
-        let weight = m * G;
         let mph = u.abs() / MPH;
-        let front = (p.front_weight.at(mph) / 100.0).clamp(0.0, 1.0);
-        let base = h.wheelbase.max(0.5);
-        let track = h.half_track.max(0.3);
-        // The axles from the centre of mass: the more weight on the front, the
-        // nearer it is to the front axle.
-        let axles = [(1.0 - front) * base, -front * base];
+        let wheels = Wheels::of(h, mph);
         let omega = self.yaw_rate.to_radians();
         let (mut force, mut torque) = ([0.0f32; 2], 0.0f32);
         for k in 0..4 {
-            let (axle, right) = (k / 2, k % 2 == 1);
-            let x = if right { track } else { -track };
-            let z = axles[axle];
-            let share = if axle == 0 { front } else { 1.0 - front };
-            let load = weight * share / 2.0;
+            let axle = k / 2;
+            let [x, z] = wheels.at[k];
+            let load = wheels.load[k];
             // The wheel's velocity in the car's frame, then its own.
             let (vf, vr) = (u - omega * x, self.slide + omega * z);
             let delta = if axle == 0 {
@@ -658,33 +682,107 @@ impl Car {
         self.yaw_rate = omega.to_degrees();
     }
 
-    /// Sets the car on `surface`: its height at the middle, and its pitch and roll from
-    /// the heights under its axles and sides. Where there is no surface it keeps its
-    /// height and stays level.
-    pub fn transform(&mut self, surface: &Surface, h: &Handling) -> Transform {
+    /// Rides the body `dt` seconds (best [`TICK`]) on its springs, dampers and
+    /// anti-roll bars over `surface`: each wheel's spring is compressed by how far
+    /// the ground under it is above where its corner of the body stands, and pushes
+    /// the body up by the weight it carries at rest and its tuning's rates (the
+    /// dampers against the body's own motion at that corner). The body heaves, and
+    /// pitches and rolls against its inertia box, by the springs' push and its
+    /// acceleration acting at its centre of mass's height (`ride` metres from the
+    /// ground to its origin, plus the tuning's). A wheel extended past its travel
+    /// hangs, pushing nothing; one compressed past it bottoms out, lifting the body.
+    /// Where a wheel finds no surface, the ground under it is taken to be where the
+    /// body stands, so a car off the surface keeps its height and levels out. The
+    /// tyres' loads stay their shares of the weight (DECISIONS "No load transfer").
+    pub fn suspend(&mut self, surface: &Surface, h: &Handling, ride: f32, dt: f32) {
+        let s = &h.suspension;
+        let mph = self.speed.abs() / MPH;
+        let wheels = Wheels::of(h, mph);
         let (forward, right) = self.axes();
+        let (sp, sr) = (self.pitch.sin(), self.roll.sin());
         let [x, y, z] = self.position;
-        let at = |along: f32, across: f32| {
-            let p = [
-                x + forward[0] * along + right[0] * across,
-                z + forward[2] * along + right[2] * across,
-            ];
-            surface.height(p[0], p[1], y + STEP)
-        };
-        if let Some(ground) = at(0.0, 0.0) {
-            self.position[1] = ground;
+        let mut ground = [0.0f32; 4];
+        let mut compression = [0.0f32; 4];
+        for k in 0..4 {
+            let [cx, cz] = wheels.at[k];
+            let corner = y + cz * sp + cx * sr;
+            let (px, pz) = (
+                x + forward[0] * cz + right[0] * cx,
+                z + forward[2] * cz + right[2] * cx,
+            );
+            ground[k] = surface.height(px, pz, corner + STEP).unwrap_or(y);
+            compression[k] = ground[k] - corner;
         }
-        let y = self.position[1];
-        let half = h.wheelbase / 2.0;
-        let rise = |a: Option<f32>, b: Option<f32>| a.unwrap_or(y) - b.unwrap_or(y);
-        let pitch = rise(at(half, 0.0), at(-half, 0.0));
-        let roll = rise(at(0.0, h.half_track), at(0.0, -h.half_track));
-        let f = normalize([forward[0] * h.wheelbase, pitch, forward[2] * h.wheelbase]);
-        let r = normalize([
-            right[0] * 2.0 * h.half_track,
-            roll,
-            right[2] * 2.0 * h.half_track,
-        ]);
+        let (mut lift, mut pitching, mut rolling) = (0.0f32, 0.0f32, 0.0f32);
+        for k in 0..4 {
+            let axle = k / 2;
+            let [cx, cz] = wheels.at[k];
+            let c = compression[k];
+            if c < -s.reach(axle) {
+                continue;
+            }
+            let rate = -(self.climb + cz * self.pitch_rate + cx * self.roll_rate);
+            let other = compression[k ^ 1];
+            let push = wheels.load[k]
+                + s.spring_force(axle, c)
+                + s.damper_force(axle, mph, rate)
+                + s.sway_rate(axle, mph) * (c - other);
+            let push = push.max(0.0);
+            lift += push;
+            pitching += push * cz;
+            rolling += push * cx;
+        }
+        let m = h.mass.max(1.0);
+        let height = ride + s.cog;
+        let [bw, bh, bl] = h.powertrain.inertia_box;
+        let pitch_inertia = (m * (bh * bh + bl * bl) / 12.0).max(1.0);
+        let roll_inertia = (m * (bw * bw + bh * bh) / 12.0).max(1.0);
+        // Pushed forward at the wheels, the body's centre of mass, above them, is
+        // left behind: the nose rises; pushed right, its right side rises.
+        pitching += m * self.accel[0] * height;
+        rolling += m * self.accel[1] * height;
+        self.climb += (lift / m - G) * dt;
+        self.pitch_rate += pitching / pitch_inertia * dt;
+        self.roll_rate += rolling / roll_inertia * dt;
+        self.position[1] += self.climb * dt;
+        self.pitch = (self.pitch + self.pitch_rate * dt).clamp(-TILT, TILT);
+        self.roll = (self.roll + self.roll_rate * dt).clamp(-TILT, TILT);
+        // Bottomed out: the body is lifted to the end of the wheel's travel.
+        let (sp, sr) = (self.pitch.sin(), self.roll.sin());
+        let mut bottom = 0.0f32;
+        for k in 0..4 {
+            let [cx, cz] = wheels.at[k];
+            let corner = self.position[1] + cz * sp + cx * sr;
+            let c = ground[k] - corner;
+            bottom = bottom.max(c - s.reach(k / 2));
+            self.travel[k] = c.clamp(-s.reach(k / 2), s.reach(k / 2));
+        }
+        if bottom > 0.0 {
+            self.position[1] += bottom;
+            self.climb = self.climb.max(0.0);
+        }
+        let state = [
+            self.climb,
+            self.pitch_rate,
+            self.roll_rate,
+            self.position[1],
+        ];
+        if state.iter().any(|v| !v.is_finite()) {
+            let mean = ground.iter().sum::<f32>() / 4.0;
+            self.position[1] = if mean.is_finite() { mean } else { y };
+            (self.climb, self.pitch, self.pitch_rate) = (0.0, 0.0, 0.0);
+            (self.roll, self.roll_rate, self.travel) = (0.0, 0.0, [0.0; 4]);
+        }
+    }
+
+    /// Where the drawn car is: at its position, facing its heading, pitched and
+    /// rolled as its body is.
+    pub fn transform(&self) -> Transform {
+        let (forward, right) = self.axes();
+        let (sp, cp) = self.pitch.sin_cos();
+        let (sr, cr) = self.roll.sin_cos();
+        let f = normalize([forward[0] * cp, sp, forward[2] * cp]);
+        let r = normalize([right[0] * cr, sr, right[2] * cr]);
         let up = normalize(cross(f, r));
         let right = cross(up, f);
         Transform {
@@ -705,6 +803,38 @@ impl Car {
         camera.origin = [x - s * CHASE_BACK, y + CHASE_UP, z - c * CHASE_BACK];
         camera.yaw = yaw.rem_euclid(360.0);
         camera.pitch = CHASE_PITCH;
+    }
+}
+
+/// The most the body pitches or rolls, radians: past this a car would tip over,
+/// which isn't modelled.
+pub const TILT: f32 = 0.5;
+
+/// Where a car's wheels are and what each carries at rest, front left, front right,
+/// rear left, rear right.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Wheels {
+    /// Right and forward of the centre of mass, metres.
+    at: [[f32; 2]; 4],
+    /// Its share of the weight by the tuning's front weight bias, N.
+    load: [f32; 4],
+}
+
+impl Wheels {
+    /// The wheels of the car `h` at `mph`: half its track either side and the axles
+    /// so that the centre of mass carries the front weight bias on the front.
+    fn of(h: &Handling, mph: f32) -> Self {
+        let front = (h.powertrain.front_weight.at(mph) / 100.0).clamp(0.0, 1.0);
+        let base = h.wheelbase.max(0.5);
+        let track = h.half_track.max(0.3);
+        // The more weight on the front, the nearer the centre is to the front axle.
+        let axles = [(1.0 - front) * base, -front * base];
+        let weight = h.mass * G;
+        let share = [front, 1.0 - front];
+        Self {
+            at: [0, 1, 2, 3].map(|k| [if k % 2 == 1 { track } else { -track }, axles[k / 2]]),
+            load: [0, 1, 2, 3].map(|k| weight * share[k / 2] / 2.0),
+        }
     }
 }
 
@@ -1102,6 +1232,18 @@ mod tests {
             max_steer: 35.0,
             half_track: 0.79,
             powertrain: frostbite::powertrain::Powertrain::gtr(),
+            suspension: frostbite::suspension::Suspension::gtr(),
+        }
+    }
+
+    /// The GT-R's origin above the ground.
+    const RIDE: f32 = 0.15;
+
+    /// Rides `car` on `surface` for `seconds` without driving it.
+    fn settle(car: &mut Car, surface: &Surface, seconds: f32) {
+        let h = gtr();
+        for _ in 0..(seconds / TICK).round() as usize {
+            car.suspend(surface, &h, RIDE, TICK);
         }
     }
 
@@ -1456,16 +1598,19 @@ mod tests {
         assert_eq!(surface.height(100.0, 200.0, 5.0), None);
         assert_eq!(surface.height(115.0, 200.0, 100.0), None);
         assert_eq!(surface.height(1000.0, 200.0, 100.0), None);
-        // Facing +z up the ramp, the car is set on it, nose up.
-        let mut car = Car::new([100.0, 6.0, 200.0], 0.0);
-        let t = car.transform(&surface, &gtr());
-        assert!((t.trans[1] - 5.5).abs() < 1e-4);
-        assert!(t.forward[1] > 0.04 && t.up[1] > 0.99);
-        assert!(t.right[1].abs() < 1e-4);
+        // Facing +z up the ramp (1 in 20), the car settles on it, nose up as much.
+        let mut car = Car::new([100.0, 5.5, 200.0], 0.0);
+        settle(&mut car, &surface, 3.0);
+        let t = car.transform();
+        assert!((t.trans[1] - 5.5).abs() < 0.01, "{:?}", t.trans);
+        assert!((t.forward[1] - 0.05).abs() < 0.005, "{:?}", t.forward);
+        assert!(t.right[1].abs() < 1e-4 && t.up[1] > 0.99);
         // Off the surface it keeps its height, level.
         let mut away = Car::new([500.0, 3.0, 500.0], 0.0);
-        let t = away.transform(&surface, &gtr());
-        assert_eq!((t.trans[1], t.up), (3.0, [0.0, 1.0, 0.0]));
+        settle(&mut away, &surface, 1.0);
+        let t = away.transform();
+        assert_eq!(t.trans[1], 3.0);
+        assert!(t.up[1] > 0.999_999, "{:?}", t.up);
     }
 
     #[test]
@@ -1529,18 +1674,15 @@ mod tests {
         )
     }
 
-    /// Drives `car` on `surface` for `seconds` with `input` held, colliding each
-    /// tick and setting it on the surface each frame of 4 ticks; the furthest its
-    /// nose reached along +z.
+    /// Drives `car` on `surface` for `seconds` with `input` held, colliding and
+    /// riding each tick; the furthest its nose reached along +z.
     fn drive(car: &mut Car, surface: &Surface, input: Input, seconds: f32) -> f32 {
         let (h, b) = (gtr(), body());
         let mut nose = f32::NEG_INFINITY;
-        for i in 0..(seconds / TICK).round() as usize {
+        for _ in 0..(seconds / TICK).round() as usize {
             car.step(&h, input, TICK);
             car.collide(surface, &b, &h);
-            if i % 4 == 0 {
-                car.transform(surface, &h);
-            }
+            car.suspend(surface, &h, RIDE, TICK);
             let (forward, right) = car.axes();
             for a in [-1.0, 1.0] {
                 let z = car.position[2]
@@ -1623,15 +1765,14 @@ mod tests {
         for _ in 0..(3.0 / TICK) as usize {
             car.step(&h, light, TICK);
             assert_eq!(car.collide(&surface, &body(), &h), 0);
-            let t = car.transform(&surface, &h);
-            if (20.5..21.5).contains(&car.position[2]) {
-                top = top.max(t.trans[1]);
-            }
+            car.suspend(&surface, &h, RIDE, TICK);
+            top = top.max(car.position[1]);
         }
-        assert!((top - 0.15).abs() < 1e-4, "{top} {:?}", car.position);
+        // On its springs, the body rises most of the kerb's height in its 0.2 s on it.
+        assert!((0.08..0.2).contains(&top), "{top} {:?}", car.position);
         // Past the beam, back down on the ground.
         assert!(
-            car.position[2] > 41.0 && car.position[1].abs() < 1e-4,
+            car.position[2] > 41.0 && car.position[1].abs() < 0.01,
             "{:?}",
             car.position
         );
@@ -1642,6 +1783,93 @@ mod tests {
         car.speed = 10.0;
         let nose = drive(&mut car, &surface, Input::default(), 3.0);
         assert!(nose < 20.0 + 0.1, "{nose}");
+    }
+
+    #[test]
+    fn at_rest_the_body_stands_still_on_its_springs() {
+        let surface = Surface::new(&quads(&[ground()]), [0.0; 2], 60.0);
+        let mut car = Car::new([0.0; 3], 30.0);
+        settle(&mut car, &surface, 2.0);
+        assert!(car.position[1].abs() < 1e-4, "{:?}", car.position);
+        assert!(car.pitch.abs() < 1e-5 && car.roll.abs() < 1e-5);
+        assert!(
+            car.travel.iter().all(|c| c.abs() < 1e-4),
+            "{:?}",
+            car.travel
+        );
+    }
+
+    #[test]
+    fn a_kerb_pitches_the_body_and_it_settles() {
+        // The kerb 0.15 m high and 2 m long, under both sides.
+        let top = (
+            [
+                [-20.0, 0.15, 20.0],
+                [20.0, 0.15, 20.0],
+                [20.0, 0.15, 22.0],
+                [-20.0, 0.15, 22.0],
+            ],
+            Shading::Colour,
+        );
+        let scene = quads(&[ground(), wall_at(20.0, 20.0, 0.0, 0.15), top]);
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.speed = 10.0;
+        let light = Input {
+            throttle: 0.3,
+            ..Input::default()
+        };
+        let (mut up, mut down) = (0.0f32, 0.0f32);
+        for _ in 0..(3.0 / TICK) as usize {
+            drive(&mut car, &surface, light, TICK);
+            up = up.max(car.pitch.to_degrees());
+            down = down.min(car.pitch.to_degrees());
+        }
+        // The front wheels up first, nose up; then the rear, nose down.
+        assert!(up > 1.0 && up < 6.0, "{up}");
+        assert!(down < -0.5 && down > -6.0, "{down}");
+        // Past it, the body comes back to rest.
+        assert!(car.position[2] > 30.0, "{:?}", car.position);
+        // Stopped there (no squat from the throttle), it comes to rest level.
+        car.accel = [0.0; 2];
+        settle(&mut car, &surface, 2.0);
+        assert!(
+            car.pitch.to_degrees().abs() < 0.05,
+            "{}",
+            car.pitch.to_degrees()
+        );
+        assert!(car.position[1].abs() < 0.005 && car.climb.abs() < 0.01);
+    }
+
+    #[test]
+    fn braking_dips_the_nose_and_power_squats_it() {
+        let surface = Surface::new(&quads(&[ground()]), [0.0; 2], 90.0);
+        let mut car = Car::new([0.0, 0.0, -50.0], 0.0);
+        car.speed = 25.0;
+        drive(&mut car, &surface, held(false, true, false, false), 0.6);
+        let dive = car.pitch.to_degrees();
+        assert!((-3.0..-0.5).contains(&dive), "{dive}");
+        let mut car = Car::new([0.0, 0.0, -50.0], 0.0);
+        drive(&mut car, &surface, held(true, false, false, false), 0.6);
+        let squat = car.pitch.to_degrees();
+        assert!((0.3..3.0).contains(&squat), "{squat}");
+    }
+
+    #[test]
+    fn a_hard_turn_rolls_the_body_out_of_it() {
+        let surface = Surface::new(&quads(&[ground()]), [0.0; 2], 90.0);
+        let roll = |input: Input| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            car.speed = 25.0;
+            drive(&mut car, &surface, input, 2.5);
+            (car.roll.to_degrees(), car.travel)
+        };
+        let (right, travel) = roll(held(false, false, false, true));
+        let (left, _) = roll(held(false, false, true, false));
+        // Turning right, its left side (outside) sinks, its right rises.
+        assert!((1.0..6.0).contains(&right), "{right}");
+        assert!(travel[0] > travel[1] && travel[2] > travel[3], "{travel:?}");
+        assert!((right + left).abs() < 0.05, "{right} {left}");
     }
 
     #[test]

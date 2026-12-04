@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-04
+
+### Changed
+
+- **The driven car rides on its suspension.** In `nfsh view --drive`, the GT-R's body
+  sits on four springs, dampers and anti-roll bars as its tuning sets them: it dips
+  its nose under braking, squats under power, leans out of a hard turn (about 3°),
+  pitches over kerbs and bumps and settles back, and its wheels rise into the arches
+  as the springs compress. Grip is unchanged: the tyres still carry fixed shares of
+  the weight.
+
 ## [0.77.0] - 2026-12-04
 
 ### Changed
