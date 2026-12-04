@@ -30,8 +30,10 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   rpm, accel and decel layers by throttle, idle below the sweeps).
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   the finish), its lines on stderr.
-- `career.rs`: bank, rep and cars owned (`Save`, our text file `~/.nfsh/career.txt` or
-  `$NFSH_SAVE`), earned on a race finish, bust or escape (`Career`), fed by `drive.rs`.
+- `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
+  `~/.nfsh/career.txt` or `$NFSH_SAVE`; `buy`, `sell`), earned on a race finish, bust or
+  escape (`Career`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
+  `chosen_car` picks the car driven.
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
@@ -80,7 +82,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
-  sub-items matched to the blueprint's slots), paint; the cars driven (`DEFAULT_CAR`, `COP_CAR`).
+  sub-items matched to the blueprint's slots), paint; the cars driven (`DEFAULT_CAR`, `COP_CAR`);
+  `read_in` for a variant in its model's folder.
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.
@@ -94,7 +97,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
-  dealership's cars and prices (`Progression::read`).
+  dealership's cars, prices and models (`Progression::read`, `Offer`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)

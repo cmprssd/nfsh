@@ -465,16 +465,29 @@ fn blueprint_mesh(store: &Store, name: &str, guid: &[u8; 16]) -> Result<Mesh> {
     bail!("{name}: no mesh")
 }
 
-/// The ebx name of the car's item: `items/<car>/<car>` for a player car; a police
+/// The ebx `vehicles/player/<folder>/<car><suffix>`, else the folder's own
+/// (`<folder>/<folder><suffix>`): a variant (`car_porsche_9912gts_2018` in
+/// `car_porsche_carreras_2014`) keeps its own mesh, blueprint and config in its model's
+/// folder where it has them.
+fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8>> {
+    let own = ebx(store, &format!("vehicles/player/{folder}/{car}{suffix}"));
+    if own.is_ok() || folder == car {
+        return own;
+    }
+    ebx(store, &format!("vehicles/player/{folder}/{folder}{suffix}"))
+}
+
+/// The ebx name of the car's item: `items/<folder>/<car>` (`items/<car>/<car>` for a
+/// player car that is its own model); a police
 /// car's folder holds one item as a cop and one as a player car instead
 /// (`items/car_ford_crownvictoriapoliceinterceptor_2008/car_ford_crownvictoria_2008_cop`),
 /// and the cop one is taken, else the first the folder holds.
-fn item_name(store: &Store, car: &str) -> String {
-    let own = format!("items/{car}/{car}");
+fn item_name(store: &Store, folder: &str, car: &str) -> String {
+    let own = format!("items/{folder}/{car}");
     if store.ebx(&own).is_some() {
         return own;
     }
-    let folder = format!("items/{car}/");
+    let folder = format!("items/{folder}/");
     let mut found: Vec<String> = (store.superbundles.iter())
         .flat_map(|sb| &sb.bundles)
         .flat_map(|b| &b.bundle.ebx)
@@ -494,8 +507,8 @@ fn item_name(store: &Store, car: &str) -> String {
 
 /// The car's stock parts and its wheels, from its item and blueprint. A part whose
 /// mesh can't be found is left out, and listed in the second value.
-pub fn fit(store: &Store, car: &str) -> Result<(Vec<Part>, Vec<Wheel>, Vec<String>)> {
-    let item = ebx(store, &item_name(store, car))?;
+pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Wheel>, Vec<String>)> {
+    let item = ebx(store, &item_name(store, folder, car))?;
     let item = Partition::parse(&item)?;
     let Some(root) = item.instances.first() else {
         bail!("{}: no instances", item.name);
@@ -529,7 +542,7 @@ pub fn fit(store: &Store, car: &str) -> Result<(Vec<Part>, Vec<Wheel>, Vec<Strin
         }
     }
 
-    let blueprint = ebx(store, &format!("vehicles/player/{car}/{car}"))?;
+    let blueprint = player(store, folder, car, "")?;
     let blueprint = Partition::parse(&blueprint)?;
     let (slots, mut wheels) = slots(&blueprint)?;
     let mut infos: HashMap<[u8; 16], Option<([u8; 16], String)>> = HashMap::new();
@@ -639,12 +652,16 @@ fn linked(store: &Store, p: &Partition, name: &str) -> Result<Vec<u8>> {
 /// points at, the tyres the ones its tyre config does: the police cars' partitions
 /// don't all follow the player cars' names (`_steering`, not `_steeringconfig`). Where
 /// a link isn't there, the player cars' name is taken.
-fn tuning(store: &Store, car: &str) -> Result<Vec<Vec<u8>>> {
-    let named = |suffix: &str| ebx(store, &format!("vehicles/tuning/{car}/{car}_{suffix}"));
-    let config = ebx(
-        store,
-        &format!("vehicles/player/{car}/{car}_racevehicleconfig"),
-    );
+fn tuning(store: &Store, folder: &str, car: &str) -> Result<Vec<Vec<u8>>> {
+    let named = |suffix: &str| {
+        ebx(store, &format!("vehicles/tuning/{car}/{car}_{suffix}")).or_else(|_| {
+            ebx(
+                store,
+                &format!("vehicles/tuning/{folder}/{folder}_{suffix}"),
+            )
+        })
+    };
+    let config = player(store, folder, car, "_racevehicleconfig");
     let config = match &config {
         Ok(d) => Some(Partition::parse(d)?),
         Err(_) => None,
@@ -671,12 +688,19 @@ fn tuning(store: &Store, car: &str) -> Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
-/// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`.
+/// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`, a model of its own.
 pub fn read(store: &Store, car: &str) -> Result<Car> {
-    let car = car.to_lowercase();
-    let mesh_data = ebx(store, &format!("vehicles/player/{car}/{car}_mesh"))?;
+    read_in(store, car, car)
+}
+
+/// Reads the car `car` from its model's `folder` (a dealership offer's
+/// [`crate::progression::Offer::folder`]): its own mesh, config and item there where it
+/// has them, else the folder's.
+pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
+    let (folder, car) = (folder.to_lowercase(), car.to_lowercase());
+    let mesh_data = player(store, &folder, &car, "_mesh")?;
     let mesh = mesh_of(&Partition::parse(&mesh_data)?)?;
-    let data = tuning(store, &car)?;
+    let data = tuning(store, &folder, &car)?;
     let mut parsed = Vec::new();
     for d in &data {
         parsed.push(Partition::parse(d)?);
@@ -710,13 +734,13 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
     let mut handling = Handling::parse(chassis, aero, steering, powertrain, suspension)?;
     // The parts and paint are for the look: a car without them still drives.
     let (parts, wheels, left_out) =
-        fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
+        fit(store, &folder, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
     let across: Vec<f32> = wheels.iter().map(|w| w.centre[0].abs()).collect();
     let half_track = across.iter().sum::<f32>() / across.len().max(1) as f32;
     if half_track > 0.3 && half_track < 2.0 {
         handling.half_track = half_track;
     }
-    let paint = ebx(store, &item_name(store, &car))
+    let paint = ebx(store, &item_name(store, &folder, &car))
         .ok()
         .and_then(|d| default_paint(&Partition::parse(&d).ok()?));
     Ok(Car {
@@ -857,6 +881,33 @@ mod tests {
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();
         assert_eq!(car.ride_height(), 0.0);
+    }
+
+    /// Every car the dealership sells reads from the store `NFSH_STORE` points at, by
+    /// the folder and model its offer names: body, handling and four wheels. The ones that don't
+    /// are listed in DECISIONS ("Any dealership car driven").
+    #[test]
+    fn reads_every_dealership_car_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let p = crate::progression::Progression::read(&store).unwrap();
+        let mut failed = Vec::new();
+        for o in &p.cars {
+            match read_in(&store, &o.folder, &o.model) {
+                Ok(car) if car.wheels.len() == 4 && car.handling.mass > 0.0 => {}
+                Ok(car) => failed.push(format!("{}: {} wheels", o.car, car.wheels.len())),
+                Err(e) => failed.push(format!("{}: {e}", o.car)),
+            }
+        }
+        eprintln!(
+            "{} of {} cars read; failed: {failed:#?}",
+            p.cars.len() - failed.len(),
+            p.cars.len()
+        );
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     /// The police car as the store `NFSH_STORE` points at holds it: it reads as a

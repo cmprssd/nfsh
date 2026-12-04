@@ -107,7 +107,8 @@ fn spline(points: &[[f32; 3]], u: f32) -> f32 {
     last[1]
 }
 
-/// One gear: its ratio, the share of torque it passes, and the engine speeds at
+/// One gear: its ratio, the share of torque it passes (a scale, above 1 in some of
+/// Heat's tunings), and the engine speeds at
 /// which the automatic gearbox leaves it for the next gear up or down.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Gear {
@@ -231,6 +232,9 @@ pub(crate) fn inner(p: &Partition, name: &str, inner: &str) -> Result<f32> {
     Ok(v)
 }
 
+/// The largest gear efficiency taken: Heat's own go to 1.1 or so.
+const MAX_EFFICIENCY: f32 = 2.0;
+
 /// The gears of a transmission partition: `Gears`' reverse, neutral, then forward
 /// gears, `TopGear` of them used.
 fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], usize)> {
@@ -256,7 +260,10 @@ fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], usize)> {
     }
     let mut gears = [Gear::default(); MAX_GEARS];
     gears[..forward].copy_from_slice(&all[2..2 + forward]);
-    let ok = |g: &Gear| g.ratio > 0.0 && g.efficiency > 0.0 && g.efficiency <= 1.0;
+    // Heat writes some gears' efficiency above 1 (1.03 for the Nissan 370Z's first): a
+    // torque scale per gear as tuned, not a loss, so it is taken as written up to a
+    // sane bound.
+    let ok = |g: &Gear| g.ratio > 0.0 && g.efficiency > 0.0 && g.efficiency <= MAX_EFFICIENCY;
     if !ok(&all[0]) || !gears[..forward].iter().all(ok) {
         bail!("{}: a gear without a ratio or efficiency", p.name);
     }
