@@ -13,6 +13,7 @@ pub mod ealayer3;
 pub mod ebx;
 pub mod font;
 pub mod frames;
+pub mod heat;
 pub mod install;
 pub mod layers;
 pub mod level;

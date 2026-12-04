@@ -453,8 +453,8 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
 }
 
 /// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
-/// right, as Heat's HUD has it, a race's clock at the top centre and the career's bank
-/// and rep at the top right. In the garage: its list, the bank and rep at the top
+/// right, as Heat's HUD has it, a race's clock at the top centre, the career's bank
+/// and rep at the top right and, while chased, the heat level at the top left. In the garage: its list, the bank and rep at the top
 /// right. Nothing otherwise.
 fn hud(
     driving: Option<&Driving>,
@@ -478,6 +478,9 @@ fn hud(
     let mut labels = d.race.as_ref().map_or_else(Vec::new, |r| race_hud(r, w, h));
     if let Some(c) = &d.career {
         labels.extend(career_hud(c, w, h));
+    }
+    if let Some(cop) = &d.cop {
+        labels.extend(heat_hud(&cop.pursuit, h));
     }
     labels.extend([
         Label {
@@ -519,6 +522,17 @@ fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
             align: Align::Center,
         },
     ]
+}
+
+/// A pursuit's heat level at the top left of a frame `h` high (`HEAT 2`), while it
+/// goes on; none once it is over.
+fn heat_hud(p: &crate::pursuit::Pursuit, h: f32) -> Option<Label> {
+    (!p.over()).then(|| Label {
+        text: format!("HEAT {}", p.level()),
+        at: [h * 0.05, h * 0.1],
+        size: h * 0.05,
+        align: Align::Left,
+    })
 }
 
 /// A career's labels over a frame `w` by `h`, at the top right: the bank (`$123,456`)
@@ -1940,6 +1954,19 @@ mod tests {
             .map(|l| l.text)
             .collect();
         assert_eq!(texts, ["1:30.00", "FINISHED"]);
+    }
+
+    #[test]
+    fn the_heat_level_shows_while_chased() {
+        use crate::pursuit::{Phase, Pursuit};
+        let mut p = Pursuit::default();
+        let l = heat_hud(&p, 720.0).unwrap();
+        assert_eq!(
+            (l.text.as_str(), l.at, l.align),
+            ("HEAT 1", [36.0, 72.0], Align::Left)
+        );
+        p.phase = Phase::Escaped;
+        assert_eq!(heat_hud(&p, 720.0), None);
     }
 
     #[test]

@@ -274,22 +274,23 @@ impl Career {
         self.earn(pay, "race won")
     }
 
-    /// A pursuit escaped: the level's rep, no bank (decided by Claude, pending review:
-    /// Heat converts the night's heat into rep when it is banked).
-    pub fn escaped(&mut self) -> String {
-        let rep = self.progression.payout(self.level(), 1).rep;
-        self.earn(Payout { bank: 0, rep }, "escaped")
+    /// A pursuit escaped at heat `heat`: `rep` banked (the escape's and the heat score
+    /// converted, [`crate::pursuit::Pursuit::escape_rep`]), no bank.
+    pub fn escaped(&mut self, rep: i64, heat: u32) -> String {
+        self.earn(Payout { bank: 0, rep }, &format!("escaped at heat {heat}"))
     }
 
-    /// Busted: the base fine, as far as the bank goes.
-    pub fn busted(&mut self) -> String {
-        let fine = self.progression.base_fine.min(self.save.bank);
+    /// Busted at heat `heat`: the base fine times the heat level
+    /// ([`frostbite::heat::Heat::fine`]), as far as the bank goes; the heat built is lost.
+    pub fn busted(&mut self, heat: u32) -> String {
+        let fine =
+            frostbite::heat::Heat::fine(self.progression.base_fine, heat).min(self.save.bank);
         self.earn(
             Payout {
                 bank: -fine,
                 rep: 0,
             },
-            "busted",
+            &format!("busted at heat {heat}"),
         )
     }
 
@@ -488,13 +489,21 @@ mod tests {
     #[test]
     fn a_bust_fines_and_an_escape_earns_rep() {
         let mut c = career(None);
-        c.busted();
+        c.busted(1);
         assert_eq!(c.save.bank, 0, "the fine stops at an empty bank");
-        c.escaped();
-        assert_eq!((c.save.bank, c.save.rep), (0, 1000));
+        let line = c.escaped(4321, 2);
+        assert_eq!((c.save.bank, c.save.rep), (0, 4321));
+        assert!(line.contains("escaped at heat 2"), "{line}");
         c.save.bank = 25000;
-        c.busted();
+        c.busted(1);
         assert_eq!(c.save.bank, 15000);
+        // At heat 3, three times the base fine; at heat 5, past the bank.
+        c.save.bank = 100_000;
+        let line = c.busted(3);
+        assert_eq!(c.save.bank, 70_000);
+        assert!(line.contains("busted at heat 3"), "{line}");
+        c.busted(5);
+        assert_eq!(c.save.bank, 20_000);
     }
 
     #[test]
