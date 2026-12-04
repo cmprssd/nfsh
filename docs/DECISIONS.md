@@ -2545,3 +2545,27 @@ simple ones.
   car chosen from a kept, new or no career); live with a scratch save: a buy refused at
   level 1, then bought and sold at level 26, the GT-R refused once sold, and headless
   shots driving the career's Mustang and, with no career, the 991 Turbo S icon.
+
+## 2026-12-04: A career starts with a starter car (decided by Claude, pending review)
+
+`nfsh career STORE start CAR` begins a career with one of Heat's three starter cars.
+Heat wasn't run; the cars come from its starter templates, the rules are simple ones.
+
+- **Which car a template names**: the `items/<car>/` folder most of its imported parts
+  sit in (the template imports no car item); each read from its car item for its model
+  and prices. The template's `BuyPrice` 200 and `SellPrice` 100 look like placeholders,
+  so the car item's prices are used (a starter sells back as the dealership's car).
+- **Refused** when a career is kept (its save must be moved aside first, so no career
+  is lost to a typo) or the car isn't a starter.
+- **A career made without a choice** (a race won or pursuit ended with none kept)
+  starts with the first starter by car name, the M3 E30 Evo 2; Heat asks the player,
+  nfsh has no menu yet. With no starters read it falls back to the GT-R. A drive with
+  no career kept drives that new career's car, so what is earned matches the car
+  driven; the GT-R stays the car when no progression reads.
+- **Starter-only items** (the `_starter` engine structures, drivetrains and the 180SX's
+  forced induction) aren't applied: the car drives with its stock tuning.
+- **Checked**: store test `reads_heats_progression` reads the three starters and each
+  with `vehicle::read_in`; unit tests (start refused when kept or not a starter, a new
+  career owns the chosen starter, the first starter by default, a starter sells back);
+  live with a scratch save: the GT-R refused, the 180SX started and saved, then a second
+  start refused.

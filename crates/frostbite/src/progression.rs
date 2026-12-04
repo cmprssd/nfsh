@@ -24,6 +24,10 @@ pub const PLACE_SCALES: [&str; 6] = [
 pub const BASE_FINE: &str = "gameplay/cops/basefine";
 pub const BANK_CURRENCY: &str = "items/currencies/bankcurrency";
 pub const DEALERSHIP: &str = "items/itemcatalogs/dealershippurchasablevehiclescatalog";
+/// The starter cars' templates: `items/templateitems/<folder>/template_startercar_<car>`
+/// (the folder is `starter_cars` or `startercar`).
+pub const STARTER_FOLDER: &str = "items/templateitems/";
+pub const STARTER_PREFIX: &str = "template_startercar_";
 
 /// A car a dealership sells: its item's name (`car_ford_mustang_1965`), the folder its
 /// model is read from (the same, or the model a variant shares:
@@ -60,6 +64,9 @@ pub struct Progression {
     pub base_fine: i64,
     pub initial_bank: i64,
     pub cars: Vec<Offer>,
+    /// The cars a new career may start with, by car name; each read from its own car
+    /// item, whether the dealership sells it or not.
+    pub starters: Vec<Offer>,
 }
 
 impl Progression {
@@ -88,6 +95,7 @@ impl Progression {
             base_fine,
             initial_bank,
             cars: dealership(store)?,
+            starters: starters(store)?,
         })
     }
 
@@ -122,6 +130,18 @@ impl Progression {
     /// The dealership's offer of `car`, if it sells it.
     pub fn offer(&self, car: &str) -> Option<&Offer> {
         self.cars.iter().find(|o| o.car.eq_ignore_ascii_case(car))
+    }
+
+    /// The starter `car`, if it is one.
+    pub fn starter(&self, car: &str) -> Option<&Offer> {
+        self.starters
+            .iter()
+            .find(|o| o.car.eq_ignore_ascii_case(car))
+    }
+
+    /// What is known of `car`: the dealership's offer, else the starter's.
+    pub fn car(&self, car: &str) -> Option<&Offer> {
+        self.offer(car).or_else(|| self.starter(car))
     }
 }
 
@@ -195,37 +215,99 @@ fn dealership(store: &Store) -> Result<Vec<Offer>> {
         let Some(name) = store.partition_name(&import.partition) else {
             continue;
         };
-        let name = name.to_ascii_lowercase();
-        let Some((folder, car)) = car_of(&name) else {
-            continue;
-        };
-        let Ok(item) = ebx(store, &name) else {
-            continue;
-        };
-        let Ok(q) = Partition::parse(&item) else {
-            continue;
-        };
-        let (Ok(buy), Ok(sell), Ok(level)) = (
-            int(&q, 0, "BuyPrice"),
-            int(&q, 0, "SellPrice"),
-            int(&q, 0, "UnlocksAtRepLevel"),
-        ) else {
-            continue;
-        };
-        let model = model_of(store, &q, folder).unwrap_or_else(|| car.to_string());
-        cars.push(Offer {
-            car: car.to_string(),
-            folder: folder.to_string(),
-            model,
-            buy,
-            sell,
-            unlocks_at: u32::try_from(level).unwrap_or(0),
-        });
+        if let Some(o) = car_item(store, &name.to_ascii_lowercase()) {
+            cars.push(o);
+        }
     }
     if cars.is_empty() {
         bail!("{DEALERSHIP}: no cars read");
     }
     Ok(cars)
+}
+
+/// The car item `name` (`items/<folder>/<car>`) read as an offer: its prices, its
+/// unlock level and the model it drives as; `None` if it isn't one or can't be read.
+fn car_item(store: &Store, name: &str) -> Option<Offer> {
+    let (folder, car) = car_of(name)?;
+    let item = ebx(store, name).ok()?;
+    let q = Partition::parse(&item).ok()?;
+    let buy = int(&q, 0, "BuyPrice").ok()?;
+    let sell = int(&q, 0, "SellPrice").ok()?;
+    let level = int(&q, 0, "UnlocksAtRepLevel").ok()?;
+    let model = model_of(store, &q, folder).unwrap_or_else(|| car.to_string());
+    Some(Offer {
+        car: car.to_string(),
+        folder: folder.to_string(),
+        model,
+        buy,
+        sell,
+        unlocks_at: u32::try_from(level).unwrap_or(0),
+    })
+}
+
+/// The starter cars, by car name. A template names its car only through the parts it
+/// imports (`items/car_ford_mustang_1965/hoods/…`): the car is the `items/<car>/`
+/// folder most of them sit in, read from its car item `items/<car>/<car>`.
+fn starters(store: &Store) -> Result<Vec<Offer>> {
+    let mut names: Vec<String> = (store.superbundles.iter())
+        .flat_map(|sb| &sb.bundles)
+        .flat_map(|b| &b.bundle.ebx)
+        .map(|e| e.name.to_ascii_lowercase())
+        .filter(|n| is_starter(n))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut cars: Vec<Offer> = Vec::new();
+    for name in &names {
+        let Ok(data) = ebx(store, name) else { continue };
+        let Ok(p) = Partition::parse(&data) else {
+            continue;
+        };
+        let parts = (p.imports.iter()).filter_map(|i| store.partition_name(&i.partition));
+        let Some(car) = starter_car(parts) else {
+            continue;
+        };
+        if cars.iter().any(|o| o.car == car) {
+            continue;
+        }
+        if let Some(o) = car_item(store, &format!("items/{car}/{car}")) {
+            cars.push(o);
+        }
+    }
+    if cars.is_empty() {
+        bail!("no starter cars read from {STARTER_FOLDER}*/{STARTER_PREFIX}*");
+    }
+    cars.sort_by(|a, b| a.car.cmp(&b.car));
+    Ok(cars)
+}
+
+/// Whether `name` is a starter car's template.
+fn is_starter(name: &str) -> bool {
+    name.strip_prefix(STARTER_FOLDER)
+        .and_then(|r| r.split_once('/'))
+        .is_some_and(|(_, file)| file.starts_with(STARTER_PREFIX) && !file.contains('/'))
+}
+
+/// The car whose `items/<car>/` folder most of `imports` sit in (ignoring case); the
+/// first such folder on a tie.
+pub fn starter_car<'a>(imports: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for name in imports {
+        let name = name.to_ascii_lowercase();
+        let Some((folder, _)) = name.strip_prefix("items/").and_then(|r| r.split_once('/')) else {
+            continue;
+        };
+        let folder = folder.to_string();
+        if !folder.starts_with("car_") {
+            continue;
+        }
+        match counts.iter_mut().find(|(f, _)| *f == folder) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((folder, 1)),
+        }
+    }
+    let most = counts.iter().map(|(_, n)| *n).max()?;
+    counts.into_iter().find(|(_, n)| *n == most).map(|(f, _)| f)
 }
 
 /// The model a car item drives as: the `<model>` of the
@@ -260,6 +342,7 @@ mod tests {
             base_fine: 10000,
             initial_bank: 0,
             cars: vec![],
+            starters: vec![],
         }
     }
 
@@ -293,6 +376,29 @@ mod tests {
         assert_eq!(p.payout(1, 12).bank, 4400);
         // Past the table, its last.
         assert_eq!(p.payout(99, 1).bank, 13000);
+    }
+
+    #[test]
+    fn a_starter_names_its_car_by_its_parts() {
+        let imports = [
+            "items/shared_tires/shared_tire_regular_default_f",
+            "items/car_ford_mustang_1965/hoods/car_ford_mustang_1965_hood_seta",
+            "Items/Car_Ford_Mustang_1965/boots/x",
+            "items/car_other/hoods/y",
+            "items/itemtags/startercartag",
+        ];
+        assert_eq!(
+            starter_car(imports.into_iter()).as_deref(),
+            Some("car_ford_mustang_1965")
+        );
+        assert_eq!(starter_car(["items/itemtags/x"].into_iter()), None);
+        assert!(is_starter(
+            "items/templateitems/startercar/template_startercar_180sxtypex_1996"
+        ));
+        assert!(!is_starter(
+            "items/templateitems/startercar/a/template_startercar_x"
+        ));
+        assert!(!is_starter("items/temporaryitems/startercardummyitems"));
     }
 
     #[test]
@@ -342,5 +448,20 @@ mod tests {
         );
         assert!(p.offer(crate::vehicle::DEFAULT_CAR).is_some());
         assert!(p.cars.iter().all(|o| o.buy > 0 && o.unlocks_at <= 50));
+        let starters: Vec<&str> = p.starters.iter().map(|o| o.car.as_str()).collect();
+        assert_eq!(
+            starters,
+            [
+                "car_bmw_m3e30evo2_1988",
+                "car_ford_mustang_1965",
+                "car_nissan_180sxtypex_1996"
+            ]
+        );
+        let sx = p.starter("car_nissan_180sxtypex_1996").unwrap();
+        assert_eq!((sx.buy, sx.sell, sx.unlocks_at), (43500, 28500, 14));
+        for o in &p.starters {
+            let car = crate::vehicle::read_in(&store, &o.folder, &o.model);
+            assert!(car.is_ok(), "{}: {:?}", o.car, car.err());
+        }
     }
 }

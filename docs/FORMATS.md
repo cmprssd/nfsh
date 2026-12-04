@@ -2082,9 +2082,17 @@ are small single-instance assets, read by name:
   `car_porsche_carreras_2014`, which has no mesh of its own name). Some transmissions
   give a gear `GearEfficiency` above 1 (1.03, 1.01 for the 2019 370Z's first two). The item also carries the
   showroom's figures (`TopSpeedMPH`, `ZeroToSixty`, `MaxHP`, `PerformanceTier`).
-- The three starter cars are `items/templateitems/starter_cars/template_startercar_*`
-  (`TemplateItemData`, the 1965 Mustang, the 1988 M3 E30 Evo 2, the 1996 180SX Type X);
-  not read yet.
+- **The three starter cars** are `TemplateItemData`s named
+  `items/templateitems/<folder>/template_startercar_*`, the folder `starter_cars` (the
+  1988 M3 E30 Evo 2, the 1965 Mustang) or `startercar` (the 1996 180SX Type X). A
+  template doesn't import its car item: its `SubItems` import the car's parts
+  (`items/car_ford_mustang_1965/hoods/…`), shared ones (`items/shared_tires/…`) and
+  starter-only engine and drivetrain items
+  (`items/performanceitems/engines/car_ford_mustang_1965_starter_enginestructure`); the
+  car is the `items/<car>/` folder most parts sit in, and its item `items/<car>/<car>`
+  gives the model and prices (the 180SX $43,500, sells for $28,500, level 14). The
+  template's own `BuyPrice` 200 and `SellPrice` 100 aren't used. Its
+  `PropertyModifications` carry the paint, plate text (`77 B18`) and showroom figures.
 
 ## nfsh's store (our own format)
 

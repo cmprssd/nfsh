@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-04
+
+### Added
+
+- **A career starts with Heat's starter-car choice.** `nfsh career STORE start CAR`
+  begins a new career owning one of Heat's three starter cars, read from its starter
+  templates: the 1988 M3 E30 Evo 2, the 1965 Mustang or the 1996 180SX Type X. Refused
+  when a career is kept or the car isn't a starter. A career made by a race or pursuit
+  starts with the first (the M3), and a drive with no career kept drives that career's
+  car rather than the GT-R.
+
 ## [0.88.0] - 2026-12-04
 
 ### Added

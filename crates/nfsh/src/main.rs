@@ -116,13 +116,16 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   each gate driven through in turn and the finish are printed with the clock, from the
   first tick. Not with --path.
   --car drives the car CAR, any the dealership sells (car_ford_mustang_1965; nfsh
-  career lists them); default: the career's last driven, else the Nissan GT-R. With
+  career lists them); default: the career's last driven, else its starter car. With
   a career kept, only its own cars. With --drive only.
-usage: nfsh career STORE [buy CAR | sell CAR]
+usage: nfsh career STORE [start CAR | buy CAR | sell CAR]
   The career kept in ~/.nfsh/career.txt (or $NFSH_SAVE): bank, rep, level, the cars
   owned, and the dealership's cars unlocked at its level with their prices, from
-  Heat's values in the store in the folder STORE. buy pays for CAR from the bank, if
-  it is unlocked and affordable; sell gives its sell price back (not the last car).
+  Heat's values in the store in the folder STORE. start begins a new career owning
+  CAR, one of Heat's three starter cars (car_bmw_m3e30evo2_1988,
+  car_ford_mustang_1965, car_nissan_180sxtypex_1996), if none is kept; one made by
+  a race or pursuit starts with the first. buy pays for CAR from the bank, if it is
+  unlocked and affordable; sell gives its sell price back (not the last car).
   Races finished and pursuits ended with --drive earn into it.
 usage: nfsh camera scan FILE --near X,Y,Z [--radius M]
        nfsh camera changed FILE | same FILE | show FILE
@@ -164,7 +167,7 @@ fn main() -> ExitCode {
     if let Some(("career", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let (store, action) = match rest {
             [store] => (store, None),
-            [store, what, car] if what == "buy" || what == "sell" => {
+            [store, what, car] if ["start", "buy", "sell"].contains(&what.as_str()) => {
                 (store, Some((what.as_str(), car.as_str())))
             }
             _ => {
