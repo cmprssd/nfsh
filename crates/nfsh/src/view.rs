@@ -7,8 +7,8 @@
 //! path (crate::path) instead, and the frame times along it and the time to the first
 //! frame are printed at its end; `--headless` draws that path without a window, and
 //! `--frames DIR` also writes its frames there as PNGs, 30 a second of path time, for
-//! a video. With `--drive`, a car is set where the camera starts and the keys drive it
-//! (crate::drive), the camera following it.
+//! a video. With `--drive`, a car is set where the camera starts and the keys or a
+//! gamepad drive it (crate::drive), the camera following it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use crate::drive::{Driving, Input};
+use crate::drive::{self, Driving, Input};
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
@@ -1122,9 +1122,62 @@ struct View {
     keys: Keys,
     /// The car the keys drive, the camera following it; none to fly.
     driving: Option<Driving>,
+    /// The gamepads, when driving and the system has them.
+    pads: Option<Pads>,
     last_frame: Instant,
     /// Frame times and GPU times since the title was last updated.
     shown: (Instant, Vec<f64>, Vec<f32>),
+}
+
+/// The gamepads, through gilrs: the one last touched drives, alongside the keys.
+struct Pads {
+    gilrs: gilrs::Gilrs,
+    active: Option<gilrs::GamepadId>,
+}
+
+impl Pads {
+    /// None where the system offers no gamepads (no udev, say): the keys still drive.
+    fn new() -> Option<Self> {
+        match gilrs::Gilrs::new() {
+            Ok(gilrs) => {
+                for (_, g) in gilrs.gamepads() {
+                    eprintln!("  gamepad: {}", g.name());
+                }
+                Some(Pads {
+                    gilrs,
+                    active: None,
+                })
+            }
+            Err(e) => {
+                eprintln!("  no gamepads: {e}");
+                None
+            }
+        }
+    }
+
+    /// What the active gamepad holds now, after taking its events; nothing held when
+    /// none is connected.
+    fn input(&mut self) -> Input {
+        while let Some(event) = self.gilrs.next_event() {
+            if let gilrs::EventType::Connected = event.event {
+                eprintln!("  gamepad: {}", self.gilrs.gamepad(event.id).name());
+            }
+            self.active = Some(event.id);
+        }
+        let pad = self
+            .active
+            .and_then(|id| self.gilrs.connected_gamepad(id))
+            .or_else(|| self.gilrs.gamepads().next().map(|(_, g)| g));
+        let Some(pad) = pad else {
+            return Input::default();
+        };
+        let trigger = |b| pad.button_data(b).map_or(0.0, |d| d.value());
+        drive::pad(
+            pad.value(gilrs::Axis::LeftStickX),
+            trigger(gilrs::Button::RightTrigger2),
+            trigger(gilrs::Button::LeftTrigger2),
+        )
+    }
 }
 
 impl App<'_> {
@@ -1176,6 +1229,7 @@ impl App<'_> {
             ),
             window,
             keys: Keys::default(),
+            pads: self.driving.as_ref().and_then(|_| Pads::new()),
             driving: self.driving.take(),
             last_frame: now,
             shown: (now, Vec::new(), Vec::new()),
@@ -1213,12 +1267,10 @@ impl View {
             None => match &mut self.driving {
                 Some(d) => {
                     let k = self.keys;
-                    let input = Input {
-                        throttle: k.forward,
-                        brake: k.back,
-                        left: k.left,
-                        right: k.right,
-                    };
+                    let mut input = Input::keys(k.forward, k.back, k.left, k.right);
+                    if let Some(pads) = &mut self.pads {
+                        input = input.with(pads.input());
+                    }
                     d.step(input, dt.as_secs_f32().min(0.1));
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.

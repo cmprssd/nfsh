@@ -27,7 +27,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
 - `drive.rs`: `view --drive`: arcade car kinematics, the road and ground heights under it, chase camera,
-  the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`).
+  the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
+  analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.

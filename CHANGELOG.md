@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-04
+
+### Added
+
+- **A gamepad drives the car beside the keys.** In `nfsh view --drive`, the left stick
+  steers and the right and left triggers are the throttle and brake, in proportion: a
+  light pedal accelerates or brakes gently, half a stick turns the wheels half way.
+  The pad last touched drives; keys and pad work together. Where the system has no
+  gamepads, the keys drive as before.
+
 ## [0.73.0] - 2026-12-04
 
 ### Added
