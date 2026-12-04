@@ -1259,7 +1259,7 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let (layers, idle) = (sound.layers.len(), sound.idle.len());
     // The skids and blows are extra: without them the engine still plays.
     let effects = frostbite::audio::CarEffects::read(store)
-        .inspect_err(|e| eprintln!("  skid and blow sounds: {e}"))
+        .inspect_err(|e| eprintln!("  skid, blow, wind and scrape sounds: {e}"))
         .ok();
     let blows = effects.as_ref().map_or(0, |e| {
         e.car_impacts.len() + e.wall_slow.len() + e.wall_fast.len()
@@ -1425,7 +1425,8 @@ impl View {
                     if let Some(s) = &self.speaker {
                         s.set(d.car.rpm, input.throttle);
                         let braking = input.brake > input.throttle;
-                        s.effects(Skid::of(&d.car, &d.handling, braking), blow);
+                        let speed = d.car.speed.hypot(d.car.slide);
+                        s.effects(Skid::of(&d.car, &d.handling, braking), speed, blow);
                     }
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.

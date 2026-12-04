@@ -2455,3 +2455,34 @@ Blows now play Heat's metal impacts, decoded from EA's layer 3 (SPS codec 6, FOR
   still thumps). All 92 wall and car impacts were decoded once, by hand, without an
   error. Not heard: the devbox has no listener; the next step for the blows is the
   scrapes (`audio/collisions/scrapes`) along a wall.
+
+## 2026-12-04: Wind and wall scrapes (decided by Claude, pending review)
+
+The driven car now has wind past it and a scrape along a wall (FORMATS "Tyres and
+blows"). Heat wasn't run: the wind's curves are read from its sound graph, and the
+rest are simple rules. The calls below were decided by Claude, pending review.
+
+- **The wind is `veh_aero_intense`, by `AerodynamicsPatch`'s own curves**: amplitude
+  the square of 10 to 150 mph mapped to 0 to 1, pitch 0.9 to 1.1 over 10 to 200 mph,
+  at 0.4 of full scale. The patch's LFO, which shakes both faster and harder with
+  speed, is left out: its output range (0 to its amplitude, or either side of 0)
+  can't be told from the graph's data, and the wrong one halves the pitch at rest.
+  The dB value the patch receives from elsewhere is taken as 0 dB, and its grain
+  player (grains of 0.5 s down to 0.1 s) is a plain loop with a crossfade. The four
+  channels are averaged to one, like every effect here; the loop is about 1 MB in
+  memory.
+- **A scrape is `impact_scrape_vehiclemetaltometal`, the guardrail's metal on the
+  car's**, matching the guardrail impacts the wall blows play. It sounds by how fast
+  the touching point still slides along the wall after the blow's friction
+  (`Blows::scrape`), from 0.5 to 12 m/s, at 0.5 of full scale, and goes on 0.1 s after
+  the last touch so the buffers between touches don't break it. A car-on-car scrape
+  (`scrapes_car_on_car_wb`) is left for later.
+- **A seekable prefix may run to 4 KB** before the header block (it was 256 bytes): the
+  scrapes' seek tables run 300 and 752 bytes. The search still stops at the first
+  header block.
+- **Checked**: a store test decoding the wind (502,740 samples at 48,000 Hz) and the
+  scrape (21,360); a unit test mixing down two channels of PCM; mix tests (the wind
+  silent when still, rising with speed and bounded; the scrape heard only while
+  sliding along a wall and silent after; everything at once finite and bounded); a
+  drive test (a car steered into a wall scrapes it tick after tick, a square blow
+  barely). Not heard: the devbox has no listener.

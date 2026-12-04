@@ -60,11 +60,12 @@ pub struct Wave {
 const XAS: u32 = 4;
 const PCM16BE: u32 = 2;
 const LAYER3: u32 = 6;
-/// How far into a chunk a seekable wave's prefix may run before its stream starts.
-const MOST_PREFIX: usize = 256;
+/// How far into a chunk a seekable wave's prefix (its seek table) may run before its
+/// stream starts: the scrapes' run 752 bytes.
+const MOST_PREFIX: usize = 4096;
 
 /// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3, one
-/// channel: a header block (`0x48`) giving the codec, channels, rate and sample count,
+/// channel (PCM may have more, interleaved, and is mixed down to one): a header block (`0x48`) giving the codec, channels, rate and sample count,
 /// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
 /// starts with a prefix (a first byte `0x01`), skipped to the first header block.
 pub fn decode_sps(data: &[u8]) -> Result<Wave> {
@@ -91,12 +92,13 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         ((format >> 18) & 0x3F) + 1,
         format & 0x3_FFFF,
     );
-    if ![XAS, PCM16BE, LAYER3].contains(&codec) || channels != 1 {
+    if ![XAS, PCM16BE, LAYER3].contains(&codec) || (channels != 1 && codec != PCM16BE) {
         bail!(
-            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4), \
-             PCM (2) and EA layer 3 (6) mono are read"
+            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) and \
+             EA layer 3 (6) mono, and PCM (2), are read"
         );
     }
+    let channels = channels as usize;
     if rate == 0 {
         bail!("SPS stream: rate 0");
     }
@@ -111,9 +113,16 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
             0x44 if codec == PCM16BE => {
                 let mut b = Reader::new(body);
                 let n = b.u32_be()? as usize;
-                let bytes = b.bytes(2 * n)?;
+                let bytes = b.bytes(2 * n * channels)?;
                 let (pairs, _) = bytes.as_chunks::<2>();
-                samples.extend(pairs.iter().map(|&p| i16::from_be_bytes(p)));
+                // Each frame's channels averaged: never past full scale.
+                samples.extend(pairs.chunks(channels).map(|frame| {
+                    let sum: i32 = frame
+                        .iter()
+                        .map(|&p| i32::from(i16::from_be_bytes(p)))
+                        .sum();
+                    (sum / channels as i32) as i16
+                }));
             }
             0x44 if codec == LAYER3 => layer3.extend_from_slice(body.get(4..).unwrap_or(&[])),
             0x44 => {
@@ -363,11 +372,17 @@ pub const THUMP: &str = "audio/collisions/lfe/impact_lfe";
 pub const CAR_IMPACT: &str = "audio/collisions/impacts_car/imp_car";
 pub const WALL_SLOW: &str = "audio/collisions/props/propimpact_metal_solid_barrier_low_speed";
 pub const WALL_FAST: &str = "audio/collisions/props/propimpact_metal_solid_barrier_high_speed";
+/// The wave asset of the wind past a moving car (`AerodynamicsPatch`'s loop: four
+/// channels of PCM, mixed down to one).
+pub const WIND: &str = "audio/cars/carboltons/aerodynamics/veh_aero_intense";
+/// The wave asset of a car's metal scraping along a guardrail (EA layer 3).
+pub const WALL_SCRAPE: &str = "audio/collisions/scrapes/impact_scrape_vehiclemetaltometal";
 /// The most car impacts read of `CAR_IMPACT`'s 79: enough that a run of blows doesn't
 /// repeat, a fraction of the memory and load time (decided by Claude, pending review).
 pub const MOST_CAR_IMPACTS: usize = 16;
 
-/// A car's sounds beside its engine: its tyres' skid loops and its blows' variations.
+/// A car's sounds beside its engine: its tyres' skid loops, its blows' variations, the
+/// wind past it and its scrape along a wall.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CarEffects {
     pub lateral: Wave,
@@ -377,6 +392,8 @@ pub struct CarEffects {
     pub car_impacts: Vec<Wave>,
     pub wall_slow: Vec<Wave>,
     pub wall_fast: Vec<Wave>,
+    pub wind: Wave,
+    pub wall_scrape: Wave,
 }
 
 impl CarEffects {
@@ -391,6 +408,7 @@ impl CarEffects {
         };
         let mut one = |name: &str| waves(name, 1).map(|mut w| w.swap_remove(0));
         let (lateral, peel, lock) = (one(SKID_LATERAL)?, one(SKID_PEEL)?, one(SKID_LOCK)?);
+        let (wind, wall_scrape) = (one(WIND)?, one(WALL_SCRAPE)?);
         Ok(Self {
             lateral,
             peel,
@@ -399,6 +417,8 @@ impl CarEffects {
             car_impacts: waves(CAR_IMPACT, MOST_CAR_IMPACTS)?,
             wall_slow: waves(WALL_SLOW, usize::MAX)?,
             wall_fast: waves(WALL_FAST, usize::MAX)?,
+            wind,
+            wall_scrape,
         })
     }
 }
@@ -492,6 +512,20 @@ mod tests {
         assert!(decode_sps(&d).is_err());
     }
 
+    #[test]
+    fn a_pcm_stream_of_two_channels_is_mixed_down() {
+        let mut d = vec![0x48, 0, 0, 12];
+        d.extend((2u32 << 24 | 1 << 18 | 48_000).to_be_bytes());
+        d.extend((1u32 << 30 | 2).to_be_bytes());
+        d.extend((0x44_000000u32 | 16).to_be_bytes());
+        d.extend(2u32.to_be_bytes());
+        // Left, right; left, right: full scale both sides, then opposites.
+        d.extend([0x7F, 0xFF, 0x7F, 0xFF, 0x10, 0x00, 0xF0, 0x00]);
+        d.extend([0x45, 0, 0, 4]);
+        let w = decode_sps(&d).unwrap();
+        assert_eq!(w.samples, vec![32767, 0]);
+    }
+
     /// An Octane asset of three grains (lengths 40, 30, 26) at 24 kHz, silent.
     fn octane() -> Vec<u8> {
         let mut d = b"Octn21".to_vec();
@@ -554,7 +588,7 @@ mod tests {
         );
     }
 
-    /// Heat's skid loops and blows decode from the store `NFSH_STORE` points at.
+    /// Heat's skid loops, blows, wind and scrape decode from the store `NFSH_STORE` points at.
     #[test]
     fn reads_the_skids_and_blows_from_the_store() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
@@ -590,6 +624,17 @@ mod tests {
             );
             let peak = w.samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
             assert!(peak > 8_000, "{peak}");
+        }
+        // The wind, four channels mixed down: ten and a half seconds at 48,000 Hz. The
+        // scrape, EA layer 3 behind a 752-byte seek table: under half a second.
+        assert_eq!((e.wind.rate, e.wind.samples.len()), (48_000, 502_740));
+        assert_eq!(
+            (e.wall_scrape.rate, e.wall_scrape.samples.len()),
+            (48_000, 21_360)
+        );
+        for w in [&e.wind, &e.wall_scrape] {
+            let peak = w.samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            assert!(peak > 2_000, "{peak}");
         }
     }
 }

@@ -1,7 +1,7 @@
-//! The sound device, through cpal: plays the driven car's [`Engine`], and its skids and
-//! blows ([`Effects`]) where they could be read, on the system's default output. The
-//! frame loop only sets atomics (rpm, throttle, the skid, the strongest blow since the
-//! last buffer); the device's own thread renders. With no device the car drives in
+//! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
+//! blows, wind and scrape ([`Effects`]) where they could be read, on the system's default
+//! output. The frame loop only sets atomics (rpm, throttle, the skid, the speed, the
+//! strongest blow and scrape since the last buffer); the device's own thread renders. With no device the car drives in
 //! silence.
 
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
 
 /// What the frame loop tells the sound thread, as f32 bits: the rpm and throttle, the
-/// skid (and the brakes on, 0 or 1), and the fastest blows not yet heard (taken by the
-/// sound thread, so a blow between two buffers isn't lost).
+/// skid (and the brakes on, 0 or 1), the car's speed, and the fastest blows and scrape
+/// not yet heard (taken by the sound thread, so a blow between two buffers isn't lost).
 #[derive(Default)]
 struct Controls {
     rpm: AtomicU32,
@@ -25,6 +25,8 @@ struct Controls {
     braking: AtomicU32,
     wall_blow: AtomicU32,
     car_blow: AtomicU32,
+    speed: AtomicU32,
+    scrape: AtomicU32,
 }
 
 fn load(a: &AtomicU32) -> f32 {
@@ -50,13 +52,14 @@ impl Fill {
             e.strike(Blows {
                 wall: f32::from_bits(c.wall_blow.swap(0, Ordering::Relaxed)),
                 car: f32::from_bits(c.car_blow.swap(0, Ordering::Relaxed)),
+                scrape: f32::from_bits(c.scrape.swap(0, Ordering::Relaxed)),
             });
             let skid = Skid {
                 lateral: load(&c.lateral),
                 spin: load(&c.spin),
                 braking: load(&c.braking) > 0.5,
             };
-            e.render(skid, &mut self.mono);
+            e.render(skid, load(&c.speed), &mut self.mono);
             for s in &mut self.mono {
                 *s = s.clamp(-1.0, 1.0);
             }
@@ -127,10 +130,12 @@ impl Speaker {
         (self.controls.throttle).store(throttle.to_bits(), Ordering::Relaxed);
     }
 
-    /// The tyres' skid, and the blows against a wall and a car, for the sound
-    /// thread's next buffer: the fastest of each since it last took them is played.
-    pub fn effects(&self, skid: Skid, blows: Blows) {
+    /// The tyres' skid, the car's speed in m/s, and the blows against a wall and a car
+    /// and the scrape along a wall, for the sound thread's next buffer: the fastest of
+    /// each since it last took them is played.
+    pub fn effects(&self, skid: Skid, speed: f32, blows: Blows) {
         let c = &self.controls;
+        c.speed.store(speed.to_bits(), Ordering::Relaxed);
         c.lateral.store(skid.lateral.to_bits(), Ordering::Relaxed);
         c.spin.store(skid.spin.to_bits(), Ordering::Relaxed);
         c.braking.store(
@@ -138,7 +143,12 @@ impl Speaker {
             Ordering::Relaxed,
         );
         // A non-negative f32's bits order as the number does.
-        for (at, blow) in [(&c.wall_blow, blows.wall), (&c.car_blow, blows.car)] {
+        let taken = [
+            (&c.wall_blow, blows.wall),
+            (&c.car_blow, blows.car),
+            (&c.scrape, blows.scrape),
+        ];
+        for (at, blow) in taken {
             if blow.is_finite() && blow > 0.0 {
                 at.fetch_max(blow.to_bits(), Ordering::Relaxed);
             }
