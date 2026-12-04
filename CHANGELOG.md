@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-04
+
+### Added
+
+- **A career.** `nfsh view --drive` with `--race` or `--cop` keeps a bank, rep and the
+  cars owned in `~/.nfsh/career.txt` (or `$NFSH_SAVE`): a race finished pays its rep
+  level's bank and rep from Heat's tables ($11,000 and 1,000 rep at level 1), an escape
+  the level's rep, a bust Heat's base fine ($10,000); levels by Heat's rep table. A save
+  that can't be read starts a new career and is kept as `.bad`.
+- `frostbite::progression` reads the rep levels, payouts, place scales, base fine,
+  opening bank and the dealership's 115 cars with their prices and unlock levels.
+
 ## [0.86.0] - 2026-12-04
 
 ### Added

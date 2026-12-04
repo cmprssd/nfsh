@@ -127,6 +127,8 @@ pub struct Driving {
     pub race: Option<crate::race::Run>,
     /// The police car chasing this one, if any (`--cop`).
     pub cop: Option<Box<Cop>>,
+    /// The career a race finished or a pursuit ended pays into, if one is kept.
+    pub career: Option<crate::career::Career>,
 }
 
 /// A police car chasing the driven car: its own car, driven by [`pursuit::chase`].
@@ -295,6 +297,7 @@ impl Driving {
             lag: 0.0,
             race: None,
             cop: None,
+            career: None,
         })
     }
 
@@ -340,6 +343,13 @@ impl Driving {
                 let gap = pursuit::distance(d.car.position, self.car.position);
                 if let Some(line) = cop.pursuit.tick(gap, self.car.speed) {
                     eprintln!("{line}");
+                    if let Some(c) = &mut self.career {
+                        match cop.pursuit.phase {
+                            pursuit::Phase::Busted => eprintln!("{}", c.busted()),
+                            pursuit::Phase::Escaped => eprintln!("{}", c.escaped()),
+                            _ => {}
+                        }
+                    }
                 }
             }
         }
@@ -360,6 +370,12 @@ impl Driving {
             && let Some(passed) = run.tick(self.car.position)
         {
             eprintln!("{}", run.line(passed));
+            // Alone against the clock, a finish is a win.
+            if let crate::race::Passed::Finish(_) = passed
+                && let Some(c) = &mut self.career
+            {
+                eprintln!("{}", c.finished(1));
+            }
         }
         let rolled = self.car.speed * TICK;
         for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
@@ -1756,6 +1772,7 @@ pub(crate) mod tests {
             lag: 0.0,
             race: None,
             cop: None,
+            career: None,
         };
         let input = Input {
             throttle: 1.0,
@@ -2453,6 +2470,7 @@ pub(crate) mod tests {
             lag: 0.0,
             race: None,
             cop: None,
+            career: None,
         };
         d.car.speed = 10.0;
         d.step(Input::default(), 0.01);

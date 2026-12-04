@@ -7,6 +7,7 @@
 //! replay of a store's reads past the file cache.
 
 mod camera;
+mod career;
 mod drive;
 mod ebx;
 mod effects;

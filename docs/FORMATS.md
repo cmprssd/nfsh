@@ -2049,6 +2049,37 @@ length, plus as much again less how far the step goes along the gate's `right`. 
 157 races, 2,486 of 2,841 gates face their step in the list's order, 2,741 after. One
 gate of `d4_sprintrace_20` is placed at NaN; it is left out.
 
+## Progression
+
+Worked out 2026-12-04; `frostbite::progression` reads it. Rep levels, payouts and fines
+are small single-instance assets, read by name:
+
+- **`gameplay/rewards/mainreptable`**, an `IntScoreToIntLevelAsset`: `LevelThresholds`
+  (Int32, 50) is the rep each level starts at, level 1 first at 0, level 2 at 300, level
+  50 at 3,150,650; `LoopLastLevel` false.
+- **`gameplay/rewards/levelbasedbankrewardtable`** and **`levelbasedreprewardtable`**,
+  the same type with 51 values: index 0 is 0, index *n* what an event pays at level *n*
+  ($11,000 and 1,000 rep at level 1, $44,000 and 33,750 at 50). Read as thresholds by
+  their type, used as a table by their name.
+- **`gameplay/rewards/2ndplacerewardscale`** to `6thplacerewardscale` and
+  `7thplaceandonwardsrewardscale`: `TweakableVarAsset`s whose `DefaultValue` is a string
+  (`"0.9"` down to `"0.4"`), `VarType` `TweakableVarType_Float`; gathered by
+  `eventrewardsscalevalues` (a `TweakableConfigAsset`) with the multiplayer party ones.
+- **`gameplay/cops/basefine`**: a `TweakableVarAsset`, `"10000"` (`TweakableVarType_Int`);
+  `finecalculationplb`, a logic prefab not followed, works the fine from it.
+- **`items/currencies/bankcurrency`**: `InitialBalance` 0, `MaxBalance` 4,294,967,295,
+  alias `BANK`.
+- **`items/itemcatalogs/dealershippurchasablevehiclescatalog`**: an
+  `ItemCatalogItemData` whose `Items` imports 115 car items. Each is
+  `items/<folder>/<car>`, a `RaceVehicleItemData` with `BuyPrice`, `SellPrice` and
+  `UnlocksAtRepLevel` (the 1965 Mustang $23,500, $15,500, level 12; the 2017 GT-R
+  $122,000, level 20); a variant may share its folder's model
+  (`car_ferrari_458italia_2014/car_ferrari_458spider_2011`). The item also carries the
+  showroom's figures (`TopSpeedMPH`, `ZeroToSixty`, `MaxHP`, `PerformanceTier`).
+- The three starter cars are `items/templateitems/starter_cars/template_startercar_*`
+  (`TemplateItemData`, the 1965 Mustang, the 1988 M3 E30 Evo 2, the 1996 180SX Type X);
+  not read yet.
+
 ## nfsh's store (our own format)
 
 What `nfsh import` writes: a folder with an index and a few packs.

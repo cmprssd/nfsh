@@ -20,6 +20,7 @@ pub mod mesh;
 pub mod oodle;
 pub mod plan;
 pub mod powertrain;
+pub mod progression;
 pub mod race;
 pub mod reader;
 pub mod sb;

@@ -2486,3 +2486,32 @@ rest are simple rules. The calls below were decided by Claude, pending review.
   sliding along a wall and silent after; everything at once finite and bounded); a
   drive test (a car steered into a wall scrapes it tick after tick, a square blow
   barely). Not heard: the devbox has no listener.
+
+## 2026-12-04: A career from Heat's progression values (decided by Claude, pending review)
+
+nfsh keeps a career: bank, rep and the cars owned (FORMATS "Progression"). Heat wasn't
+run; the values are its data's, the rules below are simple ones, decided by Claude,
+pending review.
+
+- **Our own save file, text**, `~/.nfsh/career.txt` (`$NFSH_SAVE` overrides), one `key
+  value` a line, written to a `.tmp` and renamed over. Heat's own save isn't read or
+  written. A file that can't be read (bad line, negative value, no car, over 64 KB, not
+  UTF-8) starts a new career and is moved to `.bad`, never overwritten.
+- **A new career** opens with the bank currency's `InitialBalance` ($0), no rep, and the
+  car nfsh drives (`DEFAULT_CAR`, the 2017 GT-R), not one of Heat's three starter cars:
+  nfsh can't yet drive another car or choose one.
+- **A race finished pays as a win**: the level's `LevelBasedBankRewardTable` and
+  `LevelBasedRepRewardTable` values, indexed by the rep level before the race, at the
+  first place's scale (1); a run is alone against the clock. The place scales are read
+  for when there are rivals. Heat's diminishing returns for replays, party and clan
+  multipliers are left out.
+- **An escape pays the level's event rep and no bank; a bust costs the base fine**
+  ($10,000), down to an empty bank. Heat banks heat as rep at the night's end and works
+  the fine in `finecalculationplb`, neither followed yet.
+- **A career is kept only with `--race` or `--cop`**, the drives that can earn; a free
+  drive or a screenshot doesn't touch the file.
+- **Checked**: a store test reading every value (thresholds, tables, scales, fine, 115
+  cars, the Mustang's prices by hand); unit tests for levels, payouts by level and
+  place, a finish paying and levelling up, a bust and an escape, the save round-tripping
+  and six bad files plus bad bytes and an oversized file starting afresh; and a headless
+  shot with `--race` loading a new career, then setting a bad file aside.

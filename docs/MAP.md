@@ -30,6 +30,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   rpm, accel and decel layers by throttle, idle below the sweeps).
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   the finish), its lines on stderr.
+- `career.rs`: bank, rep and cars owned (`Save`, our text file `~/.nfsh/career.txt` or
+  `$NFSH_SAVE`), earned on a race finish, bust or escape (`Career`), fed by `drive.rs`.
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
@@ -91,6 +93,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
+- `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
+  dealership's cars and prices (`Progression::read`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)
