@@ -1,27 +1,30 @@
-//! Driving one car in `nfsh view --drive`: arcade kinematics (throttle, brake, steer;
-//! no physics yet) with the car's own handling values, kept on the scene's surfaces,
+//! Driving one car in `nfsh view --drive`: along its heading as its tuned powertrain
+//! drives it (engine, gears, brakes, grip, drag), turning as a bicycle does (no tyre
+//! slip or suspension yet), kept on the scene's surfaces,
 //! and a camera that follows it. Its parts are placed with it, its wheels turning as
 //! it rolls and its front ones as it steers.
 
 use frostbite::carshaders;
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
+use frostbite::powertrain::{LB_FT, MPH};
 use frostbite::store::Store;
 use frostbite::vehicle::{self, Handling, Part, Wheel};
 use nfsh_render::Camera;
 use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
 
-/// Forward acceleration at full throttle from rest, in m/s², fading to none at the
-/// car's top speed (decided by Claude, pending review: arcade, until the engine's
-/// torque curve and gears drive it).
-pub const ACCELERATION: f32 = 7.0;
-/// Deceleration under the brake, in m/s².
-pub const BRAKING: f32 = 12.0;
-/// Deceleration with neither pedal, in m/s².
-pub const COASTING: f32 = 1.5;
-/// The fastest the car reverses, in m/s.
-pub const REVERSE_TOP: f32 = 8.0;
+/// Gravity, m/s².
+pub const G: f32 = 9.81;
+/// Air density at sea level, kg/m³.
+pub const AIR: f32 = 1.225;
+/// The tyres' rolling resistance, of the car's weight (decided by Claude, pending
+/// review: a road tyre's; the tuning's `RollingResistanceScalarVSpeed` scales a base
+/// not yet found).
+pub const ROLLING: f32 = 0.015;
+/// Below this speed, in m/s, the car counts as stopped: the brake held then selects
+/// reverse, and the throttle first gear.
+pub const STOPPED: f32 = 0.5;
 /// The speed at which the steering's reach is halved, in m/s: less lock at speed.
 pub const STEER_HALVED_AT: f32 = 15.0;
 /// How fast the wheels turn to where the keys hold them, in degrees per second.
@@ -180,10 +183,12 @@ impl Driving {
             eprintln!("  car part left out: {why}");
         }
         eprintln!(
-            "  car: {} ({:.0} kg, top speed {:.0} km/h, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
+            "  car: {} ({:.0} kg, {:.0} lb-ft, {} gears, final drive {}, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
             car.name,
             h.mass,
-            h.top_speed * 3.6,
+            h.powertrain.torque.peak(),
+            h.powertrain.forward,
+            h.powertrain.final_drive,
             h.wheelbase,
             h.max_steer,
             pieces.len() - 1,
@@ -306,6 +311,17 @@ pub struct Car {
     pub speed: f32,
     /// The front wheels' turn, in degrees; positive is right.
     pub steer: f32,
+    /// The gear engaged: 1 is first, -1 reverse.
+    pub gear: i8,
+    /// Seconds left of a gear change, when nothing drives.
+    pub shifting: f32,
+    /// The engine's speed, rpm.
+    pub rpm: f32,
+}
+
+/// `x`'s sign, 0 for 0 (where `signum` gives 1).
+fn sign(x: f32) -> f32 {
+    if x == 0.0 { 0.0 } else { x.signum() }
 }
 
 impl Car {
@@ -315,6 +331,9 @@ impl Car {
             heading,
             speed: 0.0,
             steer: 0.0,
+            gear: 1,
+            shifting: 0.0,
+            rpm: 0.0,
         }
     }
 
@@ -324,40 +343,84 @@ impl Car {
         ([s, 0.0, c], [c, 0.0, -s])
     }
 
-    /// Moves the car `dt` seconds with `input` held: throttle speeds it up towards
-    /// its top speed; brake slows it, then backs it up; steering turns it about its
-    /// rear axle, as a bicycle with the car's wheelbase does.
+    /// Moves the car `dt` seconds with `input` held, as its powertrain drives it: the
+    /// engine's torque at its speed through the gear and final drive, an automatic
+    /// gearbox shifting at the tuning's engine speeds, the brakes' torque, each held
+    /// to the tyres' grip, against drag, rolling resistance and, off the throttle, the
+    /// engine's friction. Stopped, the brake held selects reverse, where it drives
+    /// and the throttle brakes. Steering turns it about its rear axle, as a bicycle
+    /// with the car's wheelbase does.
     pub fn step(&mut self, h: &Handling, input: Input, dt: f32) {
-        let v = self.speed;
-        // The two pedals as one: throttle positive, brake negative; both floored
-        // cancel, as the keys held together coast.
+        let p = &h.powertrain;
         let input = Input::default().with(input);
-        let p = input.throttle - input.brake;
-        let a = if p > 0.0 && v >= 0.0 {
-            p * ACCELERATION * (1.0 - (v / h.top_speed).powi(2))
-        } else if p > 0.0 {
-            // Throttle while rolling back brakes first.
-            p * BRAKING
-        } else if p < 0.0 && v > 0.0 {
-            p * BRAKING
-        } else if p < 0.0 {
-            p * ACCELERATION * (1.0 - (v / REVERSE_TOP).powi(2)).max(0.0)
-        } else if v == 0.0 {
-            // (`signum` of a car at rest is 1: it stays at rest.)
-            0.0
+        let v = self.speed;
+        if v.abs() < STOPPED {
+            if input.brake > input.throttle && self.gear > 0 {
+                (self.gear, self.shifting) = (-1, 0.0);
+            } else if input.throttle > input.brake && self.gear < 0 {
+                (self.gear, self.shifting) = (1, 0.0);
+            }
+        }
+        let reverse = self.gear < 0;
+        // The pedals as one, towards the gear's way or against it; both floored
+        // cancel, as the keys held together coast.
+        let push = if reverse {
+            input.brake - input.throttle
         } else {
-            -COASTING * v.signum()
+            input.throttle - input.brake
         };
+        let (drive, stop) = (push.max(0.0), (-push).max(0.0));
+
+        let gear = p.gear(self.gear);
+        let ratio = gear.ratio * p.final_drive;
+        let r = p.wheel_radius;
+        let rpm = (v.abs() / r * ratio * 60.0 / std::f32::consts::TAU).max(p.idle);
+        self.rpm = rpm;
+        if self.shifting > 0.0 {
+            self.shifting = (self.shifting - dt).max(0.0);
+        } else if !reverse {
+            let n = usize::try_from(self.gear).unwrap_or(1);
+            if drive > 0.0 && rpm >= gear.up_rpm && n < p.forward {
+                (self.gear, self.shifting) = (self.gear + 1, p.change_time);
+            } else if self.gear > 1 && rpm < gear.down_rpm {
+                (self.gear, self.shifting) = (self.gear - 1, p.change_time);
+            }
+        }
+
+        let weight = h.mass * G;
+        let mph = v.abs() / MPH;
+        let mut push_force = 0.0;
+        // What slows the car through its tyres, held to their grip: brakes and the
+        // engine's friction.
+        let mut tyres = 0.0;
+        if self.shifting == 0.0 {
+            if drive > 0.0 && rpm < p.max_rpm {
+                push_force = drive * p.torque.at(rpm) * LB_FT * ratio * gear.efficiency / r;
+            } else if drive == 0.0 && v != 0.0 {
+                let gear_number = f32::from(self.gear.max(0));
+                let friction = p.friction.at(rpm).min(0.0) * p.engine_braking.at(gear_number);
+                tyres += -friction * LB_FT * ratio / r;
+            }
+        }
+        let grip = p.traction * weight * p.driven_share(mph);
+        push_force = push_force.clamp(0.0, grip);
+        let brakes = 2.0 * (p.front_brake.at(mph) + p.rear_brake.at(mph)) * LB_FT / r;
+        tyres += stop * brakes;
+        let mut resist = tyres.min(p.braking * weight) + AIR / 2.0 * p.drag_area * v * v;
+        if v != 0.0 {
+            resist += ROLLING * weight;
+        }
+
+        let way = if reverse { -1.0 } else { 1.0 };
+        let a = (way * push_force - sign(v) * resist) / h.mass;
         let next = v + a * dt;
-        // Coasting and braking stop at rest rather than go through it.
-        let through = v != 0.0 && next.signum() != v.signum();
-        let coasting = p == 0.0;
-        let braking_forward = p < 0.0 && v > 0.0;
-        let throttle_back = p > 0.0 && v < 0.0;
-        self.speed = if through && (coasting || braking_forward || throttle_back) {
+        // Resistance stops the car at rest rather than pushing it through.
+        let driven_through = push_force > 0.0 && sign(next) == way;
+        let through = v != 0.0 && sign(next) != sign(v) && !driven_through;
+        self.speed = if through {
             0.0
         } else {
-            next.clamp(-REVERSE_TOP, h.top_speed)
+            next.clamp(-h.top_speed, h.top_speed)
         };
 
         let wanted = input.steer * h.max_steer / (1.0 + self.speed.abs() / STEER_HALVED_AT);
@@ -591,53 +654,115 @@ mod tests {
     use frostbite::level::Mesh;
     use nfsh_render::scene::{Draw, Lods};
 
-    const GTR: Handling = Handling {
-        mass: 1740.0,
-        wheelbase: 2.782,
-        top_speed: 230.0 / 3.6,
-        max_steer: 35.0,
-    };
+    fn gtr() -> Handling {
+        Handling {
+            mass: 1740.0,
+            wheelbase: 2.782,
+            top_speed: 230.0 * MPH,
+            max_steer: 35.0,
+            powertrain: frostbite::powertrain::Powertrain::gtr(),
+        }
+    }
 
     fn held(throttle: bool, brake: bool, left: bool, right: bool) -> Input {
         Input::keys(throttle, brake, left, right)
     }
 
     fn run(car: &mut Car, input: Input, seconds: f32) {
+        let h = gtr();
         for _ in 0..(seconds * 60.0) as usize {
-            car.step(&GTR, input, 1.0 / 60.0);
+            car.step(&h, input, 1.0 / 60.0);
         }
     }
 
+    /// Seconds from rest to `speed` (m/s) at full throttle, at 60 steps a second.
+    fn time_to(speed: f32) -> f32 {
+        let (h, mut car) = (gtr(), Car::new([0.0; 3], 0.0));
+        let mut t = 0.0;
+        while car.speed < speed && t < 120.0 {
+            car.step(&h, held(true, false, false, false), 1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+        t
+    }
+
     #[test]
-    fn throttle_reaches_the_top_speed_and_no_more() {
+    fn the_engine_pulls_through_the_gears_as_tuned() {
+        // 0-100 km/h: 621 N·m through 4.06 and 3.7 is about 1.3 g in first, under
+        // the four driven tyres' 1.7; then second. The real car's is 2.9 s.
+        let hundred = time_to(100.0 / 3.6);
+        assert!(hundred > 2.5 && hundred < 3.5, "{hundred}");
+        // A quarter of that again to 200 km/h is far too quick: drag and the taller
+        // gears slow it (the real car takes about 10 s).
+        let two_hundred = time_to(200.0 / 3.6);
+        assert!(two_hundred > 8.0 && two_hundred < 14.0, "{two_hundred}");
         let mut car = Car::new([0.0; 3], 0.0);
         run(&mut car, held(true, false, false, false), 1.0);
-        // 7 m/s² from rest, a little less as it gathers speed.
-        assert!(car.speed > 6.5 && car.speed < 7.0, "{}", car.speed);
+        assert_eq!(car.gear, 1);
         assert!(car.position[2] > 3.0 && car.position[0].abs() < 1e-4);
+        run(&mut car, held(true, false, false, false), 4.0);
+        assert!(car.gear >= 3, "{}", car.gear);
+    }
+
+    #[test]
+    fn drag_sets_the_top_speed_in_sixth() {
+        let p = frostbite::powertrain::Powertrain::gtr();
+        let mut car = Car::new([0.0; 3], 0.0);
         run(&mut car, held(true, false, false, false), 120.0);
-        assert!(car.speed <= GTR.top_speed && car.speed > GTR.top_speed * 0.98);
+        // Drag holds it in sixth at about 330 km/h (the real car's is 315), short of
+        // the limiter's 349 km/h (7350 rpm through 0.76 and 3.7 on 0.354 m wheels)
+        // and of the 230 mph ceiling.
+        let limiter = p.max_rpm / 60.0 * std::f32::consts::TAU * p.wheel_radius / (0.76 * 3.7);
+        assert_eq!(car.gear, 6);
+        let top = car.speed * 3.6;
+        assert!(top > 320.0 && top < 340.0 && car.speed < limiter, "{top}");
+        run(&mut car, held(true, false, false, false), 10.0);
+        assert!((car.speed * 3.6 - top).abs() < 0.1);
     }
 
     #[test]
     fn braking_stops_then_reverses_and_coasting_stops() {
         let mut car = Car::new([0.0; 3], 90.0);
-        car.speed = 20.0;
-        run(
-            &mut car,
-            held(false, true, false, false),
-            20.0 / BRAKING + 0.05,
+        (car.speed, car.gear) = (30.0, 4);
+        // The brakes' 7200 lb-ft on 0.354 m wheels is about 1.6 g, with the engine's
+        // friction and drag a little more, and never past the tyres' 1.8 g.
+        run(&mut car, held(false, true, false, false), 1.0);
+        let decel = 30.0 - car.speed;
+        assert!(decel > 1.6 * G && decel < 1.8 * G + 0.6, "{decel}");
+        run(&mut car, held(false, true, false, false), 2.0);
+        // Through rest the brake held backs the car up, in reverse, as far as
+        // reverse's 3.31 and the limiter let it.
+        assert_eq!(car.gear, -1);
+        assert!(car.speed < 0.0);
+        run(&mut car, held(false, true, false, false), 20.0);
+        let p = frostbite::powertrain::Powertrain::gtr();
+        let limiter = p.max_rpm / 60.0 * std::f32::consts::TAU * p.wheel_radius / (3.31 * 3.7);
+        // (The limiter cuts the torque from the next step: a hair past it.)
+        assert!(
+            -car.speed > limiter * 0.97 && -car.speed < limiter * 1.01,
+            "{}",
+            car.speed
         );
-        // Through rest the brake held backs the car up, to its reverse top speed.
-        assert!(car.speed <= 0.0);
-        run(&mut car, held(false, true, false, false), 10.0);
-        assert!((car.speed + REVERSE_TOP).abs() < 0.1, "{}", car.speed);
-        // Heading 90° is +x: it went that way, then back.
-        run(&mut car, Input::default(), 10.0);
+        // Heading 90° is +x: it went that way, then back. Released, it stops.
+        run(&mut car, Input::default(), 20.0);
         assert_eq!(car.speed, 0.0);
+        // The throttle at rest takes first again.
+        run(&mut car, held(true, false, false, false), 0.5);
+        assert!(car.gear == 1 && car.speed > 0.0);
         car.speed = 3.0;
         run(&mut car, Input::default(), 3.0);
         assert_eq!(car.speed, 0.0);
+    }
+
+    #[test]
+    fn off_the_throttle_the_engine_brakes_harder_in_a_low_gear() {
+        let slowed = |gear: i8| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            (car.speed, car.gear) = (15.0, gear);
+            run(&mut car, Input::default(), 0.05);
+            15.0 - car.speed
+        };
+        assert!(slowed(1) > slowed(2) && slowed(2) > 0.0);
     }
 
     #[test]
@@ -716,7 +841,10 @@ mod tests {
             );
             car.speed
         };
-        assert!((speed(0.5) - speed(1.0) / 2.0).abs() < 0.1);
+        // In first the torque scales with the pedal, a little less as the engine
+        // turns slower, down its torque curve.
+        let ratio = speed(0.5) / speed(1.0);
+        assert!(ratio > 0.42 && ratio < 0.52, "{ratio}");
         // Both pedals floored coast, as the keys held together do.
         let mut car = Car::new([0.0; 3], 0.0);
         car.speed = 10.0;
@@ -729,11 +857,12 @@ mod tests {
             },
             1.0,
         );
-        assert!(
-            (car.speed - (10.0 - COASTING)).abs() < 0.05,
-            "{}",
-            car.speed
-        );
+        let mut coasting = Car::new([0.0; 3], 0.0);
+        coasting.speed = 10.0;
+        run(&mut coasting, Input::default(), 1.0);
+        assert_eq!(car.speed, coasting.speed);
+        // In first the engine's friction slows it hard, as the tuning has it.
+        assert!(car.speed > 2.0 && car.speed < 10.0, "{}", car.speed);
         let heading = |steer: f32| {
             let mut car = Car::new([0.0; 3], 0.0);
             car.speed = 10.0;
@@ -794,13 +923,13 @@ mod tests {
         assert_eq!(surface.height(1000.0, 200.0, 100.0), None);
         // Facing +z up the ramp, the car is set on it, nose up.
         let mut car = Car::new([100.0, 6.0, 200.0], 0.0);
-        let t = car.transform(&surface, &GTR);
+        let t = car.transform(&surface, &gtr());
         assert!((t.trans[1] - 5.5).abs() < 1e-4);
         assert!(t.forward[1] > 0.04 && t.up[1] > 0.99);
         assert!(t.right[1].abs() < 1e-4);
         // Off the surface it keeps its height, level.
         let mut away = Car::new([500.0, 3.0, 500.0], 0.0);
-        let t = away.transform(&surface, &GTR);
+        let t = away.transform(&surface, &gtr());
         assert_eq!((t.trans[1], t.up), (3.0, [0.0, 1.0, 0.0]));
     }
 
@@ -889,7 +1018,7 @@ mod tests {
         // Driving turns each wheel by the distance over its radius.
         let mut d = Driving {
             car: Car::new([0.0; 3], 0.0),
-            handling: GTR,
+            handling: gtr(),
             surface: Surface::new(&Scene::default(), [0.0; 2], 10.0),
             parts: vec![part(0, true)],
             wheels: WHEELS.to_vec(),
