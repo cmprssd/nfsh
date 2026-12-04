@@ -1741,6 +1741,21 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
     anti-lock, `ABSTorqueRatioLowerBound` 0.98 and `…UpperBound` 1.02; the slip-ratio
     system disabled), `defaulttcsconfig` (`TractionControlScalar` 0, off). A car's
     `xcarconfig` (dive, squat, roll and wheel spring scalars) moves the drawn body.
+  - **The suspension** (`RaceVehicleSuspensionConfigData`, see `suspension.rs`), a
+    front and a rear value of each: `SpringSpecs…` (the GT-R's 360 and 340, read as
+    lb/in; 333 to 414 on the cars seen, whatever their mass) with
+    `SpringProgression…` (0.07, read as the rate's gain per inch compressed);
+    dampers as curves by mph, `ShockSpecs…` compressing and `ShockExtSpecs…`
+    extending (28.6 and 51.5 on the GT-R's front, flat, read as lb·s/in), with
+    `ShockValving…` (175, read as the knee in mm/s), `ShockDigression…` (0.8, the
+    power the force grows by past it) and `ShockBlowOut` (1.1, not used);
+    `SwaySpecs…` the anti-roll bars by mph (35 and 40, read as lb/in);
+    `TravelSpecs…` (30 on every car seen, read as cm); `RideHeightSpecs…` (9.12 and
+    8.82 on the GT-R, 15.6 on the F-150 Raptor; not used: the drawn car's ride comes
+    from its mesh and wheels); `CamberFront`, `…Rear`, `Caster`, `ToeFront`,
+    `…Rear` as curves by mph (all 0 on the GT-R; not used). The chassis's
+    `TumbleLocalCOG` (0, 0.236, 0.365 m) puts the centre of mass that far above the
+    origin; its `RollCenter` curve and the wheelie fields aren't used yet.
 
 The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car's
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on

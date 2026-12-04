@@ -24,6 +24,7 @@ pub mod scatter;
 pub mod shaderdb;
 pub mod staging;
 pub mod store;
+pub mod suspension;
 pub mod terrain;
 pub mod texture;
 pub mod toc;

@@ -185,7 +185,7 @@ pub struct Powertrain {
 }
 
 /// The first instance of `p`.
-fn first<'a>(p: &Partition<'a>) -> Result<crate::ebx::Object> {
+pub(crate) fn first<'a>(p: &Partition<'a>) -> Result<crate::ebx::Object> {
     let Some(i) = p.instances.first() else {
         bail!("{}: no instances", p.name);
     };
@@ -193,7 +193,7 @@ fn first<'a>(p: &Partition<'a>) -> Result<crate::ebx::Object> {
 }
 
 /// The float `name` of `p`'s first instance.
-fn value(p: &Partition, name: &str) -> Result<f32> {
+pub(crate) fn value(p: &Partition, name: &str) -> Result<f32> {
     let v = float(p, first(p)?, name)?;
     if !v.is_finite() {
         bail!("{}: {name} is {v}", p.name);
@@ -202,7 +202,7 @@ fn value(p: &Partition, name: &str) -> Result<f32> {
 }
 
 /// The float `name` of `p`'s first instance, which must be above 0.
-fn positive(p: &Partition, name: &str) -> Result<f32> {
+pub(crate) fn positive(p: &Partition, name: &str) -> Result<f32> {
     let v = value(p, name)?;
     if v <= 0.0 {
         bail!("{}: {name} is {v}", p.name);
@@ -211,7 +211,7 @@ fn positive(p: &Partition, name: &str) -> Result<f32> {
 }
 
 /// The curve `name` of `p`'s first instance.
-fn curve(p: &Partition, name: &str) -> Result<Curve> {
+pub(crate) fn curve(p: &Partition, name: &str) -> Result<Curve> {
     let points: Vec<[f32; 3]> = elements(p, first(p)?, name)?
         .into_iter()
         .map(|v| vec3(p, Some(v)))
@@ -220,7 +220,7 @@ fn curve(p: &Partition, name: &str) -> Result<Curve> {
 }
 
 /// The struct `name` of `p`'s first instance's float `inner`.
-fn inner(p: &Partition, name: &str, inner: &str) -> Result<f32> {
+pub(crate) fn inner(p: &Partition, name: &str, inner: &str) -> Result<f32> {
     let Some(Value::Struct(o)) = field(p, first(p)?, name)? else {
         bail!("{}: no struct {name}", p.name);
     };
