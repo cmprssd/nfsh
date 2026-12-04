@@ -1713,9 +1713,31 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
     them used (some list a spare after it); each a `GearRatio`, `GearEfficiency`,
     `GearUpRPM` and `GearDownRPM`. `FinalGear` the final drive; `TorqueSplit` the front
     wheels' share (0 rear-wheel drive, 1 front, the GT-R 0.4).
-  - **Grip**: `LongGripforZeroSlipAngle` and `BrakingLongGripforZeroSlipAngle`
-    (`LongGripCurve`: `PeakGrip`, `FinalGrip` and the spin ratios for them), the GT-R's
-    rear 1.7 and 1.8, times the load.
+  - **Grip** (`RaceVehicleAnalyticalTireConfigData`, see `tyre.rs`), as multiples of
+    the load. Along the tyre, `LongGripCurve`s (`PeakGrip` at `SpinRatioForPeakGrip`,
+    then `FinalGrip` at `SpinRatioForFinalGrip`) for no slip angle and large ones,
+    driving and braking (`…forZeroSlipAngle`, `…forLargeSlipAngles`, `Braking…`): the
+    GT-R's rear 1.7 at 0.05, falling to 1.55 at 0.7. Across it, `LateralGripCurve`s
+    (`PeakGrip` at `SlipAngleForPeakGrip` degrees, `InitialGripRate`,
+    `SlipForPeakGrip`) for no spin ratio and large ones: the GT-R's rear 2.25 at 10°
+    (rate 0.85), its front 2.15 at 20° (rate 0.225). Between them,
+    `SpinRatioInfluenceOnLateralGrips` (`MinimumSpinRatio`, `LargeSpinRatio`,
+    `LongInfluencePower`, `MaximumLongInfluence`) says how far the spin ratio takes
+    the lateral grip to its large-spin curve, and `SlipAngleInfluenceOnLongGrips`
+    (`MinimumSlipAngle`, `LargeSlipAngle`, `LateralInfluencePower`,
+    `MaximumLateralInfluence`) how far the slip angle takes the longitudinal one; a
+    traction and a braking set of each. `TorqueRatioToSlipRatioConstant` (0.47) and
+    `LateralRelaxationLength` (1.8 m) are there too; `GripFactor`, `AvailableGrip`,
+    `WheelLoadTireResponse` (0) and the camber fields aren't used yet. How the
+    numbers draw each curve is our reading (DECISIONS "2026-12-04: The driven car's
+    tyres and body").
+  - **The body**: `InertiaBoxVehiclePhysics` (the GT-R's 1.906 × 1.358 × 4.675 m) is
+    the box whose turning the body's is, and gives the drag's frontal area.
+  - **Driver aids** are in `vehicles/tuning/default_car/`: `defaultescconfig` (its
+    `ESCOverSteerFrontBrake` all zero, so off), `defaultabsconfig` (a torque-ratio
+    anti-lock, `ABSTorqueRatioLowerBound` 0.98 and `…UpperBound` 1.02; the slip-ratio
+    system disabled), `defaulttcsconfig` (`TractionControlScalar` 0, off). A car's
+    `xcarconfig` (dive, squat, roll and wheel spring scalars) moves the drawn body.
 
 The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car's
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on

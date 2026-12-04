@@ -23,6 +23,8 @@ use crate::{Result, bail};
 /// The car `nfsh view --drive` drives: a Nissan GT-R (2017), the first of the player
 /// cars whose body mesh, tuning and textures the store was seen to hold whole.
 pub const DEFAULT_CAR: &str = "car_nissan_gtr_2017";
+/// The half track of a car whose wheels aren't known, metres: a road car's.
+pub const HALF_TRACK: f32 = 0.8;
 
 /// What driving takes from a car's tuning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +38,9 @@ pub struct Handling {
     pub top_speed: f32,
     /// `SteeringConfig.MaxSteeringAngle`, the front wheels' furthest turn, in degrees.
     pub max_steer: f32,
+    /// Half the distance between its left and right wheels, metres: from its wheels'
+    /// centres, [`HALF_TRACK`] for a car without them.
+    pub half_track: f32,
     /// Its engine, gearbox, brakes, grip and drag.
     pub powertrain: Powertrain,
 }
@@ -120,6 +125,7 @@ impl Handling {
             wheelbase: value(chassis, "WheelBase")?,
             top_speed: value(aero, "TopSpeed")? * MPH,
             max_steer: value(steering, "MaxSteeringAngle")?,
+            half_track: HALF_TRACK,
             powertrain,
         })
     }
@@ -611,10 +617,15 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         tire_front: front,
         tire_rear: rear,
     })?;
-    let handling = Handling::parse(chassis, aero, steering, powertrain)?;
+    let mut handling = Handling::parse(chassis, aero, steering, powertrain)?;
     // The parts and paint are for the look: a car without them still drives.
     let (parts, wheels, left_out) =
         fit(store, &car).unwrap_or_else(|e| (Vec::new(), Vec::new(), vec![e.to_string()]));
+    let across: Vec<f32> = wheels.iter().map(|w| w.centre[0].abs()).collect();
+    let half_track = across.iter().sum::<f32>() / across.len().max(1) as f32;
+    if half_track > 0.3 && half_track < 2.0 {
+        handling.half_track = half_track;
+    }
     let paint = ebx(store, &format!("items/{car}/{car}"))
         .ok()
         .and_then(|d| default_paint(&Partition::parse(&d).ok()?));
@@ -743,6 +754,7 @@ mod tests {
                 wheelbase: 1.0,
                 top_speed: 1.0,
                 max_steer: 1.0,
+                half_track: HALF_TRACK,
                 powertrain: Powertrain::gtr(),
             },
             parts: Vec::new(),

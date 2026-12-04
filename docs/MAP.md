@@ -26,7 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
-- `drive.rs`: `view --drive`: the car driven by its powertrain (`Car::step`: gears, brakes, grip, drag), the road and ground heights under it, chase camera,
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the road and ground heights under it, chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
@@ -65,7 +65,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
   stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots), paint.
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
-  drag (`Powertrain`); the units (lb-ft, mph).
+  drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
+- `tyre.rs`: a tyre's grip curves (`LongCurve`, `LateralCurve`, `Influence`), combined grip and
+  where a tyre settles under a torque (`Tyre::along`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)
