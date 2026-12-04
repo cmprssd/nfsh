@@ -13,6 +13,7 @@ mod ebx;
 mod effects;
 mod engine;
 mod fly;
+mod garage;
 mod import;
 mod install;
 mod inventory;
@@ -85,7 +86,7 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--car CAR] [--orbit DEG] [--cop]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--cop]] [--race RACE] [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
@@ -118,6 +119,11 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --car drives the car CAR, any the dealership sells (car_ford_mustang_1965; nfsh
   career lists them); default: the career's last driven, else its starter car. With
   a career kept, only its own cars. With --drive only.
+  --garage lists the career's cars owned, then the dealership's (open ones cheapest
+  first, the locked tagged with the level they unlock at) over the zone: Up and Down
+  (or a gamepad's d-pad) pick a row, Enter makes an owned car the one --drive takes
+  next or buys an offer, saved at once. With --shot, the list with its first row
+  picked. Not with --drive or --path.
 usage: nfsh career STORE [start CAR | buy CAR | sell CAR]
   The career kept in ~/.nfsh/career.txt (or $NFSH_SAVE): bank, rep, level, the cars
   owned, and the dealership's cars unlocked at its level with their prices, from

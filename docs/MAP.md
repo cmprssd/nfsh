@@ -34,6 +34,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
   escape (`Career`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
   `chosen_car` picks the car driven.
+- `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
+  `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.

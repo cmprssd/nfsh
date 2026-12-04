@@ -303,7 +303,7 @@ impl Career {
     }
 
     /// Writes the save, if it has a place; says why not when it can't.
-    fn keep(&self) -> Option<String> {
+    pub fn keep(&self) -> Option<String> {
         let path = self.path.as_ref()?;
         store(path, &self.save)
             .err()
