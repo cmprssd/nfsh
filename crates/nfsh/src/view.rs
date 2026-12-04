@@ -109,6 +109,8 @@ pub struct Options {
     /// The car driven (`car_ford_mustang_1965`); default: the career's (a new one's
     /// first starter), else [`frostbite::vehicle::DEFAULT_CAR`] when there is none.
     pub car: Option<String>,
+    /// The garage's list over the zone ([`crate::garage`]) instead of a car.
+    pub garage: bool,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -124,15 +126,16 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop]]`: a path is not a screenshot, only a
-/// path is drawn headless, only a headless path writes its frames, a path is neither
-/// driven nor raced, and only a driven car is chased or chosen.
+/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop]] [--garage]`: a path is not a
+/// screenshot, only a path is drawn headless, only a headless path writes its frames, a
+/// path is neither driven nor raced, only a driven car is chased or chosen, and the
+/// garage is neither driven nor flown along a path.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
-    let mut car = None;
+    let (mut car, mut garage) = (None, false);
     let (mut time, mut day_minutes) = (None, 0.0);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -156,6 +159,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
             "--cop" => cop = true,
+            "--garage" => garage = true,
             "--car" => car = Some(it.next()?.to_ascii_lowercase()),
             "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
@@ -175,6 +179,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (car.is_some() && !drive)
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
+        || (garage && (drive || path.is_some()))
     {
         return None;
     }
@@ -197,6 +202,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         race,
         cop,
         car,
+        garage,
     })
 }
 
@@ -446,10 +452,21 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
     made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
 }
 
-/// What the driver reads over a frame `extent` big: the speed in mph at the bottom
+/// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
 /// right, as Heat's HUD has it, a race's clock at the top centre and the career's bank
-/// and rep at the top right; nothing when no car is driven.
-fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
+/// and rep at the top right. In the garage: its list, the bank and rep at the top
+/// right. Nothing otherwise.
+fn hud(
+    driving: Option<&Driving>,
+    garage: Option<&crate::garage::Garage>,
+    extent: vk::Extent2D,
+) -> Vec<Label> {
+    if let Some(g) = garage {
+        let (w, h) = (extent.width as f32, extent.height as f32);
+        let mut labels = g.labels(w, h);
+        labels.extend(career_hud(&g.career, w, h));
+        return labels;
+    }
     let Some(d) = driving else {
         return Vec::new();
     };
@@ -649,9 +666,23 @@ pub fn run(o: &Options) -> Result<String, String> {
     } else {
         None
     };
+    let garage = if o.garage {
+        let (c, _) = career(&store).ok_or("the garage needs Heat's progression values")?;
+        Some(crate::garage::Garage::new(c))
+    } else {
+        None
+    };
     let times = Times::read(&store);
     match (&o.shot, &path) {
-        (Some(png), _) => shot(o, &store, &scene, driving.as_ref(), &times, png),
+        (Some(png), _) => shot(
+            o,
+            &store,
+            &scene,
+            driving.as_ref(),
+            garage.as_ref(),
+            &times,
+            png,
+        ),
         (None, Some(path)) if o.headless => headless(o, &store, &scene, &times, path, started),
         _ => window(
             o,
@@ -659,6 +690,7 @@ pub fn run(o: &Options) -> Result<String, String> {
             &store,
             &scene,
             driving,
+            garage,
             &times,
             path.as_ref(),
             started,
@@ -1314,6 +1346,7 @@ fn shot(
     store: &Store,
     scene: &Scene,
     driving: Option<&Driving>,
+    garage: Option<&crate::garage::Garage>,
     times: &Times,
     png: &Path,
 ) -> Result<String, String> {
@@ -1324,7 +1357,7 @@ fn shot(
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
     let now = times.at(o.clock);
-    let labels = hud(driving, extent);
+    let labels = hud(driving, garage, extent);
     let pixels = target
         .render(|cmd| renderer.record(cmd, &camera, extent, &now, &labels))
         .map_err(|e| e.to_string())?;
@@ -1360,6 +1393,7 @@ fn window(
     store: &Store,
     scene: &Scene,
     driving: Option<Driving>,
+    garage: Option<crate::garage::Garage>,
     times: &Times,
     path: Option<&CameraPath>,
     started: Instant,
@@ -1371,6 +1405,7 @@ fn window(
         store,
         scene,
         driving,
+        garage,
         times,
         clock: o.clock,
         view: None,
@@ -1412,6 +1447,8 @@ struct App<'a> {
     scene: &'a Scene,
     /// The car to drive, until the window opens and its view takes it.
     driving: Option<Driving>,
+    /// The garage's list, when it is shown: the arrows pick rows rather than fly.
+    garage: Option<crate::garage::Garage>,
     times: &'a Times,
     /// The time of day, advanced each frame when the clock runs.
     clock: Clock,
@@ -1488,6 +1525,24 @@ struct Pads {
 }
 
 impl Pads {
+    /// The garage's moves pressed on any gamepad since the last call: the d-pad's up
+    /// and down, and South (A, cross) for Enter.
+    fn menu(&mut self) -> Vec<Pick> {
+        let mut picks = Vec::new();
+        while let Some(event) = self.gilrs.next_event() {
+            self.active = Some(event.id);
+            if let gilrs::EventType::ButtonPressed(button, _) = event.event {
+                picks.extend(match button {
+                    gilrs::Button::DPadUp => Some(Pick::Up),
+                    gilrs::Button::DPadDown => Some(Pick::Down),
+                    gilrs::Button::South => Some(Pick::Enter),
+                    _ => None,
+                });
+            }
+        }
+        picks
+    }
+
     /// None where the system offers no gamepads (no udev, say): the keys still drive.
     fn new() -> Option<Self> {
         match gilrs::Gilrs::new() {
@@ -1529,6 +1584,23 @@ impl Pads {
             trigger(gilrs::Button::RightTrigger2),
             trigger(gilrs::Button::LeftTrigger2),
         )
+    }
+}
+
+/// A move in the garage's list, from the keys or a gamepad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Up,
+    Down,
+    Enter,
+}
+
+/// Does `pick` in the garage; what Enter did is said on stderr too.
+fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
+    match pick {
+        Pick::Up => g.select(-1),
+        Pick::Down => g.select(1),
+        Pick::Enter => eprintln!("garage: {}", g.enter().to_lowercase()),
     }
 }
 
@@ -1581,7 +1653,9 @@ impl App<'_> {
             ),
             window,
             keys: Keys::default(),
-            pads: self.driving.as_ref().and_then(|_| Pads::new()),
+            pads: (self.driving.is_some() || self.garage.is_some())
+                .then(Pads::new)
+                .flatten(),
             speaker: self.driving.as_ref().and_then(|d| speaker(self.store, d)),
             driving: self.driving.take(),
             last_frame: now,
@@ -1605,6 +1679,7 @@ impl View {
         title: &str,
         lit: &Now,
         path: Option<(&CameraPath, Instant)>,
+        garage: Option<&crate::garage::Garage>,
     ) -> nfsh_render::Result<Duration> {
         let now = Instant::now();
         let dt = now - self.last_frame;
@@ -1647,7 +1722,7 @@ impl View {
         }
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
         let moves = self.renderer.zone.take_moves();
-        let labels = hud(self.driving.as_ref(), extent);
+        let labels = hud(self.driving.as_ref(), garage, extent);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
@@ -1745,6 +1820,15 @@ impl ApplicationHandler for App<'_> {
             } => {
                 let down = state == ElementState::Pressed;
                 let k = &mut view.keys;
+                let pick = match code {
+                    KeyCode::ArrowUp => Some(Pick::Up),
+                    KeyCode::ArrowDown => Some(Pick::Down),
+                    KeyCode::Enter | KeyCode::NumpadEnter => Some(Pick::Enter),
+                    _ => None,
+                };
+                if let (Some(g), Some(pick), true) = (&mut self.garage, pick, down) {
+                    return garage_pick(g, pick);
+                }
                 match code {
                     KeyCode::Escape if down => event_loop.exit(),
                     KeyCode::KeyN if down => {
@@ -1769,7 +1853,12 @@ impl ApplicationHandler for App<'_> {
                 let path = self
                     .path
                     .map(|p| (p, self.first_frame.map_or(now, |f| f.1)));
-                let dt = match view.frame(&title, &at, path) {
+                if let (Some(g), Some(pads)) = (&mut self.garage, &mut view.pads) {
+                    for pick in pads.menu() {
+                        garage_pick(g, pick);
+                    }
+                }
+                let dt = match view.frame(&title, &at, path, self.garage.as_ref()) {
                     Ok(dt) => dt,
                     Err(e) => return self.fail(event_loop, e),
                 };
@@ -2077,6 +2166,14 @@ mod tests {
                 .cop
         );
         assert!(!options(&args("store 495 --drive")).unwrap().cop);
+        assert!(
+            options(&args("store 495 --garage --shot z.png"))
+                .unwrap()
+                .garage
+        );
+        assert!(!options(&args("store 495")).unwrap().garage);
+        assert!(options(&args("store 495 --garage --drive")).is_none());
+        assert!(options(&args("store 495 --garage --path p.path")).is_none());
         assert!(options(&args("store 495 --cop")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());

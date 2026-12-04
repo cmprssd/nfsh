@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-12-04
+
+### Added
+
+- **A garage.** `nfsh view STORE ZONE --garage` lists the career's cars over the zone:
+  those owned (the one driven marked), then the dealership's, open ones cheapest first
+  and locked ones tagged with the level they unlock at, the bank and rep at the top
+  right. Up and Down (or a gamepad's d-pad) pick a row; Enter (or A) makes an owned car
+  the one `--drive` takes next, or buys an offer, saved at once. With `--shot`, the
+  list with its first row picked.
+
 ## [0.92.0] - 2026-12-04
 
 ### Added

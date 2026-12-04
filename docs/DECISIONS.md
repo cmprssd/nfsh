@@ -2619,3 +2619,27 @@ nfsh draws text over the frame, starting with the speed when driving.
 - **Checked**: unit tests on the labels' text and place and on the grouping; a headless
   `NFSH_SAVE=… view STORE 495 --drive --shot` with bank 123456 and rep 4200 shows
   "$123,456" and "REP 4,200  LV 3" legibly at the top right.
+
+## 2026-12-04: A garage list over the zone (decided by Claude, pending review)
+
+`view --garage` shows the career's cars and the dealership's as one list.
+
+- **Layout**: a plain list in Heat's HUD font at the left, title `GARAGE`, the bank and
+  rep top right as when driving; Heat's own garage (a Rime UI screen) isn't read.
+- **Order**: owned in the order bought, then offers open at the career's level cheapest
+  first, then locked ones by unlock level, then price. Fourteen rows show, scrolling
+  around the selection, with `1-14 OF n` under them.
+- **Locked offers** are tagged `LV n` beside their price rather than dimmed: labels have
+  no colour or alpha, and a tag reads on any background.
+- **Names**: `car_ford_mustang_1965` reads `FORD MUSTANG 1965` (the store's names, not
+  Heat's localized ones, which aren't decoded yet).
+- **Enter on an owned car** sets `Save::driven`, saved, for the next `--drive`; it
+  doesn't swap the car inside a running drive (that needs the car's model streamed in
+  mid-session). Enter on an offer is `Save::buy`, saved; a refusal (locked, short)
+  is shown under the list and changes nothing.
+- **Input**: Up/Down and Enter on the keyboard (the arrows don't fly in the garage),
+  the d-pad and South (A) on a gamepad.
+- **Checked**: unit tests on the rows' order, the labels' text with the first row
+  picked, scrolling, and buying and driving through Enter with the save re-read; a
+  headless `NFSH_SAVE=… view STORE 495 --garage --shot` (bank 45000, rep 4200, two
+  cars) shows the list legibly, 115 rows, locked ones tagged from LV 4.
