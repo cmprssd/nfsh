@@ -27,7 +27,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
 - `drive.rs`: `view --drive`: arcade car kinematics, the road and ground heights under it, chase camera,
-  the car's parts and wheels placed each frame (`place_part`).
+  the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -55,14 +55,15 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scatter.rs`: terrain scattering (VisualResource), each layer's meshes and their settings.
 - `decals.rs`: terrain decals (`DecalsResource`), meshes laid on the ground, their shaders'
   textures, coverage and supplied textures.
-- `shaderdb.rs`: level shader database, parameter blocks and their constants (with defaults),
+- `shaderdb.rs`: level and cars' shader databases (`Layout`), parameter blocks and their constants (with defaults),
   permutations, texture names, what the engine supplies (`supplied`).
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned),
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space.
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
-  stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots).
+  stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots), paint.
+- `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)
 
@@ -84,7 +85,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
-  `place` adds one more model (the car).
+  `place` adds one more model (the car); `look` and `car_look`, how a material is drawn.
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.

@@ -3,6 +3,7 @@
 //! and a camera that follows it. Its parts are placed with it, its wheels turning as
 //! it rolls and its front ones as it steers.
 
+use frostbite::carshaders;
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
@@ -96,12 +97,17 @@ impl Driving {
         let world = raised(state.transform(&surface, &h), ride);
         let spin = vec![0.0; car.wheels.len()];
         let mut pieces = Vec::new();
+        // Without the cars' shaders the car is drawn as its materials name it alone.
+        let mut shaders = carshaders::Shaders::read(store)
+            .inspect_err(|e| eprintln!("  car shaders: {e}"))
+            .ok();
         let mut put = |name: &str,
                        mesh: &frostbite::level::Mesh,
                        transform: &Transform,
                        part: Option<usize>|
          -> Result<(), String> {
-            let model = scene::lods(&mut meshes, mesh, None).map_err(|e| format!("{name}: {e}"))?;
+            let model = dressed(&mut meshes, mesh, shaders.as_mut(), car.paint)
+                .map_err(|e| format!("{name}: {e}"))?;
             let instance = scene::place(scene, name, model, transform)
                 .ok_or_else(|| format!("{name}: no triangles"))?;
             let local = cull::local_bounds(scene, instance).ok_or("no box")?;
@@ -176,6 +182,29 @@ impl Driving {
             .map(|p| (p.instance, scene::instance(&t(p)), p.local))
             .collect()
     }
+}
+
+/// The model of `mesh`, its materials filled in from `shaders` (the paint's colour
+/// `paint`) where given.
+fn dressed(
+    meshes: &mut Meshes,
+    mesh: &frostbite::level::Mesh,
+    shaders: Option<&mut carshaders::Shaders>,
+    paint: Option<[f32; 3]>,
+) -> frostbite::Result<scene::Model> {
+    let mut plan = scene::plan(meshes, mesh)?;
+    let store = meshes.store();
+    if let Some(shaders) = shaders {
+        for m in &mut plan.materials {
+            let shader = m
+                .shader
+                .and_then(|g| store.partition_name(&g))
+                .unwrap_or("");
+            let shader = shader.to_owned();
+            shaders.fill(m, &shader, paint, |name| carshaders::partition(store, name));
+        }
+    }
+    scene::decode(plan, &mut store.entries()?, store, None)
 }
 
 /// `t` moved `ride` metres along its up.
