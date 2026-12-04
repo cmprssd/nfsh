@@ -2593,3 +2593,16 @@ nfsh draws text over the frame, starting with the speed when driving.
   unknown characters); store tests read the font and rasterize it (tabular digits,
   capitals on the baseline); a headless `view STORE 495 --drive --shot` shows "0 MPH"
   legibly at the bottom right.
+
+## 2026-12-04: A race's clock and gates at the top centre (decided by Claude, pending review)
+
+`view --drive --race` shows the race clock and the gate count over the frame.
+
+- **Where**: the clock top centre, large, and `GATE n/N` small under it, as Heat's race
+  HUD puts its timer; its exact layout (a Rime UI screen) isn't read. `n` counts the gates
+  driven through; once the last is, the clock stops and `FINISHED` replaces the count.
+- **Centred text**: `Label` gains `Align::Center`. The digits are tabular, so a centred
+  clock doesn't shift as it runs.
+- **Checked**: unit tests on the labels' text and place and on centred layout; a
+  headless `view STORE 544 --drive --race d7_circuitrace_01 --shot` shows "0:00.00" and
+  "GATE 0/13" legibly at the top centre, the speed unchanged at the bottom right.

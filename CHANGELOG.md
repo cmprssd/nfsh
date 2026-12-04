@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.91.0] - 2026-12-04
+
+### Added
+
+- **A race's clock on screen.** `view --drive --race RACE` shows the race clock
+  (`m:ss.cc`) at the top centre and the gates driven through under it (`GATE 2/13`,
+  `FINISHED` once the last is), in Heat's HUD font, in the window and in a headless shot.
+
 ## [0.90.0] - 2026-12-04
 
 ### Added
