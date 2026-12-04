@@ -55,6 +55,8 @@ pub struct Quad {
 pub enum Align {
     Left,
     Right,
+    /// Centred on the anchor.
+    Center,
 }
 
 /// A line of text to draw: its anchor on the baseline in pixels, its height (the
@@ -102,6 +104,7 @@ impl Glyphs {
         let mut pen = match label.align {
             Align::Left => x,
             Align::Right => x - self.width(&label.text, label.size),
+            Align::Center => x - self.width(&label.text, label.size) / 2.0,
         };
         let mut quads = Vec::new();
         for g in label.text.chars().filter_map(|c| self.of(c)) {
@@ -522,6 +525,9 @@ mod tests {
         assert_eq!(quads[1].rect, [90.0, 34.0, 98.0, 50.0]);
         assert_eq!(quads[1].uv, [0.0, 0.0, 0.5, 1.0]);
         assert!(g.layout(&label("", 10.0, Align::Right)).is_empty());
+        // Centred: "A A" is 16 wide, so it starts 8 left of the anchor.
+        let quads = g.layout(&label("A A", 10.0, Align::Center));
+        assert_eq!(quads[0].rect, [93.0, 42.0, 97.0, 50.0]);
     }
 
     #[test]

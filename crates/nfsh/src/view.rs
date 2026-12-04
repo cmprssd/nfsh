@@ -447,7 +447,8 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
 }
 
 /// What the driver reads over a frame `extent` big: the speed in mph at the bottom
-/// right, as Heat's HUD has it; nothing when no car is driven.
+/// right, as Heat's HUD has it, and a race's clock at the top centre; nothing when no
+/// car is driven.
 fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
     let Some(d) = driving else {
         return Vec::new();
@@ -457,7 +458,8 @@ fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
     let (big, small) = (h * 0.09, h * 0.03);
     let right = w - h * 0.05;
     let baseline = h * 0.93;
-    vec![
+    let mut labels = d.race.as_ref().map_or_else(Vec::new, |r| race_hud(r, w, h));
+    labels.extend([
         Label {
             text: format!("{:.0}", mph.min(999.0)),
             at: [right - small * 2.2, baseline],
@@ -469,6 +471,32 @@ fn hud(driving: Option<&Driving>, extent: vk::Extent2D) -> Vec<Label> {
             at: [right, baseline],
             size: small,
             align: Align::Right,
+        },
+    ]);
+    labels
+}
+
+/// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
+/// the gates driven through of all of them (`GATE 2/7`; `FINISHED` once the last is).
+fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
+    let gates = run.race.gates.len();
+    let under = if run.finished.is_some() {
+        "FINISHED".to_string()
+    } else {
+        format!("GATE {}/{gates}", run.next.min(gates))
+    };
+    vec![
+        Label {
+            text: crate::race::clock(run.time()),
+            at: [w / 2.0, h * 0.1],
+            size: h * 0.06,
+            align: Align::Center,
+        },
+        Label {
+            text: under,
+            at: [w / 2.0, h * 0.145],
+            size: h * 0.03,
+            align: Align::Center,
         },
     ]
 }
@@ -1768,6 +1796,38 @@ impl ApplicationHandler for App<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_race_reads_its_clock_and_gates_at_the_top_centre() {
+        use frostbite::level::Transform;
+        use frostbite::race::Race;
+        let gate = frostbite::race::Gate {
+            at: Transform::IDENTITY,
+        };
+        let race = Race {
+            name: "r".into(),
+            grid: Transform::IDENTITY,
+            gates: vec![gate; 7],
+        };
+        let mut run = crate::race::Run::new(race);
+        run.next = 2;
+        run.ticks = (75.5 / f64::from(crate::drive::TICK)).round() as u64;
+        let labels = race_hud(&run, 1280.0, 720.0);
+        let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["1:15.50", "GATE 2/7"]);
+        assert!(
+            labels
+                .iter()
+                .all(|l| l.align == Align::Center && l.at[0] == 640.0)
+        );
+        run.next = 7;
+        run.finished = Some(90.0);
+        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0)
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(texts, ["1:30.00", "FINISHED"]);
+    }
 
     #[test]
     fn the_car_driven_is_the_careers() {
