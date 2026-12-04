@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-04
+
+### Added
+
+- **The first race.** `nfsh view STORE 544 --drive --race d7_circuitrace_01` puts the
+  GT-R on the grid of one of Heat's night circuits by the docks, draws its 13
+  checkpoints with Heat's own flags, and times the run: each gate driven through in
+  turn and the finish are printed with the clock (`race: gate 3/13 at m:ss.cc`,
+  then `race: d7_circuitrace_01 finished in m:ss.cc`). Any of the 157 races with a route
+  can be named, each in the zone around its grid; without `--drive`, `--race` just
+  draws the checkpoints. One lap, no rivals, no countdown or on-screen timer yet.
+
 ## [0.79.0] - 2026-12-04
 
 ### Added

@@ -17,6 +17,7 @@ mod inventory;
 mod level;
 mod mesh;
 mod path;
+mod race;
 mod replay;
 mod sizes;
 mod sound;
@@ -79,7 +80,7 @@ usage: nfsh sizes-trial STORE
   compares with what they store now. Nothing is written.
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--orbit DEG]]
+                 [--drive [--orbit DEG]] [--race RACE]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
@@ -100,6 +101,10 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-s
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
   camera following it; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Not with --path.
+  --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with
+  --drive the car starts on its grid rather than at the camera and the run is timed:
+  each gate driven through in turn and the finish are printed with the clock, from the
+  first tick. Not with --path.
 usage: nfsh camera scan FILE --near X,Y,Z [--radius M]
        nfsh camera changed FILE | same FILE | show FILE
        nfsh camera record ADDRESS LAYOUT PATH --seconds S

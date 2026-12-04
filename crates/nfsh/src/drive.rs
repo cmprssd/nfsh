@@ -117,6 +117,8 @@ pub struct Driving {
     pub orbit: f32,
     /// Seconds of frame time not yet stepped: less than a [`TICK`].
     pub lag: f32,
+    /// The race being driven, timed each tick; none for a free drive.
+    pub race: Option<crate::race::Run>,
 }
 
 /// One instance of the car in the scene: the body (no part) or one of its parts.
@@ -234,6 +236,7 @@ impl Driving {
             world,
             orbit: 0.0,
             lag: 0.0,
+            race: None,
         })
     }
 
@@ -251,6 +254,11 @@ impl Driving {
             self.car.step(&self.handling, input, TICK);
             self.car.collide(&self.surface, &self.body, &self.handling);
             (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
+            if let Some(run) = &mut self.race
+                && let Some(passed) = run.tick(self.car.position)
+            {
+                eprintln!("{}", run.line(passed));
+            }
             let rolled = self.car.speed * TICK;
             for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
                 if w.radius > 0.0 {
@@ -1447,6 +1455,7 @@ mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            race: None,
         };
         let input = Input {
             throttle: 1.0,
@@ -1980,6 +1989,7 @@ mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            race: None,
         };
         d.car.speed = 10.0;
         d.step(Input::default(), 0.01);

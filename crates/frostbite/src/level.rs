@@ -37,6 +37,7 @@ const BLUEPRINT_REFERENCES: &[&str] = &[
     "ObjectReferenceObjectData",
     "SpatialPrefabReferenceObjectData",
     "LayerReferenceObjectData",
+    "CheckpointReferenceObjectData",
 ];
 
 /// Blueprints whose content is a list of objects (`Objects`).
@@ -45,6 +46,7 @@ const OBJECT_LISTS: &[&str] = &[
     "LayerData",
     "SpatialPrefabBlueprint",
     "PrefabBlueprint",
+    "CheckpointSpatialPrefabBlueprint",
 ];
 
 /// A Frostbite `LinearTransform`: the local axes and the origin, in the parent's
@@ -253,6 +255,24 @@ struct Walk {
 impl Walk {
     fn skip(&mut self, what: impl Into<String>) {
         *self.skipped.entry(what.into()).or_default() += 1;
+    }
+
+    /// What was placed, each mesh listed once.
+    fn into_zone(self) -> Zone {
+        let mut zone = Zone {
+            skipped: self.skipped,
+            missing: self.missing,
+            ..Zone::default()
+        };
+        let mut index: HashMap<[u8; 16], usize> = HashMap::new();
+        for (mesh, transform) in self.placed {
+            let mesh = *index.entry(mesh.partition).or_insert_with(|| {
+                zone.meshes.push(mesh);
+                zone.meshes.len() - 1
+            });
+            zone.placements.push(Placement { mesh, transform });
+        }
+        zone
     }
 }
 
@@ -463,20 +483,24 @@ impl<'s> Level<'s> {
         let mut walk = Walk::default();
         self.blueprint(&p, root, Transform::IDENTITY, &mut walk, 0)?;
 
-        let mut zone = Zone {
-            skipped: walk.skipped,
-            missing: walk.missing,
-            ..Zone::default()
+        Ok(walk.into_zone())
+    }
+
+    /// What the partition `name`'s blueprint (its first instance) places, followed
+    /// as a zone's objects are, in the space it is placed in: a race's checkpoints and
+    /// their flags, say.
+    pub fn prefab(&mut self, name: &str) -> Result<Zone> {
+        let Some(asset) = self.store.ebx(name) else {
+            bail!("no ebx named {name} in the store");
         };
-        let mut index: HashMap<[u8; 16], usize> = HashMap::new();
-        for (mesh, transform) in walk.placed {
-            let mesh = *index.entry(mesh.partition).or_insert_with(|| {
-                zone.meshes.push(mesh);
-                zone.meshes.len() - 1
-            });
-            zone.placements.push(Placement { mesh, transform });
+        let data = self.entries.read(asset.location)?;
+        let p = Partition::parse(&data).map_err(|e| crate::Error(format!("{name}: {e}")))?;
+        if p.instances.is_empty() {
+            bail!("{name}: no instances");
         }
-        Ok(zone)
+        let mut walk = Walk::default();
+        self.blueprint(&p, 0, Transform::IDENTITY, &mut walk, 0)?;
+        Ok(walk.into_zone())
     }
 
     /// Every drivable-surface zone in the store (`drivablesurfaces_zs_<n>`, not its

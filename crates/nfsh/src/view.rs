@@ -21,6 +21,7 @@ use frostbite::level::{ART_ZONE, Level, WORLD_ART, Zone};
 use frostbite::level::{add_within, xz_bounds};
 use frostbite::lighting::{self, Lighting, Sky as SkyData};
 use frostbite::mesh::Meshes;
+use frostbite::race::Race;
 use frostbite::staging::{Bytes, Ring};
 use frostbite::store::Store;
 use frostbite::terrain::{Chunks, Ground, GroundWalk, Tree};
@@ -89,6 +90,9 @@ pub struct Options {
     /// Degrees the chase camera is swung round the car from behind it (90: at its
     /// left side, as [`crate::drive::Car::chase`]).
     pub orbit: f32,
+    /// The race whose checkpoints are drawn (`d7_circuitrace_01`); driven, the car
+    /// starts on its grid and the run is timed.
+    pub race: Option<String>,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -102,14 +106,15 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 }
 
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
-/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]] [--drive [--orbit DEG]]`:
-/// a path is not a screenshot, only a path is drawn headless, only a headless path writes
-/// its frames, and a path is not driven.
+/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
+/// [--drive [--orbit DEG] [--race RACE]]`: a path is not a screenshot, only a path is
+/// drawn headless, only a headless path writes its frames, and a path is neither
+/// driven nor raced.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
-    let (mut drive, mut orbit) = (false, None);
+    let (mut drive, mut orbit, mut race) = (false, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -123,6 +128,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--headless" => headless = true,
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
+            "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
             _ if a.starts_with("--") => return None,
             _ => positional.push(a),
@@ -136,6 +142,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (frames.is_some() && !headless)
         || (drive && path.is_some())
         || (orbit.is_some() && !drive)
+        || (race.is_some() && path.is_some())
     {
         return None;
     }
@@ -153,6 +160,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         frames,
         drive,
         orbit: orbit.unwrap_or(0.0),
+        race,
     })
 }
 
@@ -174,9 +182,12 @@ fn start_camera(
     camera
 }
 
-/// Where the car starts and its heading: the camera's start, else over the middle of
-/// the scene's placements, facing +z.
-fn car_start(o: &Options, scene: &Scene) -> ([f32; 3], f32) {
+/// Where the car starts and its heading: the race's grid, else the camera's start, else
+/// over the middle of the scene's placements, facing +z.
+fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32) {
+    if let Some(r) = race {
+        return (r.grid.trans, r.heading());
+    }
     match (o.camera, scene.bounds) {
         (Some([x, y, z, yaw, _]), _) => ([x, y, z], yaw),
         (None, Some((lo, hi))) => ([0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0), 0.0),
@@ -338,11 +349,25 @@ pub fn run(o: &Options) -> Result<String, String> {
     let opening = Instant::now();
     let store = Store::open(&o.store).map_err(|e| e.to_string())?;
     eprintln!("store opened in {:.2} s", opening.elapsed().as_secs_f64());
-    let mut scene = load(&store, &name, o.rings).map_err(|e| e.to_string())?;
+    let race = match &o.race {
+        Some(n) => Some(Race::read(&store, n).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let props = race.as_ref().map(|r| frostbite::race::partition(&r.name));
+    let mut scene = load(&store, &name, o.rings, props.as_deref()).map_err(|e| e.to_string())?;
     let driving = if o.drive {
-        let (start, heading) = car_start(o, &scene);
+        let (start, heading) = car_start(o, race.as_ref(), &scene);
         let mut d = Driving::new(&store, &mut scene, start, heading)?;
         d.orbit = o.orbit;
+        if let Some(r) = race {
+            eprintln!(
+                "  race: {}, {} gates, {:.1} km through them from the grid",
+                r.name,
+                r.gates.len(),
+                r.length() / 1000.0
+            );
+            d.race = Some(crate::race::Run::new(r));
+        }
         Some(d)
     } else {
         None
@@ -628,14 +653,15 @@ fn disk_line(bytes: u64, reads: u64) -> String {
 
 /// The placements and meshes of the zone `name` and of the zones up to `rings` borders
 /// away ([`zones_around`]), ready to upload; prints what it read and what it could not.
-/// A zone around it that fails to walk is left out; only `name` itself must.
+/// A zone around it that fails to walk is left out; only `name` itself must. `props`
+/// names a partition whose blueprint's placements are drawn too (a race's checkpoints).
 ///
 /// The disk and the processor take turns: the ground's layers, mostly decoding and
 /// independent of the zone, are worked out on a thread from the start, and the ground
 /// tiles are read on another once the zone's extent is known and its meshes are read,
 /// each walked as it comes ([`walk_ground`]), while the meshes are built from memory
 /// ([`build`], on threads of their own).
-fn load(store: &Store, name: &str, rings: usize) -> frostbite::Result<Scene> {
+fn load(store: &Store, name: &str, rings: usize, props: Option<&str>) -> frostbite::Result<Scene> {
     let start = Instant::now();
     let disk = frostbite::cas::read_so_far();
     std::thread::scope(|s| {
@@ -661,6 +687,15 @@ fn load(store: &Store, name: &str, rings: usize) -> frostbite::Result<Scene> {
             }
         }
         let roads = level.add_drivable_surfaces(&mut zone, ROAD_MARGIN)?;
+        if let Some(props) = props {
+            match level.prefab(props) {
+                Ok(z) => {
+                    let n = add_within(&mut zone, &z, [f32::MIN; 2], [f32::MAX; 2]);
+                    eprintln!("  {props}: {n} placements");
+                }
+                Err(e) => eprintln!("  {props} left out: {e}"),
+            }
+        }
         drop(level);
         eprintln!("  zones: {}", drawn.join(" "));
         parts.done(&format!("walk ({partitions_read} partitions)"));
@@ -1565,6 +1600,14 @@ mod tests {
         assert_eq!(o.orbit, 90.0);
         assert!(options(&args("store 495 --orbit 90")).is_none());
         assert!(options(&args("store 495 --drive --orbit x")).is_none());
+        let o = options(&args(
+            "store 544 --drive --race d7_circuitrace_01 --shot z.png",
+        ))
+        .unwrap();
+        assert_eq!(o.race.as_deref(), Some("d7_circuitrace_01"));
+        assert!(options(&args("store 544 --race d7_circuitrace_01")).is_some());
+        assert!(options(&args("store 544 --race r --path p.path")).is_none());
+        assert!(options(&args("store 544 --drive --race")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());
         assert!(options(&args("store 495 --fast")).is_none());

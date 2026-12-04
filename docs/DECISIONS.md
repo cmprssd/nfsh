@@ -2245,3 +2245,34 @@ below were decided by Claude, pending review.
   exactly rpm / 120 Hz, and the GT-R's mix repeats once a cycle (2880 samples at 2000
   rpm, 1152 at 5000, within 5%). `--drive --shot` headless on zone 495 is unchanged.
   Not heard live (no window opened unattended).
+
+## 2026-12-04: The first race
+
+`nfsh view --race RACE` reads a race's route (`crates/frostbite/src/race.rs`, FORMATS
+"Races") and times a drive through it (`crates/nfsh/src/race.rs`). The calls below were
+decided by Claude, pending review.
+
+- **The first race is `d7_circuitrace_01`**, a 2.1 km night circuit by the docks in zone
+  544: compact enough for the zone and its ring to hold all of it, so it can be driven
+  start to finish. Sprints run for kilometres across zones nfsh doesn't stream yet
+  (`d7_sprintrace_16` is 8.3 km).
+- **The order comes from the list, mended** (FORMATS "Races"): the data numbers no gate.
+  The blueprint's `Objects` order, strays inserted where they lengthen the route least,
+  then single gates moved while that lowers length plus going against the gates' facing,
+  the finish kept last. 96% of gates then face their step; races whose list is badly out
+  of order (`d1_circuitrace_03`) may still be off. Heat may route between gates through
+  its road network instead; that isn't read.
+- **A gate counts when the car crosses its line either way, within its trigger box**
+  (2.5 m along, 15 m up, 25 m across: the checkpoint's `scaleableobb` main box, unscaled;
+  the per-gate scale isn't read). Either way, as the checkpoint is Heat's "on enter" kind
+  and a few gates face against the route. Only the next gate counts.
+- **One lap, the clock from the first tick, results on stderr.** The lap count is a
+  gameplay-info value not followed yet; no countdown, rivals, traffic or on-screen timer
+  (nfsh draws no text yet). The car starts on the grid's locator, facing its `forward`.
+- **Checked**: unit tests of the gate crossing, the order (strays, swaps, a turned
+  gate), the route partition read from a built partition, and a recorded full-throttle
+  drive through three gates whose clock stops at the finish (about 12 s for 400 m); a
+  store test reads both races from the owner's data, and every one of the 157 routes.
+  Headless `--drive --race --shot` on zone 544 puts the car on the grid on the road, and
+  a shot at the first gate shows Heat's flags either side of the road. Not driven live
+  (no window opened unattended).
