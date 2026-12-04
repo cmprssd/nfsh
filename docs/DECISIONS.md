@@ -2351,3 +2351,31 @@ review, since how Heat applies them is in its executable.
   of range escapes after 35 s of it, a return to range resets that, and a NaN distance
   counts as out of range. Headless `--drive --race d7_circuitrace_01 --cop --shot` on
   zone 544 still draws (14.5 s). Not driven live (no window opened unattended).
+
+## 2026-12-04: a clock that blends Heat's times of day (decided by Claude, pending review)
+
+Heat's data has four Palm City looks (midday, low sun, overcast, tealnight) and no
+hours: the game switches between day and night, it doesn't run a clock. nfsh runs one,
+as the finish line's "day and night" asks:
+
+- **Keys**: tealnight 02:00 and 22:00, the low sun (`day_05_morning`, whose bundle also
+  lights the sunset tunnels) 06:30 and 19:30, midday 13:00; smoothstep between
+  neighbours, so the look rests at each key. Overcast is weather, not a time: left out.
+- **Blend**: colours, EV range and compensation linear; the sun's illuminance
+  geometric (6 to 170,000 lux); its bearing the short way round, elevation linear (the
+  night's moon stands at 90°).
+- **Skies**: both times' domes are drawn, each exposed for its own time, weighted and
+  added (the sky pipeline now blends one-plus-one over the black clear). Exposing both
+  for the blended light was tried first and washed midday's panorama to grey at 17:00.
+  All three domes are uploaded when the clock runs or a window can switch; a still
+  clock loads only the one or two it shows.
+- **Not blended yet**: the zones' precomputed indirect light (`worldart_zs_<n>_*`
+  bundles) and fog, colour grading; the ground's look changes with the sun only.
+- **Checked**: unit tests: a blend ends on its two times, stays finite for any t (NaN
+  and infinities too), crosses north the short way; the clock parses `HH:MM`, wraps,
+  and every minute of the day blends two real times by a fraction in [0, 1]; a game day
+  in N minutes advances as it should; two half shares of a sky dome draw the whole dome
+  on the device. Headless `--shot` at 06:30, 13:00, 17:00, 19:30, 21:00 and 02:00 on
+  zone 494 draw (the sky goes from midday's blue through the golden low sun to
+  tealnight); a headless path with `--day-minutes 0.5` from 18:00 draws at 7.2 ms
+  mean. Not compared with the original (Heat isn't run; values from its ebx).

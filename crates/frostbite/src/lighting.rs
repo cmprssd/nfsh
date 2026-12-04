@@ -16,6 +16,77 @@ pub const MIDDAY: &str =
 /// radiosity).
 pub const TEALNIGHT: &str =
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_twilight_02_neutral_ve";
+/// Palm City's low-sun visual environment (bundle `tod_day6`, with the sunset
+/// radiosity): a golden sun 20° up.
+pub const MORNING: &str =
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_05_morning_neutral_ve";
+
+/// The times of day a clock passes through, in the order [`Clock`] indexes them.
+pub const TIMES: [(&str, &str); 3] = [
+    ("midday", MIDDAY),
+    ("tealnight", TEALNIGHT),
+    ("morning", MORNING),
+];
+
+/// Where each of [`TIMES`] stands on a 24-hour clock, in hours, in order around the
+/// day: Heat's data names three looks and no hours, so the hours are ours. The low
+/// sun stands at both ends of the day (its bundle lights the sunset tunnels too), and
+/// between two keys the look is blended.
+pub const KEYS: [(f32, usize); 5] = [(2.0, 1), (6.5, 2), (13.0, 0), (19.5, 2), (22.0, 1)];
+
+/// A time of day on a 24-hour clock, and what it blends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    /// Hours since midnight, in [0, 24).
+    pub hours: f32,
+}
+
+impl Clock {
+    /// Hours since midnight from `HH:MM`; `None` for anything else.
+    pub fn parse(s: &str) -> Option<Self> {
+        let (h, m) = s.split_once(':')?;
+        let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 24 && m < 60 && s.len() == 5).then(|| Self::new(h as f32 + m as f32 / 60.0))
+    }
+
+    /// `hours`, wrapped into the day (0 for a value that isn't finite).
+    pub fn new(hours: f32) -> Self {
+        let hours = if hours.is_finite() {
+            hours.rem_euclid(24.0)
+        } else {
+            0.0
+        };
+        // rem_euclid can round up to 24 itself.
+        Self {
+            hours: if hours >= 24.0 { 0.0 } else { hours },
+        }
+    }
+
+    /// `HH:MM`.
+    pub fn label(&self) -> String {
+        let minutes = (self.hours * 60.0) as u32 % (24 * 60);
+        format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    }
+
+    /// The two of [`TIMES`] this hour lies between, and how far it is from the first
+    /// to the second (0 to 1, eased so the look rests at each key).
+    pub fn blend(&self) -> (usize, usize, f32) {
+        let h = self.hours;
+        let n = KEYS.len();
+        // The key at or before h, around the day.
+        let i = KEYS.iter().rposition(|&(at, _)| at <= h).unwrap_or(n - 1);
+        let (from, a) = KEYS[i];
+        let (to, b) = KEYS[(i + 1) % n];
+        let span = (to - from).rem_euclid(24.0);
+        let gone = (h - from).rem_euclid(24.0);
+        let t = if span > 0.0 {
+            (gone / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (a, b, t * t * (3.0 - 2.0 * t))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lighting {
@@ -47,6 +118,37 @@ impl Lighting {
         ev: [14.0, 15.0],
         exposure_compensation: 0.0,
     };
+
+    /// Between `a` (at `t` = 0) and `b` (at 1): colours, the exposure's range and its
+    /// compensation linearly; the sun's illuminance geometrically (6 to 170,000 lux
+    /// would otherwise be all day by a quarter of the way); the sun along the short
+    /// way round its bearing.
+    pub fn blend(a: &Self, b: &Self, t: f32) -> Self {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mix = |x: f32, y: f32| x + (y - x) * t;
+        let mix3 = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|k| mix(x[k], y[k]));
+        let geometric = |x: f32, y: f32| {
+            let (x, y) = (x.max(1e-3), y.max(1e-3));
+            (x.ln() + (y.ln() - x.ln()) * t).exp()
+        };
+        let turn = (b.sun_rotation[0] - a.sun_rotation[0] + 180.0).rem_euclid(360.0) - 180.0;
+        Self {
+            sun_colour: mix3(a.sun_colour, b.sun_colour),
+            sun_intensity: geometric(a.sun_intensity, b.sun_intensity),
+            sun_rotation: [
+                (a.sun_rotation[0] + turn * t).rem_euclid(360.0),
+                mix(a.sun_rotation[1], b.sun_rotation[1]),
+            ],
+            sky_colour: mix3(a.sky_colour, b.sky_colour),
+            ground_colour: mix3(a.ground_colour, b.ground_colour),
+            ev: [mix(a.ev[0], b.ev[0]), mix(a.ev[1], b.ev[1])],
+            exposure_compensation: mix(a.exposure_compensation, b.exposure_compensation),
+        }
+    }
 
     /// Reads the `OutdoorLightComponentData` and `TonemapComponentData` of the
     /// visual environment `p`.
@@ -385,6 +487,94 @@ mod tests {
         assert_eq!(e.0, "lighting/empty_ve: no OutdoorLightComponentData");
     }
 
+    #[test]
+    fn a_blend_ends_on_its_two_times_and_stays_finite() {
+        let day = Lighting {
+            sun_intensity: 170_000.0,
+            sun_rotation: [153.0, 35.0],
+            ev: [14.25, 15.0],
+            exposure_compensation: 1.1,
+            ..Lighting::FALLBACK
+        };
+        let night = Lighting {
+            sun_colour: [1.0; 3],
+            sun_intensity: 6.0,
+            sun_rotation: [229.6, 90.0],
+            ev: [0.75, 2.25],
+            exposure_compensation: -1.1,
+            ..Lighting::FALLBACK
+        };
+        let close = |a: &Lighting, b: &Lighting| {
+            let d = |x: f32, y: f32| (x - y).abs() <= 1e-3 * x.abs().max(1.0);
+            d(a.sun_intensity, b.sun_intensity)
+                && d(a.sun_rotation[0], b.sun_rotation[0])
+                && d(a.sun_rotation[1], b.sun_rotation[1])
+                && d(a.ev[0], b.ev[0])
+                && d(a.exposure_compensation, b.exposure_compensation)
+                && (0..3).all(|k| d(a.sun_colour[k], b.sun_colour[k]))
+        };
+        assert!(close(&Lighting::blend(&day, &night, 0.0), &day));
+        assert!(close(&Lighting::blend(&day, &night, 1.0), &night));
+        // Halfway, the sun is the geometric mean: 1,010 lux, not 85,000.
+        let half = Lighting::blend(&day, &night, 0.5);
+        assert!((half.sun_intensity - (170_000.0f32 * 6.0).sqrt()).abs() < 1.0);
+        assert!((half.sun_rotation[0] - 191.3).abs() < 1e-3);
+        // Across north the short way: 350° to 10° passes 0°, not 180°.
+        let a = Lighting {
+            sun_rotation: [350.0, 0.0],
+            ..day
+        };
+        let b = Lighting {
+            sun_rotation: [10.0, 0.0],
+            ..day
+        };
+        assert!(Lighting::blend(&a, &b, 0.5).sun_rotation[0].abs() < 1e-3);
+        for t in [
+            -1.0,
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            2.0,
+            f32::NAN,
+            f32::INFINITY,
+        ] {
+            let l = Lighting::blend(&day, &night, t);
+            assert!(l.exposure().is_finite() && l.exposure() > 0.0, "{t}: {l:?}");
+            assert!(l.sun_direction().iter().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn the_clock_blends_between_its_keys() {
+        assert_eq!(Clock::parse("13:00"), Some(Clock { hours: 13.0 }));
+        assert_eq!(Clock::parse("06:30").unwrap().label(), "06:30");
+        for bad in ["24:00", "12:60", "1:00", "noon", "", "12:5x"] {
+            assert_eq!(Clock::parse(bad), None, "{bad}");
+        }
+        assert_eq!(Clock::new(-1.0).hours, 23.0);
+        assert_eq!(Clock::new(f32::NAN).hours, 0.0);
+        // On a key: that time alone.
+        assert_eq!(Clock::new(13.0).blend(), (0, 2, 0.0));
+        assert_eq!(Clock::new(2.0).blend(), (1, 2, 0.0));
+        // Halfway between midday and the evening's low sun.
+        let (a, b, t) = Clock::new(16.25).blend();
+        assert_eq!((a, b), (0, 2));
+        assert!((t - 0.5).abs() < 1e-6);
+        // Across midnight: 22:00's night to 02:00's.
+        let (a, b, _) = Clock::new(0.0).blend();
+        assert_eq!((a, b), (1, 1));
+        let (a, b, t) = Clock::new(1.0).blend();
+        assert_eq!((a, b), (1, 1));
+        assert!((0.0..=1.0).contains(&t));
+        // Every minute of the day blends two real times by a fraction in [0, 1].
+        for m in 0..24 * 60 {
+            let (a, b, t) = Clock::new(m as f32 / 60.0).blend();
+            assert!(a < TIMES.len() && b < TIMES.len() && (0.0..=1.0).contains(&t));
+        }
+    }
+
     /// Reads midday and tealnight from the store `NFSH_STORE` points at.
     #[test]
     fn reads_midday_and_tealnight() {
@@ -424,5 +614,13 @@ mod tests {
         for s in [day, night] {
             assert!(s.panorama.is_some() && s.gradient.is_some() && s.mask.is_some());
         }
+        // The low sun (2026-12-04): 800 lux, 20° up, exposed for dusk.
+        let morning = Lighting::read(&store, MORNING).unwrap();
+        assert_eq!(morning.sun_intensity, 800.0);
+        assert_eq!(morning.sun_rotation, [118.452, 20.0]);
+        assert_eq!(morning.ev, [6.5, 7.25]);
+        assert_eq!(morning.exposure_compensation, 0.9);
+        let sky = Sky::read(&store, MORNING).unwrap().unwrap();
+        assert_eq!((sky.luminance_scale, sky.rotation), (88.3, 0.836));
     }
 }

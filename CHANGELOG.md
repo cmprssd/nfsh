@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-04
+
+### Added
+
+- **Day and night.** `nfsh view --time HH:MM` sets the clock and `--day-minutes N` runs
+  it, one game day every N real minutes (headless paths too, on path time). The light
+  and sky are blended between Heat's three Palm City times of day: tealnight at 02:00
+  and 22:00, the low golden sun (`day_05_morning`, 800 lux, 20° up) at 06:30 and 19:30,
+  midday at 13:00. The sun's strength is blended geometrically, its bearing the short
+  way round, the exposure's range linearly; the two times' skies cross-fade, each
+  exposed for its own time. Between two keys the title and the printed line say where
+  the clock is (`17:00 midday to morning`). N jumps to 02:00 by day and 13:00 by night.
+  `--night` still starts at tealnight; by default the clock stands at midday.
+
 ## [0.82.0] - 2026-12-04
 
 ### Added

@@ -258,10 +258,36 @@ impl Sky {
     /// drawn, inside rendering begun at `extent` with the zone's viewport; nothing
     /// for a time without a sky.
     pub fn record(&self, cmd: vk::CommandBuffer, camera: &Camera, dome: usize) {
-        let Some(Some(dome)) = self.domes.get(dome) else {
-            return;
-        };
-        let look = &dome.look;
+        if let Some(Some(d)) = self.domes.get(dome) {
+            self.draw(cmd, camera, d, &d.look, 1.0);
+        }
+    }
+
+    /// Records the domes `layers` names, each drawn with its look and weighted by its
+    /// share (the shares adding up to 1): the sky between two times of day. A dome
+    /// that isn't uploaded, or a share that isn't positive, draws nothing.
+    pub fn record_mix(
+        &self,
+        cmd: vk::CommandBuffer,
+        camera: &Camera,
+        layers: &[(usize, Look, f32)],
+    ) {
+        for (dome, look, share) in layers {
+            if let Some(Some(d)) = self.domes.get(*dome)
+                && share.is_finite()
+                && *share > 0.0
+            {
+                self.draw(cmd, camera, d, look, share.min(1.0));
+            }
+        }
+    }
+
+    /// Whether the dome `dome` was uploaded.
+    pub fn has(&self, dome: usize) -> bool {
+        matches!(self.domes.get(dome), Some(Some(_)))
+    }
+
+    fn draw(&self, cmd: vk::CommandBuffer, camera: &Camera, dome: &Dome, look: &Look, share: f32) {
         let [f, r, u] = camera.axes();
         let [tx, ty] = camera.tangents();
         // A disc smaller than a pixel would flicker in and out between pixels: it is
@@ -278,7 +304,7 @@ impl Sky {
             sun: [sx, sy, sz, radius.cos()],
             disc: [dr, dg, db, 0.0],
             uv: [u0, v0, u1, v1],
-            scale: [look.scale, look.rotation, 0.0, 0.0],
+            scale: [look.scale, look.rotation, share, 0.0],
         };
         let d = &self.gpu.device;
         unsafe {
@@ -366,7 +392,16 @@ fn pipeline(
         .depth_test_enable(true)
         .depth_write_enable(false)
         .depth_compare_op(vk::CompareOp::EQUAL);
+    // Added over black (the clear colour, where nothing else was drawn), so a dome
+    // alone is drawn as it is and two weighted ones cross-fade.
     let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        .blend_enable(true)
+        .src_color_blend_factor(vk::BlendFactor::ONE)
+        .dst_color_blend_factor(vk::BlendFactor::ONE)
+        .color_blend_op(vk::BlendOp::ADD)
+        .src_alpha_blend_factor(vk::BlendFactor::ONE)
+        .dst_alpha_blend_factor(vk::BlendFactor::ONE)
+        .alpha_blend_op(vk::BlendOp::ADD)
         .color_write_mask(vk::ColorComponentFlags::RGBA)];
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];

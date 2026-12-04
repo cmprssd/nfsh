@@ -1624,6 +1624,12 @@ The fields read, at midday and at night (`twilight_02`):
 | Tonemap `ExposureCompensation` | 1.1 | -1.1 | stops |
 | Tonemap `TonemapMethod` | `FilmicNeutral` | `FilmicNeutral` | |
 
+The low sun (`day_05_morning`), read 2026-12-04: `SunIntensity` 800, `SunRotationX`,
+`SunRotationY` 118.5, 20, `MinEV`, `MaxEV` 6.5, 7.25, `ExposureCompensation` 0.9; its
+sky's `LuminanceScale` 88.3, `PanoramicRotation` 0.836, `SunSize` 0.003, `SunScale`
+40,000. Overcast (`day_04_overcast`): 1,500 lux, 225°, 18.3° up, EV 4 to 7, sky 60. No
+visual environment names an hour: the clock's hours are nfsh's (`lighting::KEYS`).
+
 Each zone's `worldart_zs_<n>_midday` (and `_tealnight`, …) bundle holds the zone's
 precomputed indirect light for that time (a `LayerReferenceObjectData`, a
 `GiGridAssetSelectorData`, Enlighten data); not read yet.

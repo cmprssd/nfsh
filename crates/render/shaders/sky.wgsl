@@ -2,7 +2,8 @@
 // drawn where nothing else was. Above the horizon, a photographed panorama of the
 // upper half of the sky, laid over a gradient of the whole sky where its mask lets it;
 // below, the gradient alone. The textures' values times LuminanceScale are cd/m²; the
-// sun's disc on top. Exposed and tonemapped as zone.wgsl does.
+// sun's disc on top. Exposed and tonemapped as zone.wgsl does. Between two times of
+// day, both times' domes are drawn, each weighted, and added together.
 
 struct Push {
     // The camera's forward, and its right and up times the tangents of half the
@@ -18,7 +19,8 @@ struct Push {
     // (xy), at its right and horizon (zw).
     uv: vec4<f32>,
     // x: the textures' values to exposed light (LuminanceScale × exposure);
-    // y: the bearing of the panorama's left edge, in turns.
+    // y: the bearing of the panorama's left edge, in turns; z: this dome's share of
+    // the sky, added over the others' (1 for a dome alone).
     scale: vec4<f32>,
 }
 
@@ -85,5 +87,5 @@ fn fs_sky(in: Out) -> @location(0) vec4<f32> {
     if dot(dir, push.sun.xyz) > push.sun.w {
         light += push.disc.rgb;
     }
-    return vec4(filmic(light), 1.0);
+    return vec4(filmic(light), 1.0) * push.scale.z;
 }

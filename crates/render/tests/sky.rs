@@ -62,6 +62,12 @@ const LOOK: Look = Look {
 /// Draws a camera at the origin looking along +z (pitch 0) at `squares` (a 2 m grey
 /// square at each distance ahead), with the sky `look` and `textures` behind.
 fn draw(squares: &[f32], look: Look, textures: Textures) -> Vec<u8> {
+    draw_shares(squares, look, textures, &[])
+}
+
+/// As [`draw`], the dome drawn once for each of `shares` with that share (once
+/// whole when there are none).
+fn draw_shares(squares: &[f32], look: Look, textures: Textures, shares: &[f32]) -> Vec<u8> {
     let gpu = Gpu::new_headless().unwrap();
     let zone = Zone {
         meshes: vec![Mesh {
@@ -118,7 +124,12 @@ fn draw(squares: &[f32], look: Look, textures: Textures) -> Vec<u8> {
     target
         .render(|cmd| {
             zone_renderer.record(cmd, &camera, extent, &LIGHT);
-            sky.record(cmd, &camera, 1);
+            if shares.is_empty() {
+                sky.record(cmd, &camera, 1);
+            } else {
+                let layers: Vec<_> = shares.iter().map(|&w| (1, look, w)).collect();
+                sky.record_mix(cmd, &camera, &layers);
+            }
         })
         .unwrap()
 }
@@ -245,4 +256,24 @@ fn missing_textures_draw_black_and_a_missing_mask_shows_the_panorama() {
     );
     assert!(mostly(pixel(&rgba, W / 2, 4), 0));
     assert_eq!(pixel(&rgba, W / 2, H - 4), [0, 0, 0, 255]);
+}
+
+#[test]
+fn shares_of_a_dome_add_up_to_the_dome() {
+    let whole = draw(&[], LOOK, textures(RED, GREEN, WHITE));
+    let halves = draw_shares(&[], LOOK, textures(RED, GREEN, WHITE), &[0.5, 0.5]);
+    let half = draw_shares(&[], LOOK, textures(RED, GREEN, WHITE), &[0.5]);
+    for (x, y) in [(W / 2, 4), (W / 2, H - 4)] {
+        let (w, hs, h) = (
+            pixel(&whole, x, y),
+            pixel(&halves, x, y),
+            pixel(&half, x, y),
+        );
+        assert!((0..4).all(|c| w[c].abs_diff(hs[c]) <= 2), "{w:?} {hs:?}");
+        let light = |p: [u8; 4]| p[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+        assert!(light(h) < light(w), "{h:?} {w:?}");
+    }
+    // No share, or a share that isn't a number, draws nothing over the black.
+    let none = draw_shares(&[], LOOK, textures(RED, GREEN, WHITE), &[0.0, f32::NAN]);
+    assert!(none.chunks(4).all(|p| p[..3] == [0, 0, 0]));
 }
