@@ -6,6 +6,26 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.88.0] - 2026-12-04
+
+### Added
+
+- **Any dealership car driven.** `nfsh view --drive --car CAR` drives any of the 115
+  cars Heat's dealerships sell (`car_ford_mustang_1965`); by default the career's last
+  driven car, else the GT-R. With a career kept, only its own cars, saying how to buy
+  one. The car's own engine sound plays where it has one, else the GT-R's.
+- **`nfsh career STORE [buy CAR | sell CAR]`**: the bank, rep, level and cars owned,
+  and the cars unlocked at that level with their prices; buy pays from the bank if the
+  car is unlocked and affordable, sell gives its sell price back, never the last car.
+  The save keeps the car last driven.
+
+### Fixed
+
+- 41 dealership cars didn't read: gears whose efficiency Heat writes above 1 (36 cars,
+  1.03 for the 370Z's first) were refused, and variants that keep their own mesh and
+  config in their model's folder (the Porsche 991s in `car_porsche_carreras_2014`)
+  were looked for in a folder of their own name. All 115 read now.
+
 ## [0.87.0] - 2026-12-04
 
 ### Added

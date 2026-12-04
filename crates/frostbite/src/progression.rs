@@ -27,12 +27,15 @@ pub const DEALERSHIP: &str = "items/itemcatalogs/dealershippurchasablevehiclesca
 
 /// A car a dealership sells: its item's name (`car_ford_mustang_1965`), the folder its
 /// model is read from (the same, or the model a variant shares:
-/// `car_ferrari_458italia_2014` for `car_ferrari_458spider_2011`), what it costs, what
-/// it sells back for, and the rep level it unlocks at.
+/// `car_ferrari_458italia_2014` for `car_ferrari_458spider_2011`), the model in that
+/// folder it drives as (the item's `vehicles/player/<folder>/<model>_reference`: the
+/// car's own name, or `car_porsche_991turbos_2018` for `car_porsche_991turbos_2018_icon`),
+/// what it costs, what it sells back for, and the rep level it unlocks at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub car: String,
     pub folder: String,
+    pub model: String,
     pub buy: i64,
     pub sell: i64,
     pub unlocks_at: u32,
@@ -209,9 +212,11 @@ fn dealership(store: &Store) -> Result<Vec<Offer>> {
         ) else {
             continue;
         };
+        let model = model_of(store, &q, folder).unwrap_or_else(|| car.to_string());
         cars.push(Offer {
             car: car.to_string(),
             folder: folder.to_string(),
+            model,
             buy,
             sell,
             unlocks_at: u32::try_from(level).unwrap_or(0),
@@ -221,6 +226,17 @@ fn dealership(store: &Store) -> Result<Vec<Offer>> {
         bail!("{DEALERSHIP}: no cars read");
     }
     Ok(cars)
+}
+
+/// The model a car item drives as: the `<model>` of the
+/// `vehicles/player/<folder>/<model>_reference` it imports.
+fn model_of(store: &Store, item: &Partition, folder: &str) -> Option<String> {
+    let prefix = format!("vehicles/player/{folder}/");
+    item.imports.iter().find_map(|i| {
+        let name = store.partition_name(&i.partition)?.to_ascii_lowercase();
+        let model = name.strip_prefix(&prefix)?.strip_suffix("_reference")?;
+        (model.starts_with("car_") && !model.contains('/')).then(|| model.to_string())
+    })
 }
 
 /// The folder and the car of an item named `items/<folder>/<car>`.
@@ -319,6 +335,11 @@ mod tests {
         assert_eq!(p.cars.len(), 115);
         let spider = p.offer("car_ferrari_458spider_2011").unwrap();
         assert_eq!(spider.folder, "car_ferrari_458italia_2014");
+        let icon = p.offer("car_porsche_991turbos_2018_icon").unwrap();
+        assert_eq!(
+            (icon.folder.as_str(), icon.model.as_str()),
+            ("car_porsche_carreras_2014", "car_porsche_991turbos_2018")
+        );
         assert!(p.offer(crate::vehicle::DEFAULT_CAR).is_some());
         assert!(p.cars.iter().all(|o| o.buy > 0 && o.unlocks_at <= 50));
     }

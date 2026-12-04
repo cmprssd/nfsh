@@ -103,6 +103,9 @@ pub struct Options {
     pub race: Option<String>,
     /// A police car chases the driven car ([`crate::pursuit`]).
     pub cop: bool,
+    /// The car driven (`car_ford_mustang_1965`); default: the career's, else
+    /// [`frostbite::vehicle::DEFAULT_CAR`].
+    pub car: Option<String>,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -118,14 +121,15 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--orbit DEG] [--race RACE] [--cop]]`: a path is not a screenshot, only a
+/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop]]`: a path is not a screenshot, only a
 /// path is drawn headless, only a headless path writes its frames, a path is neither
-/// driven nor raced, and only a driven car is chased.
+/// driven nor raced, and only a driven car is chased or chosen.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
+    let mut car = None;
     let (mut time, mut day_minutes) = (None, 0.0);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -149,6 +153,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
             "--cop" => cop = true,
+            "--car" => car = Some(it.next()?.to_ascii_lowercase()),
             "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
             _ if a.starts_with("--") => return None,
@@ -164,6 +169,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (drive && path.is_some())
         || (orbit.is_some() && !drive)
         || (cop && !drive)
+        || (car.is_some() && !drive)
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
     {
@@ -187,6 +193,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         orbit: orbit.unwrap_or(0.0),
         race,
         cop,
+        car,
     })
 }
 
@@ -208,9 +215,9 @@ fn start_camera(
     camera
 }
 
-/// The career a race or pursuit pays into, from its save; none, saying why, when
-/// Heat's progression values can't be read.
-fn career(store: &Store) -> Option<crate::career::Career> {
+/// The career kept in its save (the second value: read from the file, not new); none,
+/// saying why, when Heat's progression values can't be read.
+fn career(store: &Store) -> Option<(crate::career::Career, bool)> {
     use crate::career::{Career, Save, default_path, load};
     let progression = match frostbite::progression::Progression::read(store) {
         Ok(p) => p,
@@ -221,15 +228,15 @@ fn career(store: &Store) -> Option<crate::career::Career> {
     };
     let path = default_path();
     let fresh = || Save::new(&progression, frostbite::vehicle::DEFAULT_CAR);
-    let save = match &path {
+    let (save, kept) = match &path {
         Some(p) => {
-            let (save, said) = load(p, fresh);
+            let (save, kept, said) = load(p, fresh);
             eprintln!("{said}");
-            save
+            (save, kept)
         }
         None => {
             eprintln!("career: no home folder; not saved");
-            fresh()
+            (fresh(), false)
         }
     };
     let c = Career {
@@ -244,7 +251,37 @@ fn career(store: &Store) -> Option<crate::career::Career> {
         c.level(),
         c.save.cars.len()
     );
-    Some(c)
+    Some((c, kept))
+}
+
+/// The car to drive, as its model's folder and model: the one asked for, else the
+/// career's; a kept career's cars only, refused otherwise.
+fn chosen_car(
+    asked: Option<&str>,
+    career: Option<&(crate::career::Career, bool)>,
+) -> Result<(String, String, String), String> {
+    let kept = career.filter(|(_, kept)| *kept).map(|(c, _)| c);
+    let car = match (asked, kept) {
+        (Some(a), _) => a.to_string(),
+        (None, Some(c)) => c.save.car().to_string(),
+        (None, None) => frostbite::vehicle::DEFAULT_CAR.to_string(),
+    };
+    if let Some(c) = kept
+        && !c.save.owns(&car)
+    {
+        return Err(format!(
+            "{car} isn't owned in the career kept in {}: buy it with `nfsh career STORE buy {car}`",
+            c.path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        ));
+    }
+    let offer = career.and_then(|(c, _)| c.progression.offer(&car));
+    Ok(match offer {
+        Some(o) => (o.car.clone(), o.folder.clone(), o.model.clone()),
+        None => (car.clone(), car.clone(), car),
+    })
 }
 
 /// Where the car starts and its heading: the race's grid, else the camera's start, else
@@ -474,7 +511,9 @@ pub fn run(o: &Options) -> Result<String, String> {
     let mut scene = load(&store, &name, o.rings, props.as_deref()).map_err(|e| e.to_string())?;
     let driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
-        let mut d = Driving::new(&store, &mut scene, start, heading)?;
+        let career = career(&store);
+        let (car, folder, model) = chosen_car(o.car.as_deref(), career.as_ref())?;
+        let mut d = Driving::new(&store, &mut scene, (&folder, &model), start, heading)?;
         d.orbit = o.orbit;
         if let Some(r) = race {
             eprintln!(
@@ -488,8 +527,16 @@ pub fn run(o: &Options) -> Result<String, String> {
         if o.cop {
             d.add_cop(&store, &mut scene)?;
         }
-        if d.race.is_some() || d.cop.is_some() {
-            d.career = career(&store);
+        // A kept career remembers the car; a new one is kept once it earns.
+        if let Some((mut c, kept)) = career
+            && (kept || d.race.is_some() || d.cop.is_some())
+        {
+            if !kept {
+                c.save.driven = Some(car.clone());
+            } else if let Some(e) = c.drove(&car) {
+                eprintln!("{e}");
+            }
+            d.career = Some(c);
         }
         Some(d)
     } else {
@@ -1295,7 +1342,12 @@ struct View {
 /// can't be read or there is no output: the car still drives.
 fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let reading = Instant::now();
-    let sound = frostbite::audio::EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR)
+    // A car without its own engine sound plays the GT-R's.
+    let sound = frostbite::audio::EngineSound::read(store, &d.name)
+        .or_else(|e| {
+            eprintln!("  engine sound of {}: {e}; the GT-R's instead", d.name);
+            frostbite::audio::EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR)
+        })
         .inspect_err(|e| eprintln!("  engine sound: {e}"))
         .ok()?;
     let (layers, idle) = (sound.layers.len(), sound.idle.len());
@@ -1660,6 +1712,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_car_driven_is_the_careers() {
+        use crate::career::{Career, Save};
+        use frostbite::progression::{Offer, Progression};
+        let spider = Offer {
+            car: "car_ferrari_458spider_2011".into(),
+            folder: "car_ferrari_458italia_2014".into(),
+            model: "car_ferrari_458spider_2011".into(),
+            buy: 1,
+            sell: 1,
+            unlocks_at: 1,
+        };
+        let progression = Progression {
+            rep_thresholds: vec![0],
+            bank_by_level: vec![0],
+            rep_by_level: vec![0],
+            place_scales: vec![],
+            base_fine: 0,
+            initial_bank: 0,
+            cars: vec![spider],
+        };
+        let mut save = Save::new(&progression, "car_nissan_gtr_2017");
+        save.cars.push("car_ferrari_458spider_2011".into());
+        save.driven = Some("car_ferrari_458spider_2011".into());
+        let c = Career {
+            save,
+            path: None,
+            progression,
+        };
+        let gtr = frostbite::vehicle::DEFAULT_CAR;
+        let own = |s: &str| (s.to_string(), s.to_string(), s.to_string());
+        // No career: the GT-R, or any car asked for, as its own model.
+        assert_eq!(chosen_car(None, None), Ok(own(gtr)));
+        assert_eq!(chosen_car(Some("car_a"), None), Ok(own("car_a")));
+        let kept = (c, true);
+        let spider = (
+            "car_ferrari_458spider_2011".to_string(),
+            "car_ferrari_458italia_2014".to_string(),
+            "car_ferrari_458spider_2011".to_string(),
+        );
+        assert_eq!(chosen_car(None, Some(&kept)), Ok(spider));
+        assert_eq!(chosen_car(Some(gtr), Some(&kept)), Ok(own(gtr)));
+        let e = chosen_car(Some("car_ford_mustang_1965"), Some(&kept)).unwrap_err();
+        assert!(e.contains("isn't owned"), "{e}");
+        // A new career doesn't refuse.
+        let new = (kept.0, false);
+        assert!(chosen_car(Some("car_ford_mustang_1965"), Some(&new)).is_ok());
+        assert_eq!(chosen_car(None, Some(&new)), Ok(own(gtr)));
+    }
+
+    #[test]
     fn textures_upload_in_the_packs_order_those_not_found_last() {
         let at = |cas, offset| {
             Some(frostbite::Location {
@@ -1775,6 +1877,12 @@ mod tests {
         assert_eq!(o.orbit, 90.0);
         assert!(options(&args("store 495 --orbit 90")).is_none());
         assert!(options(&args("store 495 --drive --orbit x")).is_none());
+        // A car is chosen only to drive it, by its name in lower case.
+        let o = options(&args("store 495 --drive --car Car_Ford_Mustang_1965")).unwrap();
+        assert_eq!(o.car.as_deref(), Some("car_ford_mustang_1965"));
+        assert!(options(&args("store 495 --car car_a")).is_none());
+        assert!(options(&args("store 495 --drive --car")).is_none());
+        assert_eq!(options(&args("store 495 --drive")).unwrap().car, None);
         let o = options(&args(
             "store 544 --drive --race d7_circuitrace_01 --shot z.png",
         ))

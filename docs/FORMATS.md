@@ -2074,7 +2074,13 @@ are small single-instance assets, read by name:
   `items/<folder>/<car>`, a `RaceVehicleItemData` with `BuyPrice`, `SellPrice` and
   `UnlocksAtRepLevel` (the 1965 Mustang $23,500, $15,500, level 12; the 2017 GT-R
   $122,000, level 20); a variant may share its folder's model
-  (`car_ferrari_458italia_2014/car_ferrari_458spider_2011`). The item also carries the
+  (`car_ferrari_458italia_2014/car_ferrari_458spider_2011`). The model it drives as is
+  the `vehicles/player/<folder>/<model>_reference` the item imports: its own name, or
+  another's (`car_porsche_991turbos_2018_icon` drives as `car_porsche_991turbos_2018`);
+  that model's `<model>_mesh`, blueprint and `_racevehicleconfig` sit in
+  `vehicles/player/<folder>/` (`car_porsche_9912gts_2018_mesh` in
+  `car_porsche_carreras_2014`, which has no mesh of its own name). Some transmissions
+  give a gear `GearEfficiency` above 1 (1.03, 1.01 for the 2019 370Z's first two). The item also carries the
   showroom's figures (`TopSpeedMPH`, `ZeroToSixty`, `MaxHP`, `PerformanceTier`).
 - The three starter cars are `items/templateitems/starter_cars/template_startercar_*`
   (`TemplateItemData`, the 1965 Mustang, the 1988 M3 E30 Evo 2, the 1996 180SX Type X);

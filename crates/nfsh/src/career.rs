@@ -4,13 +4,13 @@
 //! an escape its level's rep, a bust costs the base fine.
 //!
 //! The file is text, one `key value` a line (`bank 11000`, `rep 1000`, `car
-//! car_nissan_gtr_2017`); written whole to a temporary file and renamed over the old
+//! car_nissan_gtr_2017`, `driven car_nissan_gtr_2017`); written whole to a temporary file and renamed over the old
 //! one, so a crash mid-write leaves the last save. A file that can't be read starts a
 //! new career, saying so, and is kept beside as `.bad` rather than overwritten.
 
 use std::path::{Path, PathBuf};
 
-use frostbite::progression::{Payout, Progression};
+use frostbite::progression::{Offer, Payout, Progression};
 
 /// What a career holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct Save {
     pub rep: i64,
     /// The cars owned, by name, in the order bought; never empty once started.
     pub cars: Vec<String>,
+    /// The car last driven, if one was.
+    pub driven: Option<String>,
 }
 
 /// The longest save file read: a few hundred cars at most.
@@ -31,7 +33,71 @@ impl Save {
             bank: p.initial_bank.max(0),
             rep: 0,
             cars: vec![car.to_string()],
+            driven: None,
         }
+    }
+
+    pub fn owns(&self, car: &str) -> bool {
+        self.cars.iter().any(|c| c.eq_ignore_ascii_case(car))
+    }
+
+    /// The car driven when none is asked for: the last driven, if still owned, else
+    /// the first owned.
+    pub fn car(&self) -> &str {
+        (self.driven.as_deref())
+            .filter(|d| self.owns(d))
+            .unwrap_or(&self.cars[0])
+    }
+
+    /// Buys `car` from the dealership at `level`: refused when it isn't sold, is
+    /// owned already, unlocks at a later level or costs more than the bank holds.
+    pub fn buy<'p>(
+        &mut self,
+        p: &'p Progression,
+        level: u32,
+        car: &str,
+    ) -> Result<&'p Offer, String> {
+        let o = p
+            .offer(car)
+            .ok_or_else(|| format!("{car}: the dealership doesn't sell it"))?;
+        if self.owns(&o.car) {
+            return Err(format!("{}: owned already", o.car));
+        }
+        if level < o.unlocks_at {
+            return Err(format!(
+                "{}: unlocks at level {}, the career is at {level}",
+                o.car, o.unlocks_at
+            ));
+        }
+        if o.buy > self.bank {
+            return Err(format!(
+                "{}: costs ${}, the bank holds ${}",
+                o.car, o.buy, self.bank
+            ));
+        }
+        self.bank -= o.buy;
+        self.cars.push(o.car.clone());
+        Ok(o)
+    }
+
+    /// Sells `car` back to the dealership for its sell price: refused when it isn't
+    /// owned, the dealership doesn't buy it, or it is the last car.
+    pub fn sell<'p>(&mut self, p: &'p Progression, car: &str) -> Result<&'p Offer, String> {
+        let Some(at) = self.cars.iter().position(|c| c.eq_ignore_ascii_case(car)) else {
+            return Err(format!("{car}: not owned"));
+        };
+        if self.cars.len() == 1 {
+            return Err(format!("{car}: the last car can't be sold"));
+        }
+        let o = p
+            .offer(car)
+            .ok_or_else(|| format!("{car}: the dealership doesn't buy it"))?;
+        let sold = self.cars.remove(at);
+        if self.driven.as_deref() == Some(sold.as_str()) {
+            self.driven = None;
+        }
+        self.bank = self.bank.saturating_add(o.sell.max(0));
+        Ok(o)
     }
 
     pub fn to_text(&self) -> String {
@@ -39,13 +105,16 @@ impl Save {
         for c in &self.cars {
             s += &format!("car {c}\n");
         }
+        if let Some(d) = &self.driven {
+            s += &format!("driven {d}\n");
+        }
         s
     }
 
     /// Parses a save; any line it doesn't understand, a negative or missing bank or
     /// rep, or no car, is an error.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let (mut bank, mut rep, mut cars) = (None, None, Vec::new());
+        let (mut bank, mut rep, mut cars, mut driven) = (None, None, Vec::new(), None);
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -63,11 +132,17 @@ impl Save {
                     *(if key == "bank" { &mut bank } else { &mut rep }) = Some(v);
                 }
                 "car" if is_name(value) => cars.push(value.to_string()),
+                "driven" if is_name(value) => driven = Some(value.to_string()),
                 _ => return Err(bad()),
             }
         }
         match (bank, rep) {
-            (Some(bank), Some(rep)) if !cars.is_empty() => Ok(Self { bank, rep, cars }),
+            (Some(bank), Some(rep)) if !cars.is_empty() => Ok(Self {
+                bank,
+                rep,
+                cars,
+                driven,
+            }),
             _ => Err("bank, rep or a car missing".into()),
         }
     }
@@ -90,9 +165,9 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// The save at `path`, or a new career (`fresh`) when there is none or it can't be
-/// read; a bad file is moved aside to `<path>.bad`. The second value says what
-/// happened, for stderr.
-pub fn load(path: &Path, fresh: impl FnOnce() -> Save) -> (Save, String) {
+/// read; a bad file is moved aside to `<path>.bad`. The second value says whether
+/// it was read from the file (a career kept), the third what happened, for stderr.
+pub fn load(path: &Path, fresh: impl FnOnce() -> Save) -> (Save, bool, String) {
     let shown = path.display();
     let read = std::fs::metadata(path).and_then(|m| {
         if m.len() > MAX_BYTES {
@@ -103,13 +178,15 @@ pub fn load(path: &Path, fresh: impl FnOnce() -> Save) -> (Save, String) {
     });
     match read {
         Ok(text) => match Save::parse(&text) {
-            Ok(s) => (s, format!("career: {shown}")),
-            Err(e) => (fresh(), set_aside(path, &e)),
+            Ok(s) => (s, true, format!("career: {shown}")),
+            Err(e) => (fresh(), false, set_aside(path, &e)),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            (fresh(), format!("career: new, kept in {shown} once earned"))
-        }
-        Err(e) => (fresh(), set_aside(path, &e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+            fresh(),
+            false,
+            format!("career: new, kept in {shown} once earned"),
+        ),
+        Err(e) => (fresh(), false, set_aside(path, &e.to_string())),
     }
 }
 
@@ -175,6 +252,23 @@ impl Career {
         )
     }
 
+    /// Keeps `car` as the one last driven, saved now.
+    pub fn drove(&mut self, car: &str) -> Option<String> {
+        if self.save.driven.as_deref() == Some(car) {
+            return None;
+        }
+        self.save.driven = Some(car.to_string());
+        self.keep()
+    }
+
+    /// Writes the save, if it has a place; says why not when it can't.
+    fn keep(&self) -> Option<String> {
+        let path = self.path.as_ref()?;
+        store(path, &self.save)
+            .err()
+            .map(|e| format!("career: not saved to {}: {e}", path.display()))
+    }
+
     fn earn(&mut self, pay: Payout, what: &str) -> String {
         let before = self.level();
         self.save.bank = self.save.bank.saturating_add(pay.bank).max(0);
@@ -187,13 +281,84 @@ impl Career {
         if after > before {
             line += &format!(", level up from {before}");
         }
-        if let Some(path) = &self.path
-            && let Err(e) = store(path, &self.save)
-        {
-            line += &format!("; not saved to {}: {e}", path.display());
+        if let Some(e) = self.keep() {
+            line += &format!("; {e}");
         }
         line
     }
+}
+
+/// `nfsh career STORE [buy CAR | sell CAR]`: the career kept in [`default_path`],
+/// with Heat's values from the store: its bank, rep, level and cars, and what the
+/// dealership sells at its level; buying or selling a car first, saved.
+pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
+    let store = frostbite::store::Store::open(store).map_err(|e| e.to_string())?;
+    let progression = Progression::read(&store).map_err(|e| e.to_string())?;
+    let path = default_path().ok_or("career: no home folder to keep it in")?;
+    let (save, _, said) = load(&path, || {
+        Save::new(&progression, frostbite::vehicle::DEFAULT_CAR)
+    });
+    eprintln!("{said}");
+    let mut c = Career {
+        save,
+        path: Some(path),
+        progression,
+    };
+    let mut out = String::new();
+    if let Some((what, car)) = action {
+        let car = car.to_ascii_lowercase();
+        let level = c.level();
+        let done = match what {
+            "buy" => c
+                .save
+                .buy(&c.progression, level, &car)
+                .map(|o| format!("bought {} for ${}", o.car, o.buy)),
+            "sell" => c
+                .save
+                .sell(&c.progression, &car)
+                .map(|o| format!("sold {} for ${}", o.car, o.sell)),
+            _ => Err(format!("{what}: not buy or sell")),
+        }?;
+        if let Some(e) = c.keep() {
+            return Err(e);
+        }
+        out += &format!("{done}\n\n");
+    }
+    out += &listing(&c);
+    Ok(out)
+}
+
+/// The career as text: bank, rep, level, the cars owned (the one driven marked), then
+/// the dealership's offers unlocked at its level, cheapest first.
+pub fn listing(c: &Career) -> String {
+    let level = c.level();
+    let mut s = format!(
+        "bank ${}, rep {}, level {level}\n\nowned ({}):\n",
+        c.save.bank,
+        c.save.rep,
+        c.save.cars.len()
+    );
+    for car in &c.save.cars {
+        let mark = if car == c.save.car() { " (driven)" } else { "" };
+        let sell = (c.progression.offer(car))
+            .map(|o| format!(", sells for ${}", o.sell))
+            .unwrap_or_default();
+        s += &format!("  {car}{sell}{mark}\n");
+    }
+    let mut open: Vec<&Offer> = (c.progression.cars.iter())
+        .filter(|o| o.unlocks_at <= level && !c.save.owns(&o.car))
+        .collect();
+    open.sort_by(|a, b| (a.buy, &a.car).cmp(&(b.buy, &b.car)));
+    let locked = (c.progression.cars.iter())
+        .filter(|o| o.unlocks_at > level && !c.save.owns(&o.car))
+        .count();
+    s += &format!("\nfor sale at level {level} ({}):\n", open.len());
+    for o in open {
+        let afford = if o.buy <= c.save.bank { "" } else { " (short)" };
+        s += &format!("  {} ${}{afford}\n", o.car, o.buy);
+    }
+    s += &format!("{locked} more unlock at later levels\n");
+    s
 }
 
 #[cfg(test)]
@@ -208,7 +373,22 @@ mod tests {
             place_scales: vec![0.9, 0.8, 0.7, 0.6, 0.5, 0.4],
             base_fine: 10000,
             initial_bank: 0,
-            cars: vec![],
+            cars: vec![
+                offer("car_nissan_gtr_2017", 1, 30000, 20000),
+                offer("car_ford_mustang_1965", 2, 23500, 15500),
+                offer("car_porsche_991turbos_2018_icon", 1, 9000, 6000),
+            ],
+        }
+    }
+
+    fn offer(car: &str, unlocks_at: u32, buy: i64, sell: i64) -> Offer {
+        Offer {
+            car: car.into(),
+            folder: car.into(),
+            model: car.into(),
+            buy,
+            sell,
+            unlocks_at,
         }
     }
 
@@ -258,7 +438,8 @@ mod tests {
         let mut c = career(Some(path.clone()));
         c.save.cars.push("car_ford_mustang_1965".into());
         c.finished(1);
-        let (loaded, said) = load(&path, || panic!("should read"));
+        let (loaded, kept, said) = load(&path, || panic!("should read"));
+        assert!(kept);
         assert_eq!(loaded, c.save);
         assert!(said.contains("career.txt"));
         assert_eq!(Save::parse(&c.save.to_text()), Ok(c.save.clone()));
@@ -282,7 +463,8 @@ mod tests {
             let path = scratch(&format!("bad{i}"));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, bad).unwrap();
-            let (s, said) = load(&path, fresh);
+            let (s, kept, said) = load(&path, fresh);
+            assert!(!kept);
             assert_eq!(s, fresh(), "{bad:?}");
             assert!(said.contains("unreadable"), "{said}");
             assert!(!path.exists());
@@ -296,12 +478,109 @@ mod tests {
         let path = scratch("bytes");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
-        assert!(load(&path, fresh).1.contains("unreadable"));
+        assert!(load(&path, fresh).2.contains("unreadable"));
         std::fs::write(&path, vec![b'#'; MAX_BYTES as usize + 1]).unwrap();
-        assert!(load(&path, fresh).1.contains("unreadable"));
-        let (s, said) = load(&path.with_file_name("none.txt"), fresh);
+        assert!(load(&path, fresh).2.contains("unreadable"));
+        let (s, kept, said) = load(&path.with_file_name("none.txt"), fresh);
+        assert!(!kept);
         assert_eq!(s, fresh());
         assert!(said.contains("new"), "{said}");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_buy_is_refused_when_locked_or_short() {
+        let p = progression();
+        let mut s = Save::new(&p, "car_nissan_gtr_2017");
+        s.bank = 25000;
+        let e = s.buy(&p, 1, "car_ford_mustang_1965").unwrap_err();
+        assert!(e.contains("unlocks at level 2"), "{e}");
+        s.bank = 20000;
+        let e = s.buy(&p, 2, "car_ford_mustang_1965").unwrap_err();
+        assert!(e.contains("costs $23500"), "{e}");
+        assert!(
+            s.buy(&p, 9, "car_nissan_gtr_2017")
+                .unwrap_err()
+                .contains("owned")
+        );
+        assert!(
+            s.buy(&p, 9, "car_none")
+                .unwrap_err()
+                .contains("doesn't sell")
+        );
+        assert_eq!((s.bank, s.cars.len()), (20000, 1), "nothing changed");
+    }
+
+    #[test]
+    fn buy_and_sell_round_the_bank() {
+        let p = progression();
+        let mut s = Save::new(&p, "car_nissan_gtr_2017");
+        s.bank = 30000;
+        s.buy(&p, 2, "car_ford_mustang_1965").unwrap();
+        assert_eq!(s.bank, 6500);
+        assert!(s.owns("car_ford_mustang_1965"));
+        s.driven = Some("car_ford_mustang_1965".into());
+        s.sell(&p, "car_ford_mustang_1965").unwrap();
+        assert_eq!(s.bank, 22000);
+        assert_eq!(s.cars, ["car_nissan_gtr_2017"]);
+        assert_eq!(
+            (s.driven.as_deref(), s.car()),
+            (None, "car_nissan_gtr_2017")
+        );
+        assert!(
+            s.sell(&p, "car_ford_mustang_1965")
+                .unwrap_err()
+                .contains("not owned")
+        );
+    }
+
+    #[test]
+    fn the_last_car_cant_be_sold() {
+        let p = progression();
+        let mut s = Save::new(&p, "car_nissan_gtr_2017");
+        let e = s.sell(&p, "car_nissan_gtr_2017").unwrap_err();
+        assert!(e.contains("last car"), "{e}");
+        assert_eq!((s.bank, s.cars.len()), (0, 1));
+    }
+
+    #[test]
+    fn the_save_keeps_the_driven_car() {
+        let path = scratch("driven");
+        let mut c = career(Some(path.clone()));
+        c.save.cars.push("car_ford_mustang_1965".into());
+        assert_eq!(
+            c.save.car(),
+            "car_nissan_gtr_2017",
+            "none driven: the first"
+        );
+        assert_eq!(c.drove("car_ford_mustang_1965"), None);
+        let (loaded, kept, _) = load(&path, || panic!("should read"));
+        assert!(kept);
+        assert_eq!(loaded.driven.as_deref(), Some("car_ford_mustang_1965"));
+        assert_eq!(loaded.car(), "car_ford_mustang_1965");
+        // A driven car no longer owned isn't the default.
+        let mut sold = loaded.clone();
+        sold.cars.pop();
+        assert_eq!(sold.car(), "car_nissan_gtr_2017");
+        assert!(Save::parse("bank 0\nrep 0\ncar car_a\ndriven ../x\n").is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_listing_shows_what_is_for_sale() {
+        let mut c = career(None);
+        c.save.bank = 10000;
+        let text = listing(&c);
+        assert!(text.contains("bank $10000, rep 0, level 1"), "{text}");
+        assert!(
+            text.contains("car_nissan_gtr_2017, sells for $20000 (driven)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("car_porsche_991turbos_2018_icon $9000\n"),
+            "{text}"
+        );
+        assert!(!text.contains("car_ford_mustang_1965"), "{text}");
+        assert!(text.contains("1 more unlock"), "{text}");
     }
 }

@@ -103,6 +103,8 @@ pub const REACH: f32 = 1000.0;
 /// The car driven in the scene: its state and handling, the surfaces it drives on,
 /// its parts and wheels, and its instances in the scene.
 pub struct Driving {
+    /// The model driven (`car_nissan_gtr_2017`), as its engine sound is named.
+    pub name: String,
     pub car: Car,
     pub handling: Handling,
     /// Shared with the cop, which drives on the same ground.
@@ -152,16 +154,17 @@ pub struct Piece {
 }
 
 impl Driving {
-    /// Reads [`vehicle::DEFAULT_CAR`] from `store` and places it in `scene` at `start`
-    /// (x and z; on the highest surface under its y, else the highest there),
-    /// facing `heading`; prints what it drives.
+    /// Reads the car `model` from its `folder` (both [`vehicle::DEFAULT_CAR`] for the
+    /// GT-R) and places it in `scene` at `start` (x and z; on the highest surface
+    /// under its y, else the highest there), facing `heading`; prints what it drives.
     pub fn new(
         store: &Store,
         scene: &mut Scene,
+        (folder, model): (&str, &str),
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        Self::of(store, scene, vehicle::DEFAULT_CAR, None, start, heading)
+        Self::of(store, scene, (folder, model), None, start, heading)
     }
 
     /// Reads [`vehicle::COP_CAR`] and places it [`COP_BEHIND`] metres behind the
@@ -175,7 +178,7 @@ impl Driving {
         let driving = Self::of(
             store,
             scene,
-            vehicle::COP_CAR,
+            (vehicle::COP_CAR, vehicle::COP_CAR),
             surface,
             start,
             self.car.heading,
@@ -187,17 +190,17 @@ impl Driving {
         Ok(())
     }
 
-    /// Reads the car `name` and places it as [`Driving::new`] does, on `surface` if
-    /// given, else on the surfaces gathered around `start`.
+    /// Reads the car `model` in `folder` and places it as [`Driving::new`] does, on
+    /// `surface` if given, else on the surfaces gathered around `start`.
     fn of(
         store: &Store,
         scene: &mut Scene,
-        name: &str,
+        (folder, model): (&str, &str),
         surface: Option<Arc<Surface>>,
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let car = vehicle::read(store, name).map_err(|e| e.to_string())?;
+        let car = vehicle::read_in(store, folder, model).map_err(|e| e.to_string())?;
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
         let gathering = std::time::Instant::now();
         let surface =
@@ -283,6 +286,7 @@ impl Driving {
             gathered
         );
         Ok(Self {
+            name: car.name.clone(),
             car: state,
             handling: h,
             surface,
@@ -1758,6 +1762,7 @@ pub(crate) mod tests {
     #[test]
     fn the_run_is_the_same_at_any_frame_rate() {
         let driving = || Driving {
+            name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
             surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
@@ -2456,6 +2461,7 @@ pub(crate) mod tests {
         assert!(close(caliper.up, [0.0, 1.0, 0.0]));
         // Driving turns each wheel by the distance over its radius.
         let mut d = Driving {
+            name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
             surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),

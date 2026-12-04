@@ -2515,3 +2515,33 @@ pending review.
   place, a finish paying and levelling up, a bust and an escape, the save round-tripping
   and six bad files plus bad bytes and an oversized file starting afresh; and a headless
   shot with `--race` loading a new career, then setting a bad file aside.
+
+## 2026-12-04: Any dealership car driven, bought and sold (decided by Claude, pending review)
+
+`nfsh view --drive --car CAR` drives any dealership car and `nfsh career STORE [buy CAR |
+sell CAR]` keeps the garage. Heat wasn't run; the values are its data's, the rules are
+simple ones.
+
+- **Every dealership car reads** (store test `reads_every_dealership_car_from_the_store`:
+  115 of 115). 41 failed first: 36 for gears with `GearEfficiency` above 1, which nfsh
+  had refused as a loss over 100%; Heat writes it as a per-gear torque scale (1.03), so
+  it is taken as written up to 2. Five Porsche 991 variants failed for their mesh: a
+  variant's mesh, blueprint and config are named for its model inside its folder
+  (`car_porsche_carreras_2014/car_porsche_9912gts_2018_mesh`), and the model is the one
+  its item's `_reference` import names (the `_icon` cars drive as the plain ones). None
+  are left out.
+- **The car driven by default** is the save's last driven one if still owned, else its
+  first car, else (no career kept) the GT-R. The save gains a `driven` line.
+- **A kept career drives only its own cars**: `--car` naming one not owned is refused
+  with how to buy it. A career not yet on disk refuses nothing and isn't written by a
+  free drive; a drive with a kept career saves the car driven.
+- **Buying**: the car must be on sale, not owned, unlocked at the career's level
+  (`UnlocksAtRepLevel`) and its `BuyPrice` within the bank. **Selling** gives its
+  `SellPrice` and is refused for the last car. Heat's own rules for trading in,
+  discounts and the starter-car choice aren't followed.
+- **A car without its own engine sound** plays the GT-R's rather than none.
+- **Checked**: unit tests (buy refused when locked, short or owned; buy and sell round
+  the bank; the last car can't be sold; the save keeps the driven car; the listing; the
+  car chosen from a kept, new or no career); live with a scratch save: a buy refused at
+  level 1, then bought and sold at level 26, the GT-R refused once sold, and headless
+  shots driving the career's Mustang and, with no career, the 991 Turbo S icon.
