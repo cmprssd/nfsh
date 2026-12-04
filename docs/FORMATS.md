@@ -1698,7 +1698,14 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
 - **Its tuning**, `vehicles/tuning/<car>/<car>_<system>config` (see `vehicle.rs` and
   `powertrain.rs`), one `RaceVehicle<System>ConfigData` each: `chassis`, `aerodynamics`,
   `steering`, `engine`, `transmission`, `brakes`, `tire`, and the tyres' grip in
-  `analyticaltireconfigfront` and `…rear`.
+  `analyticaltireconfigfront` and `…rear`. What ties them together is the car's
+  `vehicles/player/<car>/<car>_racevehicleconfig` (`RaceVehicleConfigData`): its fields
+  `Chassis`, `Aerodynamics`, `Steering`, `Engine`, `Transmission`, `Brakes`, `Tire`,
+  `Suspension`, `XCar`, `Drift` import each system's partition, and the shared ones
+  from `vehicles/tuning/default_car/` (`ABS`, `ESC`, `TCS`, `Tumble`, `SteeringWheel`,
+  `ForcedInduction` where the car has none of its own); the tyre config's
+  `AnalyticalTireDataFront` and `…Rear` import the grip. nfsh follows these links, as
+  not every car keeps the names above (the police cars below).
   - **Curves** are `Vec3[]`s: element 0 the lower corner (x, y, z = 1), element 1 the
     upper (x, y, z = the number of points, 8 in every one seen), then the points, x and y
     from 0 to 1 within the corners and z the cubic spline's second derivative there in
@@ -1760,6 +1767,42 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
 The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car's
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on
 the GT-R, its inside sized to the rim), the origin stands 0.15 m above the ground.
+
+### Police cars
+
+Worked out 2026-12-04. Heat's cops drive player cars in a police build, three of them
+(`vehicles/vehicletags/cop_crownvic_*`, `cop_dodgecharger_*`, `cop_corvette_*`, each a
+day, a night and a cargo tag), with their liveries in
+`vehicles/customization/liveries/staticliveries/police/` and `…/cops/`
+(`police_livery_01_ford_crownvictoriapoliceinterceptor_2008_d`, `_m`; the Charger SRT8
+2013 and the Corvette Grand Sport 2017 too). No `vehicles/cops/` folder exists.
+
+- **The Ford Crown Victoria Police Interceptor 2008**
+  (`car_ford_crownvictoriapoliceinterceptor_2008`) is laid out as a player car:
+  `vehicles/player/<car>/` (body mesh, blueprint, customisation slots, including
+  `searchlightl`/`r`) and `vehicles/tuning/<car>/`. Its blueprint
+  `vehicles/player/<car>/<car>` is the cop's (it imports
+  `tuning/defaulttuning/cophealthprofile`, `policedefaultdamagegraphconfig` and
+  `performanceupgrades/nos/nos_time_cop_cheat_config`); `<car>_player` is the build a
+  player drives (`racerhealthprofile`, `nonosconfig`), each with its own
+  `…_racevehicleconfig`. Some of its tuning partitions drop the `config` suffix
+  (`<car>_steering`, `_engine`, `_transmission`, `_brakes`, `_drift`). Its item isn't
+  `items/<car>/<car>` but `items/<car>/car_ford_crownvictoria_2008_cop` (and `…_player`),
+  with the usual part sub-items. Read: 1700 kg, 2.96 m wheelbase, 37.5° lock, 487 lb-ft
+  peak, 5 gears, final drive 3.55.
+- **The Corvette's police tuning** sits in the road car's folder under another name,
+  `vehicles/tuning/car_chevrolet_corvettegs_2017/car_chevrolet_corvettegscop_2017_<system>config`;
+  not read yet.
+- **The pursuit's data** is under `gameplay/cops/`: prefabs for the AI's manoeuvres
+  (`aichaseprefab`, `aichargeprefab`, `aisearchprefab`, `aiescapeprefab`), the heat
+  escalation tables (`dayheatescalationtable`, `nightheatescalationtable`,
+  `cargoheatescalationtable`), values such as `playerminspeedforchasestart`,
+  `chase_surrendertimelimit`, `copsearchduration`, `mintimebetweencopsearchparties`;
+  `gameplay/cops/gamemodes/` the pursuit's modes (`escapegamemode`, `searchgamemode`,
+  `surrendergamemode`, `interceptgamemode`, `busthandlinggamemode`) and roadblocks by
+  heat level (`roadblocks/roadblockgrouptag_heat1` to `heat10`); `gameplay/ai/`
+  the cops' driving traits (`copracingtrait_cargo`, `mediumcopracingtrait_cargo`,
+  `hardcopracingtrait_cargo`). None of these is read yet.
 
 ### Car materials
 

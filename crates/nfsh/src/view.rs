@@ -93,6 +93,8 @@ pub struct Options {
     /// The race whose checkpoints are drawn (`d7_circuitrace_01`); driven, the car
     /// starts on its grid and the run is timed.
     pub race: Option<String>,
+    /// A police car chases the driven car ([`crate::pursuit`]).
+    pub cop: bool,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -107,14 +109,14 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--orbit DEG] [--race RACE]]`: a path is not a screenshot, only a path is
-/// drawn headless, only a headless path writes its frames, and a path is neither
-/// driven nor raced.
+/// [--drive [--orbit DEG] [--race RACE] [--cop]]`: a path is not a screenshot, only a
+/// path is drawn headless, only a headless path writes its frames, a path is neither
+/// driven nor raced, and only a driven car is chased.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
-    let (mut drive, mut orbit, mut race) = (false, None, None);
+    let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -128,6 +130,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--headless" => headless = true,
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
+            "--cop" => cop = true,
             "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
             _ if a.starts_with("--") => return None,
@@ -142,6 +145,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (frames.is_some() && !headless)
         || (drive && path.is_some())
         || (orbit.is_some() && !drive)
+        || (cop && !drive)
         || (race.is_some() && path.is_some())
     {
         return None;
@@ -161,6 +165,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         drive,
         orbit: orbit.unwrap_or(0.0),
         race,
+        cop,
     })
 }
 
@@ -367,6 +372,9 @@ pub fn run(o: &Options) -> Result<String, String> {
                 r.length() / 1000.0
             );
             d.race = Some(crate::race::Run::new(r));
+        }
+        if o.cop {
+            d.add_cop(&store, &mut scene)?;
         }
         Some(d)
     } else {
@@ -1608,6 +1616,14 @@ mod tests {
         assert!(options(&args("store 544 --race d7_circuitrace_01")).is_some());
         assert!(options(&args("store 544 --race r --path p.path")).is_none());
         assert!(options(&args("store 544 --drive --race")).is_none());
+        // Only a driven car is chased.
+        assert!(
+            options(&args("store 495 --drive --cop --shot z.png"))
+                .unwrap()
+                .cop
+        );
+        assert!(!options(&args("store 495 --drive")).unwrap().cop);
+        assert!(options(&args("store 495 --cop")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());
         assert!(options(&args("store 495 --fast")).is_none());

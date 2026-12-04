@@ -17,6 +17,7 @@ mod inventory;
 mod level;
 mod mesh;
 mod path;
+mod pursuit;
 mod race;
 mod replay;
 mod sizes;
@@ -80,7 +81,7 @@ usage: nfsh sizes-trial STORE
   compares with what they store now. Nothing is written.
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--orbit DEG]] [--race RACE]
+                 [--drive [--orbit DEG] [--cop]] [--race RACE]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
@@ -101,6 +102,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-s
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
   camera following it; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Not with --path.
+  --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
+  it steers toward the car and closes to 8 m behind; the pursuit's start and, every
+  5 s, the distance are printed. With --drive only.
   --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from the

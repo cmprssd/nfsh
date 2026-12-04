@@ -2276,3 +2276,40 @@ decided by Claude, pending review.
   Headless `--drive --race --shot` on zone 544 puts the car on the grid on the road, and
   a shot at the first gate shows Heat's flags either side of the road. Not driven live
   (no window opened unattended).
+
+## 2026-12-04: The first police car
+
+`nfsh view --drive --cop` sets a police car behind the driven car and has it chase
+(`crates/nfsh/src/pursuit.rs`, FORMATS "Police cars"). The calls below were decided by
+Claude, pending review.
+
+- **The Crown Victoria first.** Of Heat's three cop cars (Crown Victoria, Charger SRT8,
+  Corvette Grand Sport) it is the low-heat patrol car, and the only one laid out whole
+  as a player car under its own name; the Corvette's police tuning hides in the road
+  car's folder. Its cop blueprint and cop item are taken, not the `_player` build.
+- **Tuning by link, names as fallback.** `vehicle::read` follows the
+  `RaceVehicleConfig`'s imports to each system's partition rather than building names,
+  since the Crown Vic's `_steering`, `_engine` and others drop `config`; where the
+  config or a link is missing the old names are tried, so nothing that read before
+  stops reading.
+- **A simple controller, not Heat's AI.** Steer at the target with full lock at 20°
+  off; ask for the target's speed plus 0.5 m/s per metre past 8 m behind, at most 15
+  m/s while more than 45° off; throttle or brake by 5 m/s of error per full pedal,
+  never brake from a stop (it would select reverse). Heat's `gameplay/cops/` prefabs,
+  heat escalation tables and cop driving traits are listed but not read: they are
+  schematics and tables whose behaviour would take the executable's code to read, a
+  later step.
+- **Behind `--cop`, not in every drive**, so `--drive` shots, the page's renders and
+  timings stay as they were. The cop starts 30 m behind along the car's heading,
+  dropped from 2 m above onto the surface; it shares the driven car's surfaces (one
+  gather, an `Arc`).
+- **Not yet**: car-to-car collisions (the cop can drive through the player), its
+  livery, light bar and siren, pathing round walls (it steers straight at the target
+  and slides along a wall it meets), busting and escape, heat levels, more cops.
+- **Checked**: unit tests step the chaser on the real physics toward a target moving
+  across its path at 20 m/s (it comes within 15 m and follows behind at its speed) and
+  toward one behind it (it turns round and closes to within 14 m); the pedals stay in
+  range and a NaN target gives no input. A store test reads the Crown Vic from the
+  owner's data (1700 kg, 487 lb-ft, 8 parts, 4 wheels). Headless `--drive --race
+  d7_circuitrace_01 --cop --shot` on zone 544 shows it on the road 30 m behind the
+  GT-R. Not driven live (no window opened unattended).
