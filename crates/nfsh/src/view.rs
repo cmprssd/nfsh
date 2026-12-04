@@ -42,6 +42,7 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::drive::{self, Driving, Input};
+use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
@@ -1256,12 +1257,22 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         .inspect_err(|e| eprintln!("  engine sound: {e}"))
         .ok()?;
     let (layers, idle) = (sound.layers.len(), sound.idle.len());
+    // The skids and blows are extra: without them the engine still plays.
+    let effects = frostbite::audio::CarEffects::read(store)
+        .inspect_err(|e| eprintln!("  skid and blow sounds: {e}"))
+        .ok();
+    let blows = effects.as_ref().map_or(0, |e| e.blows.len());
     let read = reading.elapsed().as_secs_f64();
     let idle_rpm = d.handling.powertrain.idle;
-    let s = Speaker::open(move |rate| Engine::new(sound, idle_rpm, rate))
-        .inspect_err(|e| eprintln!("  engine sound off: {e}"))
-        .ok()?;
-    eprintln!("  engine sound: {layers} layers, {idle} idle recordings, read in {read:.2} s");
+    let s = Speaker::open(move |rate| {
+        let effects = effects.map(|e| Effects::new(e, rate));
+        (Engine::new(sound, idle_rpm, rate), effects)
+    })
+    .inspect_err(|e| eprintln!("  engine sound off: {e}"))
+    .ok()?;
+    eprintln!(
+        "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, read in {read:.2} s"
+    );
     Some(s)
 }
 
@@ -1408,8 +1419,11 @@ impl View {
                         input = input.with(pads.input());
                     }
                     d.step(input, dt.as_secs_f32().min(0.1));
+                    let blow = d.take_blow();
                     if let Some(s) = &self.speaker {
                         s.set(d.car.rpm, input.throttle);
+                        let braking = input.brake > input.throttle;
+                        s.effects(Skid::of(&d.car, &d.handling, braking), blow);
                     }
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.

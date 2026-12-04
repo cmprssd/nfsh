@@ -135,6 +135,9 @@ pub struct Cop {
     pub pursuit: Pursuit,
 }
 
+/// How far from the driven car, metres, the cop's blows sound half as loud.
+pub const BLOW_HALF_AT: f32 = 10.0;
+
 /// How far behind the driven car the cop starts, metres.
 pub const COP_BEHIND: f32 = 30.0;
 
@@ -366,6 +369,19 @@ impl Driving {
         }
     }
 
+    /// The blow heard since the last call, as a closing speed in m/s: the driven
+    /// car's own, or the cop's softened by its distance (half as loud at
+    /// [`BLOW_HALF_AT`]); both cleared.
+    pub fn take_blow(&mut self) -> f32 {
+        let own = std::mem::take(&mut self.car.blow);
+        let Some(cop) = &mut self.cop else {
+            return own;
+        };
+        let theirs = std::mem::take(&mut cop.driving.car.blow);
+        let gap = pursuit::distance(cop.driving.car.position, self.car.position);
+        own.max(theirs / (1.0 + gap.max(0.0) / BLOW_HALF_AT))
+    }
+
     /// Each of the car's instances where it is now, with its box in its own space.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
         let t = |p: &Piece| match p.part.and_then(|k| self.parts.get(k)) {
@@ -497,6 +513,11 @@ pub struct Car {
     /// Each tyre's spin ratio at the last step, front left, front right, rear left,
     /// rear right: 0 rolling, 1 spinning or locked.
     pub spin: [f32; 4],
+    /// Each tyre's slip angle at the last step, degrees, in the same order.
+    pub slip: [f32; 4],
+    /// The fastest a point of the car closed on what it struck (a wall or a car),
+    /// m/s, since this was last taken ([`Driving::take_blow`]): what a blow sounds by.
+    pub blow: f32,
 }
 
 /// `x`'s sign, 0 for 0 (where `signum` gives 1).
@@ -531,6 +552,8 @@ impl Car {
             shifting: 0.0,
             rpm: 0.0,
             spin: [0.0; 4],
+            slip: [0.0; 4],
+            blow: 0.0,
         }
     }
 
@@ -656,6 +679,7 @@ impl Car {
                 (0.0, 0.0)
             };
             self.spin[k] = spin;
+            self.slip[k] = angle;
             let grip = tyre.across(angle, spin, braking) * load;
             let lateral = -sign(angle) * grip.min(quarter * across.abs() / dt);
             // Back to the car's frame, and its turn about the centre of mass.
@@ -784,6 +808,7 @@ impl Car {
         if into >= 0.0 {
             return;
         }
+        self.blow = self.blow.max(-into);
         let j = -(1.0 + RESTITUTION) * into / (1.0 / m + lever(n).powi(2) / inertia);
         push(n, j, &mut v, &mut omega);
         let t = [-n[1], n[0]];
@@ -1096,6 +1121,8 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
         };
     let into = dot(relative(va, wa, vb, wb), n);
     if into < 0.0 {
+        a.car.blow = a.car.blow.max(-into);
+        b.car.blow = b.car.blow.max(-into);
         let j = -(1.0 + CAR_RESTITUTION) * into / share(n);
         push(n, j, &mut va, &mut wa, &mut vb, &mut wb);
         let t = [-n[1], n[0]];
@@ -1482,12 +1509,12 @@ fn on(t: &[[f32; 3]; 3], x: f32, z: f32) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use frostbite::level::Mesh;
     use nfsh_render::scene::{Draw, Lods};
 
-    fn gtr() -> Handling {
+    pub(crate) fn gtr() -> Handling {
         Handling {
             mass: 1740.0,
             wheelbase: 2.782,
@@ -2107,6 +2134,9 @@ mod tests {
         // It stops there, bounced a little off it, not stuck to it or flung.
         assert!(car.speed.abs() < 3.0, "{}", car.speed);
         assert!(car.position[2] > 25.0, "{:?}", car.position);
+        // The blow is heard at the speed it closed at: below the 25 m/s it set off
+        // at, the engine's friction, drag and rolling having slowed it on the way.
+        assert!((15.0..25.0).contains(&car.blow), "{}", car.blow);
         // Driving on into it keeps it there.
         let nose = drive(
             &mut car,

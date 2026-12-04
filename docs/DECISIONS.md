@@ -2379,3 +2379,41 @@ as the finish line's "day and night" asks:
   zone 494 draw (the sky goes from midday's blue through the golden low sun to
   tealnight); a headless path with `--day-minutes 0.5` from 18:00 draws at 7.2 ms
   mean. Not compared with the original (Heat isn't run; values from its ebx).
+
+## 2026-12-04: Tyre skids and blows
+
+`nfsh view --drive` plays the driven car's skids and blows beside its engine
+(`crates/nfsh/src/effects.rs`), from Heat's shared recordings read by
+`frostbite::audio::CarEffects` (FORMATS "Tyres and blows"). The calls below were
+decided by Claude, pending review.
+
+- **The recordings are dry asphalt's**: `wheel_asphalt_dry_lat1` for the sideways
+  slide, `_peel` for wheelspin, `_lock` for a locked wheel. The surface under the
+  tyres isn't told apart yet, nor are `lat2`/`lat3` (Heat's patch likely picks
+  between them by slip; its graph isn't read).
+- **The levels are simple rules, not the patch's curves**: the slide is a smoothstep
+  of the tyres' largest slip angle from 0.6 to 1.3 times their tuning's angle for peak
+  grip, times a smoothstep of the speed from 1 to 6 m/s; the spin a smoothstep of the
+  largest spin ratio from 0.1 to 0.5, played as the lock when the brake is held more
+  than the throttle, otherwise as the peel. Each loop's level is smoothed over 40 ms
+  and its pitch rises by up to 15% with it; at full voice a loop is 0.45 of full
+  scale. Engine and effects are summed and clamped.
+- **A blow is its closing speed**: the fastest a point of the car closed on a wall or
+  the other car (m/s, before the impulse), recorded by `Car::collide`'s `hit` and by
+  `collide_cars`, taken once a frame (`Driving::take_blow`). Its gain is a smoothstep
+  from 1 to 12 m/s, at most 0.8 of full scale. A softer blow within 120 ms of the last
+  starts no new sound (a car pressed along a wall is struck every tick); four play at
+  most; variations go in turn. The cop's wall blows are heard softened by distance,
+  half as loud at 10 m.
+- **The blow sound is the low thump `impact_lfe`** (PCM), not the metal impacts:
+  `imp_car`, the guardrail's barrier sounds and the scrapes are all in EA's layer 3
+  codec (SPS codec 6). Decoding it is its own task (on the later list); until then the
+  blows are felt more than heard on small speakers.
+- **Checked**: unit tests on the mix (silent with no slip and no blow, finite and
+  bounded at any input, a blow's loudness rising with its speed, a softer repeat not
+  restarting, a voice ending with its recording), on the skid rule (a still car or a
+  straight run doesn't skid, a hard turn at 30 m/s does) and on the wall test's blow
+  speed; a store test decodes the three loops and nine thumps from the owner's data.
+  A headless `--drive --shot` opens no sound device, so it doesn't read them (as for
+  the engine); the store test stands for that run. Not heard live (no window opened
+  unattended).

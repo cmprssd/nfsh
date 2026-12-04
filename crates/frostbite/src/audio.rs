@@ -56,10 +56,28 @@ pub struct Wave {
     pub samples: Vec<i16>,
 }
 
-/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, one channel: a header
-/// block (`0x48`) giving the codec, channels, rate and sample count, data blocks
-/// (`0x44`) of frames, and an end block (`0x45`).
+/// The SPS codecs read: EA-XAS v1 and 16-bit big-endian PCM.
+const XAS: u32 = 4;
+const PCM16BE: u32 = 2;
+/// How far into a chunk a seekable wave's prefix may run before its stream starts.
+const MOST_PREFIX: usize = 256;
+
+/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1 or 16-bit PCM, one
+/// channel: a header block (`0x48`) giving the codec, channels, rate and sample count,
+/// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
+/// starts with a prefix (a first byte `0x01`), skipped to the first header block.
 pub fn decode_sps(data: &[u8]) -> Result<Wave> {
+    let data = if data.first() == Some(&0x01) {
+        let head = (0..data.len().min(MOST_PREFIX))
+            .step_by(4)
+            .find(|&k| data.get(k..k + 4) == Some(&[0x48, 0, 0, 12]));
+        match head {
+            Some(k) => &data[k..],
+            None => bail!("SPS stream: a prefix with no header block after it"),
+        }
+    } else {
+        data
+    };
     let mut r = Reader::new(data);
     let (kind, size) = block(&mut r)?;
     if kind != 0x48 || size < 12 {
@@ -72,9 +90,10 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         ((format >> 18) & 0x3F) + 1,
         format & 0x3_FFFF,
     );
-    if codec != 4 || channels != 1 {
+    if ![XAS, PCM16BE].contains(&codec) || channels != 1 {
         bail!(
-            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) mono is read"
+            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) and \
+             PCM (2) mono are read"
         );
     }
     if rate == 0 {
@@ -87,6 +106,13 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         let (kind, size) = block(&mut r)?;
         let body = r.bytes(size - 4)?;
         match kind {
+            0x44 if codec == PCM16BE => {
+                let mut b = Reader::new(body);
+                let n = b.u32_be()? as usize;
+                let bytes = b.bytes(2 * n)?;
+                let (pairs, _) = bytes.as_chunks::<2>();
+                samples.extend(pairs.iter().map(|&p| i16::from_be_bytes(p)));
+            }
             0x44 => {
                 let mut b = Reader::new(body);
                 let n = b.u32_be()? as usize;
@@ -266,6 +292,19 @@ fn chunk(
     chunks: &HashMap<[u8; 16], Location>,
     name: &str,
 ) -> Result<Vec<u8>> {
+    let mut all = variations(store, entries, chunks, name, 1)?;
+    Ok(all.swap_remove(0))
+}
+
+/// Up to `most` chunks of the sound asset `name`, in its first instance's `Chunks`
+/// order: a wave asset's variations, each its own SPS stream. At least one.
+fn variations(
+    store: &Store,
+    entries: &mut crate::store::Entries,
+    chunks: &HashMap<[u8; 16], Location>,
+    name: &str,
+    most: usize,
+) -> Result<Vec<Vec<u8>>> {
     let Some(asset) = store.ebx(name) else {
         bail!("no ebx named {name}");
     };
@@ -274,17 +313,65 @@ fn chunk(
     let Some(i) = p.instances.first() else {
         bail!("{name}: no instances");
     };
-    let id = match elements(&p, p.object(i), "Chunks")?.first() {
-        Some(Value::Struct(o)) => match field(&p, *o, "ChunkId")? {
-            Some(Value::Guid(g)) => g,
-            other => bail!("{name}: ChunkId is {other:?}"),
-        },
-        _ => bail!("{name}: no chunks"),
-    };
-    let Some(&at) = chunks.get(&guid_order(id)) else {
-        bail!("{name}: chunk not in the store");
-    };
-    entries.read(at)
+    let listed = elements(&p, p.object(i), "Chunks")?;
+    if listed.is_empty() {
+        bail!("{name}: no chunks");
+    }
+    let mut out = Vec::new();
+    for c in listed.iter().take(most) {
+        let id = match c {
+            Value::Struct(o) => match field(&p, *o, "ChunkId")? {
+                Some(Value::Guid(g)) => g,
+                other => bail!("{name}: ChunkId is {other:?}"),
+            },
+            other => bail!("{name}: a chunk is {other:?}"),
+        };
+        let Some(&at) = chunks.get(&guid_order(id)) else {
+            bail!("{name}: chunk not in the store");
+        };
+        out.push(entries.read(at)?);
+    }
+    Ok(out)
+}
+
+/// The wave assets of a car's tyre skids on dry asphalt: sliding sideways, spinning
+/// up and locked.
+pub const SKID_LATERAL: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_lat1";
+pub const SKID_PEEL: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_peel";
+pub const SKID_LOCK: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_lock";
+/// The wave asset of a blow's low thump, every collision's: the only collision sound
+/// in PCM; the metal impacts (`audio/collisions/impacts_car/imp_car`, the guardrail's
+/// barrier sounds) are in EA's layer 3 codec, not read yet.
+pub const BLOW: &str = "audio/collisions/lfe/impact_lfe";
+
+/// A car's sounds beside its engine: its tyres' skid loops and its blows' variations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CarEffects {
+    pub lateral: Wave,
+    pub peel: Wave,
+    pub lock: Wave,
+    pub blows: Vec<Wave>,
+}
+
+impl CarEffects {
+    /// Reads them from `store`: Heat's shared tyre and collision sounds.
+    pub fn read(store: &Store) -> Result<Self> {
+        let mut entries = store.entries()?;
+        let chunks = store.whole_chunks();
+        let mut waves = |name: &str, most: usize| -> Result<Vec<Wave>> {
+            (variations(store, &mut entries, &chunks, name, most)?.iter())
+                .map(|b| decode_sps(b).map_err(|e| crate::Error(format!("{name}: {e}"))))
+                .collect()
+        };
+        let mut one = |name: &str| waves(name, 1).map(|mut w| w.swap_remove(0));
+        let (lateral, peel, lock) = (one(SKID_LATERAL)?, one(SKID_PEEL)?, one(SKID_LOCK)?);
+        Ok(Self {
+            lateral,
+            peel,
+            lock,
+            blows: waves(BLOW, usize::MAX)?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -353,6 +440,29 @@ mod tests {
         assert!(decode_sps(&stereo).is_err());
     }
 
+    #[test]
+    fn a_seekable_waves_prefix_is_skipped_to_its_stream() {
+        let mut d = vec![0x01, 0x10, 0, 0, 0, 0, 0, 0x14];
+        d.extend(sps(200));
+        assert_eq!(decode_sps(&d).unwrap().samples.len(), 200);
+        assert!(decode_sps(&[0x01, 0x10, 0, 0, 0x48, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn a_pcm_stream_is_big_endian_samples() {
+        let mut d = vec![0x48, 0, 0, 12];
+        d.extend((2u32 << 24 | 48_000).to_be_bytes());
+        d.extend((1u32 << 30 | 3).to_be_bytes());
+        d.extend((0x44_000000u32 | 14).to_be_bytes());
+        d.extend(3u32.to_be_bytes());
+        d.extend([0x01, 0x00, 0xFF, 0xFF, 0x80, 0x00]);
+        d.extend([0x45, 0, 0, 4]);
+        let w = decode_sps(&d).unwrap();
+        assert_eq!(w.samples, vec![256, -1, -32768]);
+        d[19] = 4; // the block says 4 samples, holds 3
+        assert!(decode_sps(&d).is_err());
+    }
+
     /// An Octane asset of three grains (lengths 40, 30, 26) at 24 kHz, silent.
     fn octane() -> Vec<u8> {
         let mut d = b"Octn21".to_vec();
@@ -412,6 +522,31 @@ mod tests {
         assert!(
             idle.contains(&("nissan_gtr_2017_idle_exh", 48_000, 390_237)),
             "{idle:?}"
+        );
+    }
+
+    /// Heat's skid loops and blows decode from the store `NFSH_STORE` points at.
+    #[test]
+    fn reads_the_skids_and_blows_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let e = CarEffects::read(&store).unwrap();
+        for w in [&e.lateral, &e.peel, &e.lock] {
+            // A loop of a second or more.
+            assert!(
+                w.samples.len() as u32 > w.rate,
+                "{} at {}",
+                w.samples.len(),
+                w.rate
+            );
+        }
+        assert_eq!(e.blows.len(), 9);
+        assert_eq!(
+            (e.blows[0].rate, e.blows[0].samples.len()),
+            (48_000, 33_145)
         );
     }
 }

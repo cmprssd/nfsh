@@ -1,25 +1,39 @@
-//! The sound device, through cpal: plays the driven car's [`Engine`] on the system's
-//! default output. The frame loop only sets the rpm and throttle (two atomics); the
-//! device's own thread renders. With no device the car drives in silence.
+//! The sound device, through cpal: plays the driven car's [`Engine`], and its skids and
+//! blows ([`Effects`]) where they could be read, on the system's default output. The
+//! frame loop only sets atomics (rpm, throttle, the skid, the strongest blow since the
+//! last buffer); the device's own thread renders. With no device the car drives in
+//! silence.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
 
-/// What the frame loop tells the sound thread: the rpm and throttle, as f32 bits.
+/// What the frame loop tells the sound thread, as f32 bits: the rpm and throttle, the
+/// skid (and the brakes on, 0 or 1), and the fastest blow not yet heard (taken by the
+/// sound thread, so a blow between two buffers isn't lost).
 #[derive(Default)]
 struct Controls {
     rpm: AtomicU32,
     throttle: AtomicU32,
+    lateral: AtomicU32,
+    spin: AtomicU32,
+    braking: AtomicU32,
+    blow: AtomicU32,
+}
+
+fn load(a: &AtomicU32) -> f32 {
+    f32::from_bits(a.load(Ordering::Relaxed))
 }
 
 /// What the sound thread owns: the engine, rendered mono into a buffer kept between
 /// callbacks, then copied to each channel in the device's format.
 struct Fill {
     engine: Engine,
+    effects: Option<Effects>,
     controls: Arc<Controls>,
     mono: Vec<f32>,
 }
@@ -27,9 +41,21 @@ struct Fill {
 impl Fill {
     fn render(&mut self, frames: usize) -> &[f32] {
         self.mono.resize(frames, 0.0);
-        let rpm = f32::from_bits(self.controls.rpm.load(Ordering::Relaxed));
-        let throttle = f32::from_bits(self.controls.throttle.load(Ordering::Relaxed));
-        self.engine.render(rpm, throttle, &mut self.mono);
+        let c = &self.controls;
+        self.engine
+            .render(load(&c.rpm), load(&c.throttle), &mut self.mono);
+        if let Some(e) = &mut self.effects {
+            e.strike(f32::from_bits(c.blow.swap(0, Ordering::Relaxed)));
+            let skid = Skid {
+                lateral: load(&c.lateral),
+                spin: load(&c.spin),
+                braking: load(&c.braking) > 0.5,
+            };
+            e.render(skid, &mut self.mono);
+            for s in &mut self.mono {
+                *s = s.clamp(-1.0, 1.0);
+            }
+        }
         &self.mono
     }
 }
@@ -41,16 +67,18 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// Opens the default output and plays the engine `make` builds for its rate.
-    pub fn open(make: impl FnOnce(u32) -> Engine) -> Result<Self, String> {
+    /// Opens the default output and plays the engine, and the effects if any, that
+    /// `make` builds for its rate.
+    pub fn open(make: impl FnOnce(u32) -> (Engine, Option<Effects>)) -> Result<Self, String> {
         let device = (cpal::default_host().default_output_device()).ok_or("no sound output")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
-        let engine = make(config.sample_rate);
+        let (engine, effects) = make(config.sample_rate);
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
+            effects,
             controls: Arc::clone(&controls),
             mono: Vec::new(),
         };
@@ -92,5 +120,21 @@ impl Speaker {
     pub fn set(&self, rpm: f32, throttle: f32) {
         self.controls.rpm.store(rpm.to_bits(), Ordering::Relaxed);
         (self.controls.throttle).store(throttle.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The tyres' skid, and a blow closing at `blow` m/s (0 for none), for the sound
+    /// thread's next buffer: the fastest blow since it last took one is played.
+    pub fn effects(&self, skid: Skid, blow: f32) {
+        let c = &self.controls;
+        c.lateral.store(skid.lateral.to_bits(), Ordering::Relaxed);
+        c.spin.store(skid.spin.to_bits(), Ordering::Relaxed);
+        c.braking.store(
+            f32::from(u8::from(skid.braking)).to_bits(),
+            Ordering::Relaxed,
+        );
+        // A non-negative f32's bits order as the number does.
+        if blow.is_finite() && blow > 0.0 {
+            c.blow.fetch_max(blow.to_bits(), Ordering::Relaxed);
+        }
     }
 }

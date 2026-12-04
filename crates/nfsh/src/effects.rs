@@ -1,0 +1,353 @@
+//! The driven car's sounds beside its engine, from Heat's shared recordings
+//! (frostbite::audio::CarEffects): its tyres skidding, looped and raised by how far
+//! they slip, and its blows, a one-shot each, as loud as the blow was fast. Rendered
+//! into a buffer, like the engine, so a test can listen without a sound device.
+
+use frostbite::audio::{CarEffects, Wave};
+use frostbite::vehicle::Handling;
+
+use crate::drive::Car;
+use crate::engine::{CROSSFADE, Voice};
+
+/// A tyre's skid starts at this share of its slip angle for peak grip, and is at
+/// full voice at the second.
+const SLIP_QUIET: f32 = 0.6;
+const SLIP_LOUD: f32 = 1.3;
+/// Below the first speed, m/s, a slipping tyre is quiet; it is at full voice from
+/// the second.
+const SKID_SPEED: [f32; 2] = [1.0, 6.0];
+/// A spin ratio starts to squeal at the first and is at full voice at the second.
+const SPIN: [f32; 2] = [0.1, 0.5];
+/// A blow, closing at this many m/s, starts to be heard, and is at full voice at the
+/// second.
+const BLOW: [f32; 2] = [1.0, 12.0];
+/// Seconds after a blow's sound starts before a softer blow starts another: a car
+/// pressed along a wall is struck every tick.
+const BLOW_GAP: f32 = 0.12;
+/// At most this many blows sound at once; a new one replaces the oldest.
+const MOST_BLOWS: usize = 4;
+/// How loud a skid and a blow are at full voice, a recording at full scale being 1.
+const SKID_LEVEL: f32 = 0.45;
+const BLOW_LEVEL: f32 = 0.8;
+/// A skid's pitch at full voice over its pitch at the start.
+const SKID_RISE: f32 = 0.15;
+/// Seconds the skids' levels take to move two thirds of the way to a new value.
+const SMOOTHING: f32 = 0.04;
+
+/// What the tyres are doing, for the sound: how loud the sideways skid and the
+/// wheelspin (or lock) are, 0 to 1, and whether the brakes are on (a lock, not a
+/// spin).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Skid {
+    pub lateral: f32,
+    pub spin: f32,
+    pub braking: bool,
+}
+
+/// 0 at `edge[0]` or below, 1 at `edge[1]` or above, smooth between; 0 for NaN.
+fn smoothstep(edge: [f32; 2], x: f32) -> f32 {
+    let t = ((x - edge[0]) / (edge[1] - edge[0])).clamp(0.0, 1.0);
+    if t.is_nan() {
+        0.0
+    } else {
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+impl Skid {
+    /// The skid of `car` on its tyres `h`, with the brakes on or not: sideways by
+    /// its tyres' slip angles against each one's angle for peak grip, while moving;
+    /// spinning or locked by its tyres' spin ratios.
+    pub fn of(car: &Car, h: &Handling, braking: bool) -> Self {
+        let moving = smoothstep(SKID_SPEED, car.speed.hypot(car.slide));
+        let lateral = (0..4)
+            .map(|k| {
+                let peak = h.powertrain.tyres[k / 2].lateral.peak_at.max(0.1);
+                smoothstep([SLIP_QUIET, SLIP_LOUD], car.slip[k].abs() / peak)
+            })
+            .fold(0.0f32, f32::max);
+        let spin = (car.spin.iter()).fold(0.0f32, |m, s| m.max(smoothstep(SPIN, s.abs())));
+        Self {
+            lateral: lateral * moving,
+            spin,
+            braking,
+        }
+    }
+
+    /// The same, each level a number from 0 to 1 (NaN taken as 0).
+    fn clamped(self) -> Self {
+        let c = |x: f32| if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) };
+        Self {
+            lateral: c(self.lateral),
+            spin: c(self.spin),
+            braking: self.braking,
+        }
+    }
+}
+
+/// How loud a blow closing at `speed` m/s sounds, 0 to 1.
+pub fn blow_gain(speed: f32) -> f32 {
+    smoothstep(BLOW, speed)
+}
+
+/// A recording looped, with a crossfade where it starts over.
+struct Loop {
+    wave: Wave,
+    voice: Voice,
+    /// Its level as smoothed.
+    level: f32,
+}
+
+impl Loop {
+    fn new(wave: Wave) -> Self {
+        Self {
+            wave,
+            voice: Voice {
+                fade: 1.0,
+                ..Voice::default()
+            },
+            level: 0.0,
+        }
+    }
+
+    /// Its next sample at `pitch`, the level moved toward `level` by `follow`.
+    fn next(&mut self, level: f32, pitch: f32, out_rate: f32, follow: f32, fade: f32) -> f32 {
+        self.level += (level - self.level) * follow;
+        if self.level < 1e-4 {
+            return 0.0;
+        }
+        let s = self.voice.sample(&self.wave.samples);
+        let rate = self.wave.rate as f32;
+        self.voice.advance(f64::from(pitch * rate / out_rate), fade);
+        // Starts over before the end, so the fade reads only the recording.
+        let fade_len = f64::from(CROSSFADE * rate * (1.0 + SKID_RISE));
+        let len = self.wave.samples.len() as f64;
+        if self.voice.pos >= len - fade_len && len > 2.0 * fade_len {
+            self.voice.jump(self.voice.pos - (len - fade_len));
+        }
+        s * self.level
+    }
+}
+
+/// A blow playing: which variation, how far in, how loud.
+#[derive(Debug, Clone, Copy)]
+struct Struck {
+    wave: usize,
+    pos: f64,
+    gain: f32,
+}
+
+/// The skids and blows, rendered at a rate.
+pub struct Effects {
+    lateral: Loop,
+    peel: Loop,
+    lock: Loop,
+    blows: Vec<Wave>,
+    playing: Vec<Struck>,
+    /// The next variation to play, and seconds since the last blow started with its
+    /// gain.
+    next: usize,
+    since: f32,
+    last_gain: f32,
+    out_rate: f32,
+}
+
+impl Effects {
+    pub fn new(sounds: CarEffects, out_rate: u32) -> Self {
+        Self {
+            lateral: Loop::new(sounds.lateral),
+            peel: Loop::new(sounds.peel),
+            lock: Loop::new(sounds.lock),
+            blows: (sounds.blows.into_iter())
+                .filter(|w| !w.samples.is_empty() && w.rate > 0)
+                .collect(),
+            playing: Vec::new(),
+            next: 0,
+            since: f32::INFINITY,
+            last_gain: 0.0,
+            out_rate: out_rate.max(1) as f32,
+        }
+    }
+
+    /// Starts the sound of a blow closing at `speed` m/s, if it is heard: unless it
+    /// comes within [`BLOW_GAP`] of the last and is no louder.
+    pub fn strike(&mut self, speed: f32) {
+        let gain = blow_gain(speed);
+        if gain <= 0.0 || self.blows.is_empty() {
+            return;
+        }
+        if self.since < BLOW_GAP && gain <= self.last_gain {
+            return;
+        }
+        if self.playing.len() >= MOST_BLOWS {
+            self.playing.remove(0);
+        }
+        let wave = self.next % self.blows.len();
+        self.next = (wave + 1) % self.blows.len();
+        self.playing.push(Struck {
+            wave,
+            pos: 0.0,
+            gain,
+        });
+        (self.since, self.last_gain) = (0.0, gain);
+    }
+
+    /// Adds into `out` (mono) the tyres skidding as `skid` says and the blows
+    /// playing.
+    pub fn render(&mut self, skid: Skid, out: &mut [f32]) {
+        let skid = skid.clamped();
+        let follow = 1.0 - (-1.0 / (SMOOTHING * self.out_rate)).exp();
+        let fade = 1.0 / (CROSSFADE * self.out_rate);
+        let (peel, lock) = if skid.braking {
+            (0.0, skid.spin)
+        } else {
+            (skid.spin, 0.0)
+        };
+        let r = self.out_rate;
+        let pitch = |level: f32| 1.0 + SKID_RISE * level;
+        for o in out.iter_mut() {
+            let mut mix = self
+                .lateral
+                .next(skid.lateral, pitch(skid.lateral), r, follow, fade);
+            mix += self.peel.next(peel, pitch(peel), r, follow, fade);
+            mix += self.lock.next(lock, pitch(lock), r, follow, fade);
+            mix *= SKID_LEVEL;
+            for s in &mut self.playing {
+                let w = &self.blows[s.wave];
+                mix += crate::engine::at(&w.samples, s.pos) * s.gain * BLOW_LEVEL;
+                s.pos += f64::from(w.rate as f32 / r);
+            }
+            *o += mix;
+        }
+        let blows = &self.blows;
+        (self.playing).retain(|s| s.pos < blows[s.wave].samples.len() as f64);
+        self.since += out.len() as f32 / r;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A second of a 300 Hz sine at 24 kHz, full scale.
+    fn tone() -> Wave {
+        let rate = 24_000;
+        let samples = (0..rate)
+            .map(|i| {
+                ((i as f32 * 300.0 / rate as f32 * std::f32::consts::TAU).sin() * 32_000.0) as i16
+            })
+            .collect();
+        Wave { rate, samples }
+    }
+
+    fn effects() -> Effects {
+        let sounds = CarEffects {
+            lateral: tone(),
+            peel: tone(),
+            lock: tone(),
+            blows: vec![tone(); 3],
+        };
+        Effects::new(sounds, 48_000)
+    }
+
+    fn peak(out: &[f32]) -> f32 {
+        out.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+    }
+
+    #[test]
+    fn no_slip_and_no_blow_is_silent() {
+        let mut e = effects();
+        let mut out = vec![0.0; 4800];
+        e.render(Skid::default(), &mut out);
+        e.strike(0.5);
+        e.render(Skid::default(), &mut out);
+        assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn a_skid_is_heard_finite_and_bounded() {
+        let mut e = effects();
+        let mut out = vec![0.0; 48_000 * 3];
+        let skid = Skid {
+            lateral: 1.0,
+            spin: 1.0,
+            braking: false,
+        };
+        e.render(skid, &mut out);
+        assert!(out.iter().all(|s| s.is_finite()));
+        // Two loops at full voice, each at most the level; heard once smoothed in,
+        // through the loops' restarts.
+        assert!(peak(&out) <= 2.0 * SKID_LEVEL + 1e-3);
+        assert!(peak(&out[48_000 * 2..]) > SKID_LEVEL);
+        // Nonsense in is taken as nothing, or full voice.
+        let mut out = vec![0.0; 4800];
+        let wild = Skid {
+            lateral: f32::NAN,
+            spin: 1e9,
+            braking: true,
+        };
+        e.render(wild, &mut out);
+        assert!(out.iter().all(|s| s.is_finite()) && peak(&out) <= 3.0 * SKID_LEVEL);
+    }
+
+    #[test]
+    fn a_blow_sounds_by_its_speed_once_and_ends() {
+        assert_eq!(blow_gain(0.0), 0.0);
+        assert_eq!(blow_gain(f32::NAN), 0.0);
+        assert_eq!(blow_gain(100.0), 1.0);
+        assert!(blow_gain(4.0) < blow_gain(8.0));
+        let (mut soft, mut hard) = (effects(), effects());
+        let (mut a, mut b) = (vec![0.0; 4800], vec![0.0; 4800]);
+        soft.strike(3.0);
+        hard.strike(30.0);
+        soft.render(Skid::default(), &mut a);
+        hard.render(Skid::default(), &mut b);
+        assert!(0.0 < peak(&a) && peak(&a) < peak(&b));
+        assert!(peak(&b) <= BLOW_LEVEL + 1e-3);
+        // A blow every tick along a wall, softer than the first, starts no more.
+        for _ in 0..10 {
+            hard.strike(3.0);
+        }
+        assert_eq!(hard.playing.len(), 1);
+        // The one-second recording ends, and the voice with it.
+        let mut rest = vec![0.0; 48_000];
+        hard.render(Skid::default(), &mut rest);
+        assert!(hard.playing.is_empty());
+        let mut after = vec![0.0; 4800];
+        hard.render(Skid::default(), &mut after);
+        assert_eq!(peak(&after), 0.0);
+    }
+
+    #[test]
+    fn a_still_car_does_not_skid() {
+        let h = crate::drive::tests::gtr();
+        let car = Car::new([0.0; 3], 0.0);
+        assert_eq!(Skid::of(&car, &h, false), Skid::default());
+        let mut sliding = car;
+        sliding.speed = 20.0;
+        sliding.slip = [0.0, 0.0, 15.0, 15.0];
+        assert!(Skid::of(&sliding, &h, false).lateral > 0.9);
+        sliding.slip = [2.0; 4];
+        assert_eq!(Skid::of(&sliding, &h, false).lateral, 0.0);
+    }
+
+    #[test]
+    fn a_hard_turn_at_speed_skids_and_a_straight_run_does_not() {
+        let h = crate::drive::tests::gtr();
+        let run = |steer: f32| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            car.speed = 30.0;
+            let input = crate::drive::Input {
+                throttle: 1.0,
+                brake: 0.0,
+                steer,
+            };
+            for _ in 0..120 {
+                car.step(&h, input, crate::drive::TICK);
+            }
+            Skid::of(&car, &h, false)
+        };
+        assert_eq!(run(0.0).lateral, 0.0);
+        assert!(run(1.0).lateral > 0.0, "{:?}", run(1.0));
+    }
+}
