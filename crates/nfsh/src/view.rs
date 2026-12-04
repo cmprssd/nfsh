@@ -1815,10 +1815,17 @@ mod tests {
         let labels = race_hud(&run, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["1:15.50", "GATE 2/7"]);
-        assert!(labels.iter().all(|l| l.align == Align::Center && l.at[0] == 640.0));
+        assert!(
+            labels
+                .iter()
+                .all(|l| l.align == Align::Center && l.at[0] == 640.0)
+        );
         run.next = 7;
         run.finished = Some(90.0);
-        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0).into_iter().map(|l| l.text).collect();
+        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0)
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
         assert_eq!(texts, ["1:30.00", "FINISHED"]);
     }
 
