@@ -178,6 +178,10 @@ pub struct Powertrain {
     /// `InertiaBoxVehiclePhysics`: the box whose turning the body's is, width, height
     /// and length, metres.
     pub inertia_box: [f32; 3],
+    /// `InertiaBoxCollision`: the box whose turning the body's is when it hits
+    /// something (the GT-R's 2.5 × 1 × 5 m), width, height and length, metres;
+    /// `inertia_box` where the tuning has none.
+    pub collision_box: [f32; 3],
 }
 
 /// The first instance of `p`.
@@ -293,6 +297,21 @@ impl Powertrain {
                 t.chassis.name
             );
         }
+        let collision_box = match field(t.chassis, first(t.chassis)?, "InertiaBoxCollision")? {
+            Some(Value::Struct(b)) => {
+                let b = [
+                    float(t.chassis, b, "x")?,
+                    float(t.chassis, b, "y")?,
+                    float(t.chassis, b, "z")?,
+                ];
+                if b.iter().all(|v| v.is_finite() && *v > 0.0) {
+                    b
+                } else {
+                    inertia_box
+                }
+            }
+            _ => inertia_box,
+        };
         let [width, height, _] = inertia_box;
         let drag_area = positive(t.aero, "DragCoefficient")? * width * height;
         let p = Self {
@@ -316,6 +335,7 @@ impl Powertrain {
             wheel_radius: positive(t.tire, diameter)? / 2.0,
             tyres: [Tyre::parse(t.tire_front)?, Tyre::parse(t.tire_rear)?],
             inertia_box,
+            collision_box,
         };
         if p.torque.peak() <= 0.0 || p.max_rpm <= p.idle || drag_area.is_nan() || drag_area <= 0.0 {
             bail!("{}: no torque, rev range or drag", t.engine.name);
@@ -417,6 +437,7 @@ impl Powertrain {
             wheel_radius: 0.7077 / 2.0,
             tyres: [Tyre::gtr_front(), Tyre::gtr_rear()],
             inertia_box: [1.906, 1.358, 4.675],
+            collision_box: [2.5, 1.0, 5.0],
         }
     }
 }

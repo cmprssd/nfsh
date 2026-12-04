@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-04
+
+### Changed
+
+- **The driven car hits walls and rides up kerbs.** In `nfsh view --drive`, walls,
+  barriers, fences' posts, buildings and tree trunks stop the GT-R: it is pushed back
+  out, loses its speed into the wall with a small bounce, scrapes along it when it
+  hits at an angle, and is turned by where the blow lands. Kerbs, pavements and other
+  surfaces lower than a quarter of a metre are driven up onto. Beams and signs above
+  the roof are passed under. No suspension yet.
+
 ## [0.76.0] - 2026-12-04
 
 ### Changed

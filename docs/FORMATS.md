@@ -1733,6 +1733,9 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
     tyres and body").
   - **The body**: `InertiaBoxVehiclePhysics` (the GT-R's 1.906 × 1.358 × 4.675 m) is
     the box whose turning the body's is, and gives the drag's frontal area.
+    `InertiaBoxCollision` (2.5 × 1 × 5 m) is the box whose turning it is when it hits
+    something: larger than the body, so a blow turns it less. Neither is the car's
+    shape; nfsh takes that from the drawn body and its parts.
   - **Driver aids** are in `vehicles/tuning/default_car/`: `defaultescconfig` (its
     `ESCOverSteerFrontBrake` all zero, so off), `defaultabsconfig` (a torque-ratio
     anti-lock, `ABSTorqueRatioLowerBound` 0.98 and `…UpperBound` 1.02; the slip-ratio

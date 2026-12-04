@@ -2128,3 +2128,46 @@ next.
   3780,83.5,3010,40,-4 --orbit 90`), the car drawn as before. Not driven live (no
   window, no pad); the original not run (the curves' shapes are settled from the
   data's values, not compared with Heat driving).
+
+## 2026-12-04: The driven car's walls and kerbs
+
+The car in `nfsh view --drive` now meets the zone: walls stop it and kerbs lift it
+(`Car::collide`, `Surface` in `crates/nfsh/src/drive.rs`). Suspension is the next step,
+apart. The calls below were decided by Claude, pending review.
+
+- **What is solid**: every placement drawn as a road, the ground, a textured surface
+  or a parallax one; not leaves and far trees (cut out), decals, or the car. Of these,
+  triangles not near vertical are driven on (the highest within 0.6 m above the car,
+  as before), and near-vertical ones (normal under 0.3 up) are walls. So kerbs and
+  pavements, which only roads and ground were before, now lift the car.
+- **Detail**: roads and the ground at their first LOD, as before; everything else at
+  its third LOD (or its last), and only where it starts within 2 m of the road or
+  ground under it. At full detail zone 495's square of 2 km held 16 million
+  triangles, gathered in 32 s with 2.2 GB peak; this way 4.2 million (1.4 million
+  walls) in 2.4 s. Upper floors, roofs and signs are left out: the car can't reach
+  them.
+- **The car's shape** is the drawn body and its parts as fitted, a box in plan (the
+  GT-R's 2.00 × 4.71 m, mirrors included), from 0.25 m above the ground (`CLIMB`: a
+  kerb's face lower than that is driven over) to its roof. A wall is that triangle
+  cut to this height band, seen in plan: a segment. The tuning's `InertiaBoxCollision`
+  (2.5 × 1 × 5 m) is not the shape: by its name and size it is the inertia the body
+  turns with in a blow, and is used so.
+- **The response**: each tick after the tyres, every wall the box overlaps pushes the
+  car out the shortest way, always to the side its centre is on, so it is never
+  pushed through (that would take moving half its width in one 1/120 s tick, over
+  400 km/h sideways). The velocity into the wall at the deepest point is taken away
+  with an impulse, 0.1 of it given back (`RESTITUTION`: Heat's
+  `VehicleVsVehicleBounceScalar` is 0.125 between cars; no wall value was found),
+  and friction along the wall up to 0.3 of that impulse (`WALL_FRICTION`), both turning
+  the car about its centre of mass. Heat's damage, scrape effects and breakable props
+  (cones, signs) are later work: for now a small prop's trunk is as solid as a wall.
+- **Checked**: unit tests on test tracks: at 25 m/s into a wall the nose goes no more
+  than a tick's travel past it, never through, and the car stops within 3 m/s, staying
+  put when driven on into it; at 15° into a wall it slides on along it at 10 to 25
+  m/s, turned towards it; a 0.15 m kerb lifts it onto its top and a beam 2 m up is
+  passed under, while a 0.4 m step stops it; the cut and the shortest way out alone.
+  `--drive --shot` headless on zone 495 as before. Not driven into a real wall of the
+  zone (no headless driving input yet; no window), and the original not run.
+- **Not yet**: the surfaces are gathered once around the start, 1 km each way; beyond,
+  the car keeps its height and meets nothing. Regathering as the car moves is later
+  work.
