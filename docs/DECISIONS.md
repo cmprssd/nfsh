@@ -2214,3 +2214,34 @@ The calls below were decided by Claude, pending review.
   throttle squats it, a hard turn rolls it 1° to 6° out of the turn (mirror
   symmetric), and on a 1 in 20 ramp it settles at the ramp's slope. `--drive --shot`
   headless on zone 495 draws the car as before. Not driven live (no window, no pad).
+
+## 2026-12-04: The driven car's engine sound
+
+`nfsh view --drive` plays the GT-R's engine (`crates/nfsh/src/engine.rs`), from its
+recordings read by `crates/frostbite/src/audio.rs` (FORMATS "Engine sound"). The calls
+below were decided by Claude, pending review.
+
+- **The audio backend is cpal** (0.18, ALSA on Linux, through PipeWire's ALSA plugin on the
+  devbox; WASAPI on Windows), output only, with our own mixer: the smallest cross-platform
+  crate that opens the default output, no decoder or mixer pulled in. The device's thread
+  renders; the frame loop only sets two atomics. No device, or one that won't open, is
+  a line on stderr and a silent drive; `--shot` never opens one.
+- **Granular playback, our own**: each Octane layer plays whole grains (engine cycles),
+  at the end of each picking the grain recorded nearest the engine's rpm, carried on
+  where it follows, otherwise jumped to with a 4 ms crossfade, and resampled (linearly)
+  by the rpm over the grain's rpm, so the pitch is the engine's exactly; beyond a
+  layer's sweep its end grain is stretched up to twice.
+- **The mix is ours, not the patch's yet**: the patch's graph (`nfs20_engineexhaust`,
+  name-hashed parameters, rpm and load curves, wave switchers) isn't read. Until it
+  is, every layer has the same weight; the throttle (smoothed over 30 ms) blends the
+  `accel` layers against the `decel` ones; the idle renders (looped, pitched by rpm over
+  the tuning's idle) give way to the Octane layers between the idle rpm and the lowest
+  sweep's start, by a smoothstep; the sum is limited by `tanh`. The overrun pops,
+  rev-limiter clicks, ignition and shutdown aren't played.
+- **The rpm is the drivetrain's** (`Car::rpm`: from the wheels, at least the idle). At
+  rest the throttle doesn't rev the engine, as the driving model has no clutch slip.
+- **Checked**: unit tests of the codec, SPS and Octane readers; a store test decodes the
+  GT-R's ten layers and idle renders from the owner's data; a sine sweep plays at
+  exactly rpm / 120 Hz, and the GT-R's mix repeats once a cycle (2880 samples at 2000
+  rpm, 1152 at 5000, within 5%). `--drive --shot` headless on zone 495 is unchanged.
+  Not heard live (no window opened unattended).

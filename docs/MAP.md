@@ -26,6 +26,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
+- `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
+  rpm, accel and decel layers by throttle, idle below the sweeps).
+- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm and throttle by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`).
@@ -69,6 +72,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.
 - `tyre.rs`: a tyre's grip curves (`LongCurve`, `LateralCurve`, `Influence`), combined grip and
   where a tyre settles under a torque (`Tyre::along`).
+- `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`), Octane engine assets and their grains,
+  a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 
 ## nfsh's store (`crates/frostbite/src`)
