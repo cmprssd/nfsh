@@ -12,4 +12,6 @@ workspace = true
 
 [dependencies]
 sha1 = "0.10"
+symphonia-bundle-mp3 = { version = "0.6", default-features = false, features = ["mp3"] }
+symphonia-core = "0.6"
 zstd = { version = "0.13", default-features = false, features = ["zdict_builder"] }

@@ -34,7 +34,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`) and blows by their closing
-  speed (`Effects::strike`), rendered beside the engine.
+  speed and kind (`Effects::strike`: a guardrail or car impact over a thump), rendered beside the engine.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid and blows by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
@@ -83,6 +83,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.
 - `tyre.rs`: a tyre's grip curves (`LongCurve`, `LateralCurve`, `Influence`), combined grip and
   where a tyre settles under a torque (`Tyre::along`).
+- `ealayer3.rs`: EA's layer 3 (SPS codec 6): EA granules rebuilt as MPEG frames and decoded
+  (`decode`), the PCM prefetch in place of the first granules.
 - `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings),
   its tyre loops and blow sounds (`CarEffects::read`).

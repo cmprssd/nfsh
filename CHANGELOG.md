@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-04
+
+### Added
+
+- **Metal blows.** A blow in `nfsh view --drive` now plays Heat's metal impact over
+  the low thump: against a wall the guardrail's
+  (`propimpact_metal_solid_barrier_low_speed` below 6 m/s, `_high_speed` from it),
+  against the cop's car the car-on-car impacts (`impacts_car/imp_car`, 16 of its 79
+  variations), each kind with its own variations in turn and its own 120 ms gap.
+- SPS streams in EA's layer 3 (codec 6, `frostbite::ealayer3`): EA's granules are put
+  back into standard MPEG layer III frames and decoded with `symphonia-bundle-mp3`;
+  the PCM the first two granules carry stands in for their decoded output.
+
 ## [0.84.0] - 2026-12-04
 
 ### Added
