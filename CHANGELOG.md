@@ -6,6 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-04
+
+### Added
+
+- **The first police car.** `nfsh view STORE ZONE --drive --cop` sets Heat's Ford Crown
+  Victoria Police Interceptor 30 m behind the driven car, and it gives chase on the
+  same physics: it steers toward the car and holds a speed that closes to 8 m behind
+  it, slowing to come round where it is facing away. The pursuit's start and, every
+  5 s, the distance are printed (`pursuit: 10 s, cop 9.2 m away`). No livery, sirens
+  or lights yet; the cars don't collide with each other; Heat's own pursuit AI and
+  heat levels aren't read yet.
+
+### Changed
+
+- A car's tuning is found through its `RaceVehicleConfig`, as the police cars' tuning
+  partitions don't follow the player cars' names; a car whose item isn't
+  `items/<car>/<car>` takes its folder's cop item.
+
 ## [0.80.0] - 2026-12-04
 
 ### Added

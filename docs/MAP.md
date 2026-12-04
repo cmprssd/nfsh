@@ -30,10 +30,13 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   rpm, accel and decel layers by throttle, idle below the sweeps).
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   the finish), its lines on stderr.
+- `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
+  target, close to `FOLLOW` behind) and its lines on stderr (`Pursuit`).
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm and throttle by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
-  analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`).
+  analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
+  police car (`Cop`, `Driving::add_cop`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -69,7 +72,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space; a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
-  stock parts and wheels (`fit`: item sub-items matched to the blueprint's slots), paint.
+  its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
+  sub-items matched to the blueprint's slots), paint; the cars driven (`DEFAULT_CAR`, `COP_CAR`).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.

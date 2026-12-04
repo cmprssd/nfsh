@@ -24,6 +24,10 @@ use crate::{Result, bail};
 /// The car `nfsh view --drive` drives: a Nissan GT-R (2017), the first of the player
 /// cars whose body mesh, tuning and textures the store was seen to hold whole.
 pub const DEFAULT_CAR: &str = "car_nissan_gtr_2017";
+/// The car the police chase in (`nfsh view --drive --cop`): the Ford Crown Victoria
+/// Police Interceptor, Heat's lowest-heat patrol car (`vehicletags/cop_crownvic_*`),
+/// laid out as a player car (`vehicles/player/<car>/`, `vehicles/tuning/<car>/`).
+pub const COP_CAR: &str = "car_ford_crownvictoriapoliceinterceptor_2008";
 /// The half track of a car whose wheels aren't known, metres: a road car's.
 pub const HALF_TRACK: f32 = 0.8;
 
@@ -461,10 +465,37 @@ fn blueprint_mesh(store: &Store, name: &str, guid: &[u8; 16]) -> Result<Mesh> {
     bail!("{name}: no mesh")
 }
 
+/// The ebx name of the car's item: `items/<car>/<car>` for a player car; a police
+/// car's folder holds one item as a cop and one as a player car instead
+/// (`items/car_ford_crownvictoriapoliceinterceptor_2008/car_ford_crownvictoria_2008_cop`),
+/// and the cop one is taken, else the first the folder holds.
+fn item_name(store: &Store, car: &str) -> String {
+    let own = format!("items/{car}/{car}");
+    if store.ebx(&own).is_some() {
+        return own;
+    }
+    let folder = format!("items/{car}/");
+    let mut found: Vec<String> = (store.superbundles.iter())
+        .flat_map(|sb| &sb.bundles)
+        .flat_map(|b| &b.bundle.ebx)
+        .filter_map(|e| {
+            let n = e.name.to_ascii_lowercase();
+            let rest = n.strip_prefix(&folder)?;
+            (!rest.contains('/')).then_some(n)
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    (found.iter().find(|n| n.ends_with("_cop")))
+        .or(found.first())
+        .cloned()
+        .unwrap_or(own)
+}
+
 /// The car's stock parts and its wheels, from its item and blueprint. A part whose
 /// mesh can't be found is left out, and listed in the second value.
 pub fn fit(store: &Store, car: &str) -> Result<(Vec<Part>, Vec<Wheel>, Vec<String>)> {
-    let item = ebx(store, &format!("items/{car}/{car}"))?;
+    let item = ebx(store, &item_name(store, car))?;
     let item = Partition::parse(&item)?;
     let Some(root) = item.instances.first() else {
         bail!("{}: no instances", item.name);
@@ -576,28 +607,79 @@ pub fn fitted(role: Role, turned: bool, rims: &HashMap<bool, f32>) -> (Transform
     (t, radius)
 }
 
+/// The tuning systems [`read`] takes, in its order: the `RaceVehicleConfigData`
+/// field naming each, and the suffix its partition has in a player car's tuning folder.
+const SYSTEMS: [(&str, &str); 8] = [
+    ("Chassis", "chassisconfig"),
+    ("Aerodynamics", "aerodynamicsconfig"),
+    ("Steering", "steeringconfig"),
+    ("Engine", "engineconfig"),
+    ("Transmission", "transmissionconfig"),
+    ("Brakes", "brakesconfig"),
+    ("Tire", "tireconfig"),
+    ("Suspension", "suspensionconfig"),
+];
+
+/// The partition the first instance of `p` points at through its field `name`.
+fn linked(store: &Store, p: &Partition, name: &str) -> Result<Vec<u8>> {
+    let Some(i) = p.instances.first() else {
+        bail!("{}: no instances", p.name);
+    };
+    let Ref::Import(k) = class_ref(p, p.object(i), name)? else {
+        bail!("{}: {name} is not another partition", p.name);
+    };
+    let Some(import) = p.imports.get(k) else {
+        bail!("{}: {name}'s import {k} is past the table", p.name);
+    };
+    Ok(ebx_by_guid(store, &import.partition)?.1)
+}
+
+/// The car's tuning partitions: the [`SYSTEMS`], then the front and rear tyres.
+/// Each is the one its `RaceVehicleConfig` (`vehicles/player/<car>/<car>_racevehicleconfig`)
+/// points at, the tyres the ones its tyre config does: the police cars' partitions
+/// don't all follow the player cars' names (`_steering`, not `_steeringconfig`). Where
+/// a link isn't there, the player cars' name is taken.
+fn tuning(store: &Store, car: &str) -> Result<Vec<Vec<u8>>> {
+    let named = |suffix: &str| ebx(store, &format!("vehicles/tuning/{car}/{car}_{suffix}"));
+    let config = ebx(
+        store,
+        &format!("vehicles/player/{car}/{car}_racevehicleconfig"),
+    );
+    let config = match &config {
+        Ok(d) => Some(Partition::parse(d)?),
+        Err(_) => None,
+    };
+    let mut out = Vec::new();
+    for (field, suffix) in SYSTEMS {
+        match config.as_ref().map(|c| linked(store, c, field)) {
+            Some(Ok(d)) => out.push(d),
+            _ => out.push(named(suffix)?),
+        }
+    }
+    let tire = Partition::parse(&out[6])?;
+    let mut tyres = Vec::new();
+    for (field, suffix) in [
+        ("AnalyticalTireDataFront", "analyticaltireconfigfront"),
+        ("AnalyticalTireDataRear", "analyticaltireconfigrear"),
+    ] {
+        match linked(store, &tire, field) {
+            Ok(d) => tyres.push(d),
+            Err(_) => tyres.push(named(suffix)?),
+        }
+    }
+    out.extend(tyres);
+    Ok(out)
+}
+
 /// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`.
 pub fn read(store: &Store, car: &str) -> Result<Car> {
     let car = car.to_lowercase();
     let mesh_data = ebx(store, &format!("vehicles/player/{car}/{car}_mesh"))?;
     let mesh = mesh_of(&Partition::parse(&mesh_data)?)?;
-    let tuning = |system: &str| ebx(store, &format!("vehicles/tuning/{car}/{car}_{system}"));
-    let systems = [
-        "chassisconfig",
-        "aerodynamicsconfig",
-        "steeringconfig",
-        "engineconfig",
-        "transmissionconfig",
-        "brakesconfig",
-        "tireconfig",
-        "analyticaltireconfigfront",
-        "analyticaltireconfigrear",
-        "suspensionconfig",
-    ];
-    let data = systems.map(tuning);
+    let data = tuning(store, &car)?;
     let mut parsed = Vec::new();
     for d in &data {
-        parsed.push(Partition::parse(d.as_ref().map_err(Clone::clone)?)?);
+        parsed.push(Partition::parse(d)?);
     }
     let [
         chassis,
@@ -607,9 +689,9 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
         transmission,
         brakes,
         tire,
+        suspension,
         front,
         rear,
-        suspension,
     ] = &parsed[..]
     else {
         bail!("{car}: tuning partitions missing");
@@ -634,7 +716,7 @@ pub fn read(store: &Store, car: &str) -> Result<Car> {
     if half_track > 0.3 && half_track < 2.0 {
         handling.half_track = half_track;
     }
-    let paint = ebx(store, &format!("items/{car}/{car}"))
+    let paint = ebx(store, &item_name(store, &car))
         .ok()
         .and_then(|d| default_paint(&Partition::parse(&d).ok()?));
     Ok(Car {
@@ -775,5 +857,36 @@ mod tests {
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();
         assert_eq!(car.ride_height(), 0.0);
+    }
+
+    /// The police car as the store `NFSH_STORE` points at holds it: it reads as a
+    /// player car does, body, handling, parts and wheels, its tuning found through
+    /// its `RaceVehicleConfig`.
+    #[test]
+    fn reads_the_police_car_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let car = read(&store, COP_CAR).unwrap();
+        let h = car.handling;
+        eprintln!(
+            "{}: {} kg, wheelbase {} m, steer {}°, top {} m/s, {} lb-ft, {} parts, {} wheels, left out {:?}",
+            car.name,
+            h.mass,
+            h.wheelbase,
+            h.max_steer,
+            h.top_speed,
+            h.powertrain.torque.peak(),
+            car.parts.len(),
+            car.wheels.len(),
+            car.left_out
+        );
+        assert!(car.mesh.name.ends_with("_mesh"), "{}", car.mesh.name);
+        assert!(h.mass > 1500.0 && h.mass < 2500.0, "{}", h.mass);
+        assert!(h.wheelbase > 2.5 && h.wheelbase < 3.3, "{}", h.wheelbase);
+        assert_eq!(car.wheels.len(), 4);
+        assert!(!car.parts.is_empty());
     }
 }

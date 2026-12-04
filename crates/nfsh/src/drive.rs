@@ -2,7 +2,10 @@
 //! tuned powertrain (engine, gears, brakes, drag), gripping and sliding as its tyres'
 //! tuning says, riding on its springs and dampers over the scene's surfaces and kept
 //! out of its walls, and a camera that follows it. Its parts are placed with it, its wheels turning as
-//! it rolls and its front ones as it steers.
+//! it rolls and its front ones as it steers. With `--cop`, a police car chases it on
+//! the same physics ([`crate::pursuit`]).
+
+use std::sync::Arc;
 
 use frostbite::carshaders;
 use frostbite::level::Transform;
@@ -13,6 +16,8 @@ use frostbite::vehicle::{self, Handling, Part, Wheel};
 use nfsh_render::Camera;
 use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
+
+use crate::pursuit::{self, Pursuit};
 
 /// Gravity, m/s².
 pub const G: f32 = 9.81;
@@ -100,7 +105,8 @@ pub const REACH: f32 = 1000.0;
 pub struct Driving {
     pub car: Car,
     pub handling: Handling,
-    pub surface: Surface,
+    /// Shared with the cop, which drives on the same ground.
+    pub surface: Arc<Surface>,
     pub parts: Vec<Part>,
     pub wheels: Vec<Wheel>,
     /// Each wheel's turn about its axle, in radians.
@@ -119,7 +125,18 @@ pub struct Driving {
     pub lag: f32,
     /// The race being driven, timed each tick; none for a free drive.
     pub race: Option<crate::race::Run>,
+    /// The police car chasing this one, if any (`--cop`).
+    pub cop: Option<Box<Cop>>,
 }
+
+/// A police car chasing the driven car: its own car, driven by [`pursuit::chase`].
+pub struct Cop {
+    pub driving: Driving,
+    pub pursuit: Pursuit,
+}
+
+/// How far behind the driven car the cop starts, metres.
+pub const COP_BEHIND: f32 = 30.0;
 
 /// One instance of the car in the scene: the body (no part) or one of its parts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,10 +156,47 @@ impl Driving {
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let car = vehicle::read(store, vehicle::DEFAULT_CAR).map_err(|e| e.to_string())?;
+        Self::of(store, scene, vehicle::DEFAULT_CAR, None, start, heading)
+    }
+
+    /// Reads [`vehicle::COP_CAR`] and places it [`COP_BEHIND`] metres behind the
+    /// driven car, facing its way, to chase it; prints that the pursuit has started.
+    pub fn add_cop(&mut self, store: &Store, scene: &mut Scene) -> Result<(), String> {
+        let (forward, _) = self.car.axes();
+        let p = self.car.position;
+        // From above, so it lands on the road behind, not under it.
+        let start = [0, 1, 2].map(|k| p[k] - forward[k] * COP_BEHIND + [0.0, 2.0, 0.0][k]);
+        let surface = Some(Arc::clone(&self.surface));
+        let driving = Self::of(
+            store,
+            scene,
+            vehicle::COP_CAR,
+            surface,
+            start,
+            self.car.heading,
+        )?;
+        let pursuit = Pursuit::default();
+        let gap = pursuit::distance(driving.car.position, p);
+        eprintln!("{}", pursuit.start_line(vehicle::COP_CAR, gap));
+        self.cop = Some(Box::new(Cop { driving, pursuit }));
+        Ok(())
+    }
+
+    /// Reads the car `name` and places it as [`Driving::new`] does, on `surface` if
+    /// given, else on the surfaces gathered around `start`.
+    fn of(
+        store: &Store,
+        scene: &mut Scene,
+        name: &str,
+        surface: Option<Arc<Surface>>,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        let car = vehicle::read(store, name).map_err(|e| e.to_string())?;
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
         let gathering = std::time::Instant::now();
-        let surface = Surface::new(scene, [start[0], start[2]], REACH);
+        let surface =
+            surface.unwrap_or_else(|| Arc::new(Surface::new(scene, [start[0], start[2]], REACH)));
         let gathered = gathering.elapsed().as_secs_f64();
         let [x, y, z] = start;
         let ground = (surface.height(x, z, y))
@@ -237,6 +291,7 @@ impl Driving {
             orbit: 0.0,
             lag: 0.0,
             race: None,
+            cop: None,
         })
     }
 
@@ -251,22 +306,41 @@ impl Driving {
         };
         while self.lag >= TICK {
             self.lag -= TICK;
-            self.car.step(&self.handling, input, TICK);
-            self.car.collide(&self.surface, &self.body, &self.handling);
-            (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
-            if let Some(run) = &mut self.race
-                && let Some(passed) = run.tick(self.car.position)
-            {
-                eprintln!("{}", run.line(passed));
-            }
-            let rolled = self.car.speed * TICK;
-            for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
-                if w.radius > 0.0 {
-                    *a = (*a + rolled / w.radius).rem_euclid(std::f32::consts::TAU);
+            self.tick(input);
+            if let Some(cop) = &mut self.cop {
+                let d = &mut cop.driving;
+                let chasing = pursuit::chase(&d.car, &d.handling, &self.car);
+                d.tick(chasing);
+                let gap = pursuit::distance(d.car.position, self.car.position);
+                if let Some(line) = cop.pursuit.tick(gap) {
+                    eprintln!("{line}");
                 }
             }
         }
         self.world = raised(self.car.transform(), self.ride);
+        if let Some(cop) = &mut self.cop {
+            let d = &mut cop.driving;
+            d.world = raised(d.car.transform(), d.ride);
+        }
+    }
+
+    /// One [`TICK`] with `input` held: the car moves, meets the walls, rides its
+    /// springs, the race is timed, and its wheels turn by as far as it rolled.
+    fn tick(&mut self, input: Input) {
+        self.car.step(&self.handling, input, TICK);
+        self.car.collide(&self.surface, &self.body, &self.handling);
+        (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
+        if let Some(run) = &mut self.race
+            && let Some(passed) = run.tick(self.car.position)
+        {
+            eprintln!("{}", run.line(passed));
+        }
+        let rolled = self.car.speed * TICK;
+        for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
+            if w.radius > 0.0 {
+                *a = (*a + rolled / w.radius).rem_euclid(std::f32::consts::TAU);
+            }
+        }
     }
 
     /// Each of the car's instances where it is now, with its box in its own space.
@@ -282,9 +356,13 @@ impl Driving {
             }
             None => self.world,
         };
-        (self.pieces.iter())
+        let mut out: Vec<_> = (self.pieces.iter())
             .map(|p| (p.instance, scene::instance(&t(p)), p.local))
-            .collect()
+            .collect();
+        if let Some(cop) = &self.cop {
+            out.extend(cop.driving.instances());
+        }
+        out
     }
 }
 
@@ -1445,7 +1523,7 @@ mod tests {
         let driving = || Driving {
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
-            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0),
+            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
             parts: Vec::new(),
             wheels: Vec::new(),
             spin: Vec::new(),
@@ -1456,6 +1534,7 @@ mod tests {
             orbit: 0.0,
             lag: 0.0,
             race: None,
+            cop: None,
         };
         let input = Input {
             throttle: 1.0,
@@ -1979,7 +2058,7 @@ mod tests {
         let mut d = Driving {
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
-            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0),
+            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
             parts: vec![part(0, true)],
             wheels: WHEELS.to_vec(),
             spin: vec![0.0; 2],
@@ -1990,6 +2069,7 @@ mod tests {
             orbit: 0.0,
             lag: 0.0,
             race: None,
+            cop: None,
         };
         d.car.speed = 10.0;
         d.step(Input::default(), 0.01);
