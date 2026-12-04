@@ -172,10 +172,12 @@ impl FrameLoop {
     }
 
     /// Draws one frame with `record` (inside rendering begun at the swapchain's size)
-    /// and presents it.
+    /// and presents it; `prepare` records first, before the rendering (buffer updates,
+    /// which can't be made inside it).
     pub fn present(
         &mut self,
         swapchain: &Swapchain,
+        prepare: impl FnOnce(vk::CommandBuffer),
         record: impl FnOnce(vk::CommandBuffer, vk::Extent2D),
     ) -> Result<Presented> {
         let gpu = self.gpu.clone();
@@ -269,6 +271,7 @@ impl FrameLoop {
                     (L::DEPTH_ATTACHMENT_OPTIMAL, depth_stages, depth_access),
                 ),
             ];
+            prepare(cmd);
             d.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default().image_memory_barriers(&to_draw),

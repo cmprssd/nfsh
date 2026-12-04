@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-04
+
+### Added
+
+- `nfsh view --drive`: a car to drive. The Nissan GT-R (2017)'s body, read from its
+  ebx with the same mesh and material path as the zone's meshes, is set on the road
+  where the camera starts (`--camera`), and W A S D (or the arrows) drive it:
+  throttle, brake and reverse, steering about its rear axle with its wheelbase and
+  steering lock, up to its top speed, from its tuning (mass 1740 kg, top speed
+  230 km/h, wheelbase 2.78 m, 35°). It follows the roads and the ground under it,
+  pitching and rolling with them, and the camera follows it. With `--shot`, the
+  screenshot shows it from behind. Arcade kinematics: no physics, wheels, bumpers or
+  car paint yet (the car is drawn grey).
+
 ## [0.70.0] - 2026-11-20
 
 ### Changed

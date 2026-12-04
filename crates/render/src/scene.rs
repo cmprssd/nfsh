@@ -504,7 +504,8 @@ impl Scene {
     }
 }
 
-fn instance(t: &Transform) -> Instance {
+/// The instance [`Scene::instances`] holds for `t`: its rows, each with its offset.
+pub fn instance(t: &Transform) -> Instance {
     let [r, u, f, o] = [t.right, t.up, t.forward, t.trans];
     [
         r[0], r[1], r[2], o[0], u[0], u[1], u[2], o[1], f[0], f[1], f[2], o[2],
@@ -539,7 +540,7 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
     let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     for m in drawn_meshes(zone) {
         let (mesh, transforms) = (&zone.meshes[m], &by_mesh[m]);
-        let Model { sections, switches } = match load(mesh) {
+        let model = match load(mesh) {
             Ok(m) => m,
             Err(e) => {
                 scene.failed.push((mesh.name.clone(), e.0));
@@ -547,120 +548,13 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
                 continue;
             }
         };
-        let (first_vertex, first_index) = (scene.positions.len(), scene.indices.len());
-        let first_draw = scene.draws.len();
-        let first_instance = scene.instances.len() as u32;
-        for s in &sections {
-            let g = &s.geometry;
-            let vertex_offset = scene.positions.len() as i32;
-            let index_start = scene.indices.len() as u32;
-            scene.positions.extend_from_slice(&g.positions);
-            match &g.uvs {
-                Some(uvs) if uvs.len() == g.positions.len() => scene.uvs.extend_from_slice(uvs),
-                _ => scene.uvs.resize(scene.positions.len(), [0.0; 2]),
-            }
-            match &g.colours {
-                Some(c) if c.len() == g.positions.len() => scene.colours.extend_from_slice(c),
-                _ => scene.colours.resize(scene.positions.len(), [255; 4]),
-            }
-            match &g.uvs2 {
-                Some(uvs) if uvs.len() == g.positions.len() => scene.uvs2.extend_from_slice(uvs),
-                _ => scene.uvs2.resize(scene.positions.len(), [0.0; 2]),
-            }
-            match &g.colours2 {
-                Some(c) if c.len() == g.positions.len() => scene.colours2.extend_from_slice(c),
-                _ => scene.colours2.resize(scene.positions.len(), [0; 4]),
-            }
-            // Asphalt without them samples its shoulder at zero, as its shader does.
-            match &g.uvs3 {
-                Some(uvs) if uvs.len() == g.positions.len() => scene.uvs3.extend_from_slice(uvs),
-                _ => scene.uvs3.resize(scene.positions.len(), [0.0; 2]),
-            }
-            match &g.frames {
-                Some(f) if f.len() == g.positions.len() => {
-                    scene.normals.extend(f.iter().map(|f| normal(f.normal)));
-                    scene.tangents.extend(f.iter().map(tangent));
-                }
-                _ => {
-                    // A normal without a tangent: lit by it, with no normal map to bend;
-                    // one far from unit length (never seen) takes the triangle's.
-                    let unit =
-                        |n: [f32; 3]| (n.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 0.1;
-                    match &g.normals {
-                        Some(n) if n.len() == g.positions.len() => scene
-                            .normals
-                            .extend(n.iter().map(|&n| if unit(n) { normal(n) } else { [0; 4] })),
-                        _ => scene.normals.resize(scene.positions.len(), [0; 4]),
-                    }
-                    scene.tangents.resize(scene.positions.len(), [0; 4]);
-                }
-            }
-            scene.indices.extend_from_slice(&g.indices);
-            if g.indices.is_empty() {
-                continue;
-            }
-            let mut index = |t: [u8; 16]| {
-                *texture_index.entry(t).or_insert_with(|| {
-                    scene.textures.push(t);
-                    scene.textures.len() as u32 - 1
-                })
-            };
-            // Without its own texture coordinates a section samples one texel.
-            let texture = s.texture.filter(|_| g.uvs.is_some()).map(&mut index);
-            // A normal map needs the section's frame to bend.
-            let normal_map = s
-                .normal_map
-                .filter(|_| g.uvs.is_some() && g.frames.is_some())
-                .map(&mut index);
-            let mut layers = [None; 6];
-            let shading = match s.shading {
-                // What has no texture is drawn plain grey.
-                _ if texture.is_none() => Shading::Colour,
-                // The height is in the normal map, which needs the frame.
-                Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
-                // Asphalt without its layers or its mask's coordinates is its clean
-                // layer's grey.
-                Shading::Asphalt(a) => {
-                    if g.uvs2.is_some() && s.layers[..ASPHALT_NEEDS].iter().all(Option::is_some) {
-                        let mut wanted = s.layers;
-                        if a.edge.is_none() {
-                            wanted[5] = None;
-                        }
-                        layers = wanted.map(|t| t.map(&mut index));
-                        Shading::Asphalt(a)
-                    } else {
-                        Shading::Grey { tint: a.tint[0] }
-                    }
-                }
-                shading => shading,
-            };
-            scene.draws.push(Draw {
-                first_index: index_start,
-                index_count: g.indices.len() as u32,
-                vertex_offset,
-                first_instance,
-                instance_count: transforms.len() as u32,
-                lod: s.lod,
-                texture,
-                layers,
-                normal_map,
-                shading,
-            });
-        }
-        if scene.draws.len() == first_draw {
-            scene.positions.truncate(first_vertex);
-            scene.uvs.truncate(first_vertex);
-            scene.colours.truncate(first_vertex);
-            scene.uvs2.truncate(first_vertex);
-            scene.colours2.truncate(first_vertex);
-            scene.uvs3.truncate(first_vertex);
-            scene.normals.truncate(first_vertex);
-            scene.tangents.truncate(first_vertex);
-            scene.indices.truncate(first_index);
-            scene
-                .failed
-                .push((mesh.name.clone(), "no triangles".into()));
-            scene.placements_left_out += transforms.len();
+        if !add_model(
+            &mut scene,
+            &mut texture_index,
+            &mesh.name,
+            model,
+            transforms,
+        ) {
             continue;
         }
         for t in transforms {
@@ -669,21 +563,158 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
                 max[k] = max[k].max(t.trans[k]);
             }
         }
-        scene
-            .instances
-            .extend(transforms.iter().map(|t| instance(t)));
-        let drawn = || scene.draws[first_draw..].iter().map(|d| d.lod);
-        let lods = Lods {
-            switches,
-            count: drawn().max().unwrap_or(0).saturating_add(1),
-            first: drawn().min().unwrap_or(0),
-        };
-        scene.lods.resize(scene.instances.len(), lods);
     }
     if !scene.draws.is_empty() && min.iter().chain(&max).all(|v| v.is_finite()) {
         scene.bounds = Some((min, max));
     }
     scene
+}
+
+/// Adds `model` placed at each of `transforms`, its textures indexed in
+/// `texture_index` (each partition's index in [`Scene::textures`]). A model with no
+/// triangles is left out and listed: false.
+fn add_model(
+    scene: &mut Scene,
+    texture_index: &mut HashMap<[u8; 16], u32>,
+    name: &str,
+    Model { sections, switches }: Model,
+    transforms: &[&Transform],
+) -> bool {
+    let (first_vertex, first_index) = (scene.positions.len(), scene.indices.len());
+    let first_draw = scene.draws.len();
+    let first_instance = scene.instances.len() as u32;
+    for s in &sections {
+        let g = &s.geometry;
+        let vertex_offset = scene.positions.len() as i32;
+        let index_start = scene.indices.len() as u32;
+        scene.positions.extend_from_slice(&g.positions);
+        match &g.uvs {
+            Some(uvs) if uvs.len() == g.positions.len() => scene.uvs.extend_from_slice(uvs),
+            _ => scene.uvs.resize(scene.positions.len(), [0.0; 2]),
+        }
+        match &g.colours {
+            Some(c) if c.len() == g.positions.len() => scene.colours.extend_from_slice(c),
+            _ => scene.colours.resize(scene.positions.len(), [255; 4]),
+        }
+        match &g.uvs2 {
+            Some(uvs) if uvs.len() == g.positions.len() => scene.uvs2.extend_from_slice(uvs),
+            _ => scene.uvs2.resize(scene.positions.len(), [0.0; 2]),
+        }
+        match &g.colours2 {
+            Some(c) if c.len() == g.positions.len() => scene.colours2.extend_from_slice(c),
+            _ => scene.colours2.resize(scene.positions.len(), [0; 4]),
+        }
+        // Asphalt without them samples its shoulder at zero, as its shader does.
+        match &g.uvs3 {
+            Some(uvs) if uvs.len() == g.positions.len() => scene.uvs3.extend_from_slice(uvs),
+            _ => scene.uvs3.resize(scene.positions.len(), [0.0; 2]),
+        }
+        match &g.frames {
+            Some(f) if f.len() == g.positions.len() => {
+                scene.normals.extend(f.iter().map(|f| normal(f.normal)));
+                scene.tangents.extend(f.iter().map(tangent));
+            }
+            _ => {
+                // A normal without a tangent: lit by it, with no normal map to bend;
+                // one far from unit length (never seen) takes the triangle's.
+                let unit = |n: [f32; 3]| (n.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 0.1;
+                match &g.normals {
+                    Some(n) if n.len() == g.positions.len() => scene
+                        .normals
+                        .extend(n.iter().map(|&n| if unit(n) { normal(n) } else { [0; 4] })),
+                    _ => scene.normals.resize(scene.positions.len(), [0; 4]),
+                }
+                scene.tangents.resize(scene.positions.len(), [0; 4]);
+            }
+        }
+        scene.indices.extend_from_slice(&g.indices);
+        if g.indices.is_empty() {
+            continue;
+        }
+        let mut index = |t: [u8; 16]| {
+            *texture_index.entry(t).or_insert_with(|| {
+                scene.textures.push(t);
+                scene.textures.len() as u32 - 1
+            })
+        };
+        // Without its own texture coordinates a section samples one texel.
+        let texture = s.texture.filter(|_| g.uvs.is_some()).map(&mut index);
+        // A normal map needs the section's frame to bend.
+        let normal_map = s
+            .normal_map
+            .filter(|_| g.uvs.is_some() && g.frames.is_some())
+            .map(&mut index);
+        let mut layers = [None; 6];
+        let shading = match s.shading {
+            // What has no texture is drawn plain grey.
+            _ if texture.is_none() => Shading::Colour,
+            // The height is in the normal map, which needs the frame.
+            Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
+            // Asphalt without its layers or its mask's coordinates is its clean
+            // layer's grey.
+            Shading::Asphalt(a) => {
+                if g.uvs2.is_some() && s.layers[..ASPHALT_NEEDS].iter().all(Option::is_some) {
+                    let mut wanted = s.layers;
+                    if a.edge.is_none() {
+                        wanted[5] = None;
+                    }
+                    layers = wanted.map(|t| t.map(&mut index));
+                    Shading::Asphalt(a)
+                } else {
+                    Shading::Grey { tint: a.tint[0] }
+                }
+            }
+            shading => shading,
+        };
+        scene.draws.push(Draw {
+            first_index: index_start,
+            index_count: g.indices.len() as u32,
+            vertex_offset,
+            first_instance,
+            instance_count: transforms.len() as u32,
+            lod: s.lod,
+            texture,
+            layers,
+            normal_map,
+            shading,
+        });
+    }
+    if scene.draws.len() == first_draw {
+        scene.positions.truncate(first_vertex);
+        scene.uvs.truncate(first_vertex);
+        scene.colours.truncate(first_vertex);
+        scene.uvs2.truncate(first_vertex);
+        scene.colours2.truncate(first_vertex);
+        scene.uvs3.truncate(first_vertex);
+        scene.normals.truncate(first_vertex);
+        scene.tangents.truncate(first_vertex);
+        scene.indices.truncate(first_index);
+        scene.failed.push((name.to_owned(), "no triangles".into()));
+        scene.placements_left_out += transforms.len();
+        return false;
+    }
+    scene
+        .instances
+        .extend(transforms.iter().map(|t| instance(t)));
+    let drawn = || scene.draws[first_draw..].iter().map(|d| d.lod);
+    let lods = Lods {
+        switches,
+        count: drawn().max().unwrap_or(0).saturating_add(1),
+        first: drawn().min().unwrap_or(0),
+    };
+    scene.lods.resize(scene.instances.len(), lods);
+    true
+}
+
+/// Adds `model` (the mesh `name`'s) to `scene` once more, placed at `transform`, after
+/// what [`build`] placed; the scene's bounds stay those of its placements. Returns its
+/// instance's index, for moving it, or `None` (listed) when it has no triangles.
+pub fn place(scene: &mut Scene, name: &str, model: Model, transform: &Transform) -> Option<usize> {
+    let mut texture_index: HashMap<[u8; 16], u32> = (scene.textures.iter().enumerate())
+        .map(|(i, t)| (*t, i as u32))
+        .collect();
+    add_model(scene, &mut texture_index, name, model, &[transform])
+        .then(|| scene.instances.len() - 1)
 }
 
 /// The side of the ground's blocks, in metres: each is one draw, culled on its own.

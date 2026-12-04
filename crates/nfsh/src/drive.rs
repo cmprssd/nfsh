@@ -1,0 +1,526 @@
+//! Driving one car in `nfsh view --drive`: arcade kinematics (throttle, brake, steer;
+//! no physics yet) with the car's own handling values, kept on the scene's surfaces,
+//! and a camera that follows it.
+
+use frostbite::level::Transform;
+use frostbite::mesh::Meshes;
+use frostbite::store::Store;
+use frostbite::vehicle::{self, Handling};
+use nfsh_render::Camera;
+use nfsh_render::cull::{self, Bounds};
+use nfsh_render::scene::{self, Instance, Scene, Shading};
+
+/// Forward acceleration at full throttle from rest, in m/s², fading to none at the
+/// car's top speed (decided by Claude, pending review: arcade, until the engine's
+/// torque curve and gears drive it).
+pub const ACCELERATION: f32 = 7.0;
+/// Deceleration under the brake, in m/s².
+pub const BRAKING: f32 = 12.0;
+/// Deceleration with neither pedal, in m/s².
+pub const COASTING: f32 = 1.5;
+/// The fastest the car reverses, in m/s.
+pub const REVERSE_TOP: f32 = 8.0;
+/// The speed at which the steering's reach is halved, in m/s: less lock at speed.
+pub const STEER_HALVED_AT: f32 = 15.0;
+/// How fast the wheels turn to where the keys hold them, in degrees per second.
+pub const STEER_RATE: f32 = 120.0;
+/// Half the car's track, where its sides meet the ground, in metres.
+const HALF_TRACK: f32 = 0.9;
+/// How far up a surface may be from the car and still be driven onto, in metres: a
+/// kerb, not a bridge overhead.
+pub const STEP: f32 = 0.6;
+
+/// What the driver holds.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Input {
+    pub throttle: bool,
+    pub brake: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+/// How far around the car's start its surfaces are gathered, in metres along x and z.
+pub const REACH: f32 = 1000.0;
+
+/// The car driven in the scene: its state and handling, the surfaces it drives on,
+/// and its instance in the scene, with its box in its own space.
+pub struct Driving {
+    pub car: Car,
+    pub handling: Handling,
+    pub surface: Surface,
+    pub instance: usize,
+    pub local: Bounds,
+}
+
+impl Driving {
+    /// Reads [`vehicle::DEFAULT_CAR`] from `store` and places it in `scene` at `start`
+    /// (x and z; on the highest surface under its y, else the highest there),
+    /// facing `heading`; prints what it drives.
+    pub fn new(
+        store: &Store,
+        scene: &mut Scene,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        let car = vehicle::read(store, vehicle::DEFAULT_CAR).map_err(|e| e.to_string())?;
+        let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
+        let model = scene::lods(&mut meshes, &car.mesh, None)
+            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
+        let gathering = std::time::Instant::now();
+        let surface = Surface::new(scene, [start[0], start[2]], REACH);
+        let gathered = gathering.elapsed().as_secs_f64();
+        let [x, y, z] = start;
+        let ground = (surface.height(x, z, y))
+            .or_else(|| surface.height(x, z, f32::INFINITY))
+            .unwrap_or(y);
+        let mut state = Car::new([x, ground, z], heading);
+        let h = car.handling;
+        let transform = state.transform(&surface, &h);
+        let instance = scene::place(scene, &car.mesh.name, model, &transform)
+            .ok_or_else(|| format!("{}: no triangles", car.mesh.name))?;
+        let local = cull::local_bounds(scene, instance).ok_or("the car has no box")?;
+        eprintln!(
+            "  car: {} ({:.0} kg, top speed {:.0} km/h, wheelbase {:.2} m, steering {:.0}°) at {:.1?}; {} surface triangles around it, gathered in {:.2} s",
+            car.name,
+            h.mass,
+            h.top_speed * 3.6,
+            h.wheelbase,
+            h.max_steer,
+            state.position,
+            surface.len(),
+            gathered
+        );
+        Ok(Self {
+            car: state,
+            handling: h,
+            surface,
+            instance,
+            local,
+        })
+    }
+
+    /// Drives the car `dt` seconds with `input` held; returns its instance there.
+    pub fn step(&mut self, input: Input, dt: f32) -> Instance {
+        self.car.step(&self.handling, input, dt);
+        scene::instance(&self.car.transform(&self.surface, &self.handling))
+    }
+}
+
+/// Where the car is and how it moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Car {
+    pub position: [f32; 3],
+    /// Degrees from +z towards +x, as the camera's yaw.
+    pub heading: f32,
+    /// Along the heading, in m/s; negative in reverse.
+    pub speed: f32,
+    /// The front wheels' turn, in degrees; positive is right.
+    pub steer: f32,
+}
+
+impl Car {
+    pub fn new(position: [f32; 3], heading: f32) -> Self {
+        Self {
+            position,
+            heading,
+            speed: 0.0,
+            steer: 0.0,
+        }
+    }
+
+    /// The car's forward and right directions on the level.
+    pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let (s, c) = self.heading.to_radians().sin_cos();
+        ([s, 0.0, c], [c, 0.0, -s])
+    }
+
+    /// Moves the car `dt` seconds with `input` held: throttle speeds it up towards
+    /// its top speed; brake slows it, then backs it up; steering turns it about its
+    /// rear axle, as a bicycle with the car's wheelbase does.
+    pub fn step(&mut self, h: &Handling, input: Input, dt: f32) {
+        let v = self.speed;
+        let a = match (input.throttle, input.brake) {
+            (true, false) if v >= 0.0 => ACCELERATION * (1.0 - (v / h.top_speed).powi(2)),
+            // Throttle while rolling back brakes first.
+            (true, false) => BRAKING,
+            (false, true) if v > 0.0 => -BRAKING,
+            (false, true) => -ACCELERATION * (1.0 - (v / REVERSE_TOP).powi(2)).max(0.0),
+            // (`signum` of a car at rest is 1: it stays at rest.)
+            _ if v == 0.0 => 0.0,
+            _ => -COASTING * v.signum(),
+        };
+        let next = v + a * dt;
+        // Coasting and braking stop at rest rather than go through it.
+        let through = v != 0.0 && next.signum() != v.signum();
+        let coasting = !(input.throttle ^ input.brake);
+        let braking_forward = input.brake && v > 0.0;
+        let throttle_back = input.throttle && v < 0.0;
+        self.speed = if through && (coasting || braking_forward || throttle_back) {
+            0.0
+        } else {
+            next.clamp(-REVERSE_TOP, h.top_speed)
+        };
+
+        let wanted = (f32::from(u8::from(input.right)) - f32::from(u8::from(input.left)))
+            * h.max_steer
+            / (1.0 + self.speed.abs() / STEER_HALVED_AT);
+        let turn = STEER_RATE * dt;
+        self.steer += (wanted - self.steer).clamp(-turn, turn);
+
+        let yaw_rate = self.speed * self.steer.to_radians().tan() / h.wheelbase;
+        self.heading = (self.heading + yaw_rate.to_degrees() * dt).rem_euclid(360.0);
+        let (forward, _) = self.axes();
+        for k in [0, 2] {
+            self.position[k] += forward[k] * self.speed * dt;
+        }
+    }
+
+    /// Sets the car on `surface`: its height at the middle, and its pitch and roll from
+    /// the heights under its axles and sides. Where there is no surface it keeps its
+    /// height and stays level.
+    pub fn transform(&mut self, surface: &Surface, h: &Handling) -> Transform {
+        let (forward, right) = self.axes();
+        let [x, y, z] = self.position;
+        let at = |along: f32, across: f32| {
+            let p = [
+                x + forward[0] * along + right[0] * across,
+                z + forward[2] * along + right[2] * across,
+            ];
+            surface.height(p[0], p[1], y + STEP)
+        };
+        if let Some(ground) = at(0.0, 0.0) {
+            self.position[1] = ground;
+        }
+        let y = self.position[1];
+        let half = h.wheelbase / 2.0;
+        let rise = |a: Option<f32>, b: Option<f32>| a.unwrap_or(y) - b.unwrap_or(y);
+        let pitch = rise(at(half, 0.0), at(-half, 0.0));
+        let roll = rise(at(0.0, HALF_TRACK), at(0.0, -HALF_TRACK));
+        let f = normalize([forward[0] * h.wheelbase, pitch, forward[2] * h.wheelbase]);
+        let r = normalize([
+            right[0] * 2.0 * HALF_TRACK,
+            roll,
+            right[2] * 2.0 * HALF_TRACK,
+        ]);
+        let up = normalize(cross(f, r));
+        let right = cross(up, f);
+        Transform {
+            right,
+            up,
+            forward: f,
+            trans: self.position,
+        }
+    }
+
+    /// The camera behind and above the car, looking along its heading.
+    pub fn chase(&self, camera: &mut Camera) {
+        let (forward, _) = self.axes();
+        let [x, y, z] = self.position;
+        camera.origin = [
+            x - forward[0] * CHASE_BACK,
+            y + CHASE_UP,
+            z - forward[2] * CHASE_BACK,
+        ];
+        camera.yaw = self.heading;
+        camera.pitch = CHASE_PITCH;
+    }
+}
+
+/// The chase camera's place: metres behind the car and above it, and its pitch.
+const CHASE_BACK: f32 = 7.0;
+const CHASE_UP: f32 = 2.4;
+const CHASE_PITCH: f32 = -10.0;
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 0.0 {
+        v.map(|x| x / len)
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+/// The side of the surface's cells, in metres.
+const CELL: f32 = 8.0;
+
+/// The scene's surfaces a car drives on around a point, for their heights: the
+/// triangles of its roads and ground at each placement's first LOD, those not near
+/// vertical, in a square around the point.
+pub struct Surface {
+    /// The square's corner (x, z) and its side in cells.
+    min: [f32; 2],
+    side: usize,
+    triangles: Vec<[[f32; 3]; 3]>,
+    /// The triangles over each cell, row by row.
+    cells: Vec<Vec<u32>>,
+}
+
+impl Surface {
+    /// The surfaces of `scene` within `reach` metres (along x and z) of `centre`.
+    pub fn new(scene: &Scene, centre: [f32; 2], reach: f32) -> Self {
+        let side = ((2.0 * reach / CELL).ceil() as usize).max(1);
+        let min = [centre[0] - reach, centre[1] - reach];
+        let max = [min[0] + side as f32 * CELL, min[1] + side as f32 * CELL];
+        let mut s = Self {
+            min,
+            side,
+            triangles: Vec::new(),
+            cells: vec![Vec::new(); side * side],
+        };
+        let boxes = cull::instance_bounds(scene);
+        let near = |i: usize| {
+            boxes.get(i).copied().flatten().is_some_and(|b| {
+                b[0][0] <= max[0] && b[1][0] >= min[0] && b[0][2] <= max[1] && b[1][2] >= min[1]
+            })
+        };
+        for d in &scene.draws {
+            // Roads and the ground: what a car drives on. Kerbs, pavements and the
+            // rest are for collision to settle, with physics.
+            if !matches!(
+                d.shading,
+                Shading::Asphalt(_) | Shading::Grey { .. } | Shading::Ground
+            ) {
+                continue;
+            }
+            let first = d.first_instance as usize;
+            for i in first..first + d.instance_count as usize {
+                let first_lod = scene.lods.get(i).map_or(0, |l| l.first);
+                if d.lod != first_lod || !near(i) {
+                    continue;
+                }
+                let Some(m) = scene.instances.get(i) else {
+                    continue;
+                };
+                let place = |v: [f32; 3]| {
+                    [0, 4, 8].map(|row| {
+                        m[row] * v[0] + m[row + 1] * v[1] + m[row + 2] * v[2] + m[row + 3]
+                    })
+                };
+                let start = d.first_index as usize;
+                let end = (start + d.index_count as usize).min(scene.indices.len());
+                for t in scene.indices[start..end].as_chunks::<3>().0 {
+                    let vertex = |k: usize| {
+                        let at = i64::from(t[k]) + i64::from(d.vertex_offset);
+                        usize::try_from(at)
+                            .ok()
+                            .and_then(|at| scene.positions.get(at))
+                            .copied()
+                    };
+                    let (Some(a), Some(b), Some(c)) = (vertex(0), vertex(1), vertex(2)) else {
+                        continue;
+                    };
+                    s.add([place(a), place(b), place(c)]);
+                }
+            }
+        }
+        s
+    }
+
+    /// Adds triangle `t` (in world space) to the cells under it, unless it is near
+    /// vertical (a wall) or degenerate.
+    fn add(&mut self, t: [[f32; 3]; 3]) {
+        let e1 = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
+        let e2 = [0, 1, 2].map(|k| t[2][k] - t[0][k]);
+        let n = cross(e1, e2);
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len.is_nan() || len <= 0.0 || n[1].abs() < 0.3 * len {
+            return;
+        }
+        let cell = |v: f32, min: f32| ((v - min) / CELL).floor();
+        let range = |k: usize, m: usize| {
+            let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
+            let hi = t.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max);
+            let (lo, hi) = (cell(lo, self.min[m]), cell(hi, self.min[m]));
+            let last = self.side as f32 - 1.0;
+            (lo <= last && hi >= 0.0).then(|| (lo.max(0.0) as usize, hi.min(last) as usize))
+        };
+        let (Some((x0, x1)), Some((z0, z1))) = (range(0, 0), range(2, 1)) else {
+            return;
+        };
+        let index = self.triangles.len() as u32;
+        self.triangles.push(t);
+        for row in z0..=z1 {
+            for column in x0..=x1 {
+                self.cells[row * self.side + column].push(index);
+            }
+        }
+    }
+
+    /// The highest surface at (`x`, `z`) no higher than `ceiling`, if any.
+    pub fn height(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
+        let column = ((x - self.min[0]) / CELL).floor();
+        let row = ((z - self.min[1]) / CELL).floor();
+        let side = self.side as f32;
+        if !(0.0..side).contains(&column) || !(0.0..side).contains(&row) {
+            return None;
+        }
+        let cell = &self.cells[row as usize * self.side + column as usize];
+        cell.iter()
+            .filter_map(|&i| on(&self.triangles[i as usize], x, z))
+            .filter(|&y| y <= ceiling)
+            .reduce(f32::max)
+    }
+
+    /// How many triangles it holds.
+    pub fn len(&self) -> usize {
+        self.triangles.len()
+    }
+}
+
+/// The height of triangle `t` at (`x`, `z`), if that point is over it.
+fn on(t: &[[f32; 3]; 3], x: f32, z: f32) -> Option<f32> {
+    let [a, b, c] = t;
+    let det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det;
+    let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det;
+    let w = 1.0 - u - v;
+    const SLACK: f32 = -1e-5;
+    (u >= SLACK && v >= SLACK && w >= SLACK).then(|| u * a[1] + v * b[1] + w * c[1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nfsh_render::scene::{Draw, Lods};
+
+    const GTR: Handling = Handling {
+        mass: 1740.0,
+        wheelbase: 2.782,
+        top_speed: 230.0 / 3.6,
+        max_steer: 35.0,
+    };
+
+    fn held(throttle: bool, brake: bool, left: bool, right: bool) -> Input {
+        Input {
+            throttle,
+            brake,
+            left,
+            right,
+        }
+    }
+
+    fn run(car: &mut Car, input: Input, seconds: f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            car.step(&GTR, input, 1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn throttle_reaches_the_top_speed_and_no_more() {
+        let mut car = Car::new([0.0; 3], 0.0);
+        run(&mut car, held(true, false, false, false), 1.0);
+        // 7 m/s² from rest, a little less as it gathers speed.
+        assert!(car.speed > 6.5 && car.speed < 7.0, "{}", car.speed);
+        assert!(car.position[2] > 3.0 && car.position[0].abs() < 1e-4);
+        run(&mut car, held(true, false, false, false), 120.0);
+        assert!(car.speed <= GTR.top_speed && car.speed > GTR.top_speed * 0.98);
+    }
+
+    #[test]
+    fn braking_stops_then_reverses_and_coasting_stops() {
+        let mut car = Car::new([0.0; 3], 90.0);
+        car.speed = 20.0;
+        run(
+            &mut car,
+            held(false, true, false, false),
+            20.0 / BRAKING + 0.05,
+        );
+        // Through rest the brake held backs the car up, to its reverse top speed.
+        assert!(car.speed <= 0.0);
+        run(&mut car, held(false, true, false, false), 10.0);
+        assert!((car.speed + REVERSE_TOP).abs() < 0.1, "{}", car.speed);
+        // Heading 90° is +x: it went that way, then back.
+        run(&mut car, Input::default(), 10.0);
+        assert_eq!(car.speed, 0.0);
+        car.speed = 3.0;
+        run(&mut car, Input::default(), 3.0);
+        assert_eq!(car.speed, 0.0);
+    }
+
+    #[test]
+    fn steering_turns_the_way_held_tighter_when_slow() {
+        let turned = |speed: f32, right: bool| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            car.speed = speed;
+            run(&mut car, held(false, false, !right, right), 1.0);
+            (car.heading + 180.0).rem_euclid(360.0) - 180.0
+        };
+        // Right is towards +x: the heading grows.
+        assert!(turned(10.0, true) > 0.0 && turned(10.0, false) < 0.0);
+        // At rest it doesn't turn; the yaw rate peaks at moderate speed and the lock
+        // closes at high speed, so the turning circle widens with speed.
+        assert_eq!(turned(0.0, true), 0.0);
+        let radius = |v: f32| v / turned(v, true).to_radians();
+        assert!(radius(40.0) > radius(10.0));
+        // Released, the wheels come back straight.
+        let mut car = Car::new([0.0; 3], 0.0);
+        run(&mut car, held(false, false, false, true), 1.0);
+        run(&mut car, Input::default(), 1.0);
+        assert_eq!(car.steer, 0.0);
+    }
+
+    /// A scene of one placed quad, 20 m square, rising 1 m along +z, at height 5.
+    fn ramp(at: [f32; 3]) -> Scene {
+        let mut s = Scene {
+            positions: vec![
+                [-10.0, 0.0, -10.0],
+                [10.0, 0.0, -10.0],
+                [10.0, 1.0, 10.0],
+                [-10.0, 1.0, 10.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            instances: vec![[
+                1.0, 0.0, 0.0, at[0], 0.0, 1.0, 0.0, at[1], 0.0, 0.0, 1.0, at[2],
+            ]],
+            lods: vec![Lods::ONE],
+            ..Default::default()
+        };
+        s.draws.push(Draw {
+            first_index: 0,
+            index_count: 6,
+            vertex_offset: 0,
+            first_instance: 0,
+            instance_count: 1,
+            lod: 0,
+            texture: None,
+            layers: [None; 6],
+            normal_map: None,
+            shading: Shading::Ground,
+        });
+        s
+    }
+
+    #[test]
+    fn the_car_stands_on_the_surface_under_it() {
+        let scene = ramp([100.0, 5.0, 200.0]);
+        let surface = Surface::new(&scene, [100.0, 200.0], 50.0);
+        assert_eq!(surface.len(), 2);
+        let h = surface.height(100.0, 200.0, 100.0).unwrap();
+        assert!((h - 5.5).abs() < 1e-4);
+        // Not above the ceiling, not off the quad, not off the square.
+        assert_eq!(surface.height(100.0, 200.0, 5.0), None);
+        assert_eq!(surface.height(115.0, 200.0, 100.0), None);
+        assert_eq!(surface.height(1000.0, 200.0, 100.0), None);
+        // Facing +z up the ramp, the car is set on it, nose up.
+        let mut car = Car::new([100.0, 6.0, 200.0], 0.0);
+        let t = car.transform(&surface, &GTR);
+        assert!((t.trans[1] - 5.5).abs() < 1e-4);
+        assert!(t.forward[1] > 0.04 && t.up[1] > 0.99);
+        assert!(t.right[1].abs() < 1e-4);
+        // Off the surface it keeps its height, level.
+        let mut away = Car::new([500.0, 3.0, 500.0], 0.0);
+        let t = away.transform(&surface, &GTR);
+        assert_eq!((t.trans[1], t.up), (3.0, [0.0, 1.0, 0.0]));
+    }
+}

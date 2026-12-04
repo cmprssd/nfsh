@@ -4,6 +4,7 @@
 use frostbite::level::{Mesh, Placement, Transform, Zone};
 use frostbite::mesh::{Frame, Geometry, Switches};
 use frostbite::texture::{Kind, Texture};
+use nfsh_render::cull;
 use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{Camera, Gpu, Light, Target, ZoneRenderer};
@@ -386,6 +387,58 @@ fn draws_a_placed_mesh_where_the_camera_sees_it() {
         .render(|cmd| renderer.record(cmd, &away, extent, &LIGHT))
         .unwrap();
     assert!(rgba.chunks(4).all(|p| p == [0, 0, 0, 255]));
+}
+
+#[test]
+fn a_placed_instance_is_drawn_and_culled_where_it_is_moved() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[]);
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    // A car: placed after the zone's meshes (here none), 5 m ahead.
+    let mut scene = scene::build(&zone, |_| unreachable!());
+    let mut ahead = Transform::IDENTITY;
+    ahead.trans = [0.0, 0.0, 5.0];
+    let i = scene::place(&mut scene, "car", Model::whole(vec![section]), &ahead).unwrap();
+    assert_eq!((i, scene.instances.len(), scene.bounds), (0, 1, None));
+    let local = cull::local_bounds(&scene, i).unwrap();
+    assert_eq!(local, [[-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]]);
+    let mut renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let front = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let back = Camera::new([0.0; 3], 180.0, 0.0, W, H);
+    let mut draw = |renderer: &mut ZoneRenderer, camera: &Camera| {
+        let moves = renderer.take_moves();
+        let renderer = &*renderer;
+        let rgba = target
+            .render_after(
+                |cmd| renderer.upload_moves(cmd, &moves),
+                |cmd| renderer.record(cmd, camera, extent, &LIGHT),
+            )
+            .unwrap();
+        pixel(&rgba, W / 2, H / 2)[0] > 40
+    };
+    assert!(draw(&mut renderer, &front));
+    assert!(!draw(&mut renderer, &back));
+    // Moved behind the camera: drawn there (its box moved too, or it would be culled
+    // where it was), gone from ahead.
+    let mut behind = Transform::IDENTITY;
+    behind.trans = [0.0, 0.0, -5.0];
+    renderer.move_instance(i, scene::instance(&behind), &local);
+    assert!(draw(&mut renderer, &back));
+    assert!(!draw(&mut renderer, &front));
 }
 
 #[test]

@@ -26,6 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot.
 - `fly.rs`: free-flying camera controller for `view`.
+- `drive.rs`: `view --drive`: arcade car kinematics, the road and ground heights under it, chase camera.
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -59,6 +60,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space.
+- `vehicle.rs`: a car's ebx: its body mesh and handling (mass, wheelbase, top speed, steering lock).
 
 ## nfsh's store (`crates/frostbite/src`)
 
@@ -79,8 +81,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/frame.rs`: `FrameLoop`, frames in flight, GPU timing, presenting.
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
-- `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section.
-- `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals.
+- `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
+  `place` adds one more model (the car).
+- `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 

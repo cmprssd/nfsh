@@ -7,7 +7,8 @@
 //! path (crate::path) instead, and the frame times along it and the time to the first
 //! frame are printed at its end; `--headless` draws that path without a window, and
 //! `--frames DIR` also writes its frames there as PNGs, 30 a second of path time, for
-//! a video.
+//! a video. With `--drive`, a car is set where the camera starts and the keys drive it
+//! (crate::drive), the camera following it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+use crate::drive::{Driving, Input};
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
@@ -80,6 +82,8 @@ pub struct Options {
     pub headless: bool,
     /// A folder to write the headless path's frames to, `00000.png` onwards.
     pub frames: Option<PathBuf>,
+    /// Drive a car from the camera's start, the camera following it.
+    pub drive: bool,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -93,12 +97,14 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 }
 
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night] [--no-sky]
-/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]`: a path is not a screenshot, only a path
-/// is drawn headless, and only a headless path writes its frames.
+/// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]] [--drive]`: a path is
+/// not a screenshot, only a path is drawn headless, only a headless path writes its
+/// frames, and a path is not driven.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
+    let mut drive = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -111,6 +117,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--path" => path = Some(PathBuf::from(it.next()?)),
             "--headless" => headless = true,
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
+            "--drive" => drive = true,
             _ if a.starts_with("--") => return None,
             _ => positional.push(a),
         }
@@ -121,6 +128,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     if (path.is_some() && shot.is_some())
         || (headless && path.is_none())
         || (frames.is_some() && !headless)
+        || (drive && path.is_some())
     {
         return None;
     }
@@ -136,14 +144,35 @@ pub fn options(args: &[String]) -> Option<Options> {
         path,
         headless,
         frames,
+        drive,
     })
 }
 
-/// The camera `o` asks for, else the overview of `scene`.
-fn start_camera(o: &Options, scene: &Scene, (width, height): (u32, u32)) -> Camera {
-    match o.camera {
+/// The camera `o` asks for, else the overview of `scene`; behind the car when one is
+/// driven.
+fn start_camera(
+    o: &Options,
+    scene: &Scene,
+    driving: Option<&Driving>,
+    (width, height): (u32, u32),
+) -> Camera {
+    let mut camera = match o.camera {
         Some([x, y, z, yaw, pitch]) => Camera::new([x, y, z], yaw, pitch, width, height),
         None => scene::overview(scene, width, height),
+    };
+    if let Some(d) = driving {
+        d.car.chase(&mut camera);
+    }
+    camera
+}
+
+/// Where the car starts and its heading: the camera's start, else over the middle of
+/// the scene's placements, facing +z.
+fn car_start(o: &Options, scene: &Scene) -> ([f32; 3], f32) {
+    match (o.camera, scene.bounds) {
+        (Some([x, y, z, yaw, _]), _) => ([x, y, z], yaw),
+        (None, Some((lo, hi))) => ([0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0), 0.0),
+        (None, None) => ([0.0; 3], 0.0),
     }
 }
 
@@ -301,12 +330,27 @@ pub fn run(o: &Options) -> Result<String, String> {
     let opening = Instant::now();
     let store = Store::open(&o.store).map_err(|e| e.to_string())?;
     eprintln!("store opened in {:.2} s", opening.elapsed().as_secs_f64());
-    let scene = load(&store, &name, o.rings).map_err(|e| e.to_string())?;
+    let mut scene = load(&store, &name, o.rings).map_err(|e| e.to_string())?;
+    let driving = if o.drive {
+        let (start, heading) = car_start(o, &scene);
+        Some(Driving::new(&store, &mut scene, start, heading)?)
+    } else {
+        None
+    };
     let times = Times::read(&store);
     match (&o.shot, &path) {
-        (Some(png), _) => shot(o, &store, &scene, &times, png),
+        (Some(png), _) => shot(o, &store, &scene, driving.as_ref(), &times, png),
         (None, Some(path)) if o.headless => headless(o, &store, &scene, &times, path, started),
-        _ => window(o, &name, &store, &scene, &times, path.as_ref(), started),
+        _ => window(
+            o,
+            &name,
+            &store,
+            &scene,
+            driving,
+            &times,
+            path.as_ref(),
+            started,
+        ),
     }
 }
 
@@ -945,6 +989,7 @@ fn shot(
     o: &Options,
     store: &Store,
     scene: &Scene,
+    driving: Option<&Driving>,
     times: &Times,
     png: &Path,
 ) -> Result<String, String> {
@@ -953,7 +998,7 @@ fn shot(
     let wanted = Times::wanted(o, false);
     let renderer = renderer(&gpu, store, scene, Target::COLOR_FORMAT, times, wanted)?;
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
-    let camera = start_camera(o, scene, SIZE);
+    let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
     let time = usize::from(night);
     let pixels = target
@@ -984,11 +1029,13 @@ fn write_png(path: &Path, (width, height): (u32, u32), rgba: &[u8]) -> Result<()
     writer.finish().map_err(|e| error(&e))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn window(
     o: &Options,
     name: &str,
     store: &Store,
     scene: &Scene,
+    driving: Option<Driving>,
     times: &Times,
     path: Option<&CameraPath>,
     started: Instant,
@@ -999,6 +1046,7 @@ fn window(
         options: o,
         store,
         scene,
+        driving,
         times,
         night: o.night,
         view: None,
@@ -1038,6 +1086,8 @@ struct App<'a> {
     options: &'a Options,
     store: &'a Store,
     scene: &'a Scene,
+    /// The car to drive, until the window opens and its view takes it.
+    driving: Option<Driving>,
     times: &'a Times,
     /// Tealnight rather than midday.
     night: bool,
@@ -1062,13 +1112,15 @@ struct View {
     window: Window,
     camera: Camera,
     keys: Keys,
+    /// The car the keys drive, the camera following it; none to fly.
+    driving: Option<Driving>,
     last_frame: Instant,
     /// Frame times and GPU times since the title was last updated.
     shown: (Instant, Vec<f64>, Vec<f32>),
 }
 
 impl App<'_> {
-    fn open(&self, event_loop: &ActiveEventLoop) -> Result<View, String> {
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<View, String> {
         let window = event_loop
             .create_window(
                 Window::default_attributes()
@@ -1108,9 +1160,15 @@ impl App<'_> {
             renderer,
             frames: FrameLoop::new(&gpu).map_err(|e| e.to_string())?,
             swapchain,
-            camera: start_camera(self.options, self.scene, (extent.width, extent.height)),
+            camera: start_camera(
+                self.options,
+                self.scene,
+                self.driving.as_ref(),
+                (extent.width, extent.height),
+            ),
             window,
             keys: Keys::default(),
+            driving: self.driving.take(),
             last_frame: now,
             shown: (now, Vec::new(), Vec::new()),
         })
@@ -1142,18 +1200,40 @@ impl View {
                 let [x, y, z, yaw, pitch] = path.at((now - began).as_secs_f64());
                 (self.camera.origin, self.camera.yaw, self.camera.pitch) = ([x, y, z], yaw, pitch);
             }
-            // A stall (the window dragged, a breakpoint) must not fling the camera away.
-            None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
+            // A stall (the window dragged, a breakpoint) must not fling the camera
+            // away, nor the car.
+            None => match &mut self.driving {
+                Some(d) => {
+                    let k = self.keys;
+                    let input = Input {
+                        throttle: k.forward,
+                        brake: k.back,
+                        left: k.left,
+                        right: k.right,
+                    };
+                    let instance = d.step(input, dt.as_secs_f32().min(0.1));
+                    // Moved every frame, still or not: a frame that isn't presented
+                    // loses its moves.
+                    self.renderer
+                        .zone
+                        .move_instance(d.instance, instance, &d.local);
+                    d.car.chase(&mut self.camera);
+                }
+                None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
+            },
         }
         let extent = self.swapchain.extent;
         if extent.width == 0 || extent.height == 0 {
             return Ok(dt);
         }
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
+        let moves = self.renderer.zone.take_moves();
         let (renderer, camera) = (&self.renderer, &self.camera);
-        match self.frames.present(&self.swapchain, |cmd, extent| {
-            renderer.record(cmd, camera, extent, times, time)
-        })? {
+        match self.frames.present(
+            &self.swapchain,
+            |cmd| renderer.zone.upload_moves(cmd, &moves),
+            |cmd, extent| renderer.record(cmd, camera, extent, times, time),
+        )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
                 self.shown.2.extend(gpu_ms);
@@ -1387,6 +1467,14 @@ mod tests {
         assert!(options(&args("store 495 --path p.path --frames out")).is_none());
         assert!(options(&args("store 495 --shot z.png --frames out")).is_none());
         assert!(options(&args("store 495 --path p.path --headless --frames")).is_none());
+        // A car is driven in the window or a shot, not along a path.
+        assert!(
+            options(&args("store 495 --drive --shot z.png"))
+                .unwrap()
+                .drive
+        );
+        assert!(!options(&args("store 495")).unwrap().drive);
+        assert!(options(&args("store 495 --drive --path p.path")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());
         assert!(options(&args("store 495 --fast")).is_none());
