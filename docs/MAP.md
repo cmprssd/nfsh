@@ -82,7 +82,10 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
   (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`).
-- `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space; a
+- `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
+  blueprint's interface sets its controller (`of_model`), in candela, reach and cone.
+- `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
+  with the layer objects only the zone's connections name (`connected`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
   zone streamer (`Streamer`: `around`, the zones a route passes `along`).
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
@@ -125,7 +128,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun and sky lighting, tonemap.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, sky and lamp lighting, tonemap.
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
 - `src/resource.rs`: buffers, images, offscreen target (RAII).
@@ -136,6 +139,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
   `place` adds one more model (the car); `look` and `car_look`, how a material is drawn.
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
+- `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
+  listing each cell's lights (`grid`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow.

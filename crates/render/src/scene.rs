@@ -468,6 +468,8 @@ pub struct Scene {
     /// out.
     pub failed: Vec<(String, String)>,
     pub placements_left_out: usize,
+    /// The lights the zone places ([`crate::lamps`]).
+    pub lights: Vec<frostbite::lights::Light>,
 }
 
 /// A mesh as [`build`] takes it: its sections, of all its LODs, and when they take
@@ -639,7 +641,10 @@ pub fn drawn_meshes(zone: &Zone) -> Vec<usize> {
 /// The draws for `zone`, its meshes from `load`. A mesh that fails to load, or has no
 /// triangles, is left out and listed.
 pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model>) -> Scene {
-    let mut scene = Scene::default();
+    let mut scene = Scene {
+        lights: zone.lights.clone(),
+        ..Scene::default()
+    };
     let mut texture_index = HashMap::new();
     let mut by_mesh: Vec<Vec<&Transform>> = vec![Vec::new(); zone.meshes.len()];
     for p in &zone.placements {
@@ -1963,23 +1968,25 @@ mod tests {
         let scene = build(&zone, |m| lods(&mut meshes, m, noise));
         assert_eq!(scene.failed, []);
         // Counted on the owner's store, 2026-10-31; the textures again on 2026-11-01,
-        // with the normal maps (109 of them).
-        assert_eq!(zone.placements.len(), 2171);
+        // with the normal maps (109 of them). 2026-12-05: with what only the zone's
+        // connections name (its lamps and more), 143 placements more.
+        assert_eq!(zone.placements.len(), 2314);
         // 2026-11-16: less the trees' 20 shadow casters (75 over every LOD, 55,508
-        // triangles), which shared the foliage's textures.
+        // triangles), which shared the foliage's textures; 40 more with the lamps.
         let first: Vec<_> = scene.draws.iter().filter(|d| d.lod == 0).collect();
-        assert_eq!(first.len(), 760);
+        assert_eq!(first.len(), 800);
         // 238 textures at the first LODs; the far roads' baked colours add 37, and
         // the far trees' and bushes' colours and normal maps (2026-11-19) 46, and the
-        // wood walls' colours, which their shader presets name (2026-11-19), 3.
-        assert_eq!(scene.textures.len(), 324);
-        assert_eq!(scene.instances.len(), 2171);
-        assert_eq!(scene.triangles(), 3_933_324);
+        // wood walls' colours, which their shader presets name (2026-11-19), 3; the
+        // lamps and the rest the connections name, 8 (2026-12-05).
+        assert_eq!(scene.textures.len(), 332);
+        assert_eq!(scene.instances.len(), 2314);
+        assert_eq!(scene.triangles(), 4_613_136);
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
-        // vertices again as the first LODs' 1,356,354.
+        // vertices again as the first LODs' 1,356,354; 2026-12-05, with the lamps.
         let lods = scene.lods.iter().map(|l| usize::from(l.count));
-        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2043, 6061));
-        assert_eq!(scene.positions.len(), 2_011_727);
+        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2151, 6490));
+        assert_eq!(scene.positions.len(), 2_097_777);
     }
 
     /// The speedway's wood walls, from the store `NFSH_STORE` points at: their
@@ -2074,15 +2081,17 @@ mod tests {
         // layers add 22 textures, and the normal maps 132. The far roads' baked
         // colours (2026-11-03) add 67.
         // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
-        // and 23 meshes of cat's eyes alone are left out since 2026-12-05.
-        assert_eq!(count, [1024, 0, 0, 88, 130]);
+        // and 23 meshes of cat's eyes alone are left out since 2026-12-05. What only
+        // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
+        assert_eq!(count, [1064, 0, 0, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.
         assert_eq!((weighed.len(), blue), (77, 67));
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
-        // cat's eyes' texture went with them (2026-12-05).
-        assert_eq!(scene.textures.len(), 425);
+        // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
+        // the zone's connections name add 8 (2026-12-05).
+        assert_eq!(scene.textures.len(), 433);
     }
 }

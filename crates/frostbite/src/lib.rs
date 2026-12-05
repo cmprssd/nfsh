@@ -19,6 +19,7 @@ pub mod install;
 pub mod layers;
 pub mod level;
 pub mod lighting;
+pub mod lights;
 pub mod mesh;
 pub mod oodle;
 pub mod plan;

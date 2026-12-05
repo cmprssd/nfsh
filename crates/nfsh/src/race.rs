@@ -31,6 +31,12 @@ pub const BACK_TIME: f32 = 1.5;
 pub const BACK_SPEED: f32 = 4.0;
 /// Below this speed, m/s, a rival pressing on is getting nowhere.
 pub const CRAWL: f32 = 1.0;
+/// Seconds of racing without reaching a new path point before a rival is put back
+/// on its path, [`RECOVER_AHEAD`] points on from the last it reached, facing along
+/// it (decided by Claude, pending review: Heat's AI recovery isn't read; backing
+/// away alone can leave a car wedged between props for good).
+pub const RECOVER_TIME: f32 = 10.0;
+pub const RECOVER_AHEAD: usize = 2;
 
 /// A rival: its car, driven along the race's path ([`Follower`], unstuck by
 /// [`Unstick`]), and its own run of the race.
@@ -39,6 +45,7 @@ pub struct Rival {
     pub run: Run,
     pub follow: Follower,
     pub unstick: Unstick,
+    pub recover: Recover,
 }
 
 impl Rival {
@@ -46,6 +53,48 @@ impl Rival {
     pub fn input(&mut self) -> Input {
         let raw = self.follow.input(&self.d.car, &self.d.handling, &self.run);
         self.unstick.input(&self.d.car, raw)
+    }
+
+    /// Puts the car back on its path when [`Recover`] says it is stuck; where, if so.
+    pub fn recovered(&mut self) -> Option<[f32; 3]> {
+        let racing = self.run.started() && self.run.finished.is_none();
+        let (at, heading) = self
+            .recover
+            .tick(&self.follow, racing, self.run.race.laps > 1)?;
+        self.d.put(at, heading);
+        self.unstick = Unstick::default();
+        Some(at)
+    }
+}
+
+/// Watches a car's progress along its path: after [`RECOVER_TIME`] racing without
+/// reaching a new point, where to put it back and its heading.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Recover {
+    along: usize,
+    idle: f32,
+}
+
+impl Recover {
+    pub fn tick(&mut self, f: &Follower, racing: bool, circuit: bool) -> Option<([f32; 3], f32)> {
+        if !racing || f.along != self.along || f.path.len() < 2 {
+            self.along = f.along;
+            self.idle = 0.0;
+            return None;
+        }
+        self.idle += TICK;
+        if self.idle < RECOVER_TIME {
+            return None;
+        }
+        self.idle = 0.0;
+        let mut j = f.ahead(f.along, RECOVER_AHEAD, circuit);
+        let mut k = f.ahead(j, 1, circuit);
+        if k == j {
+            (j, k) = (j - 1, j);
+        }
+        let (a, b) = (f.path[j], f.path[k]);
+        let heading = (b[0] - a[0]).atan2(b[2] - a[2]).to_degrees();
+        Some((a, heading))
     }
 }
 
@@ -771,6 +820,31 @@ mod tests {
             "{passed:?}"
         );
         assert_eq!(passed.len(), 12);
+    }
+
+    #[test]
+    fn a_rival_stuck_off_its_path_is_put_back_on_it_facing_along() {
+        let follow = Follower::new(&sprint());
+        let mut r = Recover::default();
+        let ticks = (RECOVER_TIME / TICK).ceil() as usize;
+        // Waiting on the grid before GO never counts.
+        for _ in 0..2 * ticks {
+            assert_eq!(r.tick(&follow, false, false), None);
+        }
+        // Racing without reaching a new point: put back once, after RECOVER_TIME.
+        let put: Vec<_> = (0..ticks + 1)
+            .filter_map(|_| r.tick(&follow, true, false))
+            .collect();
+        assert_eq!(put.len(), 1);
+        let (at, heading) = put[0];
+        assert_eq!(at, follow.path[RECOVER_AHEAD]);
+        assert!(heading.abs() < 1e-3, "{heading}");
+        // Progress resets the wait.
+        let mut on = follow.clone();
+        for k in 1..2 * ticks {
+            on.along = k;
+            assert_eq!(r.tick(&on, true, false), None);
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ const LIGHT: Light = Light {
     sun_light: [1.0; 3],
     sky: [0.3, 0.3, 0.4],
     ground: 0.05,
+    lamps: 0.0,
 };
 
 fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {

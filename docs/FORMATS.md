@@ -280,6 +280,16 @@ list is followed, recursively:
 A zone's `LayerReferenceObjectData` places its `_layer` partition's `LayerData`, which
 holds the placed objects (`ObjectReferenceObjectData`, prefabs, lights, effects).
 
+**Objects only the zone's connections name** (read 2026-12-05). The `LayerData`'s
+`Objects` list leaves some of the layer's objects out: in zone 494, 44 listed of 110
+`ObjectReferenceObjectData`, the street lamps among those left out. The zone's
+`SubWorldData` names them instead in its `PropertyConnections` (152 in zone 494, each
+an import into the `_layer` partition): its interface routes each lamp's `Color` (105),
+`Intensity` (30), `AttenuationRadius` (5) and one field not named yet (hash
+-1962433601, 12) to them, the interface's values left null (set as the level runs).
+The walk places every blueprint reference a connection's `Target` or `Source` names in
+a layer the zone places, once, where that layer is placed, unless the layer lists it.
+
 A `LinearTransform` is four `Vec3`: `right`, `up`, `forward` (the axes) and `trans`
 (the origin), in the parent's space; a point (x, y, z) goes to
 x·right + y·up + z·forward + trans. Placements in zones are in world coordinates
@@ -289,7 +299,8 @@ its parent was checked by hand on zone 495 (a tube light inside a tripod prefab)
 
 Checked on the whole city, 2026-10-31: all 232 zones walk with every reference
 resolved, placing 259,999 meshes; counted once per zone, 21,015 `RigidMeshAsset` and
-6,738 `CompositeMeshAsset`. Not followed yet (counted by `nfsh level`): lights,
+6,738 `CompositeMeshAsset`. With what only the connections name (2026-12-05): 275,550
+meshes, 21,463 and 7,439. Lights are read ("Lights" below). Not followed yet (counted by `nfsh level`):
 probe and emitter volumes, effects locators, sound locators, `ClothObjectBlueprint`
 (87) and the zones' lighting (`DynamicEnlightenEntityData`).
 
@@ -1662,6 +1673,43 @@ visual environment names an hour: the clock's hours are nfsh's (`lighting::KEYS`
 Each zone's `worldart_zs_<n>_midday` (and `_tealnight`, …) bundle holds the zone's
 precomputed indirect light for that time (a `LayerReferenceObjectData`, a
 `GiGridAssetSelectorData`, Enlighten data); not read yet.
+
+### Lights
+
+Read by `frostbite::lights` (2026-12-05) into each zone's `lights`. A lamp is an
+`ObjectBlueprint` (`worldassets_hashtag/common/lights/…`) whose `StaticModelEntityData`
+has these `Components`:
+
+- a `PartComponentData` whose `HealthStates` list the part intact (the first, `Health`
+  100) and broken; the intact one's `Objects` hold the light (`PbrSpotLightEntityData`
+  or `PbrSphereLightEntityData`, in the same partition) and a lens flare;
+- a `LightControllerEntityData` (`Intensity`, `AttenuationRadius`, `OuterAngle`,
+  `Color`, `RadiosityColorScale`, `CastShadowsEnable`), whose link sets the light.
+
+The blueprint's `PropertyConnections` route its interface's `DataField`s to the
+controller; a field's `Id` is the hash of its name (`name_hash`), its `Value` a string
+("13000", "(1,1,1)", "True"). Where the controller is routed a field the interface's
+value holds, else its own. The light's own values are what the controller then
+overrides:
+
+| lamp | light's own | interface (controller) |
+|------|-------------|------------------------|
+| `lgt_brk_streetlights_single_03_10m` | spot, 1,500 lm, 10 m, inner 160°, outer 179°, IES `ies_hps_70w_115_07s_r2_dg` as a mask | 13,000 lm, 40 m, outer 179°, white, radiosity ×10 |
+| `lgt_nc_walllight_02` | spot | 4,000 lm, 20 m, outer 179°, radiosity ×3 |
+
+A light's `Transform` is in the model's space (the part's `Transform` between, the
+identity in those read). Every lamp's light has `forward` straight up (+y), so the
+beam is taken to point along -forward, down; the one spot placed alone in zone 494
+(the casino's back entrance) then lights its wall from below. The angles are whole
+cone angles in degrees. `LightUnit` is `LuminousPower` (lumens): a spot's intensity is
+taken as lumens over π candela and a sphere's over 4π, as Frostbite converts them,
+so the cone's width doesn't change how bright it is. `Dimmer` multiplies it.
+
+Zone 494 places 126 lights (2026-12-05): its eleven 10 m street lamps, 24 tube lights
+at 15,000 lm, floodlights of 8,000 to 66,000 lm reaching 30 to 60 m, wall lights and 8
+spheres of 50 lm. Not read: the IES profiles (each a mask over the cone), shadows,
+volumetrics, the radiosity scale, the lens flares, and the zone's interface values
+routed to the lamps at run time.
 
 ### Sky
 

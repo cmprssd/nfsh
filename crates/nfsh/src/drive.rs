@@ -473,6 +473,7 @@ impl Driving {
                 follow: crate::race::Follower::new(&fresh.race),
                 run: fresh.clone(),
                 unstick: Default::default(),
+                recover: Default::default(),
             });
         }
         let racers = run.race.racers;
@@ -508,6 +509,12 @@ impl Driving {
             let r = &mut self.rivals[k];
             let input = r.input();
             r.d.tick(input);
+            if let Some(at) = r.recovered() {
+                eprintln!(
+                    "  race: {} put back on its path at [{:.1}, {:.1}, {:.1}]",
+                    r.d.name, at[0], at[1], at[2]
+                );
+            }
             collide_cars(
                 Meeting {
                     car: &mut self.car,

@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-12-05
+
+### Added
+
+- **Street lamps light Palm City at night.** Each lamp's light is read from Heat's
+  data as its blueprint sets it (a 10 m street lamp: 13,000 lm reaching 40 m, beam
+  down) and lights the road, walls and trees under it from dusk to dawn, with
+  Frostbite's falloff; zone 494 has 126 lights. Shaped by their cones, not yet by their
+  IES profiles.
+
+### Fixed
+
+- **The lamps and the rest a zone names only through its connections are drawn**:
+  objects a zone's layer leaves out of its list, which the zone's own connections
+  name, were never placed: Palm City's street lamps among them, 15,551 placements
+  across the city.
+- **A rival wedged among props is put back on its path**: after 10 s of racing
+  without progress along its path, a rival is set back on it a few metres on, facing
+  along it. With the newly placed props, one of d7_sprintrace_16's rivals backed into
+  the same corner for good.
+
 ## [0.103.0] - 2026-12-05
 
 ### Added
