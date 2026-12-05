@@ -680,7 +680,8 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
 
 /// Adds `model` placed at each of `transforms`, its textures indexed in
 /// `texture_index` (each partition's index in [`Scene::textures`]). A model with no
-/// triangles is left out and listed: false.
+/// triangles is left out and listed: false. One with no sections at all (all of them
+/// never seen, as shadow casters and cat's eyes are) is left out unlisted: false.
 fn add_model(
     scene: &mut Scene,
     texture_index: &mut HashMap<[u8; 16], u32>,
@@ -691,6 +692,9 @@ fn add_model(
     let (first_vertex, first_index) = (scene.positions.len(), scene.indices.len());
     let first_draw = scene.draws.len();
     let first_instance = scene.instances.len() as u32;
+    if sections.is_empty() {
+        return false;
+    }
     for s in &sections {
         let g = &s.geometry;
         let vertex_offset = scene.positions.len() as i32;
@@ -1551,8 +1555,15 @@ mod tests {
     #[test]
     fn meshes_that_fail_are_listed_not_drawn() {
         let zone = Zone {
-            meshes: vec![mesh("broken"), mesh("empty"), mesh("good")],
-            placements: vec![at(0, 0.0), at(0, 1.0), at(1, 0.0), at(2, 5.0), at(9, 0.0)],
+            meshes: vec![mesh("broken"), mesh("empty"), mesh("good"), mesh("unseen")],
+            placements: vec![
+                at(0, 0.0),
+                at(0, 1.0),
+                at(1, 0.0),
+                at(2, 5.0),
+                at(3, 2.0),
+                at(9, 0.0),
+            ],
             ..Zone::default()
         };
         let scene = build(&zone, |m| match m.name.as_str() {
@@ -1564,6 +1575,7 @@ mod tests {
                 },
                 ..Section::default()
             }])),
+            "unseen" => Ok(Model::whole(Vec::new())),
             _ => Ok(Model::whole(vec![triangle()])),
         });
         assert_eq!(
@@ -2022,14 +2034,16 @@ mod tests {
         // 130 decals, 53 of them lines coloured by their vertices; the asphalt's
         // layers add 22 textures, and the normal maps 132. The far roads' baked
         // colours (2026-11-03) add 67.
-        // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16.
-        assert_eq!(count, [1047, 0, 0, 88, 130]);
+        // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
+        // and 23 meshes of cat's eyes alone are left out since 2026-12-05.
+        assert_eq!(count, [1024, 0, 0, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.
         assert_eq!((weighed.len(), blue), (77, 67));
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
-        // the wood walls' colours from their shader presets 3 (2026-11-19).
-        assert_eq!(scene.textures.len(), 426);
+        // the wood walls' colours from their shader presets 3 (2026-11-19); the
+        // cat's eyes' texture went with them (2026-12-05).
+        assert_eq!(scene.textures.len(), 425);
     }
 }
