@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.97.0] - 2026-12-05
+
+### Added
+
+- **Ramming cops raises the heat.** Hitting a cop in a chase faster than 5 m/s adds
+  Heat's collision heat, 120 times the heat level to the power 2.1 (120 at heat 1, 514
+  at heat 2, 3,524 at heat 5), and 20 rep, banked with the escape's (lost on a bust).
+  Each contact counts once: a cop held against the car scores one hit, not one a tick.
+  The pursuit says `pursuit: cop hit, heat +N, rep +N` on stderr.
+
 ## [0.96.0] - 2026-12-05
 
 ### Added

@@ -126,6 +126,9 @@ pub struct Pursuit {
     /// The heat score built: each whole second the cop has the player (in range, or
     /// out of it but not yet searching) adds [`Heat::chase`] at the heat level reached.
     pub score: i64,
+    /// The rep the player's hits on cops have scored ([`Pursuit::hit`]), banked with
+    /// the escape's.
+    pub hit_rep: i64,
     /// Ticks the cop has had the player.
     chased: u64,
     /// Whether the player is in the busting band now.
@@ -163,7 +166,26 @@ impl Pursuit {
         self.rules.as_ref().map_or(0, |h| {
             h.escape(self.chased())
                 .saturating_add(h.converted(self.score))
+                .saturating_add(self.hit_rep)
         })
+    }
+
+    /// The player, going `speed` m/s, has just hit a cop: faster than Heat's
+    /// [`Heat::hit_speed`] and while the pursuit runs, it adds [`Heat::collision`] at
+    /// the heat level reached to the score and [`Heat::collision_rep`] to the rep to
+    /// bank. Called once per contact (the caller tells a new one from a cop still
+    /// touching). The line to say, if it counted.
+    pub fn hit(&mut self, speed: f32) -> Option<String> {
+        let h = self.rules.as_ref()?;
+        // NaN is no speed: it fails the test.
+        let fast = speed.abs() > h.hit_speed;
+        if self.over() || !fast {
+            return None;
+        }
+        let (heat, rep) = (h.collision(h.level(self.score)), h.collision_rep());
+        self.score = self.score.saturating_add(heat);
+        self.hit_rep = self.hit_rep.saturating_add(rep);
+        Some(format!("pursuit: cop hit, heat +{heat}, rep +{rep}"))
     }
 
     /// Whether the pursuit is over, busted or escaped.
@@ -236,7 +258,7 @@ impl Pursuit {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use frostbite::powertrain::{MPH, Powertrain};
     use frostbite::suspension::Suspension;
@@ -327,6 +349,48 @@ mod tests {
             p.start_line("car_x", 29.6),
             "pursuit: started, car_x 30 m behind"
         );
+    }
+
+    /// Heat's heat values as the store holds them.
+    pub(crate) fn rules() -> Heat {
+        Heat {
+            thresholds: vec![0, 3000, 7600, 23700, 86300, 148800],
+            chase_score: 20,
+            chase_multiplier: 1.0,
+            escape_rep: 100,
+            escape_scale: 1.0,
+            escape_interval: 30.0,
+            conversion: 1.0,
+            collision_heat: 120,
+            collision_heat_multiplier: 1.0,
+            collision_rep: 20,
+            collision_rep_multiplier: 1.0,
+            hit_speed: 5.0,
+        }
+    }
+
+    #[test]
+    fn hitting_a_cop_adds_heat_and_rep() {
+        let mut p = Pursuit::with(Some(rules()));
+        assert_eq!(
+            p.hit(20.0).as_deref(),
+            Some("pursuit: cop hit, heat +120, rep +20")
+        );
+        assert_eq!((p.score, p.hit_rep), (120, 20));
+        // Banked with the escape: the heat converted and the hit's rep.
+        assert_eq!(p.escape_rep(), 120 + 20);
+        // Too slow (at or under 5 m/s, either way), NaN: no hit.
+        assert_eq!(p.hit(5.0), None);
+        assert_eq!(p.hit(-4.0), None);
+        assert_eq!(p.hit(f32::NAN), None);
+        // At heat 2, more heat for the same rep.
+        p.score = 3000;
+        p.hit(-20.0);
+        assert_eq!((p.score, p.hit_rep), (3514, 40));
+        // Over, or without Heat's values: nothing.
+        p.phase = Phase::Busted;
+        assert_eq!(p.hit(20.0), None);
+        assert_eq!(Pursuit::default().hit(20.0), None);
     }
 
     /// Ticks `p` for `seconds` with the cop `gap` metres off and the player at
