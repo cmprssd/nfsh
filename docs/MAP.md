@@ -24,7 +24,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
@@ -45,7 +45,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
   (`wind`) and the scrape along a wall, rendered beside the engine.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows and scrape by `view.rs`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, parked, joining by heat; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
@@ -83,7 +83,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
   (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`).
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes in world space; a
-  partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints).
+  partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
+  zone streamer (`Streamer`: `around`, the zones a route passes `along`).
+- `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
   sub-items matched to the blueprint's slots), paint; the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
@@ -101,8 +103,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), its spawn grid's slots
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
-  (`Info`, `parse_info`, `parse_paths`, `resample`), the countdown to GO (`countdown`),
-  every race's name.
+  (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
+  the countdown to GO (`countdown`), every race's name.
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);

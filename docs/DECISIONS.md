@@ -2906,3 +2906,42 @@ The "known limit" of "Races have rivals" (rivals stalling at the tight corners o
   at 300 s, and 5 gates or more each at its default 60 s (7 now; 3, 2 and 3 before).
   Heat's par is nearer a minute: the follower's speeds are cautious (bends at 7 m/s²
   of grip), a separate step.
+
+## 2026-12-05: A sprint is loaded along its route (decided by Claude, pending review)
+
+`view --drive --race` loaded one zone and its ring, with the car's surfaces gathered
+1 km around the start, so a sprint that left that zone ran off the world. Now the race's
+route decides what is loaded, settled from Heat's data:
+
+- **Which zones a route crosses**: from the art zones' streamer grid (`GridResource`,
+  read now: `docs/FORMATS.md`, "The zones' outlines"), each zone's outline on the
+  ground. The zones loaded are those whose outlines come within 150 m of a point the
+  race passes (`Race::route`: its grid slots, its event path, its gates), in the order
+  the route reaches them; ZONE and `--rings` are then unused. `d7_sprintrace_16`
+  (8.3 km): 24 zones (16 at 0 m; the 150 m keeps what stands across a border beside
+  the road, for 0.5 GB more).
+- **Loaded up front, not streamed**: no read in the frame loop, so no stall; the cost
+  is load time and memory. The car's surfaces are gathered along the route, 250 m
+  either side (`Surface::along`), not 1 km round the start; the ground is read only
+  under the route's zones (a tile within 150 m of their outlines), not their whole
+  bounding rectangle (809 tiles, 7.0 million triangles, against 1,486 and 12.8
+  million).
+- **A drawbridge's deck**: `d7_sprintrace_16` starts on Palmera Beach's drawbridge,
+  whose deck (`plot_drv_pbh_infra_drawbridge_02_mesh`) has a concrete shader, not a
+  road's, so it was dropped as overhead (30 m over the water's ground) and the grid
+  stood in a hole. Meshes Heat names `plot_drv_…` (drivable plots) are now gathered
+  with the roads whatever their shader.
+- **Memory on the devbox**: the store test's peak is 3.5 to 3.7 GB (the circuit's, one zone
+  and its ring: 1.4 GB); load 9.8 s, surfaces 8.1 s. A window uploads the scene to the
+  HD 630, whose memory is the same RAM, so the scene's vertices and indices (2.0 GiB
+  here) are now freed once uploaded (`scene::shed_geometry`), not held twice. Not
+  measured in a window (none opened unattended; a headless path can't be raced): if a
+  windowed sprint is still too big for 7.6 GiB, the next step is streaming the route's
+  zones round the car.
+- **Checked**: unit tests on the grid read (outlines, inside, distance, a bad grid), a
+  ground walk kept to some tiles, the surface along a route (on it, beside it, off it)
+  and a drivable plot's deck; store tests: the outlines (232, neighbours touching, zone
+  494's placements inside its own) and `view::tests::a_sprint_across_palm_city_is_driven_to_its_finish`,
+  where the player, driven as the rivals are, and the 3 rivals all finish
+  `d7_sprintrace_16` (rivals 10:25 to 11:10, the player 11:35, 4th): the follower's
+  cautious speeds, as on the circuit. `rivals_drive_a_circuit_of_palm_city` unchanged.

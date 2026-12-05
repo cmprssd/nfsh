@@ -179,7 +179,7 @@ pub const WORLD_ART: &str = "levels/mainlevel/worldart";
 pub const ART_ZONE: &str = "levels/mainlevel/worldart_zs_";
 
 /// A zone streamer's zones, and which border which, as the game streams them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Streamer {
     /// Each zone's bundle, lowercased (`levels/mainlevel/worldart_zs_495`); the
     /// streamer's regions follow its zones.
@@ -187,6 +187,9 @@ pub struct Streamer {
     /// For each of the first `neighbours.len()` zones, the zones bordering it, by
     /// index into `zones` (only valid indices are kept).
     pub neighbours: Vec<Vec<usize>>,
+    /// Each zone's outline on the ground, from the streamer's grid, in `zones`' order;
+    /// empty when the grid can't be read.
+    pub outlines: Vec<crate::zonegrid::Outline>,
 }
 
 impl Streamer {
@@ -220,6 +223,23 @@ impl Streamer {
             ring = next;
         }
         Some(out.into_iter().map(|z| self.zones[z].as_str()).collect())
+    }
+
+    /// The zones whose outlines come within `margin` metres (along x and z) of the
+    /// points `route` passes, in the order the route first comes near each: the zones
+    /// a drive along it needs. Empty when the outlines weren't read.
+    pub fn along(&self, route: &[[f32; 3]], margin: f32) -> Vec<&str> {
+        let mut out: Vec<usize> = Vec::new();
+        for p in route {
+            let mut near: Vec<(f32, usize)> = (self.outlines.iter().enumerate())
+                .filter(|(z, _)| !out.contains(z) && *z < self.zones.len())
+                .map(|(z, o)| (o.distance(p[0], p[2]), z))
+                .filter(|&(d, _)| d <= margin)
+                .collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            out.extend(near.into_iter().map(|(_, z)| z));
+        }
+        out.into_iter().map(|z| self.zones[z].as_str()).collect()
     }
 }
 
@@ -584,10 +604,34 @@ impl<'s> Level<'s> {
                     neighbours.push(list);
                 }
                 neighbours.truncate(zones.len());
-                return Ok(Streamer { zones, neighbours });
+                let outlines = match field(&p, info, "GridResource")? {
+                    Some(Value::ResourceRef(id)) => self.outlines(id, neighbours.len()),
+                    _ => Vec::new(),
+                };
+                return Ok(Streamer {
+                    zones,
+                    neighbours,
+                    outlines,
+                });
             }
         }
         bail!("{bundle}: no zone streamer of {prefix}<n>")
+    }
+
+    /// The zones' outlines in the grid resource `id`, if it reads and has one for each
+    /// of the `zones` zones with a neighbour list (the regions have neither); else none.
+    fn outlines(&mut self, id: u64, zones: usize) -> Vec<crate::zonegrid::Outline> {
+        let Some(at) = self.store.res_by_id(id) else {
+            return Vec::new();
+        };
+        match self
+            .entries
+            .read(at)
+            .and_then(|d| crate::zonegrid::parse(&d))
+        {
+            Ok(o) if o.len() == zones => o,
+            _ => Vec::new(),
+        }
     }
 
     /// Reads the partition `guid`, preferring the home superbundle's copy; `None` if
@@ -1486,6 +1530,7 @@ mod tests {
         Streamer {
             zones: ["a", "b", "c", "d", "region"].map(String::from).to_vec(),
             neighbours: vec![vec![1], vec![0], vec![1, 3], vec![2]],
+            outlines: Vec::new(),
         }
     }
 
@@ -1524,6 +1569,46 @@ mod tests {
             .collect();
         assert_eq!(ring, ["494", "466", "493", "495", "521", "522", "523"]);
         assert_eq!(near("494", 2).len(), 19);
+        // Each zone's outline, read 2026-12-05: about 800 m across, touching each
+        // neighbour's, and the garage zone's placements stand mostly inside its own.
+        assert_eq!(s.outlines.len(), 232);
+        assert!(s.outlines.iter().all(|o| (3..=12).contains(&o.edges.len())));
+        let touch = |a: usize, b: usize| {
+            (s.outlines[a].edges.iter())
+                .map(|e| s.outlines[b].distance(e[0], e[1]))
+                .fold(f32::INFINITY, f32::min)
+        };
+        // Of the 1,252 listed borders, the few whose outlines don't touch are two
+        // near misses in the city (80 m) and the 614 to 630 zones' (far-off pieces,
+        // whose lists name zones kilometres away).
+        let (mut pairs, mut apart) = (0, 0);
+        for (a, list) in s.neighbours.iter().enumerate() {
+            for &b in list {
+                pairs += 1;
+                apart += usize::from(touch(a, b) >= 1.0);
+            }
+        }
+        assert!(
+            pairs > 1200 && apart * 20 < pairs,
+            "{apart} of {pairs} apart"
+        );
+        let garage = s.zones.iter().position(|z| z.ends_with("_494")).unwrap();
+        let zone = level.zone(&s.zones[garage]).unwrap();
+        let inside = (zone.placements.iter())
+            .filter(|p| s.outlines[garage].contains(p.transform.trans[0], p.transform.trans[2]))
+            .count();
+        assert!(
+            inside * 10 > zone.placements.len() * 8,
+            "{inside} of {}",
+            zone.placements.len()
+        );
+        let at = (zone.placements.iter().map(|p| p.transform.trans))
+            .find(|t| {
+                s.outlines[garage].distance(t[0], t[2]) == 0.0
+                    && s.outlines.iter().filter(|o| o.contains(t[0], t[2])).count() == 1
+            })
+            .unwrap();
+        assert_eq!(s.along(&[at], 0.0).first(), Some(&s.zones[garage].as_str()));
     }
 
     #[test]

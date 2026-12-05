@@ -1489,6 +1489,19 @@ pub struct GroundWalk<'t> {
 impl<'t> GroundWalk<'t> {
     /// The walk of `tree` over `lo`..`hi`, a vertex every `spacing` metres ([`ground`]).
     pub fn new(tree: &'t Tree, lo: [f32; 2], hi: [f32; 2], spacing: f32) -> Self {
+        Self::new_where(tree, lo, hi, spacing, &|_, _| true)
+    }
+
+    /// As [`GroundWalk::new`], of the tiles `keep` keeps alone (given each tile's
+    /// corner and side), with what lies under them: a route's ground, not its whole
+    /// rectangle's.
+    pub fn new_where(
+        tree: &'t Tree,
+        lo: [f32; 2],
+        hi: [f32; 2],
+        spacing: f32,
+        keep: &dyn Fn([f32; 2], f32) -> bool,
+    ) -> Self {
         let mut walk = Self {
             tree,
             lo,
@@ -1508,7 +1521,9 @@ impl<'t> GroundWalk<'t> {
         // Depth first, children in order: the order [`ground_chunks`] lists them in.
         let mut stack = vec![(0usize, Vec::new())];
         while let Some((index, mut path)) = stack.pop() {
-            let Some(tile) = tree.tiles.get(index).filter(|t| t.overlaps(lo, hi)) else {
+            let Some(tile) =
+                (tree.tiles.get(index)).filter(|t| t.overlaps(lo, hi) && keep(t.min, t.size))
+            else {
                 continue;
             };
             if let Some((id, _)) = tile.chunk.filter(|_| tile.has_colour()) {
@@ -2785,6 +2800,25 @@ mod tests {
                 assert_eq!(ground_chunks(&tree, lo, hi), asked, "{lo:?}..{hi:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_walk_kept_to_some_tiles_reads_those_and_what_lies_over_them() {
+        let tree = Tree::parse(&sample_with_root(HEIGHTFIELD)).unwrap();
+        let (lo, hi) = ([-500.0; 2], [500.0; 2]);
+        let all = GroundWalk::new(&tree, lo, hi, 16.0).chunks();
+        let east = |min: [f32; 2], size: f32| min[0] + size > 0.0 && min[0] >= -size / 2.0;
+        let some = GroundWalk::new_where(&tree, lo, hi, 16.0, &east).chunks();
+        assert!(
+            !some.is_empty() && some.len() < all.len(),
+            "{some:?} of {all:?}"
+        );
+        assert!(some.iter().all(|id| all.contains(id)));
+        assert!(
+            GroundWalk::new_where(&tree, lo, hi, 16.0, &|_, _| false)
+                .chunks()
+                .is_empty()
+        );
     }
 
     #[test]

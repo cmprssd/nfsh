@@ -316,12 +316,32 @@ the collectibles' and the vistas' streamers beside theirs. Its `Info`
 | `BundleNames` | each zone's suffix (`"212"`, …, `"630"`), then the streamer's regions (`"Mainlevel_Region_Rural"`, …): 236 for the art zones |
 | `BundleParents` | an index into `BundleNames` for each, its region |
 | `ZoneInfos` | one per zone (232), in `BundleNames`' order: `Neighbours`, the indices (`Int16`) of the zones bordering it |
-| `GridResource` | a res, not read yet (the zones' shapes, presumably) |
+| `GridResource` | a res holding each zone's outline (next) |
 
 The art zones form a staggered (hexagonal) grid: 148 of the 232 have six neighbours, the
 rest, at the city's edges, three to seven. Zone 494's are 466, 493, 495, 521, 522 and 523,
 one on each side, as their placements' extents show. 14 of the lists name a zone whose own
 list doesn't name it back; the viewer takes a border either way.
+
+**The zones' outlines** (read 2026-12-05, `zonegrid.rs`). The art zones' `GridResource`
+is the res `levels/mainlevel/zonestreamer/worldart_zonestreamerasset` (46,120 bytes), all
+little-endian:
+
+| bytes | what |
+|-------|------|
+| 4 | the zone count (232: the zones with a neighbour list, not the regions) |
+| 4 | the edge count, four per group (1,888) |
+| 12 per zone | `f32` and `f32`, two distances (0 and 1,500 m for all but one zone, 400 and 1,100), and a `u32`, its groups of edges |
+| 80 per group | four edges side by side: four x, four z, four dx, four dz, four 1/length; a lane past the zone's last edge has x = `f32::MAX` (3.4e38) |
+| 24 per zone | not read |
+
+A zone's groups follow the one before's. Its edges, each from (x, z) to (x + dx, z + dz),
+close a polygon about 800 m across (zone 212's has six corners), stored in no particular
+order or direction. The zones are in `BundleNames`' order: neighbours' outlines touch (all
+but a few of the 1,252 listed borders: two 80 m near misses in the city, and the 614 to
+630 zones', far-off pieces whose lists name zones kilometres away), and most of zone 494's
+placements stand inside its own. `Streamer::along` takes the zones a route comes near
+by them, as the game would stream them along it.
 
 ## Drivable surfaces
 

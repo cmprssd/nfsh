@@ -323,6 +323,16 @@ impl Store {
             .find(|a| a.name.eq_ignore_ascii_case(name))
     }
 
+    /// Where the first copy of the res `id` is, in any bundle.
+    pub fn res_by_id(&self, id: u64) -> Option<Location> {
+        self.superbundles
+            .iter()
+            .flat_map(|sb| &sb.bundles)
+            .flat_map(|b| &b.bundle.res)
+            .find(|r| r.id == id)
+            .map(|r| r.asset.location)
+    }
+
     /// Every res of type `res_type` by id; the first copy of each.
     pub fn res_of_type(&self, res_type: u32) -> HashMap<u64, Location> {
         let mut res = HashMap::new();

@@ -102,6 +102,10 @@ pub fn pad(stick_x: f32, right_trigger: f32, left_trigger: f32) -> Input {
 
 /// How far around the car's start its surfaces are gathered, in metres along x and z.
 pub const REACH: f32 = 1000.0;
+/// How far either side of a race's route its surfaces are gathered, in metres
+/// ([`Driving::on_route`]): the road, its kerbs and the walls beside it, with room for
+/// a car run wide or sent off it.
+pub const ROUTE_REACH: f32 = 250.0;
 
 /// The car driven in the scene: its state and handling, the surfaces it drives on,
 /// its parts and wheels, and its instances in the scene.
@@ -283,6 +287,30 @@ impl Driving {
         heading: f32,
     ) -> Result<Self, String> {
         Self::of(store, scene, (folder, model), None, start, heading)
+    }
+
+    /// As [`Driving::new`], on the surfaces along `route` (a race's road, from its
+    /// grid on) as far as [`ROUTE_REACH`] either side, besides those around `start`.
+    pub fn on_route(
+        store: &Store,
+        scene: &mut Scene,
+        car: (&str, &str),
+        route: &[[f32; 3]],
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        let gathering = std::time::Instant::now();
+        let points: Vec<[f32; 2]> = (std::iter::once(&start).chain(route))
+            .map(|p| [p[0], p[2]])
+            .collect();
+        let surface = Surface::along(scene, &points, ROUTE_REACH);
+        eprintln!(
+            "  surface along the route: {} triangles, {} walls, in {:.1} s",
+            surface.len(),
+            surface.wall_count(),
+            gathering.elapsed().as_secs_f64()
+        );
+        Self::of(store, scene, car, Some(Arc::new(surface)), start, heading)
     }
 
     /// Places every police car a pursuit may need (Heat's escalation tables read by
@@ -1871,15 +1899,16 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 /// The side of the surface's cells, in metres.
 const CELL: f32 = 8.0;
 
-/// The scene's solid surfaces in a square around a point: roads and the ground at
+/// The scene's solid surfaces around a point, or along a route: roads and the ground at
 /// each placement's first LOD, and what stands on them up to [`HEADROOM`] above at
 /// its [`SOLID_LOD`]. Those not near vertical are driven on, for their heights
 /// (roads, ground, kerbs, pavements), and the near vertical ones are walls the car
 /// hits ([`Car::collide`]). Leaves, far trees, decals and the car are not solid.
 pub struct Surface {
-    /// The square's corner (x, z) and its side in cells.
+    /// The rectangle's corner (x, z), and its columns (along x) and rows of cells.
     min: [f32; 2],
-    side: usize,
+    cols: usize,
+    rows: usize,
     triangles: Vec<[[f32; 3]; 3]>,
     /// The triangles over each cell, row by row.
     cells: Vec<Vec<u32>>,
@@ -1888,36 +1917,108 @@ pub struct Surface {
     wall_cells: Vec<Vec<u32>>,
 }
 
+/// The side of the blocks [`Surface::along`] tells near the route by, in metres.
+const BLOCK: f32 = 64.0;
+
 impl Surface {
     /// The surfaces of `scene` within `reach` metres (along x and z) of `centre`.
     pub fn new(scene: &Scene, centre: [f32; 2], reach: f32) -> Self {
-        let side = ((2.0 * reach / CELL).ceil() as usize).max(1);
-        let min = [centre[0] - reach, centre[1] - reach];
-        let max = [min[0] + side as f32 * CELL, min[1] + side as f32 * CELL];
+        Self::along(scene, &[centre], reach)
+    }
+
+    /// The surfaces of `scene` within about `reach` metres (along x and z) of the
+    /// route through the points `route` (x, z): a placement is kept when its box
+    /// touches a [`BLOCK`] within `reach` of a point on the route. None for no route.
+    pub fn along(scene: &Scene, route: &[[f32; 2]], reach: f32) -> Self {
+        let route: Vec<[f32; 2]> = (route.iter().copied())
+            .filter(|p| p.iter().all(|v| v.is_finite()))
+            .collect();
+        let lo = route
+            .iter()
+            .fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = route.iter().fold([f32::NEG_INFINITY; 2], |m, p| {
+            [m[0].max(p[0]), m[1].max(p[1])]
+        });
+        let reach = if reach.is_finite() {
+            reach.max(0.0)
+        } else {
+            0.0
+        };
+        let (min, cols, rows) = if route.is_empty() {
+            ([0.0; 2], 1, 1)
+        } else {
+            let count = |k: usize| (((hi[k] - lo[k] + 2.0 * reach) / CELL).ceil() as usize).max(1);
+            ([lo[0] - reach, lo[1] - reach], count(0), count(1))
+        };
+        let max = [min[0] + cols as f32 * CELL, min[1] + rows as f32 * CELL];
+        // The blocks near the route: every point on it, a block apart at most, marks
+        // the blocks within `reach` of it.
+        let (bcols, brows) = (
+            (cols as f32 * CELL / BLOCK).ceil() as usize,
+            (rows as f32 * CELL / BLOCK).ceil() as usize,
+        );
+        let mut marked = vec![route.is_empty(); bcols * brows];
+        let block = |v: f32, k: usize, n: usize| {
+            ((v - min[k]) / BLOCK).floor().clamp(0.0, n as f32 - 1.0) as usize
+        };
+        let mut mark = |p: [f32; 2]| {
+            for row in block(p[1] - reach, 1, brows)..=block(p[1] + reach, 1, brows) {
+                for col in block(p[0] - reach, 0, bcols)..=block(p[0] + reach, 0, bcols) {
+                    marked[row * bcols + col] = true;
+                }
+            }
+        };
+        for (k, &p) in route.iter().enumerate() {
+            let next = route.get(k + 1).copied().unwrap_or(p);
+            let gap = ((next[0] - p[0]).hypot(next[1] - p[1]) / BLOCK)
+                .ceil()
+                .max(1.0) as usize;
+            for step in 0..gap {
+                let t = step as f32 / gap as f32;
+                mark([p[0] + t * (next[0] - p[0]), p[1] + t * (next[1] - p[1])]);
+            }
+        }
         let mut s = Self {
             min,
-            side,
+            cols,
+            rows,
             triangles: Vec::new(),
-            cells: vec![Vec::new(); side * side],
+            cells: vec![Vec::new(); cols * rows],
             walls: Vec::new(),
-            wall_cells: vec![Vec::new(); side * side],
+            wall_cells: vec![Vec::new(); cols * rows],
         };
+        if route.is_empty() {
+            return s;
+        }
         let boxes = cull::instance_bounds(scene);
         let near = |i: usize| {
             boxes.get(i).copied().flatten().is_some_and(|b| {
-                b[0][0] <= max[0] && b[1][0] >= min[0] && b[0][2] <= max[1] && b[1][2] >= min[1]
+                let inside = b[0][0] <= max[0]
+                    && b[1][0] >= min[0]
+                    && b[0][2] <= max[1]
+                    && b[1][2] >= min[1];
+                inside
+                    && (block(b[0][2], 1, brows)..=block(b[1][2], 1, brows)).any(|row| {
+                        (block(b[0][0], 0, bcols)..=block(b[1][0], 0, bcols))
+                            .any(|col| marked[row * bcols + col])
+                    })
             })
         };
-        // Roads and the ground first, then what stands on them, as far as the car
+        // Roads, drivable plots and the ground first, then what stands on them, as far as the car
         // can reach of it: the rest is overhead (upper floors, roofs, signs).
         let mut ground = 0;
         for pass in [true, false] {
             for d in &scene.draws {
-                if !solid(&d.shading) || road_or_ground(&d.shading) != pass {
+                if !solid(&d.shading) {
                     continue;
                 }
                 let first = d.first_instance as usize;
                 for i in first..first + d.instance_count as usize {
+                    // A drivable plot's deck is driven on whatever its shader.
+                    let driven = scene.driven.get(i).copied().unwrap_or(false);
+                    if (road_or_ground(&d.shading) || driven) != pass {
+                        continue;
+                    }
                     let lod = scene.lods.get(i).map_or(0, |l| {
                         let coarser = if pass { 0 } else { SOLID_LOD };
                         (l.first + coarser)
@@ -1986,7 +2087,7 @@ impl Surface {
             let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
             let hi = t.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max);
             let (lo, hi) = (cell(lo, self.min[m]), cell(hi, self.min[m]));
-            let last = self.side as f32 - 1.0;
+            let last = [self.cols, self.rows][m] as f32 - 1.0;
             (lo <= last && hi >= 0.0).then(|| (lo.max(0.0) as usize, hi.min(last) as usize))
         };
         let (Some((x0, x1)), Some((z0, z1))) = (range(0, 0), range(2, 1)) else {
@@ -2001,7 +2102,7 @@ impl Surface {
         triangles.push(t);
         for row in z0..=z1 {
             for column in x0..=x1 {
-                cells[row * self.side + column].push(index);
+                cells[row * self.cols + column].push(index);
             }
         }
     }
@@ -2009,16 +2110,16 @@ impl Surface {
     /// The walls over the cells that the square from `lo` to `hi` (x, z) touches,
     /// each once.
     pub fn walls_in(&self, lo: [f32; 2], hi: [f32; 2]) -> Vec<&[[f32; 3]; 3]> {
-        let side = self.side as f32;
-        let cell = |v: f32, m: usize| ((v - self.min[m]) / CELL).floor().clamp(0.0, side - 1.0);
-        let outside = |m: usize| hi[m] < self.min[m] || lo[m] >= self.min[m] + side * CELL;
+        let side = [self.cols as f32, self.rows as f32];
+        let cell = |v: f32, m: usize| ((v - self.min[m]) / CELL).floor().clamp(0.0, side[m] - 1.0);
+        let outside = |m: usize| hi[m] < self.min[m] || lo[m] >= self.min[m] + side[m] * CELL;
         if outside(0) || outside(1) || lo.iter().chain(&hi).any(|v| !v.is_finite()) {
             return Vec::new();
         }
         let (x0, x1) = (cell(lo[0], 0) as usize, cell(hi[0], 0) as usize);
         let (z0, z1) = (cell(lo[1], 1) as usize, cell(hi[1], 1) as usize);
         let mut found: Vec<u32> = (z0..=z1)
-            .flat_map(|row| (x0..=x1).map(move |column| row * self.side + column))
+            .flat_map(|row| (x0..=x1).map(move |column| row * self.cols + column))
             .flat_map(|c| self.wall_cells[c].iter().copied())
             .collect();
         found.sort_unstable();
@@ -2040,11 +2141,10 @@ impl Surface {
     fn highest(&self, x: f32, z: f32, ceiling: f32, count: usize) -> Option<f32> {
         let column = ((x - self.min[0]) / CELL).floor();
         let row = ((z - self.min[1]) / CELL).floor();
-        let side = self.side as f32;
-        if !(0.0..side).contains(&column) || !(0.0..side).contains(&row) {
+        if !(0.0..self.cols as f32).contains(&column) || !(0.0..self.rows as f32).contains(&row) {
             return None;
         }
-        let cell = &self.cells[row as usize * self.side + column as usize];
+        let cell = &self.cells[row as usize * self.cols + column as usize];
         cell.iter()
             .filter(|&&i| (i as usize) < count)
             .filter_map(|&i| on(&self.triangles[i as usize], x, z))
@@ -2559,6 +2659,95 @@ pub(crate) mod tests {
             [[-e, 0.0, -e], [e, 0.0, -e], [e, 0.0, e], [-e, 0.0, e]],
             Shading::Ground,
         )
+    }
+
+    /// `scene` with `quad` drawn once more, as a new instance moved by `offset` (x, z),
+    /// whose mesh is driven on by its name if `driven`; that instance's index.
+    fn placed_quad(
+        scene: &mut Scene,
+        (q, shading): ([[f32; 3]; 4], Shading),
+        offset: [f32; 2],
+        driven: bool,
+    ) -> usize {
+        let i = scene.instances.len();
+        let mut m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        (m[3], m[11]) = (offset[0], offset[1]);
+        scene.instances.push(m);
+        scene.lods.push(Lods::ONE);
+        scene.driven.resize(i, false);
+        scene.driven.push(driven);
+        let base = scene.positions.len() as i32;
+        scene.positions.extend_from_slice(&q);
+        scene.draws.push(Draw {
+            first_index: scene.indices.len() as u32,
+            index_count: 6,
+            vertex_offset: base,
+            first_instance: i as u32,
+            instance_count: 1,
+            lod: 0,
+            texture: None,
+            layers: [None; 6],
+            normal_map: None,
+            shading,
+        });
+        scene.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        i
+    }
+
+    #[test]
+    fn a_drivable_plots_deck_is_driven_on_high_above_the_ground() {
+        // A bridge's deck 20 m over the ground, in a concrete shader: overhead, unless
+        // its mesh is a drivable plot's.
+        let deck = || {
+            let q = [
+                [0.0, 20.0, -5.0],
+                [40.0, 20.0, -5.0],
+                [40.0, 20.0, 5.0],
+                [0.0, 20.0, 5.0],
+            ];
+            (q, Shading::Colour)
+        };
+        for (driven, want) in [(false, 0.0), (true, 20.0)] {
+            let mut scene = quads(&[ground()]);
+            placed_quad(&mut scene, deck(), [0.0; 2], driven);
+            let surface = Surface::new(&scene, [0.0; 2], 60.0);
+            assert_eq!(
+                surface.height(20.0, 0.0, 100.0),
+                Some(want),
+                "driven {driven}"
+            );
+        }
+        assert!(nfsh_render::scene::driven(
+            "worldassets_roboto/palmerabeach/infrastructure/plot_drv_pbh_infra_drawbridge/plot_drv_pbh_infra_drawbridge_02_mesh"
+        ));
+        assert!(!nfsh_render::scene::driven(
+            "worldassets_roboto/palmerabeach/infrastructure/plot_drv_pbh_infra_drawbridge/brdg_pbh_infra_drawbridge_02_mesh"
+        ));
+    }
+
+    #[test]
+    fn along_a_route_the_surfaces_near_it_are_gathered_and_those_off_it_not() {
+        // A route up z from the origin, then along x; a pad of road on its corner's far
+        // side, beside it, and one in the corner it cuts, 500 m from it (ground, as a
+        // road is gathered alike).
+        let pad = || {
+            let e = 20.0;
+            let q = [[-e, 0.0, -e], [e, 0.0, -e], [e, 0.0, e], [-e, 0.0, e]];
+            (q, Shading::Ground)
+        };
+        let mut scene = Scene::default();
+        placed_quad(&mut scene, pad(), [0.0, 300.0], false);
+        placed_quad(&mut scene, pad(), [300.0, 600.0], false);
+        placed_quad(&mut scene, pad(), [550.0, 50.0], false);
+        let route = [[0.0, 0.0], [0.0, 600.0], [600.0, 600.0]];
+        let surface = Surface::along(&scene, &route, 100.0);
+        assert_eq!(surface.height(0.0, 300.0, 10.0), Some(0.0));
+        assert_eq!(surface.height(300.0, 600.0, 10.0), Some(0.0));
+        assert_eq!(surface.height(550.0, 50.0, 10.0), None);
+        assert_eq!(surface.len(), 4);
+        // No route, nothing; a point is the square around it.
+        assert_eq!(Surface::along(&scene, &[], 100.0).len(), 0);
+        assert_eq!(Surface::new(&scene, [300.0, 600.0], 50.0).len(), 2);
     }
 
     /// A wall across x from -`half` to `half` at `z`, from `lo` to `hi` high.
