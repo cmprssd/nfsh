@@ -2121,6 +2121,19 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   wrecked; `gameplay/rewards/heatconversionmodifiers` scales it by 1.5 with
   `gameplay/tweakables/buff_heatconversion` on and 0.5 with `debuff_heatconversion` on
   (both `"false"`), so by 1.
+- **The cops by escalation**: `gameplay/cops/nightheatescalationtable` and
+  `dayheatescalationtable` (and `cargoheatescalationtable`, unread), each a
+  `HeatEscalationTableAsset` whose `Entries` are ten `HeatEscalationTableEntry`
+  structs, entry 0 with no cops (no pursuit's) and entry *n* for escalation level *n*.
+  Each entry's `ChaseCopsStructure` lists `CopEntry` structs, a `Tag` (an import of a
+  `vehicles/vehicletags/` partition: `cop_crownvic_*`, `cop_dodgecharger_*`,
+  `cop_corvette_*`, `killswitchvehicletag_*`, `helicoptervehicletag`) and a `Count`.
+  By night: 2 Crown Vics; 1 + 1; 2 + a Charger; 2 Chargers + a Crown Vic; 3 Chargers +
+  a killswitch; 2 Chargers, a Corvette, a killswitch; a Charger, 2 Corvettes, a
+  killswitch; 2 killswitches + 3 Corvettes; the helicopter, 4 Corvettes, 2 killswitches.
+  The day table sends the same cars. Each entry also holds `NumberOfWaveCops`,
+  `TimeBetweenWaves`, the roadblock kinds' spawn chances, `PursuitRange` (125 m by
+  night, 150 by day), the ram, block, pit, side-slam and grind chances and more.
 - **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
   property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
   property is read as the heat level.

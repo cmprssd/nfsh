@@ -46,7 +46,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
-  police car (`Cop`, `Driving::add_cop`).
+  police cars (`Cops`: placed up front, parked, joining by heat; `Driving::add_cop`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -99,7 +99,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
-  banks and the heat converted, the fine by heat (`Heat::read`, `level`, `chase`, `fine`).
+  banks and the heat converted, the fine by heat (`Heat::read`, `level`, `chase`, `fine`);
+  the cops each escalation level sends by day and night (`Escalation`: `level`, `cars`, `most`).
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.

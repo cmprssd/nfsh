@@ -2,8 +2,9 @@
 //! physics as the player ([`crate::drive::Car::step`]), its pedals and steering set
 //! each tick by a simple pursuit controller ([`chase`]): steer toward the target, and
 //! hold a speed that closes the gap down to [`FOLLOW`] metres behind it. Heat's own
-//! pursuit AI (`gameplay/cops/aichaseprefab` and the heat escalation tables) is read in
-//! a later step; see DECISIONS "2026-12-04: The first police car". The chase builds
+//! pursuit AI (`gameplay/cops/aichaseprefab`) is read in a later step; see DECISIONS
+//! "2026-12-04: The first police car". How many cops chase comes from Heat's escalation
+//! tables (`crate::drive::Cops`, DECISIONS "2026-12-05: More cops by heat"). The chase builds
 //! heat by Heat's values ([`frostbite::heat`]), banked as rep on an escape, fined on a
 //! bust; see DECISIONS "2026-12-05: Heat level".
 

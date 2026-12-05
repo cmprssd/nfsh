@@ -2670,3 +2670,36 @@ run; `docs/FORMATS.md`, "Heat").
   the conversion, the fine and the label; the store's values read and compared; a
   headless `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 shows
   `HEAT 1` at the top left. Not driven live (no window opened unattended).
+
+## 2026-12-05: More cops by heat (decided by Claude, pending review)
+
+The cops a chase sends come from Heat's escalation tables, read from the ebx (Heat isn't
+run; `docs/FORMATS.md`, "Heat").
+
+- **The escalation level** is the count of `copescalationlevelthresholdtable` values
+  reached (1 at the start, as the first is 0), held to the tables' last entry; entry 0,
+  with no cops and no reward or penalty, is read as no pursuit's. So heat 1 sends two
+  Crown Vics, heat 3 two Chargers and a Crown Vic, and the helicopter comes in the
+  second half of heat 5 (117,550), the one place it can in a five-heat game.
+- **Night or day**: the night table when the pursuit starts between 20:00 and 06:00 on
+  the view's clock, else the day's; Heat's own switch isn't read yet. The two tables
+  differ in waves, ranges and roadblocks, not in which cars chase.
+- **The chasing cops are `ChaseCopsStructure`**; `NumberOfWaveCops` and
+  `TimeBetweenWaves` (reinforcements arriving over time), roadblocks, killswitch timing
+  and the manoeuvre probabilities are later steps.
+- **Placed up front, parked out of sight**: the scene is fixed once drawn, so every car
+  any level sends (six by either table, the helicopter not being a car) is placed at the
+  start, the ones not chasing 10 km below the world, and moved behind the player when
+  the heat brings them in: 30 m behind, 10 m further for each one joining at once.
+  The Crown Vic is read once and placed six times (start-up not timed separately).
+- **Every tag drives the Crown Vic** (`drive::cop_model`) until the Charger, the
+  Corvette and the killswitch car read; the join line names the tag.
+- **The pursuit runs on the nearest cop**: busting and range by its distance, as with
+  one; cops collide with each other as with the player. Cops never leave as the heat
+  only climbs.
+- **Checked**: unit tests on the level and the cars by score (the night table's values),
+  the store's two tables read and compared, and cops joining by score in `drive.rs`
+  (behind the player, held to those placed, none after the end, one without the
+  tables); a headless `--drive --race d7_circuitrace_01 --cop --night --orbit 180
+  --shot` on zone 544 shows two Crown Vics behind the car, 30 and 40 m back, and no
+  parked one in sight. Not driven live (no window opened unattended).

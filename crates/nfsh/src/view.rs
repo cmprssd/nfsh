@@ -74,6 +74,16 @@ const RINGS: usize = 1;
 /// keys where midday and tealnight are drawn alone.
 const DAY_NIGHT: (f32, f32) = (13.0, 2.0);
 
+/// The hours, from and to, the cops' night table is read in a pursuit that starts
+/// then, else the day's (decided by Claude, pending review: Heat's own switch is its
+/// clock's day and night, not yet read).
+const NIGHT_FROM_TO: (f32, f32) = (20.0, 6.0);
+
+/// Whether `clock` is in [`NIGHT_FROM_TO`].
+fn is_night(clock: Clock) -> bool {
+    clock.hours >= NIGHT_FROM_TO.0 || clock.hours < NIGHT_FROM_TO.1
+}
+
 pub struct Options {
     pub store: PathBuf,
     pub zone: String,
@@ -479,8 +489,8 @@ fn hud(
     if let Some(c) = &d.career {
         labels.extend(career_hud(c, w, h));
     }
-    if let Some(cop) = &d.cop {
-        labels.extend(heat_hud(&cop.pursuit, h));
+    if let Some(cops) = &d.cops {
+        labels.extend(heat_hud(&cops.pursuit, h));
     }
     labels.extend([
         Label {
@@ -663,11 +673,11 @@ pub fn run(o: &Options) -> Result<String, String> {
             d.race = Some(crate::race::Run::new(r));
         }
         if o.cop {
-            d.add_cop(&store, &mut scene)?;
+            d.add_cop(&store, &mut scene, is_night(o.clock))?;
         }
         // A kept career remembers the car; a new one is kept once it earns.
         if let Some((mut c, kept)) = career
-            && (kept || d.race.is_some() || d.cop.is_some())
+            && (kept || d.race.is_some() || d.cops.is_some())
         {
             if !kept {
                 c.save.driven = Some(car.clone());
