@@ -28,6 +28,15 @@ pub const DEFAULT_CAR: &str = "car_nissan_gtr_2017";
 /// Police Interceptor, Heat's lowest-heat patrol car (`vehicletags/cop_crownvic_*`),
 /// laid out as a player car (`vehicles/player/<car>/`, `vehicles/tuning/<car>/`).
 pub const COP_CAR: &str = "car_ford_crownvictoriapoliceinterceptor_2008";
+/// The Charger the police chase in from heat 2 (`vehicletags/cop_dodgecharger_*`), as
+/// its folder and model: the Dodge Charger SRT8 (2013), whose only item is its cop's.
+pub const COP_CHARGER: (&str, &str) = ("car_dodge_chargersrt8_2013", "car_dodge_chargersrt8_2013");
+/// The Corvette the police chase in from heat 3 (`vehicletags/cop_corvette_*`), as its
+/// folder and model: a model of its own in the Corvette Grand Sport's (2017) folder.
+pub const COP_CORVETTE: (&str, &str) = (
+    "car_chevrolet_corvettegs_2017",
+    "car_chevrolet_corvettegscop_2017",
+);
 /// The half track of a car whose wheels aren't known, metres: a road car's.
 pub const HALF_TRACK: f32 = 0.8;
 
@@ -939,5 +948,41 @@ mod tests {
         assert!(h.wheelbase > 2.5 && h.wheelbase < 3.3, "{}", h.wheelbase);
         assert_eq!(car.wheels.len(), 4);
         assert!(!car.parts.is_empty());
+    }
+
+    /// The Charger and the Corvette the police chase in at higher heat, as the store
+    /// `NFSH_STORE` points at holds them: each reads as the Crown Vic does, with its
+    /// own body, handling, wheels and parts.
+    #[test]
+    fn reads_the_charger_and_corvette_cops_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        for (folder, model) in [COP_CHARGER, COP_CORVETTE] {
+            let car = read_in(&store, folder, model).unwrap();
+            let h = car.handling;
+            eprintln!(
+                "{}: {} kg, wheelbase {} m, top {} m/s, {} parts, {} wheels, paint {:?}, left out {:?}",
+                car.name,
+                h.mass,
+                h.wheelbase,
+                h.top_speed,
+                car.parts.len(),
+                car.wheels.len(),
+                car.paint,
+                car.left_out
+            );
+            assert!(car.mesh.name.ends_with("_mesh"), "{}", car.mesh.name);
+            assert!(h.mass > 1200.0 && h.mass < 2500.0, "{model}: {}", h.mass);
+            assert!(
+                h.wheelbase > 2.3 && h.wheelbase < 3.3,
+                "{model}: {}",
+                h.wheelbase
+            );
+            assert_eq!(car.wheels.len(), 4, "{model}");
+            assert!(!car.parts.is_empty(), "{model}");
+        }
     }
 }

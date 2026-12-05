@@ -2703,3 +2703,28 @@ run; `docs/FORMATS.md`, "Heat").
   tables); a headless `--drive --race d7_circuitrace_01 --cop --night --orbit 180
   --shot` on zone 544 shows two Crown Vics behind the car, 30 and 40 m back, and no
   parked one in sight. Not driven live (no window opened unattended).
+
+## 2026-12-05: The Charger and Corvette cops (decided by Claude, pending review)
+
+The escalation tables' tags now drive their own cars (`drive::cop_model`).
+
+- **No ebx ties a tag to a car**: the `vehicles/vehicletags/` partitions hold a name and
+  a hash only, and the cop items, blueprints and `gameplay/cops/copsprefab` don't name
+  them (the link is likely in level or code data not read). So the tag maps by its name
+  to the one cop car of that make the store holds: `cop_dodgecharger_*` to
+  `car_dodge_chargersrt8_2013` (its folder holds no item but `..._cop`, with cop wheels),
+  `cop_corvette_*` to `car_chevrolet_corvettegscop_2017` in the Corvette GS folder (item
+  `..._cop`, cop bumpers, roof and diffuser), anything else the Crown Vic.
+- **The killswitch cops drive the Charger**: `killswitchvehicletag_*` names a trait
+  (`gameplay/ai/killswitchtrait`), not a car; they first come at level 5 among three
+  Chargers, so the Charger. The Rhino (`car_generic_armouredtruck_2009`) isn't in the
+  chase tables and isn't read.
+- **Read once each, or the Crown Vic**: a model that doesn't read prints
+  `pursuit: <model> unread, its cops drive the Crown Vic (…)` and is not tried again.
+- **Not yet**: the cop liveries and lights (both read with a near-black paint), their
+  own health profiles (`copdodgechargerhealthprofile`, `copcorvettegshealthprofile`).
+- **Checked**: a store test reads both (Charger 1,900 kg, wheelbase 3.05 m, 8 parts;
+  Corvette 1,380 kg, 2.71 m, 41 parts; 4 wheels each, nothing left out); a unit test maps
+  each tag; a headless `--drive --race d7_circuitrace_01 --cop --night --orbit 180
+  --shot` on zone 544 still shows the heat-1 Crown Vics behind the car, with the Charger
+  and Corvette read and parked. Not driven live (no window opened unattended).

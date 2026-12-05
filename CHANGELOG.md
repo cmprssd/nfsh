@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-05
+
+### Added
+
+- **The Charger and the Corvette cops.** From heat 2 the chase's Chargers drive as the
+  Dodge Charger SRT8 (2013) and from heat 3 its Corvettes as the Corvette Grand Sport cop
+  (2017), each with its own body, handling, wheels and parts, read once; the killswitch
+  cops drive the Charger. A model that doesn't read leaves its cops on the Crown Vic,
+  with a stderr line.
+
 ## [0.95.0] - 2026-12-05
 
 ### Added
