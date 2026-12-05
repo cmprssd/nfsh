@@ -1,6 +1,7 @@
 //! `view --drive --race`: a race driven against the clock. The car starts on the race's
-//! grid; each gate counts once it is driven through in turn, and the clock stops at the
-//! last, the finish ([`frostbite::race`] reads the route).
+//! grid; each gate counts once it is driven through in turn, the last ends a lap, and
+//! the clock stops when the last lap ends, at the finish ([`frostbite::race`] reads the
+//! route and the laps).
 
 use frostbite::race::Race;
 
@@ -11,16 +12,20 @@ use crate::drive::TICK;
 pub enum Passed {
     /// The gate of this index, not the finish, at this many seconds.
     Gate(usize, f64),
+    /// The lap of this number (from 1) ended, not the last, at this many seconds.
+    Lap(u32, f64),
     /// The finish, at this many seconds.
     Finish(f64),
 }
 
-/// One run of a race: the gate to drive through next and the clock, which runs from
-/// the first tick.
+/// One run of a race: the gate to drive through next, the laps done and the clock,
+/// which runs from the first tick.
 #[derive(Debug, Clone)]
 pub struct Run {
     pub race: Race,
     pub next: usize,
+    /// Laps ended; the one driven is the next.
+    pub laps_done: u32,
     pub ticks: u64,
     pub finished: Option<f64>,
     /// Where the car was at the last tick.
@@ -32,6 +37,7 @@ impl Run {
         Self {
             race,
             next: 0,
+            laps_done: 0,
             ticks: 0,
             finished: None,
             last: None,
@@ -43,8 +49,14 @@ impl Run {
         self.finished.unwrap_or(self.ticks as f64 * f64::from(TICK))
     }
 
+    /// The lap driven, from 1, at most the race's laps.
+    pub fn lap(&self) -> u32 {
+        (self.laps_done + 1).min(self.race.laps.max(1))
+    }
+
     /// One [`TICK`] with the car at `at`: the clock runs, and the next gate counts if
-    /// the car went through it since the last tick. Nothing changes once finished.
+    /// the car went through it since the last tick; the last gate ends a lap, the
+    /// last lap's the race. Nothing changes once finished.
     pub fn tick(&mut self, at: [f32; 3]) -> Option<Passed> {
         if self.finished.is_some() {
             return None;
@@ -57,19 +69,30 @@ impl Run {
         }
         self.next += 1;
         let t = self.time();
-        if self.next == self.race.gates.len() {
+        if self.next < self.race.gates.len() {
+            return Some(Passed::Gate(self.next - 1, t));
+        }
+        self.laps_done += 1;
+        if self.laps_done < self.race.laps {
+            self.next = 0;
+            Some(Passed::Lap(self.laps_done, t))
+        } else {
             self.finished = Some(t);
             Some(Passed::Finish(t))
-        } else {
-            Some(Passed::Gate(self.next - 1, t))
         }
     }
 
     /// The line printed for `passed`.
     pub fn line(&self, passed: Passed) -> String {
-        let n = self.race.gates.len();
+        let (n, laps) = (self.race.gates.len(), self.race.laps);
+        let lap = if laps > 1 {
+            format!(", lap {}/{laps}", self.lap())
+        } else {
+            String::new()
+        };
         match passed {
-            Passed::Gate(k, t) => format!("  race: gate {}/{n} at {}", k + 1, clock(t)),
+            Passed::Gate(k, t) => format!("  race: gate {}/{n}{lap} at {}", k + 1, clock(t)),
+            Passed::Lap(l, t) => format!("  race: lap {l}/{laps} at {}", clock(t)),
             Passed::Finish(t) => format!("  race: {} finished in {}", self.race.name, clock(t)),
         }
     }
@@ -118,6 +141,7 @@ mod tests {
             name: "test".into(),
             grid: Transform::IDENTITY,
             gates: vec![gate(100.0), gate(200.0), gate(400.0)],
+            laps: 1,
         }
     }
 
@@ -137,7 +161,7 @@ mod tests {
         assert_eq!(passed.len(), 3, "{passed:?}");
         let times: Vec<f64> = (passed.iter())
             .map(|p| match *p {
-                Passed::Gate(_, t) | Passed::Finish(t) => t,
+                Passed::Gate(_, t) | Passed::Lap(_, t) | Passed::Finish(t) => t,
             })
             .collect();
         assert!(matches!(passed[0], Passed::Gate(0, _)) && matches!(passed[1], Passed::Gate(1, _)));
@@ -177,6 +201,73 @@ mod tests {
             run.tick([0.0, 0.0, 201.0]),
             Some(Passed::Gate(1, 7.0 * f64::from(TICK)))
         );
+    }
+
+    /// Out from the grid through gates at 100 and 200 m up +z and back down to the
+    /// line at 0 (the gates crossed either way), `laps` times round.
+    fn circuit(laps: u32) -> Race {
+        Race {
+            name: "loop".into(),
+            grid: Transform::IDENTITY,
+            gates: vec![gate(100.0), gate(200.0), gate(0.0)],
+            laps,
+        }
+    }
+
+    #[test]
+    fn a_circuit_finishes_after_its_laps() {
+        let mut run = Run::new(circuit(3));
+        let mut passed = Vec::new();
+        run.tick([0.0, 0.0, 10.0]);
+        for _ in 0..3 {
+            for z in [150.0, 250.0, 150.0, -10.0, 10.0] {
+                passed.extend(run.tick([0.0, 0.0, z]));
+            }
+        }
+        let kinds: Vec<String> = passed
+            .iter()
+            .map(|p| match p {
+                Passed::Gate(k, _) => format!("g{k}"),
+                Passed::Lap(l, _) => format!("l{l}"),
+                Passed::Finish(_) => "f".into(),
+            })
+            .collect();
+        assert_eq!(kinds, ["g0", "g1", "l1", "g0", "g1", "l2", "g0", "g1", "f"]);
+        assert_eq!(run.laps_done, 3);
+        assert_eq!(run.lap(), 3);
+        let Passed::Finish(t) = passed[8] else {
+            unreachable!()
+        };
+        assert_eq!(run.finished, Some(t));
+        assert_eq!(t, 15.0 * f64::from(TICK));
+        // The lines say which lap, and nothing counts once finished.
+        let lap1 = 5.0 * f64::from(TICK);
+        assert_eq!(passed[2], Passed::Lap(1, lap1));
+        assert_eq!(
+            run.line(passed[2]),
+            format!("  race: lap 1/3 at {}", clock(lap1))
+        );
+        assert!(run.tick([0.0, 0.0, 150.0]).is_none());
+
+        // Partway: the second lap's first gate, said with its lap.
+        let mut run = Run::new(circuit(2));
+        for z in [10.0, 150.0, 250.0, 150.0, -10.0, 150.0] {
+            run.tick([0.0, 0.0, z]);
+        }
+        assert_eq!((run.laps_done, run.lap(), run.next), (1, 2, 1));
+        assert_eq!(
+            run.line(Passed::Gate(0, 1.0)),
+            "  race: gate 1/3, lap 2/2 at 0:01.00"
+        );
+        // A one-lap race ends at its last gate.
+        let mut run = Run::new(circuit(1));
+        for z in [10.0, 150.0, 250.0, 150.0] {
+            run.tick([0.0, 0.0, z]);
+        }
+        assert!(matches!(
+            run.tick([0.0, 0.0, -10.0]),
+            Some(Passed::Finish(_))
+        ));
     }
 
     #[test]

@@ -510,11 +510,19 @@ fn hud(
 }
 
 /// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
-/// the gates driven through of all of them (`GATE 2/7`; `FINISHED` once the last is).
+/// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
+/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is.
 fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
     let gates = run.race.gates.len();
     let under = if run.finished.is_some() {
         "FINISHED".to_string()
+    } else if run.race.laps > 1 {
+        let laps = run.race.laps;
+        format!(
+            "LAP {}/{laps}  GATE {}/{gates}",
+            run.lap(),
+            run.next.min(gates)
+        )
     } else {
         format!("GATE {}/{gates}", run.next.min(gates))
     };
@@ -665,10 +673,12 @@ pub fn run(o: &Options) -> Result<String, String> {
         d.orbit = o.orbit;
         if let Some(r) = race {
             eprintln!(
-                "  race: {}, {} gates, {:.1} km through them from the grid",
+                "  race: {}, {} gates, {:.1} km through them from the grid, {} lap{}",
                 r.name,
                 r.gates.len(),
-                r.length() / 1000.0
+                r.length() / 1000.0,
+                r.laps,
+                if r.laps == 1 { "" } else { "s" }
             );
             d.race = Some(crate::race::Run::new(r));
         }
@@ -1945,6 +1955,7 @@ mod tests {
             name: "r".into(),
             grid: Transform::IDENTITY,
             gates: vec![gate; 7],
+            laps: 1,
         };
         let mut run = crate::race::Run::new(race);
         run.next = 2;
@@ -1964,6 +1975,14 @@ mod tests {
             .map(|l| l.text)
             .collect();
         assert_eq!(texts, ["1:30.00", "FINISHED"]);
+        // A circuit says its lap before the gate.
+        run.race.laps = 3;
+        (run.finished, run.next, run.laps_done) = (None, 4, 1);
+        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0)
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(texts[1], "LAP 2/3  GATE 4/7");
     }
 
     #[test]
