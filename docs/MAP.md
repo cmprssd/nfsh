@@ -29,7 +29,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
-  a lap, the finish), its lines on stderr.
+  a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr.
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
   escape (`Career`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
@@ -98,7 +98,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), its laps from the gameplay info
-  collection (`lap_counts`, `laps`), every race's name.
+  collection (`lap_counts`, `laps`), the countdown to GO (`countdown`), every race's name.
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);

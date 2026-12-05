@@ -1,11 +1,16 @@
 //! `view --drive --race`: a race driven against the clock. The car starts on the race's
 //! grid; each gate counts once it is driven through in turn, the last ends a lap, and
 //! the clock stops when the last lap ends, at the finish ([`frostbite::race`] reads the
-//! route and the laps).
+//! route, the laps and the countdown). It starts on Heat's countdown: the car held on
+//! the grid while 3, 2, 1 show, the clock from GO.
 
 use frostbite::race::Race;
 
-use crate::drive::TICK;
+use crate::drive::{Input, TICK};
+
+/// Seconds each step of the countdown shows (3, 2, 1, then GO), as Heat's countdown
+/// screen (`ui/hud/hud_eventcountdown_screen`) times them; GO comes at its end.
+pub const STEP: f64 = 1.0;
 
 /// What a tick of driving did to the race.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,7 +24,7 @@ pub enum Passed {
 }
 
 /// One run of a race: the gate to drive through next, the laps done and the clock,
-/// which runs from the first tick.
+/// which runs from GO, `countdown` seconds after the first tick.
 #[derive(Debug, Clone)]
 pub struct Run {
     pub race: Race,
@@ -28,6 +33,8 @@ pub struct Run {
     pub laps_done: u32,
     pub ticks: u64,
     pub finished: Option<f64>,
+    /// Seconds from the first tick to GO; until then the car is held.
+    pub countdown: f64,
     /// Where the car was at the last tick.
     last: Option<[f32; 3]>,
 }
@@ -40,13 +47,71 @@ impl Run {
             laps_done: 0,
             ticks: 0,
             finished: None,
+            countdown: 0.0,
             last: None,
         }
     }
 
-    /// Seconds on the clock.
+    /// The same run, started `seconds` of countdown after its first tick (none if
+    /// not a positive number).
+    pub fn with_countdown(mut self, seconds: f64) -> Self {
+        self.countdown = if seconds > 0.0 { seconds } else { 0.0 };
+        self
+    }
+
+    /// The tick GO comes on: the countdown in whole ticks.
+    fn go(&self) -> u64 {
+        (self.countdown / f64::from(TICK)).round() as u64
+    }
+
+    /// Whether GO has come: the car may drive and the clock runs.
+    pub fn started(&self) -> bool {
+        self.ticks >= self.go()
+    }
+
+    /// Seconds on the clock: 0 until GO.
     pub fn time(&self) -> f64 {
-        self.finished.unwrap_or(self.ticks as f64 * f64::from(TICK))
+        let since = self.ticks.saturating_sub(self.go());
+        (self.finished).unwrap_or(since as f64 * f64::from(TICK))
+    }
+
+    /// The countdown's step showing: `3`, `2` and `1` for a [`STEP`] each up to GO,
+    /// then `GO` for one; none before them or after.
+    pub fn count(&self) -> Option<&'static str> {
+        if self.countdown <= 0.0 {
+            return None;
+        }
+        // In whole ticks, so the steps fall on ticks exactly.
+        let step = step_ticks() as i64;
+        let left = self.go() as i64 - self.ticks as i64;
+        match left {
+            l if l > 3 * step => None,
+            l if l > 0 => Some(["1", "2", "3"][((l - 1) / step) as usize]),
+            l if l > -step => Some("GO"),
+            _ => None,
+        }
+    }
+
+    /// Seconds from now to the countdown's first step (`3`), 0 once it has come.
+    pub fn to_count(&self) -> f64 {
+        let first = self
+            .go()
+            .saturating_sub((3.0 * STEP / f64::from(TICK)).round() as u64);
+        first.saturating_sub(self.ticks) as f64 * f64::from(TICK)
+    }
+
+    /// `input` as the race lets it through: the pedals held out until GO (the
+    /// steering free), as it is after.
+    pub fn held(&self, input: Input) -> Input {
+        if self.started() {
+            input
+        } else {
+            Input {
+                throttle: 0.0,
+                brake: 0.0,
+                ..input
+            }
+        }
     }
 
     /// The lap driven, from 1, at most the race's laps.
@@ -54,15 +119,18 @@ impl Run {
         (self.laps_done + 1).min(self.race.laps.max(1))
     }
 
-    /// One [`TICK`] with the car at `at`: the clock runs, and the next gate counts if
-    /// the car went through it since the last tick; the last gate ends a lap, the
-    /// last lap's the race. Nothing changes once finished.
+    /// One [`TICK`] with the car at `at`: the clock runs, and after GO the next gate
+    /// counts if the car went through it since the last tick; the last gate ends a
+    /// lap, the last lap's the race. Nothing changes once finished.
     pub fn tick(&mut self, at: [f32; 3]) -> Option<Passed> {
         if self.finished.is_some() {
             return None;
         }
         self.ticks += 1;
         let from = self.last.replace(at)?;
+        if !self.started() {
+            return None;
+        }
         let gate = self.race.gates.get(self.next)?;
         if !gate.crossed(from, at) {
             return None;
@@ -96,6 +164,11 @@ impl Run {
             Passed::Finish(t) => format!("  race: {} finished in {}", self.race.name, clock(t)),
         }
     }
+}
+
+/// A [`STEP`] in whole ticks.
+fn step_ticks() -> u64 {
+    (STEP / f64::from(TICK)).round() as u64
 }
 
 /// `m:ss.cc`.
@@ -268,6 +341,59 @@ mod tests {
             run.tick([0.0, 0.0, -10.0]),
             Some(Passed::Finish(_))
         ));
+    }
+
+    #[test]
+    fn nothing_moves_or_times_before_go() {
+        // Heat's 4.5 s: full throttle held from the first tick, through a gate set
+        // on the grid's line.
+        let (h, mut car) = (gtr(), Car::new([0.0; 3], 0.0));
+        let mut race = sprint();
+        race.gates.insert(0, gate(0.5));
+        let mut run = Run::new(race).with_countdown(4.5);
+        let go = (4.5 / f64::from(TICK)).round() as u64;
+        let mut counts = Vec::new();
+        while run.ticks < go {
+            let held = run.held(Input::keys(true, false, true, false));
+            assert_eq!((held.throttle, held.brake, held.steer), (0.0, 0.0, -1.0));
+            car.step(&h, held, TICK);
+            assert_eq!(run.tick(car.position), None);
+            assert_eq!(run.time(), 0.0);
+            counts.push(run.count());
+        }
+        // Still on the grid, the clock at 0, the 3-2-1 shown a second each.
+        assert!(
+            car.position.iter().all(|c| c.abs() < 0.01),
+            "{:?}",
+            car.position
+        );
+        assert_eq!(run.next, 0);
+        let shown = |s: &str| counts.iter().filter(|c| **c == Some(s)).count() as f64;
+        let per = STEP / f64::from(TICK);
+        assert_eq!(counts[0], None);
+        assert_eq!(Run::new(sprint()).to_count(), 0.0);
+        assert!((Run::new(sprint()).with_countdown(4.5).to_count() - 1.5).abs() < 1e-6);
+        assert_eq!(run.to_count(), 0.0);
+        for s in ["3", "2", "1"] {
+            assert!((shown(s) - per).abs() <= 1.0, "{s}: {}", shown(s));
+        }
+        // GO: it drives, the clock runs from 0 and the gate counts.
+        assert!(run.started());
+        assert_eq!(run.count(), Some("GO"));
+        let mut passed = None;
+        for _ in 0..(10.0 / TICK) as usize {
+            car.step(&h, run.held(Input::keys(true, false, false, false)), TICK);
+            passed = passed.or(run.tick(car.position));
+        }
+        let Some(Passed::Gate(0, t)) = passed else {
+            panic!("{passed:?}")
+        };
+        assert!(t > 0.0 && t < 1.0, "{t}");
+        assert_eq!(run.count(), None);
+        assert!((run.time() - 10.0).abs() < 0.01, "{}", run.time());
+        // No countdown, no count; a bad one is none.
+        assert_eq!(Run::new(sprint()).count(), None);
+        assert_eq!(Run::new(sprint()).with_countdown(f64::NAN).countdown, 0.0);
     }
 
     #[test]

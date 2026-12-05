@@ -123,6 +123,18 @@ fn read_ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
     (store.entries()?.read(asset.location)).map_err(|e| crate::Error(format!("{name}: {e}")))
 }
 
+/// The `TweakableVarAsset` giving a race's countdown, in seconds from its start to GO.
+pub const COUNTDOWN: &str = "gameplay/gamemodes/tweakable_eventcountdownlength";
+
+/// A race's countdown in seconds, from its start to GO ([`COUNTDOWN`]: 4.5).
+pub fn countdown(store: &Store) -> Result<f32> {
+    let s = crate::progression::tweakable(store, COUNTDOWN)?;
+    match s.parse::<f32>() {
+        Ok(v) if v.is_finite() && (0.0..=60.0).contains(&v) => Ok(v),
+        _ => bail!("{COUNTDOWN}: {s:?} is not a countdown in seconds"),
+    }
+}
+
 /// Every event's lap count in `store`, by its gameplay info id: read from
 /// [`INFO_COLLECTION`] by [`parse_lap_counts`].
 pub fn lap_counts(store: &Store) -> Result<HashMap<u64, u32>> {
@@ -638,6 +650,8 @@ mod tests {
         assert_eq!(c.gates.len(), 13);
         // Three laps, by its entry in the gameplay info collection.
         assert_eq!(c.laps, 3);
+        // Every race starts on Heat's 4.5 s countdown.
+        assert_eq!(countdown(&store).unwrap(), 4.5);
         assert!(
             near(c.grid.trans, [5424.0, 63.0, -670.0]),
             "{:?}",

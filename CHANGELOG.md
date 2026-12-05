@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.100.0] - 2026-12-05
+
+### Added
+
+- **Races start on Heat's countdown.** The car is held on the grid (pedals out, the
+  steering free) for Heat's 4.5 s (`tweakable_eventcountdownlength`); `3`, `2` and `1`
+  show big at the top centre a second each, as Heat's countdown screen times them,
+  then `GO` for one. The clock stays at 0 and no gate counts until GO. A race's
+  `--shot` is taken at the `3`, the car still on the grid.
+
 ## [0.99.0] - 2026-12-05
 
 ### Added

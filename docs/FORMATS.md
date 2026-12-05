@@ -2070,6 +2070,21 @@ The lap count is the `GameplayInfoIntData` keyed by `gameplay/gameplayinfo/lapco
 the circuits have 2 laps (19), 3 (52), 4 (3) or 1 (`d2_offroad_circuitrace_11`); drift
 trials and autolog sprints have 2 or 3 too; sprint races have none. nfsh takes none as
 1.
+
+## Countdown
+
+Worked out 2026-12-05; `frostbite::race::countdown` reads it. Every race's countdown,
+from its start to GO, is one `TweakableVarAsset`,
+**`gameplay/gamemodes/tweakable_eventcountdownlength`**: `DefaultValue` `"4.5"`
+(`TweakableVarType_Float`), in seconds. The count is drawn by
+**`ui/hud/hud_eventcountdown_screen`**, a `RimeWidgetBlueprint`: its main timeline
+(`TimelineEntityData`, `EndTime` 4, real-time clock) holds `BoolTrackData` tracks
+showing each step's texture pair (`intro_countdown_03` and `three-204`, then `_02`/`two`,
+`_01`/`one`) from 0.0167 to 1, 1.0167 to 2 and 2.0167 to 3 s, and the `GO_text` field
+(`StringId` `ID_GAMEMODES_COUNTDOWN_GO`) from 3.0167 to 4; event tracks fire the step
+sounds (`ui_hud_raceintro_countdown_*`) at 0.2, 1.2 and 2.2 s and an event at 3 s. What
+starts the screen (the race's `CountdownStarted`) wasn't followed: nfsh takes GO at the
+countdown's end, so the steps are its last three seconds.
 ## Progression
 
 Worked out 2026-12-04; `frostbite::progression` reads it. Rep levels, payouts and fines
