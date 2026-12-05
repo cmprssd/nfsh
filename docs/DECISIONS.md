@@ -2987,3 +2987,15 @@ and "Lights"):
   and the city and speedway counts above. A headless `--night` shot of zone 494 shows
   the lamps standing along the roads and pools of light under them (the night's grading
   and fog, which would darken around them, are the next pieces).
+
+## 2026-12-05: a stuck rival is put back on its path (decided by Claude, pending review)
+
+With the 15,551 placements the street-lamp PR adds, one of d7_sprintrace_16's three
+rivals stopped at gate 13 of 27 and never left: backing away (`Unstick`) for 1.5 s and
+pressing on again only brought it back to the same props. Heat's racing AI, and how it
+recovers a car, isn't read. Decided: a rival that reaches no new point of its path for
+10 s of racing (`RECOVER_TIME`; never before GO or after its finish) is put back on the
+path two points past the last it reached, facing along it, at rest, and the log says
+where. The player is never moved. Safest choice: a race always ends, whatever a car
+meets, and a rival that never sticks is untouched.
+

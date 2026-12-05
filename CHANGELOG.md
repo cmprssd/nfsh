@@ -22,6 +22,10 @@ All notable changes are listed here. The format follows
   objects a zone's layer leaves out of its list, which the zone's own connections
   name, were never placed: Palm City's street lamps among them, 15,551 placements
   across the city.
+- **A rival wedged among props is put back on its path**: after 10 s of racing
+  without progress along its path, a rival is set back on it a few metres on, facing
+  along it. With the newly placed props, one of d7_sprintrace_16's rivals backed into
+  the same corner for good.
 
 ## [0.103.0] - 2026-12-05
 
