@@ -38,7 +38,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
-  `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
+  `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
   (`wind`) and the scrape along a wall, rendered beside the engine.
@@ -46,7 +46,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it (`Surface`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`), its materials dressed (`dressed`),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
-  police cars (`Cops`: placed up front, parked, joining by heat; `Driving::add_cop`; each tag's car, `cop_model`).
+  police cars (`Cops`: placed up front, parked, joining by heat; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
 - `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
@@ -98,8 +98,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
+- `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
-  banks and the heat converted, the fine by heat, a cop collision's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `fine`);
+  banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);
   the cops each escalation level sends by day and night (`Escalation`: `level`, `cars`, `most`).
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).

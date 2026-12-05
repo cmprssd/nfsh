@@ -2751,3 +2751,40 @@ Hitting a cop in a chase raises the heat and scores rep, by Heat's
   per contact through `Cops::tick`; the store test reads 120, 20, 1, 1 and 5; a headless
   `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs and
   shows `HEAT 1`. Not driven live (no window opened unattended).
+
+## 2026-12-05: Cop takedowns (decided by Claude, pending review)
+
+Chasing cops are worn by the player's blows and a wrecked one leaves the chase and
+scores a takedown, by Heat's health profiles, police damage graph and
+`takedownscoringlogic` read from the ebx (Heat isn't run; `docs/FORMATS.md`, "Heat"
+and "Damage").
+
+- **Health by name**: no ebx read ties a cop car to its profile; the Charger takes
+  `copdodgechargerhealthprofile` (40), the Corvette `copcorvettegshealthprofile` (40),
+  the Crown Vic `cophealthprofile` (35). A profile not read leaves that car unwreckable.
+- **Damage**: the police graph's curve for the blow's kind at the contact's closing
+  speed, read as km/h (its scales, 110 to 240, are car speeds in km/h), straight lines
+  between its points (the smoothing term isn't followed). The kind comes from which
+  face of each car the contact's normal meets (front or rear within 45°, else side):
+  rear-ended, rear-ending, head-on, T-boned, T-boning, side slam, else general. A blow
+  counts on a contact's start, at least 1 damage (`MinimumGameplayDamageToCount`), and
+  no sooner than 0.7 s after the cop's last (`MinTimeBetweenHitsWithSameEntity`).
+- **Only the player wears cops**: walls (the crashing rule's world damage is disabled;
+  the `WorldDamage` curve isn't applied) and cop-to-cop blows don't, nor blows after
+  the pursuit ends. The player's own health isn't kept yet.
+- **Takedown**: heat `600 × level^2.2 × 1` at the heat level reached, rounded, rep
+  `100 × 0.25` = 25, banked with the escape's like a hit's (lost on a bust); the hit
+  that wrecks also scores as a hit.
+- **Leaving the chase**: the wrecked car stops being driven and is drawn out of sight
+  where it stopped. Heat's reinforcement logic sends a cop when fewer chase than the
+  escalation wants, with no delay in the data; nfsh holds every reinforcement back 10 s
+  after a takedown (`REJOIN_TIME`), so a spare placed car doesn't replace it at once,
+  then sends the next placed car (it may be the wrecked one) repaired, 30 m behind.
+- **Checked**: unit tests on the curve's damage by speed, a graph's curve by kind,
+  each cop car's profile, the takedown's heat by level and rep, `Pursuit::takedown`,
+  the blow's kind by the faces meeting, and through `Cops::tick` a cop worn by two blows
+  (the second within 0.7 s not counting), wrecked, out of the chase, nobody for 10 s,
+  then one at full health, and none worn without the graph; the store tests read 35,
+  40, 40, 45, the side slam's points, 0.7 s, and 600, 1, 100, 0.25. A headless
+  `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs with
+  the graph and profiles read. Not driven live (no window opened unattended).

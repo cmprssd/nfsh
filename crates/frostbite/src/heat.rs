@@ -28,6 +28,12 @@ pub const COLLISION_HEAT_MULTIPLIER: &str =
 pub const COLLISION_REP: &str = "gameplay/tweakables/copcollisiondefaultrepscore";
 pub const COLLISION_REP_MULTIPLIER: &str = "gameplay/tweakables/scoring_copcollisionrepmultiplier";
 pub const HIT_SPEED: &str = "gameplay/cops/playerminspeedforchasestart";
+/// The heat and rep a takedown (a cop wrecked by the player) scores, and their
+/// multipliers (`gameplay/scoring/takedownscoringlogic`).
+pub const TAKEDOWN_HEAT: &str = "gameplay/tweakables/takedowndefaultheatscore";
+pub const TAKEDOWN_HEAT_MULTIPLIER: &str = "gameplay/tweakables/scoring_takedown_heatmultiplier";
+pub const TAKEDOWN_REP: &str = "gameplay/tweakables/takedowndefaultrepscore";
+pub const TAKEDOWN_REP_MULTIPLIER: &str = "gameplay/tweakables/scoring_takedown_repmultiplier";
 /// Whether the heat converts to rep at a bonus or a penalty.
 pub const CONVERSION_BUFF: &str = "gameplay/tweakables/buff_heatconversion";
 pub const CONVERSION_DEBUFF: &str = "gameplay/tweakables/debuff_heatconversion";
@@ -38,6 +44,9 @@ pub const CHASE_POWER: f32 = 1.75;
 /// The power of the heat level a cop collision's heat is scaled by
 /// (`addheatoncopcollision`'s `MathEntityData`: `x ^ 2.1 * m`).
 pub const COLLISION_POWER: f32 = 2.1;
+/// The power of the heat level a takedown's heat is scaled by
+/// (`takedownscoringlogic`'s `MathEntityData`: `x ^ 2.2 * m`).
+pub const TAKEDOWN_POWER: f32 = 2.2;
 /// The conversion's scale with the buff on, with the debuff on, and with neither
 /// (`gameplay/rewards/heatconversionmodifiers`: 1.5, 0.5, multiplied, else 1).
 pub const BUFF: f32 = 1.5;
@@ -65,6 +74,10 @@ pub struct Heat {
     pub collision_rep_multiplier: f32,
     /// The speed above which the player's collision with a cop counts, m/s.
     pub hit_speed: f32,
+    pub takedown_heat: i64,
+    pub takedown_heat_multiplier: f32,
+    pub takedown_rep: i64,
+    pub takedown_rep_multiplier: f32,
 }
 
 impl Heat {
@@ -102,6 +115,10 @@ impl Heat {
             collision_rep: num(COLLISION_REP)?.round() as i64,
             collision_rep_multiplier: num(COLLISION_REP_MULTIPLIER)?,
             hit_speed: num(HIT_SPEED)?,
+            takedown_heat: num(TAKEDOWN_HEAT)?.round() as i64,
+            takedown_heat_multiplier: num(TAKEDOWN_HEAT_MULTIPLIER)?,
+            takedown_rep: num(TAKEDOWN_REP)?.round() as i64,
+            takedown_rep_multiplier: num(TAKEDOWN_REP_MULTIPLIER)?,
         })
     }
 
@@ -131,6 +148,20 @@ impl Heat {
     /// The rep a collision with a cop scores: its rep times its multiplier, rounded.
     pub fn collision_rep(&self) -> i64 {
         let v = self.collision_rep as f32 * self.collision_rep_multiplier;
+        if v.is_finite() { v.round() as i64 } else { 0 }
+    }
+
+    /// The heat score a takedown adds at heat `level`: the takedown's heat times the
+    /// level to the [`TAKEDOWN_POWER`] times its multiplier, rounded.
+    pub fn takedown(&self, level: u32) -> i64 {
+        let x = level.clamp(1, MAX_LEVEL) as f32;
+        let v = self.takedown_heat as f32 * x.powf(TAKEDOWN_POWER) * self.takedown_heat_multiplier;
+        if v.is_finite() { v.round() as i64 } else { 0 }
+    }
+
+    /// The rep a takedown scores: its rep times its multiplier, rounded.
+    pub fn takedown_rep(&self) -> i64 {
+        let v = self.takedown_rep as f32 * self.takedown_rep_multiplier;
         if v.is_finite() { v.round() as i64 } else { 0 }
     }
 
@@ -298,6 +329,10 @@ mod tests {
             collision_rep: 20,
             collision_rep_multiplier: 1.0,
             hit_speed: 5.0,
+            takedown_heat: 600,
+            takedown_heat_multiplier: 1.0,
+            takedown_rep: 100,
+            takedown_rep_multiplier: 0.25,
         }
     }
 
@@ -341,6 +376,21 @@ mod tests {
         assert_eq!(Heat::fine(10_000, 3), 30_000);
         assert_eq!(Heat::fine(10_000, 0), 10_000);
         assert_eq!(Heat::fine(i64::MAX, 5), i64::MAX);
+    }
+
+    #[test]
+    fn a_takedown_scores_more_heat_at_higher_heat() {
+        let h = sample();
+        assert_eq!(h.takedown(1), 600);
+        assert_eq!(h.takedown(2), 2757); // 600 * 2^2.2 = 2756.9
+        assert_eq!(h.takedown(5), 20696); // 600 * 5^2.2 = 20695.8
+        assert_eq!(h.takedown(0), 600);
+        assert_eq!(h.takedown_rep(), 25); // 100 * 0.25
+        let broken = Heat {
+            takedown_heat_multiplier: f32::NAN,
+            ..sample()
+        };
+        assert_eq!(broken.takedown(3), 0);
     }
 
     #[test]

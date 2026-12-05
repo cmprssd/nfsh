@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.98.0] - 2026-12-05
+
+### Added
+
+- **Cop takedowns.** Chasing cops have health, by Heat's health profiles (35 for the
+  Crown Vic, 40 for the Charger and the Corvette), and the player's blows wear it down
+  by Heat's police damage graph: by closing speed and by how the cars meet (rear-ended,
+  T-boned, side slam, head-on), one blow per 0.7 s. A wrecked cop leaves the chase and
+  scores Heat's takedown, 600 times the heat level to the power 2.2 in heat and 25 rep;
+  the escalation sends another, repaired, 10 s later. The pursuit says
+  `pursuit: <car> takes N (...), N left`, `pursuit: takedown N, heat +N, rep +N` and
+  `pursuit: <car> wrecked, N cops chasing` on stderr.
+
 ## [0.97.0] - 2026-12-05
 
 ### Added

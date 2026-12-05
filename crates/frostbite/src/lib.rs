@@ -6,6 +6,7 @@ pub mod audio;
 pub mod carshaders;
 pub mod cas;
 pub mod copy;
+pub mod damage;
 pub mod dbobject;
 pub mod decals;
 pub mod dxbc;
