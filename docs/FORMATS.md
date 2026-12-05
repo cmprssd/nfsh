@@ -2134,6 +2134,10 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   The day table sends the same cars. Each entry also holds `NumberOfWaveCops`,
   `TimeBetweenWaves`, the roadblock kinds' spawn chances, `PursuitRange` (125 m by
   night, 150 by day), the ram, block, pit, side-slam and grind chances and more.
+  No ebx ties a tag to its car: nfsh maps them by name, `cop_dodgecharger_*` to
+  `car_dodge_chargersrt8_2013` (item `..._cop`), `cop_corvette_*` to
+  `car_chevrolet_corvettegscop_2017` (in `car_chevrolet_corvettegs_2017`'s folders),
+  both laid out as player cars; `killswitchvehicletag_*` names a trait, not a car.
 - **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
   property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
   property is read as the heat level.

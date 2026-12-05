@@ -158,11 +158,19 @@ pub const COP_SPACING: f32 = 10.0;
 /// The vehicle tag of the car chasing when Heat's escalation can't be read.
 pub const FIRST_TAG: &str = "cop_crownvic_night_vehicletag";
 
-/// The car model a cop's vehicle `tag` drives as: the Crown Vic for every tag until
-/// the Charger's and the Corvette's models read (decided by Claude, pending review).
-pub fn cop_model(tag: &str) -> &'static str {
-    let _ = tag;
-    vehicle::COP_CAR
+/// The car a cop's vehicle `tag` drives as, its folder and model, by the tag's name
+/// (Heat's ebx don't tie a tag to a car): the Charger for `cop_dodgecharger_*` and the
+/// killswitch cops (`killswitchvehicletag_*`, a trait whose car isn't named; decided by
+/// Claude, pending review), the Corvette for `cop_corvette_*`, else the Crown Vic.
+pub fn cop_model(tag: &str) -> (&'static str, &'static str) {
+    let tag = tag.to_ascii_lowercase();
+    if tag.starts_with("cop_dodgecharger") || tag.starts_with("killswitchvehicletag") {
+        vehicle::COP_CHARGER
+    } else if tag.starts_with("cop_corvette") {
+        vehicle::COP_CORVETTE
+    } else {
+        (vehicle::COP_CAR, vehicle::COP_CAR)
+    }
 }
 
 /// How far from the driven car, metres, the cop's blows sound half as loud.
@@ -222,11 +230,28 @@ impl Driving {
             tags.push(FIRST_TAG.to_string());
         }
         let mut models: Vec<(&str, vehicle::Car)> = Vec::new();
+        let mut unread: Vec<&str> = Vec::new();
         let mut cars = Vec::new();
         for tag in tags {
-            let model = cop_model(&tag);
+            let (folder, mut model) = cop_model(&tag);
+            if model != vehicle::COP_CAR && !models.iter().any(|(m, _)| *m == model) {
+                if !unread.contains(&model) {
+                    match vehicle::read_in(store, folder, model) {
+                        Ok(car) => models.push((model, car)),
+                        Err(e) => {
+                            eprintln!(
+                                "pursuit: {model} unread, its cops drive the Crown Vic ({e})"
+                            );
+                            unread.push(model);
+                        }
+                    }
+                }
+                if unread.contains(&model) {
+                    model = vehicle::COP_CAR;
+                }
+            }
             if !models.iter().any(|(m, _)| *m == model) {
-                let car = vehicle::read_in(store, model, model).map_err(|e| e.to_string())?;
+                let car = vehicle::read(store, model).map_err(|e| e.to_string())?;
                 models.push((model, car));
             }
             let car = &models
@@ -2339,6 +2364,24 @@ pub(crate) mod tests {
         assert!(!meet(&mut a, &mut b, 0.5));
         assert!(b.yaw_rate.abs() > 5.0, "{}", b.yaw_rate);
         assert!(b.slide > 1.0, "{}", b.slide);
+    }
+
+    /// Each escalation tag drives its own car: the Charger's and killswitch tags the
+    /// Charger, the Corvette's the Corvette, the Crown Vic's and any other the Crown Vic.
+    #[test]
+    fn each_cop_tag_drives_its_own_car() {
+        let crown_vic = (vehicle::COP_CAR, vehicle::COP_CAR);
+        for (tag, car) in [
+            ("cop_dodgecharger_night_vehicletag", vehicle::COP_CHARGER),
+            ("Cop_DodgeCharger_DAY_VehicleTag", vehicle::COP_CHARGER),
+            ("killswitchvehicletag_night", vehicle::COP_CHARGER),
+            ("cop_corvette_day_vehicletag", vehicle::COP_CORVETTE),
+            ("cop_crownvic_night_vehicletag", crown_vic),
+            (FIRST_TAG, crown_vic),
+            ("rhino", crown_vic),
+        ] {
+            assert_eq!(cop_model(tag), car, "{tag}");
+        }
     }
 
     #[test]
