@@ -201,6 +201,7 @@ struct Push {
     sun: [f32; 4],
     /// The ground's light in `w`.
     sun_light: [f32; 4],
+    /// The lamps' scale in `w` ([`Light::lamps`]).
     sky: [f32; 4],
 }
 
@@ -215,11 +216,31 @@ pub struct Light {
     /// What the sky and the ground give back from above and below (grey below).
     pub sky: [f32; 3],
     pub ground: f32,
+    /// What a lamp's illuminance (lux) is multiplied by to give a white surface's
+    /// light: the exposure over π, while the lamps are on ([`lamps_on`]); 0 by day,
+    /// so the shader skips them.
+    pub lamps: f32,
 }
 
 /// The sun's light on a white surface facing it at midday (170,000 lux at EV 15),
 /// exposed: what the sky's light is measured against.
 const MIDDAY_SUN: f32 = 170_000.0 / std::f32::consts::PI / (1.2 * 32_768.0);
+
+/// The illuminance (lux) of ground lit brightly by a lamp, 3 m under a 26,000 lm
+/// one: where that would not show, no lamp's light does.
+const LAMP_LIT: f32 = 26_000.0 / std::f32::consts::PI / 9.0;
+
+/// How much the lamps are on under a sun (or moon) of `lux`: fully at dusk and
+/// night (up to 1,000 lux: the low sun gives 800), off by 10,000, between them
+/// geometrically. Heat's zones route each lamp's colour and intensity from the
+/// level as it runs (their interface values are not in the data), which is read as
+/// the time of day switching them; this stands in until that logic is read.
+pub fn lamps_on(lux: f32) -> f32 {
+    if !lux.is_finite() {
+        return 0.0;
+    }
+    (1.0 - (lux.max(1.0).log10() - 3.0)).clamp(0.0, 1.0)
+}
 
 impl Light {
     /// The sun is as bright as its illuminance makes a white diffuse surface
@@ -231,11 +252,17 @@ impl Light {
         let exposed = l.sun_intensity / std::f32::consts::PI * l.exposure();
         let sky = exposed / MIDDAY_SUN;
         let g = l.ground_colour;
+        let lamps = l.exposure() / std::f32::consts::PI * lamps_on(l.sun_intensity);
         Self {
             sun: l.sun_direction(),
             sun_light: l.sun_colour.map(|c| c * exposed),
             sky: l.sky_colour.map(|c| c * sky),
             ground: (g[0] + g[1] + g[2]) / 3.0 * sky,
+            lamps: if LAMP_LIT * lamps < 0.5 / 255.0 {
+                0.0
+            } else {
+                lamps
+            },
         }
     }
 }
@@ -323,6 +350,11 @@ pub struct ZoneRenderer {
     /// The looks' set: one dynamic uniform buffer.
     look_layout: vk::DescriptorSetLayout,
     look_set: vk::DescriptorSet,
+    /// The lamps' set: their lights and their grid ([`crate::lamps`]), two storage
+    /// buffers.
+    lamp_layout: vk::DescriptorSetLayout,
+    lamp_set: vk::DescriptorSet,
+    lamp_buffers: Option<[Buffer; 2]>,
     sampler: vk::Sampler,
     pool: vk::DescriptorPool,
     /// One per combination of images the draws use ([`ImageSet`]).
@@ -415,6 +447,9 @@ impl ZoneRenderer {
             set_layout: vk::DescriptorSetLayout::null(),
             look_layout: vk::DescriptorSetLayout::null(),
             look_set: vk::DescriptorSet::null(),
+            lamp_layout: vk::DescriptorSetLayout::null(),
+            lamp_set: vk::DescriptorSet::null(),
+            lamp_buffers: None,
             sampler: vk::Sampler::null(),
             pool: vk::DescriptorPool::null(),
             sets: Vec::new(),
@@ -515,7 +550,21 @@ impl ZoneRenderer {
                 None,
             )?
         };
-        let set_layouts = [r.set_layout, r.look_layout];
+        let storage = |binding| {
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(binding)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+        };
+        let lamp_bindings = [storage(0), storage(1)];
+        r.lamp_layout = unsafe {
+            d.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&lamp_bindings),
+                None,
+            )?
+        };
+        let set_layouts = [r.set_layout, r.look_layout, r.lamp_layout];
         r.layout = unsafe {
             d.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -625,11 +674,15 @@ impl ZoneRenderer {
                 ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC,
                 descriptor_count: 1,
             },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: 2,
+            },
         ];
         r.pool = unsafe {
             d.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(count + 1)
+                    .max_sets(count + 2)
                     .pool_sizes(&sizes),
                 None,
             )?
@@ -722,6 +775,35 @@ impl ZoneRenderer {
             unsafe { d.update_descriptor_sets(&[write], &[]) };
             r.looks = Some(buffer);
         }
+
+        // The lamps: always a set, with one dark light where the zone has none.
+        let (lamps, grid) = crate::lamps::grid(&scene.lights);
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let buffers = [
+            Buffer::upload(gpu, usage, bytemuck::cast_slice(&lamps))?,
+            Buffer::upload(gpu, usage, bytemuck::cast_slice(&grid))?,
+        ];
+        let layouts = [r.lamp_layout];
+        r.lamp_set = unsafe {
+            d.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(r.pool)
+                    .set_layouts(&layouts),
+            )?[0]
+        };
+        for (binding, b) in buffers.iter().enumerate() {
+            let info = [vk::DescriptorBufferInfo::default()
+                .buffer(b.buffer)
+                .offset(0)
+                .range(vk::WHOLE_SIZE)];
+            let write = vk::WriteDescriptorSet::default()
+                .dst_set(r.lamp_set)
+                .dst_binding(binding as u32)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&info);
+            unsafe { d.update_descriptor_sets(&[write], &[]) };
+        }
+        r.lamp_buffers = Some(buffers);
         Ok(r)
     }
 
@@ -1005,7 +1087,7 @@ impl ZoneRenderer {
             eye: [camera.origin[0], camera.origin[1], camera.origin[2], 1.0],
             sun: [s[0], s[1], s[2], 0.0],
             sun_light: [l[0], l[1], l[2], light.ground],
-            sky: [k[0], k[1], k[2], 0.0],
+            sky: [k[0], k[1], k[2], light.lamps],
         };
         unsafe {
             d.cmd_set_viewport(
@@ -1069,6 +1151,14 @@ impl ZoneRenderer {
                 &[0; 9],
             );
             d.cmd_bind_index_buffer(cmd, indices.buffer, 0, vk::IndexType::UINT32);
+            d.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.layout,
+                2,
+                &[self.lamp_set],
+                &[],
+            );
             // Each placement's LOD, or none: out of view or too small.
             let frustum = Frustum::new(&push.view_proj);
             let tangents = camera.tangents();
@@ -1149,6 +1239,7 @@ impl Drop for ZoneRenderer {
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_descriptor_set_layout(self.set_layout, None);
             d.destroy_descriptor_set_layout(self.look_layout, None);
+            d.destroy_descriptor_set_layout(self.lamp_layout, None);
             d.destroy_sampler(self.sampler, None);
         }
     }
@@ -1377,6 +1468,26 @@ mod tests {
             midday.sky.map(|c| (c * 1e5).round()),
             [30_000.0, 30_000.0, 40_000.0]
         );
+        // The lamps: off at midday; on under the moon (6 lux), at the exposure over π.
+        assert_eq!(midday.lamps, 0.0);
+        let night = Light::new(&Lighting {
+            sun_intensity: 6.0,
+            ev: [2.0, 2.0],
+            ..l
+        });
+        assert!((night.lamps - 1.0 / (1.2 * 4.0) / std::f32::consts::PI).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lamps_come_on_as_the_sun_goes_down() {
+        assert_eq!(lamps_on(170_000.0), 0.0);
+        assert_eq!(lamps_on(10_000.0), 0.0);
+        assert!((lamps_on(3162.28) - 0.5).abs() < 1e-4);
+        assert_eq!(lamps_on(1000.0), 1.0);
+        assert_eq!(lamps_on(800.0), 1.0);
+        assert_eq!(lamps_on(6.0), 1.0);
+        assert_eq!(lamps_on(0.0), 1.0);
+        assert_eq!(lamps_on(f32::NAN), 0.0);
     }
 
     #[test]

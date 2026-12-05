@@ -14,7 +14,8 @@ struct Push {
     sun: vec4<f32>,
     // The sun's light on a white surface facing it, exposed; w: the ground's.
     sun_light: vec4<f32>,
-    // The sky's light from straight above, exposed.
+    // The sky's light from straight above, exposed; w: what a lamp's lux is
+    // multiplied by (0: the lamps are off).
     sky: vec4<f32>,
 }
 
@@ -82,6 +83,17 @@ struct Look {
 // The far detail maps the ground's layers overlay, each once.
 @group(0) @binding(12) var far_maps: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> look: Look;
+
+// The zone's lights (lamps.rs): where each is and its reach, where its beam points and
+// its outer cone's half-angle cosine, its colour times its candela and its inner
+// cone's; and the grid over x and z listing in each cell the lights that reach it.
+struct Lamp {
+    position: vec4<f32>,
+    direction: vec4<f32>,
+    colour: vec4<f32>,
+}
+@group(2) @binding(0) var<storage, read> lamps: array<Lamp>;
+@group(2) @binding(1) var<storage, read> lamp_grid: array<u32>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -187,12 +199,49 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
     let to_eye = push.eye.xyz - world;
     let sun = max(dot(n, push.sun.xyz), 0.0);
     let ambient = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
-    var light = albedo * (ambient + push.sun_light.rgb * sun);
+    var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n));
     // Distance haze: the light falling on the air, so depth reads at a glance.
     let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
     let haze = 1.0 - exp(-length(to_eye) / 5000.0);
     light = mix(light, air, haze);
     return vec4(filmic(light), alpha);
+}
+
+// The light the lamps near `world` give a surface facing `n`, exposed: each as
+// Frostbite's lights fall off, the inverse square of the distance windowed to nothing
+// at its reach, (1 - (d/r)^4)^2, times its cone's smooth edge between its inner and
+// outer angles, squared.
+fn lamplight(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if push.sky.w <= 0.0 {
+        return vec3(0.0);
+    }
+    let corner = vec2(bitcast<f32>(lamp_grid[0]), bitcast<f32>(lamp_grid[1]));
+    let cell = floor((world.xz - corner) * bitcast<f32>(lamp_grid[2]));
+    let cols = lamp_grid[3];
+    if cell.x < 0.0 || cell.y < 0.0 || cell.x >= f32(cols) || cell.y >= f32(lamp_grid[4]) {
+        return vec3(0.0);
+    }
+    let at = 8u + 2u * (u32(cell.y) * cols + u32(cell.x));
+    let start = lamp_grid[at];
+    let count = lamp_grid[at + 1u];
+    var sum = vec3(0.0);
+    for (var i = 0u; i < count; i++) {
+        let l = lamps[lamp_grid[start + i]];
+        let to = l.position.xyz - world;
+        let d2 = max(dot(to, to), 1e-4);
+        let towards = to * inverseSqrt(d2);
+        let facing = dot(n, towards);
+        let r2 = l.position.w * l.position.w;
+        if facing <= 0.0 || d2 >= r2 {
+            continue;
+        }
+        let ratio = d2 / r2;
+        let window = saturate(1.0 - ratio * ratio);
+        let scale = 1.0 / max(l.colour.w - l.direction.w, 1e-3);
+        let cone = saturate((dot(-towards, l.direction.xyz) - l.direction.w) * scale);
+        sum += l.colour.rgb * (facing * window * window * cone * cone / d2);
+    }
+    return sum * push.sky.w;
 }
 
 // An sRGB-encoded value, linear: the ground's tile colours (the road textures' greys

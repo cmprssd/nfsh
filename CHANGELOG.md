@@ -6,6 +6,23 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-12-05
+
+### Added
+
+- **Street lamps light Palm City at night.** Each lamp's light is read from Heat's
+  data as its blueprint sets it (a 10 m street lamp: 13,000 lm reaching 40 m, beam
+  down) and lights the road, walls and trees under it from dusk to dawn, with
+  Frostbite's falloff; zone 494 has 126 lights. Shaped by their cones, not yet by their
+  IES profiles.
+
+### Fixed
+
+- **The lamps and the rest a zone names only through its connections are drawn**:
+  objects a zone's layer leaves out of its list, which the zone's own connections
+  name, were never placed: Palm City's street lamps among them, 15,551 placements
+  across the city.
+
 ## [0.103.0] - 2026-12-05
 
 ### Added

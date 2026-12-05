@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::ebx::{Object, Partition, Ref, Value};
+use crate::lights::{Interface, Light};
 use crate::store::{EbxRef, Entries, Store};
 use crate::{Location, Result, bail};
 
@@ -113,6 +114,8 @@ pub struct Zone {
     /// Every mesh placed, each once.
     pub meshes: Vec<Mesh>,
     pub placements: Vec<Placement>,
+    /// Every light placed ([`crate::lights`]).
+    pub lights: Vec<Light>,
     /// Objects the walk met but does not follow, by type name.
     pub skipped: BTreeMap<String, usize>,
     /// References the store can't resolve: the partition or the instance is missing.
@@ -168,6 +171,12 @@ pub fn add_within(zone: &mut Zone, other: &Zone, lo: [f32; 2], hi: [f32; 2]) -> 
             transform: p.transform,
         });
         added += 1;
+    }
+    for l in &other.lights {
+        let [x, _, z] = l.position;
+        if lo[0] <= x && x <= hi[0] && lo[1] <= z && z <= hi[1] {
+            zone.lights.push(*l);
+        }
     }
     added
 }
@@ -268,6 +277,9 @@ pub struct Level<'s> {
 #[derive(Default)]
 struct Walk {
     placed: Vec<(Mesh, Transform)>,
+    lights: Vec<Light>,
+    /// The interface of the blueprint being walked, which its lights' controllers read.
+    interface: Rc<Interface>,
     skipped: BTreeMap<String, usize>,
     missing: usize,
 }
@@ -282,6 +294,7 @@ impl Walk {
         let mut zone = Zone {
             skipped: self.skipped,
             missing: self.missing,
+            lights: self.lights,
             ..Zone::default()
         };
         let mut index: HashMap<[u8; 16], usize> = HashMap::new();
@@ -502,8 +515,93 @@ impl<'s> Level<'s> {
         };
         let mut walk = Walk::default();
         self.blueprint(&p, root, Transform::IDENTITY, &mut walk, 0)?;
-
+        self.connected(&p, root, &mut walk)?;
         Ok(walk.into_zone())
+    }
+
+    /// Places what only the sub world `root`'s connections name: objects of its
+    /// layers that the layer's own list leaves out (Palm City's street lamps, whose
+    /// colour and intensity the zone's interface routes to them), each once, where
+    /// the layer is placed.
+    fn connected(&mut self, p: &Partition, root: usize, walk: &mut Walk) -> Result<()> {
+        let o = instance_object(p, root)?;
+        // The layers the sub world places, and where.
+        let mut layers: HashMap<[u8; 16], Transform> = HashMap::new();
+        for v in elements(p, o, "Objects")? {
+            let Value::Class(Ref::Internal(i)) = v else {
+                continue;
+            };
+            let r = instance_object(p, i)?;
+            if p.type_name(r.type_index) != "LayerReferenceObjectData" {
+                continue;
+            }
+            if let Ref::Import(b) = class_ref(p, r, "Blueprint")?
+                && let Some(import) = p.imports.get(b)
+            {
+                let t = transform(p, field(p, r, "BlueprintTransform")?)?;
+                layers.insert(import.partition, t);
+            }
+        }
+        // Each connection's ends that are in one of them, by layer, in order, once.
+        let mut named: Vec<([u8; 16], Vec<[u8; 16]>)> = Vec::new();
+        for list in ["PropertyConnections", "LinkConnections", "EventConnections"] {
+            for c in elements(p, o, list).unwrap_or_default() {
+                let Value::Struct(c) = c else { continue };
+                for end in ["Target", "Source"] {
+                    let Ok(Ref::Import(i)) = class_ref(p, c, end) else {
+                        continue;
+                    };
+                    let Some(import) = p.imports.get(i) else {
+                        continue;
+                    };
+                    if !layers.contains_key(&import.partition) {
+                        continue;
+                    }
+                    let at = match named.iter().position(|(l, _)| *l == import.partition) {
+                        Some(at) => at,
+                        None => {
+                            named.push((import.partition, Vec::new()));
+                            named.len() - 1
+                        }
+                    };
+                    if !named[at].1.contains(&import.instance) {
+                        named[at].1.push(import.instance);
+                    }
+                }
+            }
+        }
+        for (layer, instances) in named {
+            let Some(loaded) = self.load(&layer)? else {
+                walk.missing += 1;
+                continue;
+            };
+            let q = Partition::parse(&loaded.data)
+                .map_err(|e| crate::Error(format!("{}: {e}", loaded.name)))?;
+            // What the layer lists, which the walk has placed already.
+            let mut listed = HashSet::new();
+            for (i, x) in q.instances.iter().enumerate() {
+                let lo = q.object(x);
+                if OBJECT_LISTS.contains(&q.type_name(lo.type_index).as_str()) {
+                    listed.insert(i);
+                    for v in elements(&q, lo, "Objects").unwrap_or_default() {
+                        if let Value::Class(Ref::Internal(j)) = v {
+                            listed.insert(j);
+                        }
+                    }
+                }
+            }
+            for guid in instances {
+                let Some(i) = q.instances.iter().position(|x| x.guid == Some(guid)) else {
+                    walk.missing += 1;
+                    continue;
+                };
+                let ty = q.type_name(q.instances[i].type_index);
+                if !listed.contains(&i) && BLUEPRINT_REFERENCES.contains(&ty.as_str()) {
+                    self.object(&q, i, layers[&layer], walk, 1)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What the partition `name`'s blueprint (its first instance) places, followed
@@ -740,7 +838,11 @@ impl<'s> Level<'s> {
         let o = instance_object(p, index)?;
         let ty = p.type_name(o.type_index);
         if ty == "ObjectBlueprint" {
-            return self.reference(p, class_ref(p, o, "Object")?, at, walk, depth);
+            let outer =
+                std::mem::replace(&mut walk.interface, Rc::new(crate::lights::interface(p, o)));
+            let result = self.reference(p, class_ref(p, o, "Object")?, at, walk, depth);
+            walk.interface = outer;
+            return result;
         }
         if !OBJECT_LISTS.contains(&ty.as_str()) {
             walk.skip(ty);
@@ -828,9 +930,21 @@ impl<'s> Level<'s> {
                 }
             }
             "StaticModelEntityData" => {
+                let t = transform(p, field(p, o, "Transform")?)?.then(&at);
                 if let Some(mesh) = self.mesh(p, class_ref(p, o, "Mesh")?, walk)? {
-                    let t = transform(p, field(p, o, "Transform")?)?.then(&at);
                     walk.placed.push((mesh, t));
+                }
+                // A light that can't be read is left out, never the zone.
+                match crate::lights::of_model(p, o, &t, &walk.interface) {
+                    Ok(lights) => walk.lights.extend(lights),
+                    Err(_) => walk.skip("(light unread)"),
+                }
+            }
+            _ if crate::lights::KINDS.contains(&ty.as_str()) => {
+                match crate::lights::light(p, o, None, &at) {
+                    Ok(Some(l)) => walk.lights.push(l),
+                    Ok(None) => {}
+                    Err(_) => walk.skip(ty),
                 }
             }
             _ if BLUEPRINT_REFERENCES.contains(&ty.as_str()) => {
@@ -880,6 +994,7 @@ impl<'s> Level<'s> {
         for (mesh, t) in &inner.placed {
             walk.placed.push((mesh.clone(), t.then(&at)));
         }
+        walk.lights.extend(inner.lights.iter().map(|l| l.then(&at)));
         for (what, n) in &inner.skipped {
             *walk.skipped.entry(what.clone()).or_default() += n;
         }
@@ -1515,14 +1630,133 @@ mod tests {
         assert!(all.iter().all(|s| s.found));
         assert_eq!(zones.len(), 232);
         assert_eq!(missing, 0);
-        // Counted on the whole install, 2026-10-31 (meshes once per zone).
-        assert_eq!(placements, 259_999);
-        assert_eq!(meshes, 27_753);
+        // Counted on the whole install, 2026-10-31 (meshes once per zone); with what
+        // only the zones' connections name (the street lamps and more), 2026-12-05.
+        assert_eq!(placements, 275_550);
+        assert_eq!(meshes, 28_902);
         let kinds: Vec<(&str, usize)> = kinds.iter().map(|(k, &n)| (k.as_str(), n)).collect();
         assert_eq!(
             kinds,
-            [("CompositeMeshAsset", 6738), ("RigidMeshAsset", 21_015)]
+            [("CompositeMeshAsset", 7439), ("RigidMeshAsset", 21_463)]
         );
+    }
+
+    /// A sub world whose connections name two of its layer's objects: the one the
+    /// layer lists is placed once, the one it leaves out is placed too, where the
+    /// layer is placed, and a connection to the sub world itself places nothing.
+    #[test]
+    fn objects_only_connections_name_are_placed_once() {
+        let connections = [
+            ("Objects", F::Array("DataContainer[]")),
+            ("PropertyConnections", F::Array("PropertyConnection[]")),
+        ];
+        // SubWorldData is declared again with its connections; the first declaration
+        // of a name is the one used, so this builder declares it first.
+        let root_types = Builder::default()
+            .ty("SubWorldData", true, &connections)
+            .array("DataContainer[]", F::Ref);
+        let mut b = root_types;
+        for (name, class, fields) in [
+            (
+                "Vec3",
+                false,
+                vec![("x", F::F32), ("y", F::F32), ("z", F::F32)],
+            ),
+            (
+                "LinearTransform",
+                false,
+                vec![
+                    ("right", F::Struct("Vec3")),
+                    ("up", F::Struct("Vec3")),
+                    ("forward", F::Struct("Vec3")),
+                    ("trans", F::Struct("Vec3")),
+                ],
+            ),
+            (
+                "LayerReferenceObjectData",
+                true,
+                vec![
+                    ("BlueprintTransform", F::Struct("LinearTransform")),
+                    ("Blueprint", F::Ref),
+                ],
+            ),
+            (
+                "PropertyConnection",
+                false,
+                vec![("Target", F::Ref), ("Source", F::Ref)],
+            ),
+        ] {
+            b = b.ty(name, class, &fields);
+        }
+        let root = b
+            .array("PropertyConnection[]", F::Struct("PropertyConnection"))
+            .import([0x20; 16], [0x21; 16]) // the layer
+            .import([0x20; 16], [0x22; 16]) // listed
+            .import([0x20; 16], [0x23; 16]) // left out of the list
+            .instance(
+                "SubWorldData",
+                [0x11; 16],
+                vec![
+                    V::Array(vec![V::Ref(2)]),
+                    V::Array(vec![
+                        V::Struct(vec![import(1), V::Ref(1)]),
+                        V::Struct(vec![import(2), V::Ref(1)]),
+                        V::Struct(vec![import(2), import(1)]),
+                    ]),
+                ],
+            )
+            .instance(
+                "LayerReferenceObjectData",
+                [0x12; 16],
+                vec![lt(at(0.0, 10.0, 0.0)), import(0)],
+            )
+            .build("levels/test/zone_c", [0x10; 16]);
+        let layer = types()
+            .import([0x30; 16], [0x31; 16])
+            .instance("LayerData", [0x21; 16], objects(&[2]))
+            .instance(
+                "ObjectReferenceObjectData",
+                [0x22; 16],
+                vec![lt(at(1.0, 0.0, 0.0)), import(0)],
+            )
+            .instance(
+                "ObjectReferenceObjectData",
+                [0x23; 16],
+                vec![lt(at(2.0, 0.0, 0.0)), import(0)],
+            )
+            .build("levels/test/zone_c_layer", [0x20; 16]);
+        let barrel = types()
+            .import([0x50; 16], [0x51; 16])
+            .instance("ObjectBlueprint", [0x31; 16], vec![V::Ref(2)])
+            .instance(
+                "StaticModelEntityData",
+                [0x32; 16],
+                vec![lt(at(0.0, 1.0, 0.0)), import(0)],
+            )
+            .build("props/barrel", [0x30; 16]);
+        let dir = store(
+            "connected",
+            &[
+                (
+                    "win32/levels/test/zone_c",
+                    vec![
+                        ("levels/test/zone_c", root),
+                        ("levels/test/zone_c_layer", layer),
+                    ],
+                ),
+                (
+                    "win32/props",
+                    vec![("props/barrel", barrel), mesh("meshes/b", 0x50)],
+                ),
+            ],
+        );
+        let store = Store::open(&dir).unwrap();
+        let mut level = Level::new(&store, HOME).unwrap();
+        let zone = level.zone("levels/test/zone_c").unwrap();
+        let placed: Vec<[f32; 3]> = zone.placements.iter().map(|p| p.transform.trans).collect();
+        assert_eq!(placed, [[1.0, 11.0, 0.0], [2.0, 11.0, 0.0]]);
+        assert_eq!(zone.missing, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A strip of zones a-b-c-d, with c listing b but not the other way round.
@@ -1632,10 +1866,59 @@ mod tests {
         // Counted on the whole install, 2026-11-01.
         assert_eq!(placements, 11_836);
         let mut speedway = level.zone("levels/mainlevel/worldart_zs_495").unwrap();
-        assert_eq!(speedway.placements.len(), 2_171);
+        assert_eq!(speedway.placements.len(), 2_314);
         assert_eq!(
             level.add_drivable_surfaces(&mut speedway, 150.0).unwrap(),
             341
         );
+    }
+}
+
+#[cfg(test)]
+mod light_store_tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Zone 494 from the store `NFSH_STORE` points at (read 2026-12-05): its layer
+    /// places eleven 10 m street lamps (`lgt_brk_streetlights_single_03_10m`) that only
+    /// the zone's connections name, each lit as its blueprint's interface sets its
+    /// controller: 13,000 lm, fading out by 40 m, its beam straight down, 179° wide.
+    #[test]
+    fn zone_494_places_its_street_lamps_and_their_lights() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(Path::new(&dir)).unwrap();
+        let mut level = Level::new(&store, "Win32/levels/mainlevel/mainlevel").unwrap();
+        let zone = level.zone("levels/mainlevel/worldart_zs_494").unwrap();
+        let lamp = "lgt_brk_streetlights_single_03_10m_mesh";
+        let lamps: Vec<&Placement> = zone
+            .placements
+            .iter()
+            .filter(|p| zone.meshes[p.mesh].name.ends_with(lamp))
+            .collect();
+        assert_eq!(lamps.len(), 11);
+        let lit: Vec<&Light> = zone
+            .lights
+            .iter()
+            .filter(|l| {
+                l.radius == 40.0 && (l.candela * std::f32::consts::PI - 13_000.0).abs() < 1.0
+            })
+            .collect();
+        assert_eq!(lit.len(), 11);
+        for l in &lit {
+            assert!(l.direction[1] < -0.999, "{l:?}");
+            assert!((l.cos_outer - (89.5f32).to_radians().cos()).abs() < 1e-4);
+            assert_eq!(l.colour, [1.0; 3]);
+            // 9.88 m up its post, which stands on one of the lamps placed.
+            let post = lamps.iter().any(|p| {
+                let [x, y, z] = p.transform.trans;
+                let d = ((l.position[0] - x).powi(2) + (l.position[2] - z).powi(2)).sqrt();
+                (l.position[1] - y - 9.88).abs() < 0.01 && d < 2.3
+            });
+            assert!(post, "{l:?}");
+        }
+        assert!(zone.lights.len() >= 100, "{}", zone.lights.len());
     }
 }

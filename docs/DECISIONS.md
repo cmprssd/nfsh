@@ -2945,3 +2945,44 @@ route decides what is loaded, settled from Heat's data:
   where the player, driven as the rivals are, and the 3 rivals all finish
   `d7_sprintrace_16` (rivals 10:25 to 11:10, the player 11:35, 4th): the follower's
   cautious speeds, as on the circuit. `rivals_drive_a_circuit_of_palm_city` unchanged.
+
+## 2026-12-05: Palm City's street lamps, and their light at night (decided by Claude, pending review)
+
+nfsh drew no street lamps, and nothing lit a street at night but the moon. Settled from
+Heat's data (Heat not run; `docs/FORMATS.md`, "Objects only the zone's connections name"
+and "Lights"):
+
+- **The lamps were never placed**: a zone's layer lists only some of its objects
+  (zone 494: 44 of 110 object references); the rest, the lamps among them, are named
+  only by the zone's `SubWorldData` connections, which route each lamp's colour and
+  intensity from the zone's interface. The walk now places every blueprint reference a
+  connection names in one of the zone's layers, once, unless the layer lists it: 15,551
+  meshes more across the city (275,550), the speedway's zone 143 (2,314 placements, 4.61
+  million triangles at the first LODs against 3.93). Its frame time is not re-measured
+  here (queued as a timing).
+- **A lamp's light**: the spot or sphere light in its model's intact health state, as
+  its `LightControllerEntityData` sets it from the blueprint's interface: a 10 m street
+  lamp gives 13,000 lm out to 40 m in a 179° cone, not its light's own 1,500 lm and
+  10 m. Lumens become candela over π for a spot and 4π for a sphere, as Frostbite's
+  physically based lights do; the falloff is Frostbite's, the inverse square windowed to
+  nothing at the reach, and the cone's edge smooth between its inner and outer angles.
+  The beam points along the light's -forward, as every lamp's has forward straight up.
+  The IES profiles (masks shaping a lamp's spread along the road) are not read: a lamp
+  lights its whole cone evenly, so pools are rounder than Heat's.
+- **When they are on**: the zone's interface values that would switch and tint them are
+  left null in the data (set as the level runs, by logic not read yet), so the lamps
+  are on fully under 1,000 lux of sun (dusk, the low sun's 800, night) and fade out by
+  10,000 (`zone::lamps_on`): by day they would add at most 2 levels of 255 near a
+  lamp, and the shader skips them.
+- **Drawing them**: each light once in a storage buffer, and a grid over the ground
+  (32 m cells) listing the lights reaching each cell, at most the 32 brightest; a pixel
+  sums its cell's (`render::lamps`). The lamps' scale (the exposure over π, or 0) rides
+  in the push constants' spare `sky.w`.
+- **Checked**: unit tests on reading a blueprint's interface values, a light moved,
+  objects only a connection names placed once, the grid (every light reaching a point
+  listed, a crowded cell keeping its brightest, none, a city-wide spread), the lamps
+  coming on with the sun's fall; store tests: zone 494 places its eleven 10 m lamps with
+  their lights 9.88 m up their posts, 13,000 lm, 40 m, beams down (126 lights in all),
+  and the city and speedway counts above. A headless `--night` shot of zone 494 shows
+  the lamps standing along the roads and pools of light under them (the night's grading
+  and fog, which would darken around them, are the next pieces).
