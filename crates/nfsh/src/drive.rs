@@ -183,7 +183,10 @@ impl Driving {
             start,
             self.car.heading,
         )?;
-        let pursuit = Pursuit::default();
+        let rules = frostbite::heat::Heat::read(store)
+            .inspect_err(|e| eprintln!("pursuit: no heat ({e})"))
+            .ok();
+        let pursuit = Pursuit::with(rules);
         let gap = pursuit::distance(driving.car.position, p);
         eprintln!("{}", pursuit.start_line(vehicle::COP_CAR, gap));
         self.cop = Some(Box::new(Cop { driving, pursuit }));
@@ -349,8 +352,13 @@ impl Driving {
                     eprintln!("{line}");
                     if let Some(c) = &mut self.career {
                         match cop.pursuit.phase {
-                            pursuit::Phase::Busted => eprintln!("{}", c.busted()),
-                            pursuit::Phase::Escaped => eprintln!("{}", c.escaped()),
+                            pursuit::Phase::Busted => {
+                                eprintln!("{}", c.busted(cop.pursuit.level()));
+                            }
+                            pursuit::Phase::Escaped => {
+                                let p = &cop.pursuit;
+                                eprintln!("{}", c.escaped(p.escape_rep(), p.level()));
+                            }
                             _ => {}
                         }
                     }

@@ -2643,3 +2643,30 @@ nfsh draws text over the frame, starting with the speed when driving.
   picked, scrolling, and buying and driving through Enter with the save re-read; a
   headless `NFSH_SAVE=… view STORE 495 --garage --shot` (bank 45000, rep 4200, two
   cars) shows the list legibly, 115 rows, locked ones tagged from LV 4.
+
+## 2026-12-05: Heat level (decided by Claude, pending review)
+
+A chase builds heat and the escape or bust settles it by heat, from the ebx (Heat isn't
+run; `docs/FORMATS.md`, "Heat").
+
+- **The heat level** is the count of `heatlevelthresholdtable` values reached, capped at
+  5 (Heat's heat goes to 5; the table's sixth value ends heat 5's bar).
+- **What *x* is**: the chase's heat is 20 × *x*^1.75 and the fine base fine × a
+  participant property; neither prefab names its input, and both are read as the heat
+  level, the one value both logics have at hand that the game is known to scale by.
+- **When it builds**: once a second while the cop has the player, in range or out of
+  it before the search starts (`Phase::Chase`, `OutOfRange`); not while it searches.
+- **Banked on the escape**: Heat banks heat at a safehouse at the night's end; nfsh has
+  no safehouse yet, so an escape banks at once: the escape's rep (100 per 30 s chased)
+  plus the heat score converted at 1:1. A long chase is worth far more than a race
+  (5 minutes reaches heat 3, about 10,000 rep); that is the data's scale, kept.
+- **Bust**: the fine is $10,000 × heat level, as far as the bank goes; the heat is lost
+  and no rep is kept (the banking logic zeroes it when busted).
+- **Not yet**: cop collisions' heat (120) and rep (20), takedowns, more cops by heat
+  (`copescalationlevelthresholdtable`, the escalation tables), the heat carried across
+  chases through a night.
+- **HUD**: `HEAT n` at the top left while the pursuit goes on, in Heat's HUD font.
+- **Checked**: unit tests on the level by score, the chase's rate, the escape's rep and
+  the conversion, the fine and the label; the store's values read and compared; a
+  headless `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 shows
+  `HEAT 1` at the top left. Not driven live (no window opened unattended).

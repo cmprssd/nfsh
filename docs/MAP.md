@@ -24,7 +24,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
@@ -38,7 +38,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
-  `Phase`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
+  `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
   (`wind`) and the scrape along a wall, rendered beside the engine.
@@ -98,6 +98,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), every race's name.
+- `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
+  banks and the heat converted, the fine by heat (`Heat::read`, `level`, `chase`, `fine`).
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.

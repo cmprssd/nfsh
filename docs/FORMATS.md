@@ -2094,6 +2094,37 @@ are small single-instance assets, read by name:
   template's own `BuyPrice` 200 and `SellPrice` 100 aren't used. Its
   `PropertyModifications` carry the paint, plate text (`77 B18`) and showroom figures.
 
+## Heat
+
+Worked out 2026-12-05; `frostbite::heat` reads it. A pursuit's heat is a score whose
+level is read off a table; its amounts are tweakables, and the logic prefabs that use
+them hold the formulas as `MathEntityData` instructions (read by hand, not run):
+
+- **`gameplay/scoring/heatlevelthresholdtable`**, an `IntScoreToIntLevelAsset`:
+  `LevelThresholds` 0, 3,000, 7,600, 23,700, 86,300, 148,800; heat 1 at 0. Heat's shot
+  lists stop at heat 5 (`shotlist_get_heatlevel_5`), so the sixth value is read as the
+  end of heat 5's bar. `copescalationlevelthresholdtable` adds the half-steps between
+  them (5,300, 15,650, 55,000, 117,550) for the cops' escalation.
+- **The chase's heat**: `gameplay/tweakables/copchasescoringlogic` scores the reason
+  `gameplay/heat/copchase` as `copchasedefaultheatscore` (`"20"`) times *x*^1.75 times
+  `scoring_copchasemultiplier_heat` (`"1.0"`), through
+  `gameplay/rewards/scoring_heatbaserewardmultiplication_server` (a product of its
+  inputs, rounded). *x* comes from the prefab's interface and is read as the heat level.
+  `copcollisiondefaultheatscore` (`"120"`) and `copcollisiondefaultrepscore` (`"20"`)
+  are a cop collision's.
+- **The escape's rep**: `gameplay/tweakables/escapedcopsscoringlogic` scores
+  `escapedcopsdefaultrepscore` (`"100"`) times `rep_escapedchaserepscore` (`"1"`) times
+  a stopwatch's seconds over `gameplay/statemachines/escapedscoretimeinterval`
+  (`"30"`), rounded down.
+- **Banking**: `gameplay/scoring/secondtosecond/sec2sec_scorebanking` converts the heat
+  to rep under the reason `gameplay/rewards/convertedheatreward`, zero when busted or
+  wrecked; `gameplay/rewards/heatconversionmodifiers` scales it by 1.5 with
+  `gameplay/tweakables/buff_heatconversion` on and 0.5 with `debuff_heatconversion` on
+  (both `"false"`), so by 1.
+- **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
+  property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
+  property is read as the heat level.
+
 ## UI fonts
 
 Worked out 2026-12-04; `frostbite::font` reads it. Heat's UI text is set in DIN Pro

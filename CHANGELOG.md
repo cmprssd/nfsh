@@ -6,6 +6,23 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.94.0] - 2026-12-05
+
+### Added
+
+- **Heat.** A chase (`view --drive --cop`) builds heat by Heat's own values: each
+  second the cop has the player adds 20 heat times the heat level to the power 1.75,
+  and the heat level climbs Heat's table (3,000, 7,600, 23,700, 86,300) to heat 5.
+  `HEAT n` shows at the top left while chased, and the distance lines on stderr say
+  the heat and its score.
+
+### Changed
+
+- **Escapes and busts by heat.** An escape banks 100 rep for each 30 s of the chase
+  plus the heat score converted to rep, in place of the level's race rep; a bust fines
+  the base fine ($10,000) times the heat level, as far as the bank goes, in place of
+  the flat base fine.
+
 ## [0.93.0] - 2026-12-04
 
 ### Added

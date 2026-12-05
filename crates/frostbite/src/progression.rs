@@ -146,7 +146,7 @@ impl Progression {
 }
 
 /// The ebx `name` of `store`, decompressed.
-fn ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
     let Some(asset) = store.ebx(name) else {
         bail!("no ebx named {name} in the store");
     };
@@ -168,7 +168,7 @@ fn int(p: &Partition, index: usize, name: &str) -> Result<i64> {
 }
 
 /// A `TweakableVarAsset`'s default value, as written.
-fn tweakable(store: &Store, name: &str) -> Result<String> {
+pub(crate) fn tweakable(store: &Store, name: &str) -> Result<String> {
     let data = ebx(store, name)?;
     let p = Partition::parse(&data)?;
     match field(&p, instance_object(&p, 0)?, "DefaultValue")? {
@@ -178,7 +178,7 @@ fn tweakable(store: &Store, name: &str) -> Result<String> {
 }
 
 /// An `IntScoreToIntLevelAsset`'s thresholds.
-fn thresholds(store: &Store, name: &str) -> Result<Vec<i64>> {
+pub(crate) fn thresholds(store: &Store, name: &str) -> Result<Vec<i64>> {
     let data = ebx(store, name)?;
     let p = Partition::parse(&data)?;
     parse_thresholds(&p)

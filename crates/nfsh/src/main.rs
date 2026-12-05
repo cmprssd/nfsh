@@ -111,7 +111,8 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   camera DEG degrees round the car (90: at its left side, 180: in front). Not with --path.
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
   it steers toward the car and closes to 8 m behind; the pursuit's start and, every
-  5 s, the distance are printed. With --drive only.
+  5 s, the distance and the heat built are printed, and HEAT n shows at the top left.
+  With --drive only.
   --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from the

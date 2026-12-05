@@ -3,8 +3,11 @@
 //! each tick by a simple pursuit controller ([`chase`]): steer toward the target, and
 //! hold a speed that closes the gap down to [`FOLLOW`] metres behind it. Heat's own
 //! pursuit AI (`gameplay/cops/aichaseprefab` and the heat escalation tables) is read in
-//! a later step; see DECISIONS "2026-12-04: The first police car".
+//! a later step; see DECISIONS "2026-12-04: The first police car". The chase builds
+//! heat by Heat's values ([`frostbite::heat`]), banked as rep on an escape, fined on a
+//! bust; see DECISIONS "2026-12-05: Heat level".
 
+use frostbite::heat::Heat;
 use frostbite::vehicle::Handling;
 
 use crate::drive::{Car, Input, STOPPED, TICK};
@@ -109,14 +112,21 @@ pub enum Phase {
     Escaped,
 }
 
-/// The pursuit's clock, where it stands, how far the busting has run, and when it
-/// last said how far the cop is.
+/// The pursuit's clock, where it stands, how far the busting has run, the heat it has
+/// built, and when it last said how far the cop is.
 #[derive(Debug, Clone, Default)]
 pub struct Pursuit {
     pub ticks: u64,
     pub phase: Phase,
     /// Seconds of busting run, up to [`BUSTING_TIME`].
     pub busting: f32,
+    /// Heat's heat values, if read: the pursuit builds heat by them, none without.
+    pub rules: Option<Heat>,
+    /// The heat score built: each whole second the cop has the player (in range, or
+    /// out of it but not yet searching) adds [`Heat::chase`] at the heat level reached.
+    pub score: i64,
+    /// Ticks the cop has had the player.
+    chased: u64,
     /// Whether the player is in the busting band now.
     held: bool,
     reported: u64,
@@ -126,6 +136,33 @@ impl Pursuit {
     /// The line that says the pursuit has started, the cop `gap` metres off.
     pub fn start_line(&self, car: &str, gap: f32) -> String {
         format!("pursuit: started, {car} {gap:.0} m behind")
+    }
+
+    /// A pursuit that builds heat by `rules`.
+    pub fn with(rules: Option<Heat>) -> Self {
+        Self {
+            rules,
+            ..Self::default()
+        }
+    }
+
+    /// The heat level reached: 1 until the score climbs Heat's table.
+    pub fn level(&self) -> u32 {
+        self.rules.as_ref().map_or(1, |h| h.level(self.score))
+    }
+
+    /// Seconds the cop has had the player.
+    pub fn chased(&self) -> f32 {
+        self.chased as f32 * TICK
+    }
+
+    /// The rep an escape banks: the escape's rep for the time chased and the heat score
+    /// converted (none without Heat's values).
+    pub fn escape_rep(&self) -> i64 {
+        self.rules.as_ref().map_or(0, |h| {
+            h.escape(self.chased())
+                .saturating_add(h.converted(self.score))
+        })
     }
 
     /// Whether the pursuit is over, busted or escaped.
@@ -173,6 +210,15 @@ impl Pursuit {
             Phase::Search(s) => Phase::Search(s + TICK),
             done => done,
         };
+        if matches!(self.phase, Phase::Chase | Phase::OutOfRange(_)) {
+            self.chased += 1;
+            let second = (1.0 / TICK).round().max(1.0) as u64;
+            if self.chased.is_multiple_of(second)
+                && let Some(h) = &self.rules
+            {
+                self.score = self.score.saturating_add(h.chase(h.level(self.score)));
+            }
+        }
         match self.phase {
             Phase::Busted => return Some(format!("pursuit: busted at {t:.1} s")),
             Phase::Escaped => return Some(format!("pursuit: escaped at {t:.1} s")),
