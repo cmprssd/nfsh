@@ -448,6 +448,9 @@ pub struct Scene {
     pub instances: Vec<Instance>,
     /// One per instance: when its mesh's LODs take over.
     pub lods: Vec<Lods>,
+    /// One per instance: whether its mesh is driven on by its name ([`driven`]), so
+    /// is a surface whatever its shader.
+    pub driven: Vec<bool>,
     pub draws: Vec<Draw>,
     /// The `TextureAsset` partitions the draws use, each once.
     pub textures: Vec<[u8; 16]>,
@@ -817,7 +820,43 @@ fn add_model(
         first: drawn().min().unwrap_or(0),
     };
     scene.lods.resize(scene.instances.len(), lods);
+    scene.driven.resize(scene.instances.len(), driven(name));
     true
+}
+
+/// Frees `scene`'s vertices and indices, once they are uploaded, and returns how many
+/// bytes they held: on an integrated GPU the upload is a second copy in the same
+/// memory. What places, culls and draws it (instances, LODs, draws, bounds) stays.
+pub fn shed_geometry(scene: &mut Scene) -> usize {
+    use std::mem::{size_of_val, take};
+    let bytes = size_of_val(scene.positions.as_slice())
+        + size_of_val(scene.uvs.as_slice())
+        + size_of_val(scene.colours.as_slice())
+        + size_of_val(scene.uvs2.as_slice())
+        + size_of_val(scene.colours2.as_slice())
+        + size_of_val(scene.uvs3.as_slice())
+        + size_of_val(scene.normals.as_slice())
+        + size_of_val(scene.tangents.as_slice())
+        + size_of_val(scene.indices.as_slice());
+    take(&mut scene.positions);
+    take(&mut scene.uvs);
+    take(&mut scene.colours);
+    take(&mut scene.uvs2);
+    take(&mut scene.colours2);
+    take(&mut scene.uvs3);
+    take(&mut scene.normals);
+    take(&mut scene.tangents);
+    take(&mut scene.indices);
+    bytes
+}
+
+/// Whether the mesh `name` is driven on by its name: Heat names the meshes of its
+/// drivable plots `plot_drv_…` (a drawbridge's deck,
+/// `…/plot_drv_pbh_infra_drawbridge/plot_drv_pbh_infra_drawbridge_02_mesh`), some in a
+/// concrete shader rather than a road's.
+pub fn driven(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    file.to_ascii_lowercase().starts_with("plot_drv_")
 }
 
 /// Adds `model` (the mesh `name`'s) to `scene` once more, placed at `transform`, after

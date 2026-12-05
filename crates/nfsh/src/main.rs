@@ -117,7 +117,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from
   GO. Rivals start on the grid's other slots and race the event's path; the player's
-  place shows as POS n/m, and a finish pays for it. Not with --path.
+  place shows as POS n/m, and a finish pays for it. The zones loaded are those along
+  the race's route (ZONE and --rings then unused), so a sprint is driven to its
+  finish. Not with --path.
   --car drives the car CAR, any the dealership sells (car_ford_mustang_1965; nfsh
   career lists them); default: the career's last driven, else its starter car. With
   a career kept, only its own cars. With --drive only.

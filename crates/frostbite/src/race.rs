@@ -157,6 +157,15 @@ impl Race {
         f[0].atan2(f[2]).to_degrees()
     }
 
+    /// The points the race passes, in driving order: its grid's slots, its path and
+    /// its gates (a path that strays, or none, still has the gates). What has to be
+    /// loaded for it to be driven to its finish.
+    pub fn route(&self) -> Vec<[f32; 3]> {
+        let grid = std::iter::once(self.grid.trans).chain(self.slots.iter().map(|s| s.trans));
+        let gates = self.gates.iter().map(|g| g.at.trans);
+        grid.chain(self.path.iter().copied()).chain(gates).collect()
+    }
+
     /// How long the route is through its gates from the grid, in metres.
     pub fn length(&self) -> f32 {
         let mut at = self.grid.trans;

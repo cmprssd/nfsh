@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.103.0] - 2026-12-05
+
+### Added
+
+- **A sprint is driven to its finish.** `view --drive --race` loads the zones along the
+  race's route, read from Heat's own zone outlines (the streamer's grid), with the car's
+  surfaces gathered along the road and the ground under those zones alone:
+  `d7_sprintrace_16`, 8.3 km across Palm City, is raced to the line by the player and
+  three rivals. Its start, on Palmera Beach's drawbridge, is solid now: drivable plots
+  are driven on whatever their shader.
+- In a window, the scene's vertices and indices are freed once uploaded (on the
+  integrated GPU they were held twice).
+
 ## [0.102.0] - 2026-12-05
 
 ### Fixed
