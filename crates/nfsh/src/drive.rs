@@ -2,12 +2,14 @@
 //! tuned powertrain (engine, gears, brakes, drag), gripping and sliding as its tyres'
 //! tuning says, riding on its springs and dampers over the scene's surfaces and kept
 //! out of its walls, and a camera that follows it. Its parts are placed with it, its wheels turning as
-//! it rolls and its front ones as it steers. With `--cop`, a police car chases it on
-//! the same physics ([`crate::pursuit`]).
+//! it rolls and its front ones as it steers. With `--cop`, police cars chase it on
+//! the same physics ([`crate::pursuit`]), more of them as the heat climbs (Heat's
+//! escalation tables, [`frostbite::heat::Escalation`]).
 
 use std::sync::Arc;
 
 use frostbite::carshaders;
+use frostbite::heat::Escalation;
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
 use frostbite::powertrain::{LB_FT, MPH};
@@ -127,16 +129,40 @@ pub struct Driving {
     pub lag: f32,
     /// The race being driven, timed each tick; none for a free drive.
     pub race: Option<crate::race::Run>,
-    /// The police car chasing this one, if any (`--cop`).
-    pub cop: Option<Box<Cop>>,
+    /// The police cars chasing this one, if any (`--cop`).
+    pub cops: Option<Box<Cops>>,
     /// The career a race finished or a pursuit ended pays into, if one is kept.
     pub career: Option<crate::career::Career>,
 }
 
-/// A police car chasing the driven car: its own car, driven by [`pursuit::chase`].
-pub struct Cop {
-    pub driving: Driving,
+/// The police cars chasing the driven car, each driven by [`pursuit::chase`], and the
+/// one pursuit they share. Every car a pursuit may need is placed in the scene at its
+/// start (the scene is fixed once drawn); those not yet chasing are parked out of
+/// sight, [`PARKED_DEPTH`] below the world, and join behind the player as the heat
+/// climbs Heat's escalation table.
+pub struct Cops {
+    /// The cars, the first [`Cops::chasing`] of them chasing; each with its vehicle tag.
+    pub cars: Vec<(String, Driving)>,
+    pub chasing: usize,
     pub pursuit: Pursuit,
+    /// Which cops chase at which heat score; without it, the first car alone chases.
+    pub escalation: Option<Escalation>,
+    /// Whether the night table is read, else the day's.
+    pub night: bool,
+}
+
+/// How far below the world, metres, the cars not yet chasing are kept.
+pub const PARKED_DEPTH: f32 = 10_000.0;
+/// How much further behind each cop joining at once starts than the one before, metres.
+pub const COP_SPACING: f32 = 10.0;
+/// The vehicle tag of the car chasing when Heat's escalation can't be read.
+pub const FIRST_TAG: &str = "cop_crownvic_night_vehicletag";
+
+/// The car model a cop's vehicle `tag` drives as: the Crown Vic for every tag until
+/// the Charger's and the Corvette's models read (decided by Claude, pending review).
+pub fn cop_model(tag: &str) -> &'static str {
+    let _ = tag;
+    vehicle::COP_CAR
 }
 
 /// How far from the driven car, metres, the cop's blows sound half as loud.
@@ -167,29 +193,76 @@ impl Driving {
         Self::of(store, scene, (folder, model), None, start, heading)
     }
 
-    /// Reads [`vehicle::COP_CAR`] and places it [`COP_BEHIND`] metres behind the
-    /// driven car, facing its way, to chase it; prints that the pursuit has started.
-    pub fn add_cop(&mut self, store: &Store, scene: &mut Scene) -> Result<(), String> {
-        let (forward, _) = self.car.axes();
-        let p = self.car.position;
-        // From above, so it lands on the road behind, not under it.
-        let start = [0, 1, 2].map(|k| p[k] - forward[k] * COP_BEHIND + [0.0, 2.0, 0.0][k]);
-        let surface = Some(Arc::clone(&self.surface));
-        let driving = Self::of(
-            store,
-            scene,
-            (vehicle::COP_CAR, vehicle::COP_CAR),
-            surface,
-            start,
-            self.car.heading,
-        )?;
+    /// Places every police car a pursuit may need (Heat's escalation tables read by
+    /// night or by day, else one [`vehicle::COP_CAR`]), those the start of the chase
+    /// sends [`COP_BEHIND`] metres behind the driven car, facing its way, and the rest
+    /// parked out of sight; prints that the pursuit has started.
+    pub fn add_cop(&mut self, store: &Store, scene: &mut Scene, night: bool) -> Result<(), String> {
+        let escalation = Escalation::read(store)
+            .inspect_err(|e| eprintln!("pursuit: no escalation, one cop ({e})"))
+            .ok();
         let rules = frostbite::heat::Heat::read(store)
             .inspect_err(|e| eprintln!("pursuit: no heat ({e})"))
             .ok();
         let pursuit = Pursuit::with(rules);
-        let gap = pursuit::distance(driving.car.position, p);
-        eprintln!("{}", pursuit.start_line(vehicle::COP_CAR, gap));
-        self.cop = Some(Box::new(Cop { driving, pursuit }));
+        // Every tag in the order the levels bring them in: each level's cars, those
+        // past the ones placed for the levels before.
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(e) = &escalation {
+            for &t in &e.thresholds {
+                let cars = e.cars(t, night);
+                for (k, tag) in cars.iter().enumerate() {
+                    if k >= tags.len() {
+                        tags.push(tag.to_string());
+                    }
+                }
+            }
+        }
+        if tags.is_empty() {
+            tags.push(FIRST_TAG.to_string());
+        }
+        let mut models: Vec<(&str, vehicle::Car)> = Vec::new();
+        let mut cars = Vec::new();
+        for tag in tags {
+            let model = cop_model(&tag);
+            if !models.iter().any(|(m, _)| *m == model) {
+                let car = vehicle::read_in(store, model, model).map_err(|e| e.to_string())?;
+                models.push((model, car));
+            }
+            let car = &models
+                .iter()
+                .find(|(m, _)| *m == model)
+                .ok_or("no model")?
+                .1;
+            let surface = Some(Arc::clone(&self.surface));
+            let below = [0, 1, 2].map(|k| self.car.position[k] - [0.0, PARKED_DEPTH, 0.0][k]);
+            let d = Self::placed(store, scene, car, surface, below, self.car.heading)?;
+            cars.push((tag, d));
+        }
+        let mut cops = Cops {
+            cars,
+            chasing: 0,
+            pursuit,
+            escalation,
+            night,
+        };
+        let joined = cops.reinforce(&self.car, true);
+        // Parked where the scene first draws them, out of sight.
+        for (i, instance, _) in cops.instances() {
+            if let Some(at) = scene.instances.get_mut(i) {
+                *at = instance;
+            }
+        }
+        let gap = cops.gap(&self.car);
+        let first = cops
+            .cars
+            .first()
+            .map_or(vehicle::COP_CAR, |(_, d)| d.name.as_str());
+        eprintln!("{}", cops.pursuit.start_line(first, gap));
+        if joined > 1 {
+            eprintln!("pursuit: {joined} cops chasing, {} placed", cops.cars.len());
+        }
+        self.cops = Some(Box::new(cops));
         Ok(())
     }
 
@@ -204,16 +277,25 @@ impl Driving {
         heading: f32,
     ) -> Result<Self, String> {
         let car = vehicle::read_in(store, folder, model).map_err(|e| e.to_string())?;
+        Self::placed(store, scene, &car, surface, start, heading)
+    }
+
+    /// Places `car` as [`Driving::of`] does.
+    fn placed(
+        store: &Store,
+        scene: &mut Scene,
+        car: &vehicle::Car,
+        surface: Option<Arc<Surface>>,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        let car = car.clone();
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
         let gathering = std::time::Instant::now();
         let surface =
             surface.unwrap_or_else(|| Arc::new(Surface::new(scene, [start[0], start[2]], REACH)));
         let gathered = gathering.elapsed().as_secs_f64();
-        let [x, y, z] = start;
-        let ground = (surface.height(x, z, y))
-            .or_else(|| surface.height(x, z, f32::INFINITY))
-            .unwrap_or(y);
-        let state = Car::new([x, ground, z], heading);
+        let state = Car::new(grounded(&surface, start), heading);
         let h = car.handling;
         let ride = car.ride_height();
         let world = raised(state.transform(), ride);
@@ -303,9 +385,17 @@ impl Driving {
             orbit: 0.0,
             lag: 0.0,
             race: None,
-            cop: None,
+            cops: None,
             career: None,
         })
+    }
+
+    /// Puts the car at `start` (on the surface as [`Driving::new`] places it), facing
+    /// `heading`, at rest.
+    pub fn put(&mut self, start: [f32; 3], heading: f32) {
+        self.car = Car::new(grounded(&self.surface, start), heading);
+        self.lag = 0.0;
+        self.world = raised(self.car.transform(), self.ride);
     }
 
     /// Drives the car `dt` seconds with `input` held, in [`TICK`]s (what is left
@@ -320,55 +410,20 @@ impl Driving {
         while self.lag >= TICK {
             self.lag -= TICK;
             self.tick(input);
-            if let Some(cop) = &mut self.cop {
-                let d = &mut cop.driving;
-                // Once the pursuit is over the cop pulls up (in reverse the
-                // throttle brakes).
-                let held = if cop.pursuit.over() {
-                    let v = d.car.speed;
-                    Input {
-                        brake: if v >= STOPPED { 1.0 } else { 0.0 },
-                        throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
-                        steer: 0.0,
-                    }
-                } else {
-                    pursuit::chase(&d.car, &d.handling, &self.car)
+            if let Some(cops) = &mut self.cops {
+                let player = Meeting {
+                    car: &mut self.car,
+                    body: &self.body,
+                    handling: &self.handling,
                 };
-                d.tick(held);
-                collide_cars(
-                    Meeting {
-                        car: &mut self.car,
-                        body: &self.body,
-                        handling: &self.handling,
-                    },
-                    Meeting {
-                        car: &mut d.car,
-                        body: &d.body,
-                        handling: &d.handling,
-                    },
-                );
-                let gap = pursuit::distance(d.car.position, self.car.position);
-                if let Some(line) = cop.pursuit.tick(gap, self.car.speed) {
-                    eprintln!("{line}");
-                    if let Some(c) = &mut self.career {
-                        match cop.pursuit.phase {
-                            pursuit::Phase::Busted => {
-                                eprintln!("{}", c.busted(cop.pursuit.level()));
-                            }
-                            pursuit::Phase::Escaped => {
-                                let p = &cop.pursuit;
-                                eprintln!("{}", c.escaped(p.escape_rep(), p.level()));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                cops.tick(player, &mut self.career);
             }
         }
         self.world = raised(self.car.transform(), self.ride);
-        if let Some(cop) = &mut self.cop {
-            let d = &mut cop.driving;
-            d.world = raised(d.car.transform(), d.ride);
+        if let Some(cops) = &mut self.cops {
+            for (_, d) in &mut cops.cars[..cops.chasing] {
+                d.world = raised(d.car.transform(), d.ride);
+            }
         }
     }
 
@@ -398,21 +453,24 @@ impl Driving {
     }
 
     /// The blows heard since the last call, as closing speeds in m/s: the driven
-    /// car's own, or the cop's softened by its distance (half as loud at
-    /// [`BLOW_HALF_AT`]); both cleared.
+    /// car's own, or a cop's softened by its distance (half as loud at
+    /// [`BLOW_HALF_AT`]), the loudest of each; all cleared.
     pub fn take_blow(&mut self) -> Blows {
-        let own = std::mem::take(&mut self.car.blow);
-        let Some(cop) = &mut self.cop else {
-            return own;
+        let mut heard = std::mem::take(&mut self.car.blow);
+        let Some(cops) = &mut self.cops else {
+            return heard;
         };
-        let theirs = std::mem::take(&mut cop.driving.car.blow);
-        let gap = pursuit::distance(cop.driving.car.position, self.car.position);
-        let soften = 1.0 + gap.max(0.0) / BLOW_HALF_AT;
-        Blows {
-            wall: own.wall.max(theirs.wall / soften),
-            car: own.car.max(theirs.car / soften),
-            scrape: own.scrape.max(theirs.scrape / soften),
+        for (_, d) in &mut cops.cars[..cops.chasing] {
+            let theirs = std::mem::take(&mut d.car.blow);
+            let gap = pursuit::distance(d.car.position, self.car.position);
+            let soften = 1.0 + gap.max(0.0) / BLOW_HALF_AT;
+            heard = Blows {
+                wall: heard.wall.max(theirs.wall / soften),
+                car: heard.car.max(theirs.car / soften),
+                scrape: heard.scrape.max(theirs.scrape / soften),
+            };
         }
+        heard
     }
 
     /// Each of the car's instances where it is now, with its box in its own space.
@@ -431,8 +489,155 @@ impl Driving {
         let mut out: Vec<_> = (self.pieces.iter())
             .map(|p| (p.instance, scene::instance(&t(p)), p.local))
             .collect();
-        if let Some(cop) = &self.cop {
-            out.extend(cop.driving.instances());
+        if let Some(cops) = &self.cops {
+            out.extend(cops.instances());
+        }
+        out
+    }
+}
+
+/// Where a car dropped at `start` stands on `surface`: on the highest surface under its
+/// height, else the highest there, else where it is.
+fn grounded(surface: &Surface, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let ground = (surface.height(x, z, y))
+        .or_else(|| surface.height(x, z, f32::INFINITY))
+        .unwrap_or(y);
+    [x, ground, z]
+}
+
+impl Cops {
+    /// The distance from the nearest chasing cop to `player`, metres (infinite with
+    /// none chasing).
+    pub fn gap(&self, player: &Car) -> f32 {
+        (self.cars[..self.chasing].iter())
+            .map(|(_, d)| pursuit::distance(d.car.position, player.position))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// How many cars the escalation wants chasing now (at least one, at most those
+    /// placed).
+    pub fn wanted(&self) -> usize {
+        let n =
+            (self.escalation.as_ref()).map_or(1, |e| e.cars(self.pursuit.score, self.night).len());
+        n.clamp(1, self.cars.len().max(1)).min(self.cars.len())
+    }
+
+    /// Brings in the cars the escalation wants that aren't chasing yet, each
+    /// [`COP_BEHIND`] metres behind `player` and [`COP_SPACING`] more than the one
+    /// joining before it, facing its way; says so on stderr unless `quiet` (the
+    /// pursuit's start). None join once the pursuit is over. Returns how many chase.
+    pub fn reinforce(&mut self, player: &Car, quiet: bool) -> usize {
+        if self.pursuit.over() {
+            return self.chasing;
+        }
+        let wanted = self.wanted();
+        let (forward, _) = player.axes();
+        let p = player.position;
+        let mut behind = COP_BEHIND;
+        while self.chasing < wanted {
+            let (tag, d) = &mut self.cars[self.chasing];
+            // From above, so it lands on the road behind, not under it.
+            let start = [0, 1, 2].map(|k| p[k] - forward[k] * behind + [0.0, 2.0, 0.0][k]);
+            d.put(start, player.heading);
+            self.chasing += 1;
+            behind += COP_SPACING;
+            if !quiet {
+                eprintln!(
+                    "pursuit: heat {}, {tag} joins ({}), {} cops chasing",
+                    self.pursuit.level(),
+                    d.name,
+                    self.chasing
+                );
+            }
+        }
+        self.chasing
+    }
+
+    /// One [`TICK`]: cars join as the heat climbs, each chasing one drives (or pulls
+    /// up once the pursuit is over: in reverse the throttle brakes) and meets the
+    /// player and the others, and the pursuit runs on the nearest's distance; its end
+    /// is paid into `career`.
+    fn tick(&mut self, player: Meeting, career: &mut Option<crate::career::Career>) {
+        let Meeting {
+            car: target,
+            body,
+            handling,
+        } = player;
+        self.reinforce(target, false);
+        let over = self.pursuit.over();
+        let chasing = &mut self.cars[..self.chasing];
+        for (_, d) in chasing.iter_mut() {
+            let held = if over {
+                let v = d.car.speed;
+                Input {
+                    brake: if v >= STOPPED { 1.0 } else { 0.0 },
+                    throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
+                    steer: 0.0,
+                }
+            } else {
+                pursuit::chase(&d.car, &d.handling, target)
+            };
+            d.tick(held);
+            collide_cars(
+                Meeting {
+                    car: target,
+                    body,
+                    handling,
+                },
+                Meeting {
+                    car: &mut d.car,
+                    body: &d.body,
+                    handling: &d.handling,
+                },
+            );
+        }
+        for i in 1..chasing.len() {
+            let (before, rest) = chasing.split_at_mut(i);
+            let b = &mut rest[0].1;
+            for (_, a) in before.iter_mut() {
+                collide_cars(
+                    Meeting {
+                        car: &mut a.car,
+                        body: &a.body,
+                        handling: &a.handling,
+                    },
+                    Meeting {
+                        car: &mut b.car,
+                        body: &b.body,
+                        handling: &b.handling,
+                    },
+                );
+            }
+        }
+        let gap = self.gap(target);
+        if let Some(line) = self.pursuit.tick(gap, target.speed) {
+            eprintln!("{line}");
+            if let Some(c) = career {
+                let p = &self.pursuit;
+                match p.phase {
+                    pursuit::Phase::Busted => eprintln!("{}", c.busted(p.level())),
+                    pursuit::Phase::Escaped => {
+                        eprintln!("{}", c.escaped(p.escape_rep(), p.level()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Each car's instances: the chasing ones where they are, the rest parked
+    /// [`PARKED_DEPTH`] below.
+    pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
+        let mut out = Vec::new();
+        for (k, (_, d)) in self.cars.iter().enumerate() {
+            let mut own = d.instances();
+            if k >= self.chasing {
+                for (_, instance, _) in &mut own {
+                    // The translation's y.
+                    instance[7] -= PARKED_DEPTH;
+                }
+            }
+            out.extend(own);
         }
         out
     }
@@ -1784,7 +1989,7 @@ pub(crate) mod tests {
             orbit: 0.0,
             lag: 0.0,
             race: None,
-            cop: None,
+            cops: None,
             career: None,
         };
         let input = Input {
@@ -2483,7 +2688,7 @@ pub(crate) mod tests {
             orbit: 0.0,
             lag: 0.0,
             race: None,
-            cop: None,
+            cops: None,
             career: None,
         };
         d.car.speed = 10.0;
@@ -2492,5 +2697,83 @@ pub(crate) mod tests {
         assert!((d.spin[0] - rolled / 0.34).abs() < 1e-5, "{:?}", d.spin);
         // The car stands its ride height above where it is.
         assert!((d.world.trans[1] - 0.15).abs() < 1e-6);
+    }
+
+    #[test]
+    fn more_cops_join_as_the_heat_climbs() {
+        use frostbite::heat::Chaser;
+        let driving = || Driving {
+            name: "car_test".into(),
+            car: Car::new([0.0; 3], 0.0),
+            handling: gtr(),
+            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
+            parts: Vec::new(),
+            wheels: Vec::new(),
+            spin: Vec::new(),
+            ride: 0.15,
+            body: body(),
+            pieces: Vec::new(),
+            world: Transform::IDENTITY,
+            orbit: 0.0,
+            lag: 0.0,
+            race: None,
+            cops: None,
+            career: None,
+        };
+        let cv = |count| Chaser {
+            tag: "cop_crownvic_night_vehicletag".into(),
+            count,
+        };
+        let table = vec![vec![], vec![cv(1)], vec![cv(2)], vec![cv(3), cv(2)]];
+        let escalation = Escalation {
+            thresholds: vec![0, 3000, 5300],
+            day: table.clone(),
+            night: table,
+        };
+        let mut cops = Cops {
+            cars: (0..3).map(|_| ("t".to_string(), driving())).collect(),
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: Some(escalation),
+            night: true,
+        };
+        let mut player = driving();
+        let mut tick = |cops: &mut Cops| {
+            let meeting = Meeting {
+                car: &mut player.car,
+                body: &player.body,
+                handling: &player.handling,
+            };
+            cops.tick(meeting, &mut None);
+        };
+        assert_eq!(cops.reinforce(&driving().car, true), 1);
+        assert!((cops.gap(&driving().car) - COP_BEHIND).abs() < 0.5);
+        tick(&mut cops);
+        assert_eq!(cops.chasing, 1);
+        cops.pursuit.score = 3000;
+        tick(&mut cops);
+        assert_eq!(cops.chasing, 2);
+        // The one joining starts behind the player, away from the first.
+        let [a, b] = [0, 1].map(|k| cops.cars[k].1.car.position);
+        assert!(pursuit::distance(a, b) > 1.0, "{a:?} {b:?}");
+        // More than are placed are wanted: those placed chase.
+        cops.pursuit.score = 5300;
+        tick(&mut cops);
+        assert_eq!(cops.chasing, 3);
+        // The parked ones are out of sight; none join after the pursuit is over.
+        cops.chasing = 1;
+        cops.pursuit.phase = pursuit::Phase::Busted;
+        tick(&mut cops);
+        assert_eq!(cops.chasing, 1);
+        // Without the escalation, one cop.
+        let mut alone = Cops {
+            escalation: None,
+            chasing: 0,
+            ..cops
+        };
+        alone.pursuit = Pursuit::default();
+        assert_eq!(alone.reinforce(&driving().car, true), 1);
+        alone.pursuit.score = 1_000_000;
+        assert_eq!(alone.reinforce(&driving().car, true), 1);
     }
 }

@@ -1,10 +1,13 @@
 //! Heat's heat: the score a pursuit builds, the heat level it reaches, the rep it
 //! converts to when the player gets away, and the fine by heat level when busted (see
-//! `docs/FORMATS.md`, "Heat").
+//! `docs/FORMATS.md`, "Heat"); and the cops each escalation level sends, by day and by
+//! night ([`Escalation`]).
 
-use crate::progression::{thresholds, tweakable};
+use crate::ebx::{Partition, Ref, Value};
+use crate::level::{elements, field, instance_object};
+use crate::progression::{ebx, thresholds, tweakable};
 use crate::store::Store;
-use crate::{Error, Result};
+use crate::{Error, Result, bail};
 
 /// The heat score each heat level starts at (`IntScoreToIntLevelAsset`, heat 1 first).
 pub const LEVEL_TABLE: &str = "gameplay/scoring/heatlevelthresholdtable";
@@ -114,6 +117,131 @@ impl Heat {
     }
 }
 
+/// The heat score each cop escalation level starts at: the heat levels' thresholds
+/// with the half-steps between them (`IntScoreToIntLevelAsset`).
+pub const ESCALATION_TABLE: &str = "gameplay/scoring/copescalationlevelthresholdtable";
+/// The cops each escalation level sends by day and by night (`HeatEscalationTableAsset`).
+pub const DAY_TABLE: &str = "gameplay/cops/dayheatescalationtable";
+pub const NIGHT_TABLE: &str = "gameplay/cops/nightheatescalationtable";
+/// The folder the cops' vehicle tags are in, left off their names.
+pub const TAG_FOLDER: &str = "vehicles/vehicletags/";
+
+/// So many vehicles of one tag chasing (a `CopEntry`): `tag` is its vehicle tag's name
+/// without [`TAG_FOLDER`] (`cop_crownvic_night_vehicletag`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chaser {
+    pub tag: String,
+    pub count: u32,
+}
+
+impl Chaser {
+    /// Whether the tag is a car's, not the helicopter's.
+    pub fn is_car(&self) -> bool {
+        !self.tag.contains("helicopter")
+    }
+}
+
+/// The cops a pursuit escalates through: the score each escalation level starts at,
+/// and the chasers each level sends, by day and by night (entry 0 is no pursuit's).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Escalation {
+    pub thresholds: Vec<i64>,
+    pub day: Vec<Vec<Chaser>>,
+    pub night: Vec<Vec<Chaser>>,
+}
+
+impl Escalation {
+    /// Reads the thresholds and both tables from `store`.
+    pub fn read(store: &Store) -> Result<Self> {
+        let table = |name: &str| -> Result<Vec<Vec<Chaser>>> {
+            let data = ebx(store, name)?;
+            let p = Partition::parse(&data)?;
+            parse_table(store, &p)
+        };
+        Ok(Self {
+            thresholds: thresholds(store, ESCALATION_TABLE)?,
+            day: table(DAY_TABLE)?,
+            night: table(NIGHT_TABLE)?,
+        })
+    }
+
+    /// The escalation level `score` has reached: how many thresholds it is at or past
+    /// (1 from the start, as the first is 0), held to the table's last entry. Entry 0,
+    /// no pursuit's, sends no one.
+    pub fn level(&self, score: i64) -> usize {
+        let reached = self.thresholds.iter().filter(|&&t| score >= t).count();
+        let last = self.day.len().min(self.night.len()).saturating_sub(1);
+        reached.clamp(1.min(last), last)
+    }
+
+    /// The cars chasing at `score`, by day or by night, one tag each, in the table's
+    /// order (the helicopter left out: it isn't a car).
+    pub fn cars(&self, score: i64, night: bool) -> Vec<&str> {
+        let table = if night { &self.night } else { &self.day };
+        let Some(entry) = table.get(self.level(score)) else {
+            return Vec::new();
+        };
+        (entry.iter().filter(|c| c.is_car()))
+            .flat_map(|c| std::iter::repeat_n(c.tag.as_str(), c.count as usize))
+            .collect()
+    }
+
+    /// The most cars any level sends, by day or by night.
+    pub fn most(&self, night: bool) -> usize {
+        let table = if night { &self.night } else { &self.day };
+        (table.iter())
+            .map(|e| {
+                e.iter()
+                    .filter(|c| c.is_car())
+                    .map(|c| c.count as usize)
+                    .sum()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// The most of one tag an entry may send: more is read as a broken table.
+const MOST_OF_A_TAG: i64 = 16;
+
+/// A `HeatEscalationTableAsset`'s entries: each one's `ChaseCopsStructure`, its tags'
+/// names read from the store's partition names.
+fn parse_table(store: &Store, p: &Partition) -> Result<Vec<Vec<Chaser>>> {
+    let mut table = Vec::new();
+    for entry in elements(p, instance_object(p, 0)?, "Entries")? {
+        let Value::Struct(e) = entry else {
+            bail!("{}: an entry is {entry:?}", p.name);
+        };
+        let mut chasers = Vec::new();
+        for c in elements(p, e, "ChaseCopsStructure")? {
+            let Value::Struct(c) = c else {
+                bail!("{}: a cop entry is {c:?}", p.name);
+            };
+            let count = match field(p, c, "Count")? {
+                Some(Value::Int(n)) if (0..=MOST_OF_A_TAG).contains(&n) => n as u32,
+                Some(Value::UInt(n)) if n <= MOST_OF_A_TAG as u64 => n as u32,
+                other => bail!("{}: a cop count is {other:?}", p.name),
+            };
+            let tag = match field(p, c, "Tag")? {
+                Some(Value::Class(Ref::Import(i))) => (p.imports.get(i))
+                    .and_then(|im| store.partition_name(&im.partition))
+                    .map(|n| n.to_ascii_lowercase()),
+                _ => None,
+            };
+            let Some(tag) = tag else {
+                bail!("{}: a cop entry's tag isn't a named import", p.name);
+            };
+            let tag = tag.strip_prefix(TAG_FOLDER).unwrap_or(&tag).to_string();
+            chasers.push(Chaser { tag, count });
+        }
+        table.push(chasers);
+    }
+    if table.len() < 2 {
+        bail!("{}: {} entries, too few", p.name, table.len());
+    }
+    Ok(table)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +310,97 @@ mod tests {
         };
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
         assert_eq!(Heat::read(&store).unwrap(), sample());
+    }
+
+    fn chasers(list: &[(&str, u32)]) -> Vec<Chaser> {
+        (list.iter())
+            .map(|&(tag, count)| Chaser {
+                tag: tag.to_string(),
+                count,
+            })
+            .collect()
+    }
+
+    /// The night table's first five entries and its last, as the store has them.
+    fn escalation() -> Escalation {
+        let (cv, ch, vette) = (
+            "cop_crownvic_night_vehicletag",
+            "cop_dodgecharger_night_vehicletag",
+            "cop_corvette_night_vehicletag",
+        );
+        let ks = "killswitchvehicletag_night";
+        let night = vec![
+            chasers(&[]),
+            chasers(&[(cv, 2)]),
+            chasers(&[(cv, 1), (cv, 1)]),
+            chasers(&[(cv, 2), (ch, 1)]),
+            chasers(&[(ch, 2), (cv, 1)]),
+            chasers(&[("helicoptervehicletag", 1), (vette, 4), (ks, 2)]),
+        ];
+        Escalation {
+            thresholds: vec![
+                0, 3000, 5300, 7600, 15650, 23700, 55000, 86300, 117550, 148800,
+            ],
+            day: night.clone(),
+            night,
+        }
+    }
+
+    #[test]
+    fn more_cops_as_the_score_climbs() {
+        let e = escalation();
+        assert_eq!(e.level(0), 1);
+        assert_eq!(e.level(-5), 1);
+        assert_eq!(e.level(2999), 1);
+        assert_eq!(e.level(3000), 2);
+        assert_eq!(e.level(7600), 4);
+        // Past the table's last entry, still the last.
+        assert_eq!(e.level(23_700), 5);
+        assert_eq!(e.level(i64::MAX), 5);
+        assert_eq!(e.cars(0, true).len(), 2);
+        assert_eq!(e.cars(3000, true).len(), 2);
+        assert_eq!(e.cars(5300, false).len(), 3);
+        assert_eq!(
+            e.cars(7600, true),
+            [
+                "cop_dodgecharger_night_vehicletag",
+                "cop_dodgecharger_night_vehicletag",
+                "cop_crownvic_night_vehicletag"
+            ]
+        );
+        // The helicopter isn't a car.
+        assert_eq!(e.cars(200_000, true).len(), 6);
+        assert_eq!(e.most(true), 6);
+    }
+
+    #[test]
+    fn an_empty_table_sends_no_one() {
+        let e = Escalation {
+            thresholds: vec![0],
+            day: Vec::new(),
+            night: Vec::new(),
+        };
+        assert_eq!(e.level(100), 0);
+        assert!(e.cars(100, true).is_empty());
+        assert_eq!(e.most(false), 0);
+    }
+
+    /// Reads the escalation from the store `NFSH_STORE` points at, checked by hand
+    /// against its partitions (2026-12-05).
+    #[test]
+    fn reads_heats_escalation() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let e = Escalation::read(&store).unwrap();
+        let want = escalation();
+        assert_eq!(e.thresholds, want.thresholds);
+        assert_eq!((e.day.len(), e.night.len()), (10, 10));
+        assert_eq!(e.night[..5], want.night[..5]);
+        assert_eq!(e.night[9], want.night[5]);
+        assert_eq!(e.day[1], chasers(&[("cop_crownvic_day_vehicletag", 2)]));
+        assert_eq!((e.most(true), e.most(false)), (6, 6));
     }
 }

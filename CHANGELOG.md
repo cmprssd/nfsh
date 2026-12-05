@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.95.0] - 2026-12-05
+
+### Added
+
+- **More cops at higher heat.** A chase (`view --drive --cop`) sends the cops Heat's
+  escalation tables name for its heat, by night or by day: two at the start, a third
+  at 5,300 heat, up to six at heat 5. Each joins 30 m behind the player and says so on
+  stderr (`pursuit: heat 2, cop_dodgecharger_night_vehicletag joins …`). The cops
+  collide with each other as with the player; the pursuit runs on the nearest one.
+  Every car is a Crown Vic until the Charger's and the Corvette's models read.
+
 ## [0.94.0] - 2026-12-05
 
 ### Added
