@@ -1,6 +1,9 @@
 //! A race event's route: where its grid stands and the checkpoint gates in the order
 //! they are driven, read from the event's `gameplay/gamemodes/<race>_spatials`
-//! partition (see `docs/FORMATS.md`, "Races").
+//! partition, and its laps from Heat's gameplay info collection (see `docs/FORMATS.md`,
+//! "Races").
+
+use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Transform, class_ref, elements, field, instance_object, transform};
@@ -10,6 +13,14 @@ use crate::{Result, bail};
 /// Where the races' route partitions are, and how their names end.
 pub const PREFIX: &str = "gameplay/gamemodes/";
 pub const SUFFIX: &str = "_spatials";
+/// The event's own partition, whose `GameplayInfoEntityData` names its gameplay info.
+pub const EVENT_SUFFIX: &str = "_esp";
+
+/// Heat's one collection of every event's gameplay info (its values by key: name,
+/// checkpoints, lap count...), and the key of a circuit's lap count.
+pub const INFO_COLLECTION: &str =
+    "levels/test_levels/hashtaggameplayintegration_level/robotgameplayinfocollection";
+pub const LAP_COUNT: &str = "gameplay/gameplayinfo/lapcount";
 
 /// A checkpoint's trigger box, half its size across the road and up: the checkpoint
 /// blueprint's `checkpointutility_scaleableobb` (its main box), unscaled.
@@ -52,11 +63,20 @@ pub struct Race {
     /// The grid's locator: the leading car's place, `forward` the way it faces.
     pub grid: Transform,
     pub gates: Vec<Gate>,
+    /// Times round the gates: a circuit's lap count, 1 for a sprint (or a race the
+    /// collection gives none).
+    pub laps: u32,
 }
 
 impl Race {
     /// The race `name` from `store`.
     pub fn read(store: &Store, name: &str) -> Result<Self> {
+        Self::read_with(store, name, &lap_counts(store)?)
+    }
+
+    /// The race `name` from `store`, its laps from `counts` ([`lap_counts`], read
+    /// once for many races).
+    pub fn read_with(store: &Store, name: &str, counts: &HashMap<u64, u32>) -> Result<Self> {
         let name = name.to_ascii_lowercase();
         let partition = partition(&name);
         let Some(asset) = store.ebx(&partition) else {
@@ -68,7 +88,13 @@ impl Race {
             .map_err(|e| crate::Error(format!("{partition}: {e}")))?;
         let p = Partition::parse(&data)?;
         let (grid, gates) = parse(&p)?;
-        Ok(Self { name, grid, gates })
+        let laps = laps(store, &name, counts)?;
+        Ok(Self {
+            name,
+            grid,
+            gates,
+            laps,
+        })
     }
 
     /// The grid's heading in degrees, as the cars take it: 0 faces +z, 90 +x.
@@ -86,6 +112,92 @@ impl Race {
             at = g.at.trans;
         }
         sum
+    }
+}
+
+/// The bytes of the ebx partition `name` in `store`.
+fn read_ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
+    let Some(asset) = store.ebx(name) else {
+        bail!("no ebx {name}");
+    };
+    (store.entries()?.read(asset.location)).map_err(|e| crate::Error(format!("{name}: {e}")))
+}
+
+/// Every event's lap count in `store`, by its gameplay info id: read from
+/// [`INFO_COLLECTION`] by [`parse_lap_counts`].
+pub fn lap_counts(store: &Store) -> Result<HashMap<u64, u32>> {
+    let key = Partition::parse(&read_ebx(store, LAP_COUNT)?)?.header.guid;
+    parse_lap_counts(&Partition::parse(&read_ebx(store, INFO_COLLECTION)?)?, key)
+}
+
+/// The race `name`'s laps from `counts` ([`lap_counts`]), by the gameplay info id its
+/// event partition names; 1 where it names none or the collection has no count.
+pub fn laps(store: &Store, name: &str, counts: &HashMap<u64, u32>) -> Result<u32> {
+    let event = format!("{PREFIX}{name}{EVENT_SUFFIX}");
+    if store.ebx(&event).is_none() {
+        return Ok(1);
+    }
+    let data = read_ebx(store, &event)?;
+    let id = info_id(&Partition::parse(&data)?)?;
+    Ok(id.and_then(|id| counts.get(&id).copied()).unwrap_or(1))
+}
+
+/// The gameplay info id an event partition's `GameplayInfoEntityData` names
+/// (`InfoEntityId`), if it has one.
+pub fn info_id(p: &Partition) -> Result<Option<u64>> {
+    for (i, inst) in p.instances.iter().enumerate() {
+        if p.type_name(inst.type_index) != "GameplayInfoEntityData" {
+            continue;
+        }
+        return Ok(bits(field(p, instance_object(p, i)?, "InfoEntityId")?));
+    }
+    Ok(None)
+}
+
+/// The lap counts in a `GameplayInfoCollectionAsset` partition, by gameplay info id:
+/// each `GameplayInfoEntry` (its `SourceInfoEntityId`) whose `InfoData` holds a
+/// `GameplayInfoIntData` keyed by the partition `key` (the lap count's), when at least 1.
+pub fn parse_lap_counts(p: &Partition, key: [u8; 16]) -> Result<HashMap<u64, u32>> {
+    let mut out = HashMap::new();
+    for (i, inst) in p.instances.iter().enumerate() {
+        if p.type_name(inst.type_index) != "GameplayInfoEntry" {
+            continue;
+        }
+        let o = instance_object(p, i)?;
+        let Some(id) = bits(field(p, o, "SourceInfoEntityId")?) else {
+            continue;
+        };
+        for v in elements(p, o, "InfoData")? {
+            let Value::Class(Ref::Internal(d)) = v else {
+                continue;
+            };
+            let d = instance_object(p, d)?;
+            if p.type_name(d.type_index) != "GameplayInfoIntData" {
+                continue;
+            }
+            let Ref::Import(k) = class_ref(p, d, "Key")? else {
+                continue;
+            };
+            if p.imports.get(k).map(|imp| imp.partition) != Some(key) {
+                continue;
+            }
+            // An Int32 in Heat's data: its bits read back as a signed count.
+            if let Some(n) = bits(field(p, d, "Value")?).map(|n| n as i64 as i32)
+                && n >= 1
+            {
+                out.insert(id, n as u32);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A whole number field's bits, signed or not.
+fn bits(v: Option<Value>) -> Option<u64> {
+    match v? {
+        Value::UInt(v) => Some(v),
+        Value::Int(v) => Some(v as u64),
+        _ => None,
     }
 }
 
@@ -377,6 +489,110 @@ mod tests {
         b.build("Gameplay/GameModes/Test_Spatials", [9; 16])
     }
 
+    /// A gameplay info collection: entry 7 with a lap count of 3 (and another int
+    /// beside it), entry 8 with a count of 0, entry 9 with an int of another key.
+    fn info_collection(lap_key: [u8; 16]) -> Vec<u8> {
+        let mut b = Builder::default()
+            .array("DataContainer[]", F::Ref)
+            .ty(
+                "GameplayInfoCollectionAsset",
+                true,
+                &[("InfoEntries", F::Array("DataContainer[]"))],
+            )
+            .ty(
+                "GameplayInfoEntry",
+                true,
+                &[
+                    ("InfoData", F::Array("DataContainer[]")),
+                    ("SourceInfoEntityId", F::U32),
+                ],
+            )
+            .ty(
+                "GameplayInfoIntData",
+                true,
+                &[("Key", F::Ref), ("Value", F::U32)],
+            )
+            .ty(
+                "GameplayInfoStringData",
+                true,
+                &[("Key", F::Ref), ("Value", F::Str)],
+            )
+            .import(lap_key, [1; 16])
+            .import([2; 16], [3; 16]);
+        let (lap, other) = (0x8000_0000, 0x8000_0001);
+        b = b
+            .instance(
+                "GameplayInfoCollectionAsset",
+                [1; 16],
+                vec![V::Array(vec![V::Ref(2), V::Ref(3), V::Ref(4)])],
+            )
+            .instance(
+                "GameplayInfoEntry",
+                [2; 16],
+                vec![V::Array(vec![V::Ref(5), V::Ref(6), V::Ref(7)]), V::U32(7)],
+            )
+            .instance(
+                "GameplayInfoEntry",
+                [3; 16],
+                vec![V::Array(vec![V::Ref(8)]), V::U32(8)],
+            )
+            .instance(
+                "GameplayInfoEntry",
+                [4; 16],
+                vec![V::Array(vec![V::Ref(9)]), V::U32(9)],
+            )
+            .instance(
+                "GameplayInfoStringData",
+                [5; 16],
+                vec![V::Ref(lap), V::Str("x")],
+            )
+            .instance(
+                "GameplayInfoIntData",
+                [6; 16],
+                vec![V::Ref(other), V::U32(5)],
+            )
+            .instance("GameplayInfoIntData", [7; 16], vec![V::Ref(lap), V::U32(3)])
+            .instance("GameplayInfoIntData", [8; 16], vec![V::Ref(lap), V::U32(0)])
+            .instance(
+                "GameplayInfoIntData",
+                [9; 16],
+                vec![V::Ref(other), V::U32(2)],
+            );
+        b.build("Test/GameplayInfoCollection", [9; 16])
+    }
+
+    #[test]
+    fn reads_lap_counts_by_gameplay_info_id() {
+        let key = [0x1e; 16];
+        let data = info_collection(key);
+        let p = Partition::parse(&data).unwrap();
+        let counts = parse_lap_counts(&p, key).unwrap();
+        assert_eq!(counts, HashMap::from([(7, 3)]));
+        // Keyed by another partition, nothing is a lap count.
+        assert!(parse_lap_counts(&p, [0x55; 16]).unwrap().is_empty());
+        // An event partition names its info by its GameplayInfoEntityData's id.
+        let event = Builder::default()
+            .array("DataContainer[]", F::Ref)
+            .ty(
+                "GameplayInfoEntityData",
+                true,
+                &[("Flags", F::U32), ("InfoEntityId", F::U32)],
+            )
+            .ty("EventDetailsEntityData", true, &[("Flags", F::U32)])
+            .instance("EventDetailsEntityData", [2; 16], vec![V::U32(1)])
+            .instance(
+                "GameplayInfoEntityData",
+                [1; 16],
+                vec![V::U32(1), V::U32(7)],
+            )
+            .build("Test/Event_ESP", [4; 16]);
+        assert_eq!(
+            info_id(&Partition::parse(&event).unwrap()).unwrap(),
+            Some(7)
+        );
+        assert_eq!(info_id(&p).unwrap(), None);
+    }
+
     #[test]
     fn reads_the_grid_and_the_gates_from_a_route_partition() {
         let gates = [gate(100.0, 5.0), gate(200.0, -5.0)];
@@ -395,6 +611,7 @@ mod tests {
             name: "test".into(),
             grid,
             gates: read,
+            laps: 1,
         };
         assert_eq!(race.heading(), 90.0);
         let expected = (100.0f32 * 100.0 + 1.0 + 25.0).sqrt() + 100.0f32.hypot(10.0);
@@ -419,6 +636,8 @@ mod tests {
         // run, the thirteenth listed after the splines.
         let c = Race::read(&store, "D7_CircuitRace_01").unwrap();
         assert_eq!(c.gates.len(), 13);
+        // Three laps, by its entry in the gameplay info collection.
+        assert_eq!(c.laps, 3);
         assert!(
             near(c.grid.trans, [5424.0, 63.0, -670.0]),
             "{:?}",
@@ -440,6 +659,7 @@ mod tests {
         // A sprint from the east of the city to the speedway: 27 gates, 8.3 km.
         let s = Race::read(&store, "d7_sprintrace_16").unwrap();
         assert_eq!(s.gates.len(), 27);
+        assert_eq!(s.laps, 1);
         assert!(near(s.grid.trans, [4908.8, 75.7, -1731.1]));
         assert!(near(s.gates[0].at.trans, [4611.0, 64.0, -1763.0]));
         assert!(near(s.gates[26].at.trans, [3809.0, 80.0, 3277.0]));
@@ -452,10 +672,22 @@ mod tests {
         let names = names(&store);
         assert!(names.len() > 100, "{}", names.len());
         let (mut read, mut gates, mut along, mut failed) = (0, 0, 0, Vec::new());
+        let counts = lap_counts(&store).unwrap();
+        let mut circuits = std::collections::BTreeMap::new();
         for n in &names {
-            match Race::read(&store, n) {
+            match Race::read_with(&store, n, &counts) {
                 Ok(r) => {
                     read += 1;
+                    // Laps: circuits' (and drift trials' and autolog sprints'),
+                    // never a sprint race's.
+                    if n.contains("circuit") {
+                        circuits
+                            .entry(r.laps)
+                            .or_insert_with(Vec::new)
+                            .push(n.clone());
+                    } else if n.contains("sprintrace") && r.laps != 1 {
+                        failed.push(format!("{n}: {} laps", r.laps));
+                    }
                     gates += r.gates.len();
                     let mut at = r.grid.trans;
                     for g in &r.gates {
@@ -467,9 +699,12 @@ mod tests {
             }
         }
         eprintln!(
-            "{read} of {} races read, {gates} gates, {along} met the way they face; failed: {failed:?}",
+            "{read} of {} races read, {gates} gates, {along} met the way they face; circuits by laps {circuits:?}; failed: {failed:?}",
             names.len()
         );
+        // On 2026-12-05: 19 circuits of 2 laps, 52 of 3, 3 of 4, and one of 1.
+        let count = |laps| circuits.get(&laps).map_or(0, Vec::len);
+        assert!(count(1) <= 1 && count(3) > 40, "{circuits:?}");
         assert!(failed.is_empty(), "{failed:?}");
         assert!(along * 100 >= gates * 95, "{along} of {gates}");
     }

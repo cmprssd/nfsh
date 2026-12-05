@@ -2013,8 +2013,9 @@ race; `frostbite::race` reads it. Each authored event has a handful of partition
 `gameplay/gamemodes/`, named after it (`d7_sprintrace_16`: chapter, mode, number):
 `<race>_esp` (the event: a `SpatialPrefabBlueprint` whose `EventDetailsEntityData` imports
 its categories, `categories/sprintrace` or `circuitrace`, `nightevent`, and its
-`gamemodeids/` id; a `GameplayInfoEntityData` takes the rest, the lap count among it, from
-`gameplay/gameplayinfo/`, not followed yet), `<race>_assets` (the grid's props: tripods,
+`gamemodeids/` id; a `GameplayInfoEntityData` names the rest by its `InfoEntityId`, a
+64-bit id, its `ValidationAsset` listing the keys expected: see "Gameplay info" below),
+`<race>_assets` (the grid's props: tripods,
 crowd cars, flares, ground art), `<race>_sequence` (the intro) and **`<race>_spatials`,
 the route**. 157 races have one.
 
@@ -2049,6 +2050,26 @@ length, plus as much again less how far the step goes along the gate's `right`. 
 157 races, 2,486 of 2,841 gates face their step in the list's order, 2,741 after. One
 gate of `d4_sprintrace_20` is placed at NaN; it is left out.
 
+
+## Gameplay info
+
+Worked out 2026-12-05 on `d7_circuitrace_01`; `frostbite::race` reads the lap counts.
+An event's values (its name's string id, type, checkpoints, splines, grid, start and
+teleport locations, rewards, lap count...) aren't in its own partitions: they are in one
+`GameplayInfoCollectionAsset`, `levels/test_levels/hashtaggameplayintegration_level/robotgameplayinfocollection`
+(the only partition holding the events' ids, despite its test-level path): 1,033
+`GameplayInfoEntry` instances, each a `SourceInfoEntityId` (the event's `InfoEntityId`)
+and `InfoData`, a list of values. A value is a `GameplayInfo<Kind>Data` (`Int`, `Float`,
+`String`, `Bool`, `Enum`, `Location`, `Checkpoints`, `Splines`, `Grid`, `Tag`,
+`TagCollection`, `EventDetails`, `Item`) whose `Key` imports the key's partition under
+`gameplay/gameplayinfo/` (or `gameplay/collectibles/`, `gameplay/progression/`) and
+whose `Value` holds it.
+
+The lap count is the `GameplayInfoIntData` keyed by `gameplay/gameplayinfo/lapcount` (a
+`GameplayInfoIntKeyAsset`): 3 for `d7_circuitrace_01`. On the 157 races with a route,
+the circuits have 2 laps (19), 3 (52), 4 (3) or 1 (`d2_offroad_circuitrace_11`); drift
+trials and autolog sprints have 2 or 3 too; sprint races have none. nfsh takes none as
+1.
 ## Progression
 
 Worked out 2026-12-04; `frostbite::progression` reads it. Rep levels, payouts and fines

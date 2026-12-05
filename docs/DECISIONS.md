@@ -2788,3 +2788,26 @@ and "Damage").
   40, 40, 45, the side slam's points, 0.7 s, and 600, 1, 100, 0.25. A headless
   `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs with
   the graph and profiles read. Not driven live (no window opened unattended).
+
+## 2026-12-05: Circuits run their laps (decided by Claude, pending review)
+
+A circuit is driven round its gates as many times as Heat's data says, read from the
+gameplay info collection (Heat isn't run; `docs/FORMATS.md`, "Gameplay info").
+
+- **Where the count is**: not in the race's partitions but in
+  `robotgameplayinfocollection`, the one partition holding every event's
+  `InfoEntityId`, despite its test-level path; found by scanning every ebx and res in
+  the store for `d7_circuitrace_01`'s id. Read once per race start (the store test reads it and all 157 races in 0.7 s).
+- **None is one lap**: a race the collection gives no count (every sprint race) is
+  driven once; a count below 1 is ignored. Drift trials and autolog sprints carry counts
+  too and get them, though nfsh doesn't play their modes yet.
+- **A lap ends at the last gate**, the start line behind the grid, as the route reader
+  already took it; the next lap starts at the first gate again. The clock runs on across
+  laps (no lap times kept or shown yet).
+- **HUD**: `LAP n/N  GATE g/G` under the clock on a circuit, `GATE g/G` alone on a
+  one-lap race, so sprints look as before.
+- **Checked**: unit tests on the collection read (the lap key picked by its partition,
+  other keys and counts of 0 left out) and on runs of 1, 2 and 3 laps; the store test
+  reads 3 laps for `d7_circuitrace_01`, 1 for `d7_sprintrace_16`, and every circuit's
+  count; a headless `--drive --race d7_circuitrace_01 --night --shot` on zone 544 shows
+  `LAP 1/3  GATE 0/13`. Not driven live (no window opened unattended).

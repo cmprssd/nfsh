@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-12-05
+
+### Added
+
+- **Circuits run their laps.** A race's lap count is read from Heat's gameplay info
+  collection, by the id its event partition names (`d7_circuitrace_01`: 3 laps; 75
+  circuits of 2 to 4, sprints 1). The last gate ends a lap and the clock stops when the
+  last lap ends. The HUD shows `LAP 1/3  GATE 2/13` on a circuit, and stderr says
+  `race: lap 1/3 at m:ss.cc` and each gate's lap.
+
 ## [0.98.0] - 2026-12-05
 
 ### Added
