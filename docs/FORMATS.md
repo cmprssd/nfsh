@@ -2152,6 +2152,38 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
 - **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
   property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
   property is read as the heat level.
+- **A takedown's heat and rep**: `gameplay/scoring/takedownscoringlogic` (reason
+  `gameplay/heat/takedown`) scores `takedowndefaultheatscore` (`"600"`) times the heat
+  level^2.2 (a `MathEntityData`: `x ^ 2.2 * scoring_takedown_heatmultiplier`, `"1"`;
+  the constant's bits are `0x400CCCCD`) through `scoring_heatbaserewardmultiplication_server`,
+  and `takedowndefaultrepscore` (`"100"`) times `scoring_takedown_repmultiplier`
+  (`"0.25"`), 25, through `scoring_repbaserewardmultiplication_server`. What sends the
+  event (a cop wrecked by the player) isn't in the prefab.
+
+## Damage
+
+Worked out 2026-12-05; `frostbite::damage` reads it. A car is worn by blows read off a
+damage graph and wrecked when its health profile's health is used up.
+
+- **Health**: a `RaceVehicleHealthProfileConfigData` (`vehicles/tuning/defaulttuning/
+  *healthprofile`) lists `Segments`, each with a `Size`; the health is their sum.
+  `cophealthprofile` (the Crown Vic, read by name) 35, `copdodgechargerhealthprofile`
+  40, `copcorvettegshealthprofile` 40, `coprecklesshealthprofile` three of 15.
+  `MinimumGameplayDamageToCount` is 1. Its `CrashingRulesData`
+  (`copcrashingrules`) has its world-damage rule `Disabled`, with no damage rules.
+- **The damage graph**: a `RaceVehicleDamageGraphConfigData`
+  (`policedefaultdamagegraphconfig` for cops, `defaultdamagegraphconfig`) holds a curve
+  for each kind of blow: `RearEndVictim`, `RearEndInstigator`, `FrontSmash`,
+  `TBoneVictim`, `TBoneInstigator`, `General`, `SideSlam` and `WorldDamage`, each a
+  `Vec3` array. Its first value is `(0, 0, 1)`; the second holds the speed scale (110
+  for a victim's curves, 240 for an instigator's and the head-on, 180 for the general
+  and world), the damage scale (51; 1 for the general curve, 50 for the world) and the
+  number of points (8); then the points, a speed and a damage as fractions of the
+  scales and a third value read as a smoothing term. The speed scale is read as km/h of
+  closing speed. The police side slam: nothing below about 15 km/h, about 15 up to 55
+  km/h, all 51 above, so a hard hit wrecks a cop at once. Also `WorldDamageStrength`
+  (50), `VelocityForFullDamage` (1) and `MinTimeBetweenHitsWithSameEntity` (0.7 s for the
+  police, 1.4 by default).
 
 ## UI fonts
 

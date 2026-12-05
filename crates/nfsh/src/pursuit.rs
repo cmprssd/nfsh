@@ -126,9 +126,11 @@ pub struct Pursuit {
     /// The heat score built: each whole second the cop has the player (in range, or
     /// out of it but not yet searching) adds [`Heat::chase`] at the heat level reached.
     pub score: i64,
-    /// The rep the player's hits on cops have scored ([`Pursuit::hit`]), banked with
-    /// the escape's.
+    /// The rep the player's hits on cops and takedowns have scored ([`Pursuit::hit`],
+    /// [`Pursuit::takedown`]), banked with the escape's.
     pub hit_rep: i64,
+    /// Cops the player has wrecked.
+    pub takedowns: u32,
     /// Ticks the cop has had the player.
     chased: u64,
     /// Whether the player is in the busting band now.
@@ -186,6 +188,26 @@ impl Pursuit {
         self.score = self.score.saturating_add(heat);
         self.hit_rep = self.hit_rep.saturating_add(rep);
         Some(format!("pursuit: cop hit, heat +{heat}, rep +{rep}"))
+    }
+
+    /// The player has wrecked a chasing cop: while the pursuit runs, it adds
+    /// [`Heat::takedown`] at the heat level reached to the score and
+    /// [`Heat::takedown_rep`] to the rep to bank, and counts it. The line to say.
+    pub fn takedown(&mut self) -> Option<String> {
+        if self.over() {
+            return None;
+        }
+        self.takedowns += 1;
+        let Some(h) = self.rules.as_ref() else {
+            return Some(format!("pursuit: takedown {}", self.takedowns));
+        };
+        let (heat, rep) = (h.takedown(h.level(self.score)), h.takedown_rep());
+        self.score = self.score.saturating_add(heat);
+        self.hit_rep = self.hit_rep.saturating_add(rep);
+        Some(format!(
+            "pursuit: takedown {}, heat +{heat}, rep +{rep}",
+            self.takedowns
+        ))
     }
 
     /// Whether the pursuit is over, busted or escaped.
@@ -366,6 +388,10 @@ pub(crate) mod tests {
             collision_rep: 20,
             collision_rep_multiplier: 1.0,
             hit_speed: 5.0,
+            takedown_heat: 600,
+            takedown_heat_multiplier: 1.0,
+            takedown_rep: 100,
+            takedown_rep_multiplier: 0.25,
         }
     }
 
@@ -391,6 +417,28 @@ pub(crate) mod tests {
         p.phase = Phase::Busted;
         assert_eq!(p.hit(20.0), None);
         assert_eq!(Pursuit::default().hit(20.0), None);
+    }
+
+    #[test]
+    fn a_takedown_adds_heat_and_rep() {
+        let mut p = Pursuit::with(Some(rules()));
+        assert_eq!(
+            p.takedown().as_deref(),
+            Some("pursuit: takedown 1, heat +600, rep +25")
+        );
+        assert_eq!((p.score, p.hit_rep, p.takedowns), (600, 25, 1));
+        assert_eq!(p.escape_rep(), 600 + 25);
+        // At heat 2, more heat for the same rep.
+        p.score = 3000;
+        p.takedown();
+        assert_eq!((p.score, p.hit_rep, p.takedowns), (5757, 50, 2));
+        // Without Heat's values, counted but scoring nothing; over, nothing.
+        let mut bare = Pursuit::default();
+        assert_eq!(bare.takedown().as_deref(), Some("pursuit: takedown 1"));
+        assert_eq!((bare.score, bare.hit_rep), (0, 0));
+        p.phase = Phase::Escaped;
+        assert_eq!(p.takedown(), None);
+        assert_eq!(p.takedowns, 2);
     }
 
     /// Ticks `p` for `seconds` with the cop `gap` metres off and the player at

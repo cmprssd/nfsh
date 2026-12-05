@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use frostbite::carshaders;
+use frostbite::damage::{self, Blow, Graph};
 use frostbite::heat::Escalation;
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
@@ -149,9 +150,87 @@ pub struct Cops {
     pub escalation: Option<Escalation>,
     /// Whether the night table is read, else the day's.
     pub night: bool,
-    /// Whether each car touched the player last tick: a hit counts once per contact
+    /// Each car's health and contact with the player, as the cars are ordered.
+    pub wear: Vec<Wear>,
+    /// The damage the player's blows do to a cop, by Heat's police damage graph; none
+    /// read, the cops aren't worn.
+    pub damage: Option<Graph>,
+    /// Seconds before the escalation sends anyone after a takedown.
+    pub held_back: f32,
+}
+
+/// One police car's wear: its health left and full, and its contact with the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wear {
+    pub health: f32,
+    /// Its health profile's health, back to which it joins (infinite: never wrecked).
+    pub full: f32,
+    /// Seconds since the player's last blow that counted.
+    pub since_hit: f32,
+    /// Whether it touched the player last tick: a hit counts once per contact
     /// (decided by Claude, pending review: Heat's prefab has no cooldown of its own).
-    pub touching: Vec<bool>,
+    pub touching: bool,
+}
+
+impl Wear {
+    /// A car joining with `full` health.
+    pub fn full(full: f32) -> Self {
+        Self {
+            health: full,
+            full,
+            since_hit: f32::INFINITY,
+            touching: false,
+        }
+    }
+}
+
+impl Default for Wear {
+    fn default() -> Self {
+        Self::full(f32::INFINITY)
+    }
+}
+
+/// Seconds after a takedown before the escalation sends another (the wrecked car
+/// itself, repaired, may be the one): decided by Claude, pending review: Heat's
+/// reinforcement logic sends one when fewer chase than the table wants, its delay
+/// not in the data.
+pub const REJOIN_TIME: f32 = 10.0;
+/// The least damage a blow must do to count (the cops' health profiles'
+/// `MinimumGameplayDamageToCount`).
+pub const LEAST_DAMAGE: f32 = 1.0;
+/// The cosine of the angle within which a contact is on a car's front or rear,
+/// else its side.
+const END_ON: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// The kind of blow `car` takes from `other`, the contact's normal `n` pointing
+/// from `car` to `other`: by which of each one's ends or sides meet.
+pub fn blow(car: &Car, other: &Car, n: [f32; 2]) -> Blow {
+    #[derive(PartialEq)]
+    enum Face {
+        Front,
+        Rear,
+        Side,
+    }
+    let face = |c: &Car, toward: [f32; 2]| {
+        let (f, _) = c.axes();
+        let along = dot([f[0], f[2]], toward);
+        if along > END_ON {
+            Face::Front
+        } else if along < -END_ON {
+            Face::Rear
+        } else {
+            Face::Side
+        }
+    };
+    match (face(car, n), face(other, [-n[0], -n[1]])) {
+        (Face::Rear, Face::Front) => Blow::RearEndVictim,
+        (Face::Front, Face::Rear) => Blow::RearEndInstigator,
+        (Face::Front, Face::Front) => Blow::FrontSmash,
+        (Face::Side, Face::Front) => Blow::TBoneVictim,
+        (Face::Front, Face::Side) => Blow::TBoneInstigator,
+        (Face::Side, Face::Side) => Blow::SideSlam,
+        _ => Blow::General,
+    }
 }
 
 /// How far below the world, metres, the cars not yet chasing are kept.
@@ -216,6 +295,9 @@ impl Driving {
             .inspect_err(|e| eprintln!("pursuit: no heat ({e})"))
             .ok();
         let pursuit = Pursuit::with(rules);
+        let damage = Graph::read(store, damage::POLICE_GRAPH)
+            .inspect_err(|e| eprintln!("pursuit: no damage, the cops aren't worn ({e})"))
+            .ok();
         // Every tag in the order the levels bring them in: each level's cars, those
         // past the ones placed for the levels before.
         let mut tags: Vec<String> = Vec::new();
@@ -235,6 +317,8 @@ impl Driving {
         let mut models: Vec<(&str, vehicle::Car)> = Vec::new();
         let mut unread: Vec<&str> = Vec::new();
         let mut cars = Vec::new();
+        let mut wear = Vec::new();
+        let mut healths: Vec<(&str, f32)> = Vec::new();
         for tag in tags {
             let (folder, mut model) = cop_model(&tag);
             if model != vehicle::COP_CAR && !models.iter().any(|(m, _)| *m == model) {
@@ -265,6 +349,19 @@ impl Driving {
             let surface = Some(Arc::clone(&self.surface));
             let below = [0, 1, 2].map(|k| self.car.position[k] - [0.0, PARKED_DEPTH, 0.0][k]);
             let d = Self::placed(store, scene, car, surface, below, self.car.heading)?;
+            let profile = damage::cop_health_profile(model);
+            let full = match healths.iter().find(|(p, _)| *p == profile) {
+                Some(&(_, h)) => h,
+                None => {
+                    let h = damage::health(store, profile).unwrap_or_else(|e| {
+                        eprintln!("pursuit: {model} can't be wrecked ({e})");
+                        f32::INFINITY
+                    });
+                    healths.push((profile, h));
+                    h
+                }
+            };
+            wear.push(Wear::full(full));
             cars.push((tag, d));
         }
         let mut cops = Cops {
@@ -273,7 +370,9 @@ impl Driving {
             pursuit,
             escalation,
             night,
-            touching: Vec::new(),
+            wear,
+            damage,
+            held_back: 0.0,
         };
         let joined = cops.reinforce(&self.car, true);
         // Parked where the scene first draws them, out of sight.
@@ -551,19 +650,23 @@ impl Cops {
         n.clamp(1, self.cars.len().max(1)).min(self.cars.len())
     }
 
-    /// Brings in the cars the escalation wants that aren't chasing yet, each
+    /// Brings in the cars the escalation wants that aren't chasing yet, repaired
+    /// (none for [`REJOIN_TIME`] after a takedown), each
     /// [`COP_BEHIND`] metres behind `player` and [`COP_SPACING`] more than the one
     /// joining before it, facing its way; says so on stderr unless `quiet` (the
     /// pursuit's start). None join once the pursuit is over. Returns how many chase.
     pub fn reinforce(&mut self, player: &Car, quiet: bool) -> usize {
-        if self.pursuit.over() {
+        if self.pursuit.over() || self.held_back > 0.0 {
             return self.chasing;
         }
         let wanted = self.wanted();
         let (forward, _) = player.axes();
         let p = player.position;
         let mut behind = COP_BEHIND;
+        self.wear.resize(self.cars.len(), Wear::default());
         while self.chasing < wanted {
+            let w = &mut self.wear[self.chasing];
+            *w = Wear::full(w.full);
             let (tag, d) = &mut self.cars[self.chasing];
             // From above, so it lands on the road behind, not under it.
             let start = [0, 1, 2].map(|k| p[k] - forward[k] * behind + [0.0, 2.0, 0.0][k]);
@@ -592,9 +695,11 @@ impl Cops {
             body,
             handling,
         } = player;
+        self.held_back = (self.held_back - TICK).max(0.0);
         self.reinforce(target, false);
         let over = self.pursuit.over();
-        self.touching.resize(self.cars.len(), false);
+        self.wear.resize(self.cars.len(), Wear::default());
+        let mut wrecked = Vec::new();
         let chasing = &mut self.cars[..self.chasing];
         for (k, (_, d)) in chasing.iter_mut().enumerate() {
             let held = if over {
@@ -609,7 +714,7 @@ impl Cops {
             };
             d.tick(held);
             let speed = target.speed;
-            let touched = collide_cars(
+            let contact = collide_cars(
                 Meeting {
                     car: target,
                     body,
@@ -621,13 +726,37 @@ impl Cops {
                     handling: &d.handling,
                 },
             );
-            if touched
-                && !self.touching[k]
-                && let Some(line) = self.pursuit.hit(speed)
+            let w = &mut self.wear[k];
+            w.since_hit += TICK;
+            if let Some(c) = contact
+                && !w.touching
             {
-                eprintln!("{line}");
+                if let Some(line) = self.pursuit.hit(speed) {
+                    eprintln!("{line}");
+                }
+                // Its blow, the normal turned to point from the cop to the player.
+                if let Some(g) = &self.damage
+                    && !over
+                    && w.since_hit >= g.between_hits
+                {
+                    let kind = blow(&d.car, target, [-c.normal[0], -c.normal[1]]);
+                    let damage = g.damage(kind, c.closing);
+                    if damage >= LEAST_DAMAGE {
+                        w.since_hit = 0.0;
+                        w.health -= damage;
+                        eprintln!(
+                            "pursuit: {} takes {damage:.0} ({kind:?} at {:.0} km/h), {:.0} left",
+                            d.name,
+                            c.closing * damage::KMH_PER_MS,
+                            w.health.max(0.0)
+                        );
+                        if w.health <= 0.0 {
+                            wrecked.push(k);
+                        }
+                    }
+                }
             }
-            self.touching[k] = touched;
+            w.touching = contact.is_some();
         }
         for i in 1..chasing.len() {
             let (before, rest) = chasing.split_at_mut(i);
@@ -646,6 +775,21 @@ impl Cops {
                     },
                 );
             }
+        }
+        // Wrecked: out of the chase, parked where it stopped (drawn out of sight).
+        for &k in wrecked.iter().rev() {
+            if let Some(line) = self.pursuit.takedown() {
+                eprintln!("{line}");
+            }
+            self.chasing -= 1;
+            self.cars.swap(k, self.chasing);
+            self.wear.swap(k, self.chasing);
+            self.wear[self.chasing].touching = false;
+            self.held_back = REJOIN_TIME;
+            eprintln!(
+                "pursuit: {} wrecked, {} cops chasing",
+                self.cars[self.chasing].1.name, self.chasing
+            );
         }
         let gap = self.gap(target);
         if let Some(line) = self.pursuit.tick(gap, target.speed) {
@@ -1290,6 +1434,14 @@ fn mass_and_inertia(h: &Handling) -> (f32, f32) {
     (m, (m * (bw * bw + bl * bl) / 12.0).max(1.0))
 }
 
+/// Two cars' contact: how fast they closed at it (m/s, 0 if already parting), and
+/// the way out of it, in plan (x, z), pointing from the second car to the first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Contact {
+    pub closing: f32,
+    pub normal: [f32; 2],
+}
+
 /// One car of two meeting: its state, body and handling.
 pub struct Meeting<'a> {
     pub car: &'a mut Car,
@@ -1325,11 +1477,11 @@ fn corners(c: [f32; 2], f: [f32; 2], r: [f32; 2], half: [f32; 2]) -> [[f32; 2]; 
 /// [`CAR_FRICTION`] across it, an equal and opposite impulse on each that turns it
 /// as the blow's place says against its collision inertia box: the impulse
 /// [`Car::collide`] gives against a wall, between two bodies that both move.
-/// Returns whether they touched.
-pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
+/// Returns their contact if they touched.
+pub fn collide_cars(a: Meeting, b: Meeting) -> Option<Contact> {
     let (ya, yb) = (a.car.position[1], b.car.position[1]);
     if ya + a.body.top <= yb + b.body.bottom || yb + b.body.top <= ya + a.body.bottom {
-        return false;
+        return None;
     }
     let (ca, fa, ra) = plan(a.car, a.body);
     let (cb, fb, rb) = plan(b.car, b.body);
@@ -1344,7 +1496,7 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
         let along = dot(d, axis);
         let depth = reach(fa, ra, a.body.half) + reach(fb, rb, b.body.half) - along.abs();
         if depth.is_nan() || depth <= 0.0 {
-            return false;
+            return None;
         }
         let out = if along >= 0.0 {
             axis
@@ -1355,9 +1507,7 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
             best = Some((out, depth));
         }
     }
-    let Some((n, depth)) = best else {
-        return false;
-    };
+    let (n, depth) = best?;
     let ((ma, ia), (mb, ib)) = (mass_and_inertia(a.handling), mass_and_inertia(b.handling));
     let (sa, sb) = (mb / (ma + mb), ma / (ma + mb));
     a.car.position[0] += n[0] * depth * sa;
@@ -1408,6 +1558,7 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
             *wb -= lever(arm_b, d) * j / ib;
         };
     let into = dot(relative(va, wa, vb, wb), n);
+    let closing = (-into).max(0.0);
     if into < 0.0 {
         a.car.blow.car = a.car.blow.car.max(-into);
         b.car.blow.car = b.car.blow.car.max(-into);
@@ -1425,7 +1576,7 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> bool {
             b.car.set_motion(vb, wb);
         }
     }
-    true
+    Some(Contact { closing, normal: n })
 }
 
 /// The car's body as the walls see it: its footprint, a box in its own space (x
@@ -2302,6 +2453,7 @@ pub(crate) mod tests {
                 handling: &h,
             },
         )
+        .is_some()
     }
 
     /// Steps the two cars `seconds` with nothing held, meeting each tick on flat
@@ -2356,18 +2508,22 @@ pub(crate) mod tests {
         let mut a = Car::new([0.0, 0.0, 0.0], 0.0);
         let mut b = Car::new([0.0, 0.0, 2.0 * bd.half[1] - 0.01], 0.0);
         a.speed = 20.0;
-        assert!(collide_cars(
+        let contact = collide_cars(
             Meeting {
                 car: &mut a,
                 body: &bd,
-                handling: &h
+                handling: &h,
             },
             Meeting {
                 car: &mut b,
                 body: &bd,
-                handling: &h
+                handling: &h,
             },
-        ));
+        )
+        .unwrap();
+        // Closing at the speed between them, the way out pointing from b to a.
+        assert!((contact.closing - 20.0).abs() < 1e-3, "{contact:?}");
+        assert!((contact.normal[1] + 1.0).abs() < 1e-3, "{contact:?}");
         let (ea, eb) = (
             10.0 * (1.0 - CAR_RESTITUTION),
             10.0 * (1.0 + CAR_RESTITUTION),
@@ -2420,6 +2576,7 @@ pub(crate) mod tests {
                     handling: &h,
                 },
             )
+            .is_some()
         };
         assert!(!meets(&mut a, &mut b));
         // Side by side but one on a bridge above.
@@ -2780,7 +2937,9 @@ pub(crate) mod tests {
             pursuit: Pursuit::default(),
             escalation: Some(escalation),
             night: true,
-            touching: Vec::new(),
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -2830,7 +2989,9 @@ pub(crate) mod tests {
             pursuit: Pursuit::with(Some(pursuit::tests::rules())),
             escalation: None,
             night: true,
-            touching: Vec::new(),
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
         };
         let mut player = still();
         let mut tick = |cops: &mut Cops, touching: bool| {
@@ -2859,5 +3020,125 @@ pub(crate) mod tests {
         tick(&mut cops, false);
         tick(&mut cops, true);
         assert_eq!((cops.pursuit.score, cops.pursuit.hit_rep), (240, 40));
+    }
+
+    /// A graph whose every blow does `damage`, whatever the speed.
+    fn flat_graph(damage: f32) -> Graph {
+        let curve = damage::Curve {
+            speed_scale: 100.0,
+            damage_scale: damage,
+            points: vec![[0.0, 1.0], [1.0, 1.0]],
+        };
+        let kinds = [
+            Blow::RearEndVictim,
+            Blow::RearEndInstigator,
+            Blow::FrontSmash,
+            Blow::TBoneVictim,
+            Blow::TBoneInstigator,
+            Blow::SideSlam,
+            Blow::General,
+        ];
+        Graph {
+            curves: kinds.iter().map(|&b| (b, curve.clone())).collect(),
+            between_hits: 0.7,
+        }
+    }
+
+    #[test]
+    fn a_blow_is_told_by_the_faces_that_meet() {
+        let at = |x: f32, z: f32, heading: f32| Car::new([x, 0.0, z], heading);
+        let (cop, n_ahead) = (at(0.0, 0.0, 0.0), [0.0, 1.0]);
+        // The other ahead of the cop (n from the cop to it, +z).
+        assert_eq!(blow(&cop, &at(0.0, 5.0, 180.0), n_ahead), Blow::FrontSmash);
+        assert_eq!(
+            blow(&cop, &at(0.0, 5.0, 0.0), n_ahead),
+            Blow::RearEndInstigator
+        );
+        assert_eq!(
+            blow(&cop, &at(0.0, 5.0, 90.0), n_ahead),
+            Blow::TBoneInstigator
+        );
+        // Behind it.
+        let behind = [0.0, -1.0];
+        assert_eq!(blow(&cop, &at(0.0, -5.0, 0.0), behind), Blow::RearEndVictim);
+        assert_eq!(blow(&cop, &at(0.0, -5.0, 180.0), behind), Blow::General);
+        // At its side.
+        let side = [1.0, 0.0];
+        assert_eq!(blow(&cop, &at(3.0, 0.0, 270.0), side), Blow::TBoneVictim);
+        assert_eq!(blow(&cop, &at(3.0, 0.0, 0.0), side), Blow::SideSlam);
+    }
+
+    #[test]
+    fn blows_wreck_a_cop_which_leaves_the_chase_and_another_comes_later() {
+        let mut cops = Cops {
+            cars: vec![("a".to_string(), still()), ("b".to_string(), still())],
+            chasing: 1,
+            pursuit: Pursuit::with(Some(pursuit::tests::rules())),
+            escalation: None,
+            night: true,
+            wear: vec![Wear::full(35.0), Wear::full(40.0)],
+            damage: Some(flat_graph(20.0)),
+            held_back: 0.0,
+        };
+        cops.cars[0].1.car.position = [0.0, -PARKED_DEPTH, 0.0];
+        let mut player = still();
+        // The player rams the chasing cop from behind at 20 m/s, or is far off.
+        let mut tick = |cops: &mut Cops, touching: bool| {
+            if let Some((_, cop)) = cops.cars[..cops.chasing].first_mut() {
+                cop.put(
+                    if touching {
+                        [0.0, 0.0, 4.6]
+                    } else {
+                        [500.0, 0.0, 0.0]
+                    },
+                    0.0,
+                );
+            }
+            player.put([0.0; 3], 0.0);
+            player.car.speed = 20.0;
+            let meeting = Meeting {
+                car: &mut player.car,
+                body: &player.body,
+                handling: &player.handling,
+            };
+            cops.tick(meeting, &mut None);
+        };
+        tick(&mut cops, true);
+        assert_eq!(cops.wear[0].health, 15.0);
+        // Another contact sooner than Heat's 0.7 s: heat for the hit, no damage.
+        tick(&mut cops, false);
+        tick(&mut cops, true);
+        assert_eq!(cops.wear[0].health, 15.0);
+        assert_eq!(cops.pursuit.score, 240);
+        for _ in 0..(0.7 / TICK) as usize {
+            tick(&mut cops, false);
+        }
+        let (score, rep) = (cops.pursuit.score, cops.pursuit.hit_rep);
+        tick(&mut cops, true);
+        // Wrecked: the hit's heat and rep and the takedown's, out of the chase.
+        assert_eq!(cops.pursuit.takedowns, 1);
+        assert_eq!(cops.pursuit.score, score + 120 + 600);
+        assert_eq!(cops.pursuit.hit_rep, rep + 20 + 25);
+        assert_eq!(cops.chasing, 0);
+        assert_eq!(cops.cars[0].0, "a");
+        assert!(cops.wear[0].health <= 0.0);
+        // No one joins for a while; then the escalation sends one, at full health.
+        for _ in 0..((REJOIN_TIME - 1.0) / TICK) as usize {
+            tick(&mut cops, false);
+        }
+        assert_eq!(cops.chasing, 0);
+        for _ in 0..(2.0 / TICK) as usize {
+            tick(&mut cops, false);
+        }
+        assert_eq!(cops.chasing, 1);
+        assert_eq!(cops.wear[0].health, 35.0);
+        // Without the damage graph, cops aren't worn.
+        cops.damage = None;
+        let full = cops.wear[0].health;
+        for _ in 0..(1.0 / TICK) as usize {
+            tick(&mut cops, false);
+        }
+        tick(&mut cops, true);
+        assert_eq!(cops.wear[0].health, full);
     }
 }
