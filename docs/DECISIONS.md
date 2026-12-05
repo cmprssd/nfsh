@@ -2836,3 +2836,46 @@ Heat's data (Heat isn't run; `docs/FORMATS.md`, "Countdown").
   drives and times from GO) and on the HUD's count; the store test reads 4.5; a headless
   `--drive --race d7_circuitrace_01 --shot` on zone 544 shows `3` under `0:00.00`. Not
   driven live (no window opened unattended).
+
+## 2026-12-05: Races have rivals (decided by Claude, pending review)
+
+Rivals start on the race's grid and race the player along the event's path; the
+player's place is shown and paid (Heat isn't run; `docs/FORMATS.md`, "Races" and
+"Gameplay info").
+
+- **The grid**: the spawn grid prefab the route places on its grid locator; its slots
+  front to back. The data doesn't say which slot is the player's (the `_playerlastspot`
+  grid holds the same as the plain one), so the player takes the front slot, or the
+  last on a `_playerlastspot` grid. The race's own locator, between the slots, is no
+  longer where the player starts.
+- **How many**: Heat's starting grid size less the player, at most the grid's other
+  slots: `d7_circuitrace_01` races 8 on 4 slots, so 3 rivals. No cars beyond the slots
+  (Heat's other 4 must come from elsewhere; not followed).
+- **Their cars**: the dealership's three cars nearest the player's in price, in turn
+  (each model read once: memory and load time on the HD 630 box); the player's own car
+  without Heat's progression values. Their own physics, the player's model.
+- **Driving**: the event's path (Heat's event splines, evened to 5 m points), else the
+  line from the grid through the gates. Pure pursuit: aim 8 m or 0.6 s ahead along it, at
+  the speed from which it can brake at 6 m/s² to each bend ahead's speed (7 m/s² of grip
+  on its radius). Heat's racing AI (its rubber band, lines, overtaking) isn't read.
+  On a circuit the path wraps round: its end may come after the line.
+- **Stuck**: pressing on under 1 m/s for 1.5 s, a rival backs off for 1.5 s (at most
+  4 m/s) with the steering turned round.
+- **Places**: finished first by time, then gates passed (laps and all), then nearest
+  the next gate. The player's finish is placed behind the rivals already finished (ties
+  on the same tick to the player) and pays `Career::finished(place)`, Heat's payout by
+  place; the career line says "race finished 2nd" below first.
+- **HUD**: `POS 2/4` under the gates, in Heat's DIN font; not with no rivals.
+- **Known limit**: on `d7_circuitrace_01`'s streets rivals stall for a while against low
+  walls and posts at the tighter corners (one ran a lap in 3 minutes; Heat's par is near
+  a minute). Small placements made passable (footprint under 1.5 m) changed nothing
+  there, so it was left out; the walls on the racing line are the next step.
+- **Checked**: unit tests on the grid read (front to back, the origin left out, the
+  slots turned with the grid), the event paths read and evened out, a rival round a
+  right-angle corner (gates in turn, finish, pulls up, placed), a rival's three laps,
+  places and the HUD's `POS`; the store test reads every race's grid, size and path
+  (`d7_circuitrace_01`: 8 racers, 4 slots 5 m apart, the player in front, a 2.4 km
+  path); a store test on zone 544 runs the 3 rivals 60 s along the real streets (3, 2
+  and 3 gates); a headless `--drive --race d7_circuitrace_01 --orbit 180 --shot` on zone
+  544 shows the 3 rivals staggered behind the player and `POS 1/4`. Not driven live (no
+  window opened unattended).

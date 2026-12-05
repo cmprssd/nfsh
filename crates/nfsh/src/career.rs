@@ -271,7 +271,15 @@ impl Career {
     /// A race finished in `place`: its payout at the level reached before it.
     pub fn finished(&mut self, place: u32) -> String {
         let pay = self.progression.payout(self.level(), place);
-        self.earn(pay, "race won")
+        let what = if place <= 1 {
+            "race won".to_string()
+        } else {
+            format!(
+                "race finished {}",
+                crate::race::ordinal(place as usize).to_lowercase()
+            )
+        };
+        self.earn(pay, &what)
     }
 
     /// A pursuit escaped at heat `heat`: `rep` banked (the escape's and the heat score

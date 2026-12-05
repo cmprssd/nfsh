@@ -132,6 +132,8 @@ pub struct Driving {
     pub race: Option<crate::race::Run>,
     /// The police cars chasing this one, if any (`--cop`).
     pub cops: Option<Box<Cops>>,
+    /// The race's rivals, on the grid's other slots ([`Driving::add_rivals`]).
+    pub rivals: Vec<crate::race::Rival>,
     /// The career a race finished or a pursuit ended pays into, if one is kept.
     pub career: Option<crate::career::Career>,
 }
@@ -394,6 +396,136 @@ impl Driving {
         Ok(())
     }
 
+    /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
+    /// `models` (folder and model) in turn, each read once; one that can't be read
+    /// is left out. Each runs the race as the player does, on the same countdown.
+    /// Prints how many race.
+    ///
+    /// [`Race::rival_slots`]: frostbite::race::Race::rival_slots
+    pub fn add_rivals(
+        &mut self,
+        store: &Store,
+        scene: &mut Scene,
+        models: &[(String, String)],
+    ) -> Result<(), String> {
+        let Some(run) = &self.race else {
+            return Ok(());
+        };
+        let slots = run.race.rival_slots();
+        let fresh = crate::race::Run::new(run.race.clone()).with_countdown(run.countdown);
+        let mut read: Vec<(usize, vehicle::Car)> = Vec::new();
+        let mut unread: Vec<usize> = Vec::new();
+        for (k, slot) in slots.iter().enumerate() {
+            let Some(m) = (0..models.len())
+                .map(|i| (k + i) % models.len())
+                .find(|i| !unread.contains(i))
+            else {
+                break;
+            };
+            if !read.iter().any(|(i, _)| *i == m) {
+                let (folder, model) = &models[m];
+                match vehicle::read_in(store, folder, model) {
+                    Ok(car) => read.push((m, car)),
+                    Err(e) => {
+                        eprintln!("  race: rival {model} unread, left out ({e})");
+                        unread.push(m);
+                        continue;
+                    }
+                }
+            }
+            let Some((_, car)) = read.iter().find(|(i, _)| *i == m) else {
+                continue;
+            };
+            let f = slot.forward;
+            let heading = f[0].atan2(f[2]).to_degrees();
+            let surface = Some(Arc::clone(&self.surface));
+            let d = Self::placed(store, scene, car, surface, slot.trans, heading)?;
+            self.rivals.push(crate::race::Rival {
+                d,
+                follow: crate::race::Follower::new(&fresh.race),
+                run: fresh.clone(),
+                unstick: Default::default(),
+            });
+        }
+        let racers = run.race.racers;
+        eprintln!(
+            "  race: {} rival{} on the grid ({} slots, {racers} racers by Heat's starting grid)",
+            self.rivals.len(),
+            if self.rivals.len() == 1 { "" } else { "s" },
+            run.race.slots.len()
+        );
+        Ok(())
+    }
+
+    /// The player's place in the race among its rivals, from 1, and how many race;
+    /// none without a race.
+    pub fn place(&self) -> Option<(usize, usize)> {
+        let run = self.race.as_ref()?;
+        let me = crate::race::Standing::of(run, self.car.position);
+        let others: Vec<_> = (self.rivals.iter())
+            .map(|r| crate::race::Standing::of(&r.run, r.d.car.position))
+            .collect();
+        Some((crate::race::place(&me, &others), others.len() + 1))
+    }
+
+    /// One [`TICK`] of the rivals: each drives the race's path ([`crate::race::Follower`]),
+    /// meets the walls, the player and the others, and runs its race; a finish is
+    /// said with its place.
+    fn tick_rivals(&mut self) {
+        let player = self
+            .race
+            .as_ref()
+            .map(|r| crate::race::Standing::of(r, self.car.position));
+        for k in 0..self.rivals.len() {
+            let r = &mut self.rivals[k];
+            let input = r.input();
+            r.d.tick(input);
+            collide_cars(
+                Meeting {
+                    car: &mut self.car,
+                    body: &self.body,
+                    handling: &self.handling,
+                },
+                Meeting {
+                    car: &mut r.d.car,
+                    body: &r.d.body,
+                    handling: &r.d.handling,
+                },
+            );
+            if let Some(passed) = r.run.tick(r.d.car.position) {
+                let me = crate::race::Standing::of(&r.run, r.d.car.position);
+                let others: Vec<_> = (self.rivals.iter().enumerate())
+                    .filter(|&(i, _)| i != k)
+                    .map(|(_, o)| crate::race::Standing::of(&o.run, o.d.car.position))
+                    .chain(player)
+                    .collect();
+                let r = &self.rivals[k];
+                let place = crate::race::place(&me, &others);
+                if let Some(line) = r.run.rival_line(&r.d.name, passed, place) {
+                    eprintln!("{line}");
+                }
+            }
+        }
+        for i in 1..self.rivals.len() {
+            let (before, rest) = self.rivals.split_at_mut(i);
+            let b = &mut rest[0].d;
+            for a in before.iter_mut() {
+                collide_cars(
+                    Meeting {
+                        car: &mut a.d.car,
+                        body: &a.d.body,
+                        handling: &a.d.handling,
+                    },
+                    Meeting {
+                        car: &mut b.car,
+                        body: &b.body,
+                        handling: &b.handling,
+                    },
+                );
+            }
+        }
+    }
+
     /// Reads the car `model` in `folder` and places it as [`Driving::new`] does, on
     /// `surface` if given, else on the surfaces gathered around `start`.
     fn of(
@@ -514,6 +646,7 @@ impl Driving {
             lag: 0.0,
             race: None,
             cops: None,
+            rivals: Vec::new(),
             career: None,
         })
     }
@@ -546,8 +679,14 @@ impl Driving {
                 };
                 cops.tick(player, &mut self.career);
             }
+            if !self.rivals.is_empty() {
+                self.tick_rivals();
+            }
         }
         self.world = raised(self.car.transform(), self.ride);
+        for r in &mut self.rivals {
+            r.d.world = raised(r.d.car.transform(), r.d.ride);
+        }
         if let Some(cops) = &mut self.cops {
             for (_, d) in &mut cops.cars[..cops.chasing] {
                 d.world = raised(d.car.transform(), d.ride);
@@ -567,11 +706,23 @@ impl Driving {
             && let Some(passed) = run.tick(self.car.position)
         {
             eprintln!("{}", run.line(passed));
-            // Alone against the clock, a finish is a win.
-            if let crate::race::Passed::Finish(_) = passed
-                && let Some(c) = &mut self.career
-            {
-                eprintln!("{}", c.finished(1));
+            // Placed behind the rivals already over the line (alone, a win); the
+            // rivals tick after the player, so a tie goes to the player.
+            if let crate::race::Passed::Finish(_) = passed {
+                let place = 1
+                    + (self.rivals.iter())
+                        .filter(|r| r.run.finished.is_some())
+                        .count();
+                if !self.rivals.is_empty() {
+                    eprintln!(
+                        "  race: finished {} of {}",
+                        crate::race::ordinal(place).to_lowercase(),
+                        self.rivals.len() + 1
+                    );
+                }
+                if let Some(c) = &mut self.career {
+                    eprintln!("{}", c.finished(place as u32));
+                }
             }
         }
         let rolled = self.car.speed * TICK;
@@ -587,10 +738,10 @@ impl Driving {
     /// [`BLOW_HALF_AT`]), the loudest of each; all cleared.
     pub fn take_blow(&mut self) -> Blows {
         let mut heard = std::mem::take(&mut self.car.blow);
-        let Some(cops) = &mut self.cops else {
-            return heard;
-        };
-        for (_, d) in &mut cops.cars[..cops.chasing] {
+        let cops = (self.cops.as_mut()).map_or(&mut [][..], |c| &mut c.cars[..c.chasing]);
+        let others =
+            (cops.iter_mut().map(|(_, d)| d)).chain(self.rivals.iter_mut().map(|r| &mut r.d));
+        for d in others {
             let theirs = std::mem::take(&mut d.car.blow);
             let gap = pursuit::distance(d.car.position, self.car.position);
             let soften = 1.0 + gap.max(0.0) / BLOW_HALF_AT;
@@ -621,6 +772,9 @@ impl Driving {
             .collect();
         if let Some(cops) = &self.cops {
             out.extend(cops.instances());
+        }
+        for r in &self.rivals {
+            out.extend(r.d.instances());
         }
         out
     }
@@ -2362,6 +2516,7 @@ pub(crate) mod tests {
             lag: 0.0,
             race: None,
             cops: None,
+            rivals: Vec::new(),
             career: None,
         }
     }
@@ -2909,6 +3064,7 @@ pub(crate) mod tests {
             lag: 0.0,
             race: None,
             cops: None,
+            rivals: Vec::new(),
             career: None,
         };
         d.car.speed = 10.0;

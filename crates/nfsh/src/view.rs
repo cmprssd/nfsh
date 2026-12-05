@@ -303,11 +303,38 @@ fn chosen_car(
     })
 }
 
+/// How many models the rivals drive at most: each one read costs memory and load
+/// time (decided by Claude, pending review).
+const RIVAL_MODELS: usize = 3;
+
+/// The cars the rivals drive (folder and model): the dealership's [`RIVAL_MODELS`]
+/// nearest the driven car's price (cheapest first among equals), not the driven car
+/// itself; that car alone without Heat's progression values or a price for it.
+fn rival_models(
+    career: Option<&crate::career::Career>,
+    driven: (&str, &str),
+) -> Vec<(String, String)> {
+    let own = || vec![(driven.0.to_string(), driven.1.to_string())];
+    let Some(cars) = career.map(|c| &c.progression.cars) else {
+        return own();
+    };
+    let Some(price) = cars.iter().find(|o| o.model == driven.1).map(|o| o.buy) else {
+        return own();
+    };
+    let mut near: Vec<_> = cars.iter().filter(|o| o.model != driven.1).collect();
+    near.sort_by_key(|o| ((o.buy - price).abs(), o.buy));
+    near.dedup_by(|a, b| a.model == b.model);
+    let picked: Vec<_> = (near.into_iter().take(RIVAL_MODELS))
+        .map(|o| (o.folder.clone(), o.model.clone()))
+        .collect();
+    if picked.is_empty() { own() } else { picked }
+}
+
 /// Where the car starts and its heading: the race's grid, else the camera's start, else
 /// over the middle of the scene's placements, facing +z.
 fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32) {
     if let Some(r) = race {
-        return (r.grid.trans, r.heading());
+        return (r.start().trans, r.heading());
     }
     match (o.camera, scene.bounds) {
         (Some([x, y, z, yaw, _]), _) => ([x, y, z], yaw),
@@ -485,7 +512,7 @@ fn hud(
     let (big, small) = (h * 0.09, h * 0.03);
     let right = w - h * 0.05;
     let baseline = h * 0.93;
-    let mut labels = d.race.as_ref().map_or_else(Vec::new, |r| race_hud(r, w, h));
+    let mut labels = (d.race.as_ref()).map_or_else(Vec::new, |r| race_hud(r, d.place(), w, h));
     if let Some(c) = &d.career {
         labels.extend(career_hud(c, w, h));
     }
@@ -512,8 +539,9 @@ fn hud(
 /// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
 /// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
 /// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. The countdown's step
-/// (`3`, `2`, `1`, `GO`) shows big under them while it counts.
-fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
+/// (`3`, `2`, `1`, `GO`) shows big under them while it counts. Against rivals, the
+/// player's `place` of how many race shows under the gates (`POS 2/4`).
+fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f32) -> Vec<Label> {
     let gates = run.race.gates.len();
     let under = if run.finished.is_some() {
         "FINISHED".to_string()
@@ -542,6 +570,12 @@ fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
         },
     ]
     .into_iter()
+    .chain(place.filter(|&(_, of)| of > 1).map(|(p, of)| Label {
+        text: format!("POS {p}/{of}"),
+        at: [w / 2.0, h * 0.185],
+        size: h * 0.03,
+        align: Align::Center,
+    }))
     .chain(run.count().map(|c| Label {
         text: c.into(),
         at: [w / 2.0, h * 0.32],
@@ -698,6 +732,8 @@ pub fn run(o: &Options) -> Result<String, String> {
                 }
             };
             d.race = Some(crate::race::Run::new(r).with_countdown(countdown));
+            let models = rival_models(career.as_ref().map(|(c, _)| c), (&folder, &model));
+            d.add_rivals(&store, &mut scene, &models)?;
         }
         if o.cop {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
@@ -1987,11 +2023,15 @@ mod tests {
             grid: Transform::IDENTITY,
             gates: vec![gate; 7],
             laps: 1,
+            slots: Vec::new(),
+            player: 0,
+            racers: 1,
+            path: Vec::new(),
         };
         let mut run = crate::race::Run::new(race);
         run.next = 2;
         run.ticks = (75.5 / f64::from(crate::drive::TICK)).round() as u64;
-        let labels = race_hud(&run, 1280.0, 720.0);
+        let labels = race_hud(&run, None, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["1:15.50", "GATE 2/7"]);
         assert!(
@@ -2001,7 +2041,7 @@ mod tests {
         );
         run.next = 7;
         run.finished = Some(90.0);
-        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0)
+        let texts: Vec<_> = race_hud(&run, None, 1280.0, 720.0)
             .into_iter()
             .map(|l| l.text)
             .collect();
@@ -2009,7 +2049,7 @@ mod tests {
         // A circuit says its lap before the gate.
         run.race.laps = 3;
         (run.finished, run.next, run.laps_done) = (None, 4, 1);
-        let texts: Vec<_> = race_hud(&run, 1280.0, 720.0)
+        let texts: Vec<_> = race_hud(&run, None, 1280.0, 720.0)
             .into_iter()
             .map(|l| l.text)
             .collect();
@@ -2017,10 +2057,70 @@ mod tests {
         // The countdown shows big under them, centred, the clock at 0.
         let mut run = run.clone().with_countdown(4.5);
         (run.finished, run.ticks) = (None, (2.0 / f64::from(crate::drive::TICK)) as u64);
-        let labels = race_hud(&run, 1280.0, 720.0);
+        let labels = race_hud(&run, None, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "3"]);
         assert!(labels[2].size > labels[0].size && labels[2].at[0] == 640.0);
+        // Against rivals, the place shows under the gates; alone, none.
+        let texts: Vec<_> = race_hud(&run, Some((2, 4)), 1280.0, 720.0)
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "POS 2/4", "3"]);
+        assert_eq!(race_hud(&run, Some((1, 1)), 1280.0, 720.0).len(), 3);
+    }
+
+    /// d7_circuitrace_01's rivals on Palm City's own streets, from the store `NFSH_STORE`
+    /// points at: placed on the grid behind the player, they drive away after GO along
+    /// the race's path and through the gates in turn, the player driven as they are.
+    /// `NFSH_RIVAL_SECONDS` runs it longer (default 60).
+    #[test]
+    fn rivals_drive_a_circuit_of_palm_city() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let race = Race::read(&store, "d7_circuitrace_01").unwrap();
+        let props = frostbite::race::partition(&race.name);
+        let mut scene = load(&store, &zone_bundle("544"), 1, Some(&props)).unwrap();
+        let start = race.start();
+        let car = (
+            frostbite::vehicle::DEFAULT_CAR,
+            frostbite::vehicle::DEFAULT_CAR,
+        );
+        let mut d = Driving::new(&store, &mut scene, car, start.trans, race.heading()).unwrap();
+        d.race = Some(crate::race::Run::new(race).with_countdown(4.5));
+        let models = rival_models(None, car);
+        d.add_rivals(&store, &mut scene, &models).unwrap();
+        assert_eq!(d.rivals.len(), 3);
+        assert_eq!(d.place(), Some((1, 4)));
+        let seconds = std::env::var("NFSH_RIVAL_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(60.0f32);
+        let mut t = 0.0;
+        let mut unstick = crate::race::Unstick::default();
+        let mut follow = crate::race::Follower::new(&d.race.as_ref().unwrap().race);
+        while t < seconds {
+            // The player driven as the rivals are.
+            let input = follow.input(&d.car, &d.handling, d.race.as_ref().unwrap());
+            let input = unstick.input(&d.car, input);
+            d.step(input, 1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+        let gates = d.race.as_ref().unwrap().race.gates.len();
+        let passed: Vec<usize> = (d.rivals.iter())
+            .map(|r| r.run.laps_done as usize * gates + r.run.next)
+            .collect();
+        eprintln!(
+            "after {seconds} s the rivals passed {passed:?} gates ({gates} a lap); finished {:?}",
+            d.rivals.iter().map(|r| r.run.finished).collect::<Vec<_>>()
+        );
+        // On 2026-12-05, after 60 s: 3, 2 and 3 gates (the first two corners); some
+        // stall a while against low walls at the tighter corners (DECISIONS).
+        assert!(passed.iter().all(|&p| p >= 2), "{passed:?}");
+        assert!(d.place().is_some_and(|(_, of)| of == 4));
     }
 
     #[test]
