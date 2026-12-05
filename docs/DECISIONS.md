@@ -2958,8 +2958,9 @@ and "Lights"):
   intensity from the zone's interface. The walk now places every blueprint reference a
   connection names in one of the zone's layers, once, unless the layer lists it: 15,551
   meshes more across the city (275,550), the speedway's zone 143 (2,314 placements, 4.61
-  million triangles at the first LODs against 3.93). Its frame time is not re-measured
-  here (queued as a timing).
+  million triangles at the first LODs against 3.93). Its frame time, timed after:
+  12.88 ms mean against 0.103.0's 12.66 (1.7% more; `docs/BASELINE.md`, "The street
+  lamps on the speedway path").
 - **A lamp's light**: the spot or sphere light in its model's intact health state, as
   its `LightControllerEntityData` sets it from the blueprint's interface: a 10 m street
   lamp gives 13,000 lm out to 40 m in a 179° cone, not its light's own 1,500 lm and

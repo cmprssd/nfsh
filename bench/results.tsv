@@ -44,6 +44,10 @@ nfsh	0.34.0	frame_median_ms	6.57	BASELINE.md: The same path
 nfsh	0.34.0	frame_low1_ms	11.96	BASELINE.md: The same path
 nfsh	0.35.0	frame_median_ms	6.28	BASELINE.md: The same path
 nfsh	0.35.0	frame_low1_ms	12.22	BASELINE.md: The same path
+nfsh	0.103.0	frame_median_ms	12.83	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
+nfsh	0.103.0	frame_low1_ms	16.63	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
+nfsh	0.104.0	frame_median_ms	13.08	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
+nfsh	0.104.0	frame_low1_ms	16.96	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
 heat	-	load_warm_s	88.8	BASELINE.md: The original's half
 heat	-	frame_median_ms	114.0	BASELINE.md: The original's half (window, Low)
 nfsh	0.4.0	store_gib	28.07	SIZES.md: In short

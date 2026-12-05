@@ -831,6 +831,22 @@ discarded; cold as above):
   median), likely reading names through a range of a shared text in the hot lookups.
 - **25 MiB less at the peak** (1.2%), not worth a slower load. Closed with these numbers.
 
+## The street lamps on the speedway path (0.104.0, 2026-12-05)
+
+`bench/baseline.sh` (speedway, headless, midday, `RINGS=0`) on v0.103.0 and on PR #147's
+b0173af, which places the objects only a zone's connections name (autopilot job
+2026-12-05-026, the PC idle; a warm-up, then three runs each). Times in ms.
+
+| Release | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| 0.103.0 | 12.66 (79 FPS) | 12.83 | 15.97 | 16.63 | 18.82 | 10.23 (10.38, 10.23, 10.22) |
+| 0.104.0 | 12.88 (78 FPS) | 13.08 | 16.25 | 16.96 | 19.13 | 9.38 (9.36, 9.38, 9.44) |
+
+- **0.22 ms a frame more** (1.7%), every run against every run: the lamps and the rest
+  add 4.61 against 3.93 million triangles at the first LODs. By day the lamps' light is
+  skipped in the shader, so this is their meshes alone.
+- The load was 0.85 s faster, within how loads vary with the file cache (above).
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
