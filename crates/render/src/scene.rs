@@ -1002,7 +1002,8 @@ pub fn decode(
 }
 
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
-/// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`]).
+/// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`])
+/// and cat's eyes ([`frostbite::texture::cat_eyes`]).
 fn lod_sections(
     store: &Store,
     materials: &[Material],
@@ -1019,8 +1020,9 @@ fn lod_sections(
                 .and_then(|m| m.shader)
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or_default();
-            // Shadow casters are never seen: not decoded, not drawn.
-            if frostbite::texture::shadow_only(shader) {
+            // Shadow casters are never seen, and cat's eyes only as a glint: not
+            // decoded, not drawn, not solid.
+            if frostbite::texture::shadow_only(shader) || frostbite::texture::cat_eyes(shader) {
                 return None;
             }
             let car = material.and_then(|m| car_look(shader, &s.name, m));

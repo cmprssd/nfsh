@@ -2117,9 +2117,13 @@ mod tests {
             "after {seconds} s the rivals passed {passed:?} gates ({gates} a lap); finished {:?}",
             d.rivals.iter().map(|r| r.run.finished).collect::<Vec<_>>()
         );
-        // On 2026-12-05, after 60 s: 3, 2 and 3 gates (the first two corners); some
-        // stall a while against low walls at the tighter corners (DECISIONS).
-        assert!(passed.iter().all(|&p| p >= 2), "{passed:?}");
+        // On 2026-12-05, with the cat's eyes left out of the surface (DECISIONS,
+        // "Rivals round Palm City's corners"): 7 gates each after 60 s, and over
+        // 300 s every rival laps in about 1:41, as the player driven alike does.
+        assert!(passed.iter().all(|&p| p >= 5), "{passed:?}");
+        if seconds >= 300.0 {
+            assert!(d.rivals.iter().all(|r| r.run.laps_done >= 1), "{passed:?}");
+        }
         assert!(d.place().is_some_and(|(_, of)| of == 4));
     }
 
