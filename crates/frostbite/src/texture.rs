@@ -458,6 +458,15 @@ pub fn shadow_only(shader: &str) -> bool {
     shader == "shaders/shadowmeshalpha"
 }
 
+/// Whether a section of the shader named `shader` is a road's cat's eyes
+/// (`wstroads/cateyes_retroreflective_tintd_opacity`, see `docs/FORMATS.md`,
+/// "Meshes"): crossed cards 0.65 m wide and 0.2 m tall over each stud, seen only as
+/// their headlight glint. nfsh draws no glint, so they are left out: drawn plain they
+/// stood as grey crosses, and as walls on the racing line.
+pub fn cat_eyes(shader: &str) -> bool {
+    shader.starts_with("wstroads/cateyes")
+}
+
 /// Each of the mesh asset's `Materials`, in order (a section's material indexes this
 /// list).
 pub fn materials(p: &Partition) -> Result<Vec<Material>> {
@@ -958,6 +967,9 @@ mod tests {
         assert!(shadow_only("shaders/shadowmeshalpha"));
         assert!(!shadow_only("shaders/world/generic/generic"));
         assert!(!shadow_only(""));
+        assert!(cat_eyes("wstroads/cateyes_retroreflective_tintd_opacity"));
+        assert!(!cat_eyes(""));
+        assert!(!cat_eyes("shaders/world/generic/generic_retroreflective"));
     }
 
     #[test]

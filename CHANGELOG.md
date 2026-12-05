@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.102.0] - 2026-12-05
+
+### Fixed
+
+- **Rivals get round Palm City's corners.** What they stalled on was the roads' cat's
+  eyes: Heat draws each stud as two crossed cards 0.65 m wide and 0.2 m tall, seen only
+  as a headlight glint, and nfsh had made them solid. They are left out now, so cars
+  drive over them: on `d7_circuitrace_01` the three rivals (and the player driven alike)
+  lap in about 1:41 with no stall. The grey crosses they drew along lane lines are gone
+  too.
+
 ## [0.101.0] - 2026-12-05
 
 ### Added

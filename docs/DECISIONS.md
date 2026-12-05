@@ -2879,3 +2879,30 @@ player's place is shown and paid (Heat isn't run; `docs/FORMATS.md`, "Races" and
   and 3 gates); a headless `--drive --race d7_circuitrace_01 --orbit 180 --shot` on zone
   544 shows the 3 rivals staggered behind the player and `POS 1/4`. Not driven live (no
   window opened unattended).
+
+## 2026-12-05: Rivals round Palm City's corners (decided by Claude, pending review)
+
+The "known limit" of "Races have rivals" (rivals stalling at the tight corners of
+`d7_circuitrace_01`) is settled from Heat's data, without running Heat.
+
+- **What they stalled on**: not walls or posts. Each stall (after gate 1 near
+  (5569, -844), near gate 3 at (5572, -670) and (5590, -646), at gate 4 near
+  (5582, -518)) was 2.6 m in front of the car on flat asphalt: two crossed vertical
+  quads, 0.65 m wide, 0.21 m tall, 2 to 3 cm off the road, whose top reached 0.1 m
+  into the band the car collides in (from 0.25 m over its ground). They are the
+  `CatEye` section of the roads' `ln_c_…` meshes, shader
+  `wstroads/cateyes_retroreflective_tintd_opacity` (`docs/FORMATS.md`, "Meshes"):
+  cards for a stud's glint, never meant to be touched. With no look read for that
+  shader they were drawn plain grey and gathered as solid.
+- **The fix**: cat's-eye sections are left out at load like the shadow casters: not
+  decoded, not drawn, not solid. Their glint at night is not drawn (a later look item;
+  the grey crosses were wrong anyway). No change to the follower or to `Unstick`: with
+  them gone no rival backs off once in a lap.
+- **Not done**: the wider line or offset after an Unstick the handoff suggested; the
+  stalls weren't the line's fault.
+- **Checked**: `NFSH_RIVAL_SECONDS=300` on the store test
+  `view::tests::rivals_drive_a_circuit_of_palm_city`: every rival 37 gates (2 laps and
+  11 gates, about 1:41 a lap, the player driven alike the same); it asserts each laps
+  at 300 s, and 5 gates or more each at its default 60 s (7 now; 3, 2 and 3 before).
+  Heat's par is nearer a minute: the follower's speeds are cautious (bends at 7 m/s²
+  of grip), a separate step.

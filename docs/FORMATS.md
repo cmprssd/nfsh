@@ -1360,6 +1360,15 @@ it outward (61 to 100% within 30° by species).
 `shaders/shadowmeshalpha` is the only shader in the city whose name has "shadow" in
 it (2026-11-16); nfsh leaves its sections out, as it draws no shadows.
 
+**Cat's eyes** (2026-12-05): the roads' `ln_c_…` meshes hold a `CatEye` section of
+`wstroads/cateyes_retroreflective_tintd_opacity` (its own `SMD` and `Normal`
+textures, `wstroads/cateye_02_…`), the only cat's-eye shader in the store: over each
+stud two crossed vertical cards, 0.65 m wide and 0.21 m tall, standing 2 to 3 cm off
+the asphalt along the lane lines (518 triangles in one bay view park piece at LOD 0,
+148 at LOD 1). By the shader's name, retroreflective with tinted opacity, only their
+headlight glint is seen. nfsh draws no glint and leaves them out: with no look read
+they were drawn as grey crosses, and the surface took them for walls.
+
 Sections with positions only and no name (usually the last one or two of a LOD) look
 like shadow geometry: the same one often repeats in every LOD. Their materials don't
 say so: the 16,723 in the city use ordinary surfaces' shaders (buildings, `generic`,
