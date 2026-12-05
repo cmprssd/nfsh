@@ -2811,3 +2811,28 @@ gameplay info collection (Heat isn't run; `docs/FORMATS.md`, "Gameplay info").
   reads 3 laps for `d7_circuitrace_01`, 1 for `d7_sprintrace_16`, and every circuit's
   count; a headless `--drive --race d7_circuitrace_01 --night --shot` on zone 544 shows
   `LAP 1/3  GATE 0/13`. Not driven live (no window opened unattended).
+
+## 2026-12-05: Races start on a countdown (decided by Claude, pending review)
+
+A race starts with the car held on the grid while 3, 2, 1 show, the clock from GO, by
+Heat's data (Heat isn't run; `docs/FORMATS.md`, "Countdown").
+
+- **The length**: 4.5 s from the race's start to GO, Heat's
+  `tweakable_eventcountdownlength`, one value for every race. Not read (no store, a bad
+  value): no countdown, the race starts at once, as before.
+- **The steps**: `3`, `2`, `1` a second each and `GO` for one, as Heat's countdown
+  screen's timeline shows them. What starts that screen wasn't followed, so GO is taken
+  at the countdown's end and the steps as its last three seconds; the first 1.5 s show
+  nothing (Heat plays its intro camera then, not done here). The 0.0167 s lead of each
+  step in the screen is dropped.
+- **Held**: throttle and brake out until GO, the steering free (a held brake would
+  select reverse at rest). The engine doesn't rev on the grid yet. Gates don't count
+  before GO; the clock is counted in whole ticks from it, so it reads 0 exactly.
+- **HUD**: the step big (16% of the height) in Heat's DIN font at the top centre under
+  the clock, `GO` in our text, not Heat's localized string or its textures.
+- **A race's `--shot`** steps the held car to the `3`, so shots show the count.
+- **Checked**: unit tests on a run held through the countdown (the car stays put at
+  full throttle, the clock at 0, no gate counted, each step about a second, then it
+  drives and times from GO) and on the HUD's count; the store test reads 4.5; a headless
+  `--drive --race d7_circuitrace_01 --shot` on zone 544 shows `3` under `0:00.00`. Not
+  driven live (no window opened unattended).

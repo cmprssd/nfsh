@@ -555,9 +555,11 @@ impl Driving {
         }
     }
 
-    /// One [`TICK`] with `input` held: the car moves, meets the walls, rides its
-    /// springs, the race is timed, and its wheels turn by as far as it rolled.
+    /// One [`TICK`] with `input` held (the pedals out before a race's GO): the car
+    /// moves, meets the walls, rides its springs, the race is timed, and its wheels turn by as far as it rolled.
     fn tick(&mut self, input: Input) {
+        // Held on the grid until a race's GO.
+        let input = self.race.as_ref().map_or(input, |r| r.held(input));
         self.car.step(&self.handling, input, TICK);
         self.car.collide(&self.surface, &self.body, &self.handling);
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);

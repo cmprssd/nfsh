@@ -511,7 +511,8 @@ fn hud(
 
 /// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
 /// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
-/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is.
+/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. The countdown's step
+/// (`3`, `2`, `1`, `GO`) shows big under them while it counts.
 fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
     let gates = run.race.gates.len();
     let under = if run.finished.is_some() {
@@ -540,6 +541,14 @@ fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
             align: Align::Center,
         },
     ]
+    .into_iter()
+    .chain(run.count().map(|c| Label {
+        text: c.into(),
+        at: [w / 2.0, h * 0.32],
+        size: h * 0.16,
+        align: Align::Center,
+    }))
+    .collect()
 }
 
 /// A pursuit's heat level at the top left of a frame `h` high (`HEAT 2`), while it
@@ -665,7 +674,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let props = race.as_ref().map(|r| frostbite::race::partition(&r.name));
     let mut scene = load(&store, &name, o.rings, props.as_deref()).map_err(|e| e.to_string())?;
-    let driving = if o.drive {
+    let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
         let (car, folder, model) = chosen_car(o.car.as_deref(), career.as_ref())?;
@@ -680,7 +689,15 @@ pub fn run(o: &Options) -> Result<String, String> {
                 r.laps,
                 if r.laps == 1 { "" } else { "s" }
             );
-            d.race = Some(crate::race::Run::new(r));
+            // Heat's countdown, or none if it can't be read.
+            let countdown = match frostbite::race::countdown(&store) {
+                Ok(s) => f64::from(s),
+                Err(e) => {
+                    eprintln!("  race: no countdown ({e})");
+                    0.0
+                }
+            };
+            d.race = Some(crate::race::Run::new(r).with_countdown(countdown));
         }
         if o.cop {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
@@ -707,6 +724,20 @@ pub fn run(o: &Options) -> Result<String, String> {
         None
     };
     let times = Times::read(&store);
+    // A race's shot shows its countdown's first step: the car held on the grid till then.
+    if o.shot.is_some()
+        && let Some(d) = &mut driving
+        && let Some(to) = d.race.as_ref().map(crate::race::Run::to_count)
+        && to > 0.0
+    {
+        // Half a tick over, so rounding can't stop it one short.
+        let mut left = to + f64::from(crate::drive::TICK) / 2.0;
+        while left > 0.0 {
+            let dt = left.min(0.25);
+            d.step(crate::drive::Input::default(), dt as f32);
+            left -= dt;
+        }
+    }
     match (&o.shot, &path) {
         (Some(png), _) => shot(
             o,
@@ -1983,6 +2014,13 @@ mod tests {
             .map(|l| l.text)
             .collect();
         assert_eq!(texts[1], "LAP 2/3  GATE 4/7");
+        // The countdown shows big under them, centred, the clock at 0.
+        let mut run = run.clone().with_countdown(4.5);
+        (run.finished, run.ticks) = (None, (2.0 / f64::from(crate::drive::TICK)) as u64);
+        let labels = race_hud(&run, 1280.0, 720.0);
+        let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "3"]);
+        assert!(labels[2].size > labels[0].size && labels[2].at[0] == 640.0);
     }
 
     #[test]
