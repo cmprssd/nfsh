@@ -149,6 +149,9 @@ pub struct Cops {
     pub escalation: Option<Escalation>,
     /// Whether the night table is read, else the day's.
     pub night: bool,
+    /// Whether each car touched the player last tick: a hit counts once per contact
+    /// (decided by Claude, pending review: Heat's prefab has no cooldown of its own).
+    pub touching: Vec<bool>,
 }
 
 /// How far below the world, metres, the cars not yet chasing are kept.
@@ -270,6 +273,7 @@ impl Driving {
             pursuit,
             escalation,
             night,
+            touching: Vec::new(),
         };
         let joined = cops.reinforce(&self.car, true);
         // Parked where the scene first draws them, out of sight.
@@ -590,8 +594,9 @@ impl Cops {
         } = player;
         self.reinforce(target, false);
         let over = self.pursuit.over();
+        self.touching.resize(self.cars.len(), false);
         let chasing = &mut self.cars[..self.chasing];
-        for (_, d) in chasing.iter_mut() {
+        for (k, (_, d)) in chasing.iter_mut().enumerate() {
             let held = if over {
                 let v = d.car.speed;
                 Input {
@@ -603,7 +608,8 @@ impl Cops {
                 pursuit::chase(&d.car, &d.handling, target)
             };
             d.tick(held);
-            collide_cars(
+            let speed = target.speed;
+            let touched = collide_cars(
                 Meeting {
                     car: target,
                     body,
@@ -615,6 +621,13 @@ impl Cops {
                     handling: &d.handling,
                 },
             );
+            if touched
+                && !self.touching[k]
+                && let Some(line) = self.pursuit.hit(speed)
+            {
+                eprintln!("{line}");
+            }
+            self.touching[k] = touched;
         }
         for i in 1..chasing.len() {
             let (before, rest) = chasing.split_at_mut(i);
@@ -1999,24 +2012,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_run_is_the_same_at_any_frame_rate() {
-        let driving = || Driving {
-            name: "car_test".into(),
-            car: Car::new([0.0; 3], 0.0),
-            handling: gtr(),
-            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
-            parts: Vec::new(),
-            wheels: Vec::new(),
-            spin: Vec::new(),
-            ride: 0.15,
-            body: body(),
-            pieces: Vec::new(),
-            world: Transform::IDENTITY,
-            orbit: 0.0,
-            lag: 0.0,
-            race: None,
-            cops: None,
-            career: None,
-        };
+        let driving = still;
         let input = Input {
             throttle: 1.0,
             steer: 0.4,
@@ -2195,6 +2191,28 @@ pub(crate) mod tests {
     }
 
     /// The GT-R's footprint, about as drawn: 1.9 by 4.7 m, from 0.1 to 1.4 m.
+    /// A test car standing at the origin on flat ground, facing +z.
+    fn still() -> Driving {
+        Driving {
+            name: "car_test".into(),
+            car: Car::new([0.0; 3], 0.0),
+            handling: gtr(),
+            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
+            parts: Vec::new(),
+            wheels: Vec::new(),
+            spin: Vec::new(),
+            ride: 0.15,
+            body: body(),
+            pieces: Vec::new(),
+            world: Transform::IDENTITY,
+            orbit: 0.0,
+            lag: 0.0,
+            race: None,
+            cops: None,
+            career: None,
+        }
+    }
+
     fn body() -> Body {
         Body::of([[-0.95, -0.05, -2.35], [0.95, 1.25, 2.35]], 0.15)
     }
@@ -2745,24 +2763,7 @@ pub(crate) mod tests {
     #[test]
     fn more_cops_join_as_the_heat_climbs() {
         use frostbite::heat::Chaser;
-        let driving = || Driving {
-            name: "car_test".into(),
-            car: Car::new([0.0; 3], 0.0),
-            handling: gtr(),
-            surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
-            parts: Vec::new(),
-            wheels: Vec::new(),
-            spin: Vec::new(),
-            ride: 0.15,
-            body: body(),
-            pieces: Vec::new(),
-            world: Transform::IDENTITY,
-            orbit: 0.0,
-            lag: 0.0,
-            race: None,
-            cops: None,
-            career: None,
-        };
+        let driving = still;
         let cv = |count| Chaser {
             tag: "cop_crownvic_night_vehicletag".into(),
             count,
@@ -2779,6 +2780,7 @@ pub(crate) mod tests {
             pursuit: Pursuit::default(),
             escalation: Some(escalation),
             night: true,
+            touching: Vec::new(),
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -2818,5 +2820,44 @@ pub(crate) mod tests {
         assert_eq!(alone.reinforce(&driving().car, true), 1);
         alone.pursuit.score = 1_000_000;
         assert_eq!(alone.reinforce(&driving().car, true), 1);
+    }
+
+    #[test]
+    fn a_cop_hit_counts_once_per_contact() {
+        let mut cops = Cops {
+            cars: vec![("t".to_string(), still())],
+            chasing: 1,
+            pursuit: Pursuit::with(Some(pursuit::tests::rules())),
+            escalation: None,
+            night: true,
+            touching: Vec::new(),
+        };
+        let mut player = still();
+        let mut tick = |cops: &mut Cops, touching: bool| {
+            // The cop on the player, or far off; the player at 20 m/s.
+            let at = if touching {
+                [0.0; 3]
+            } else {
+                [500.0, 0.0, 0.0]
+            };
+            cops.cars[0].1.put(at, 0.0);
+            player.put([0.0; 3], 0.0);
+            player.car.speed = 20.0;
+            let meeting = Meeting {
+                car: &mut player.car,
+                body: &player.body,
+                handling: &player.handling,
+            };
+            cops.tick(meeting, &mut None);
+        };
+        // Held in contact three ticks: one hit.
+        for _ in 0..3 {
+            tick(&mut cops, true);
+        }
+        assert_eq!((cops.pursuit.score, cops.pursuit.hit_rep), (120, 20));
+        // Apart, then touching again: a second.
+        tick(&mut cops, false);
+        tick(&mut cops, true);
+        assert_eq!((cops.pursuit.score, cops.pursuit.hit_rep), (240, 40));
     }
 }

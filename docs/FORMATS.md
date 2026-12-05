@@ -2110,8 +2110,19 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   `scoring_copchasemultiplier_heat` (`"1.0"`), through
   `gameplay/rewards/scoring_heatbaserewardmultiplication_server` (a product of its
   inputs, rounded). *x* comes from the prefab's interface and is read as the heat level.
-  `copcollisiondefaultheatscore` (`"120"`) and `copcollisiondefaultrepscore` (`"20"`)
-  are a cop collision's.
+- **A cop collision's heat and rep**: `gameplay/scoring/secondtosecond/addheatoncopcollision`
+  (a `LogicPrefabBlueprint`, reason `gameplay/heat/copcollision`) scores
+  `copcollisiondefaultheatscore` (`"120"`) times the heat level^2.1 (a `MathEntityData`:
+  `HeatLevel ^ 2.1 * scoring_copcollisionheatmultiplier`, `"1"`) through
+  `scoring_heatbaserewardmultiplication_server`, and `copcollisiondefaultrepscore`
+  (`"20"`) times `scoring_copcollisionrepmultiplier` (`"1"`) through
+  `scoring_repbaserewardmultiplication_server`. A client-side `MathEntityData` lets it
+  through only when the player's `LinearVelocity` (a `RaceVehiclePhysicsQueryEntityData`)
+  is longer than `gameplay/cops/playerminspeedforchasestart` (`"5"`, m/s). A server one
+  tests `Level == 0 && Threshold - CurrentHeatScore > 120` (the heat-1 threshold from an
+  `IntLevelToIntScoreEntityData`), read as the hit before any pursuit, which nfsh doesn't
+  have. No timer or cooldown is in the prefab; field names are recovered from their
+  hashes.
 - **The escape's rep**: `gameplay/tweakables/escapedcopsscoringlogic` scores
   `escapedcopsdefaultrepscore` (`"100"`) times `rep_escapedchaserepscore` (`"1"`) times
   a stopwatch's seconds over `gameplay/statemachines/escapedscoretimeinterval`

@@ -2728,3 +2728,26 @@ The escalation tables' tags now drive their own cars (`drive::cop_model`).
   each tag; a headless `--drive --race d7_circuitrace_01 --cop --night --orbit 180
   --shot` on zone 544 still shows the heat-1 Crown Vics behind the car, with the Charger
   and Corvette read and parked. Not driven live (no window opened unattended).
+
+## 2026-12-05: Cop collisions' heat and rep (decided by Claude, pending review)
+
+Hitting a cop in a chase raises the heat and scores rep, by Heat's
+`addheatoncopcollision` prefab read from the ebx (Heat isn't run; `docs/FORMATS.md`,
+"Heat").
+
+- **The amounts**: heat `120 × level^2.1 × 1` at the heat level reached, rounded (120 at
+  heat 1, 514 at 2, 3,524 at 5), as the chase's own score is `20 × level^1.75`; rep
+  `20 × 1`. Only above 5 m/s (`playerminspeedforchasestart`, the prefab's speed test),
+  either way, whoever rams whom: the prefab doesn't tell.
+- **Once per contact**: the prefab has no cooldown; its event is read as a contact's
+  start. A cop counts again only after a tick apart from the player (`Cops::touching`).
+- **The rep is banked with the escape's** (`Pursuit::escape_rep`) and lost on a bust, as
+  Heat's banking zeroes the converted heat when busted; the hit's own banking path isn't
+  followed further.
+- **Not read**: the prefab's `Level == 0` branch (a hit before any pursuit; nfsh's
+  pursuit starts at heat 1), cop-to-cop and traffic collisions, takedowns.
+- **Checked**: unit tests on the collision's heat by level and its multipliers, a hit's
+  heat and rep, the speed test, nothing once over or without Heat's values, and one hit
+  per contact through `Cops::tick`; the store test reads 120, 20, 1, 1 and 5; a headless
+  `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs and
+  shows `HEAT 1`. Not driven live (no window opened unattended).

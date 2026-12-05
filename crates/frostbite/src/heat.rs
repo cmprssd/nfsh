@@ -1,6 +1,6 @@
 //! Heat's heat: the score a pursuit builds, the heat level it reaches, the rep it
 //! converts to when the player gets away, and the fine by heat level when busted (see
-//! `docs/FORMATS.md`, "Heat"); and the cops each escalation level sends, by day and by
+//! `docs/FORMATS.md`, "Heat"), the heat and rep a collision with a cop scores; and the cops each escalation level sends, by day and by
 //! night ([`Escalation`]).
 
 use crate::ebx::{Partition, Ref, Value};
@@ -19,6 +19,15 @@ pub const CHASE_MULTIPLIER: &str = "gameplay/tweakables/scoring_copchasemultipli
 pub const ESCAPE_REP: &str = "gameplay/tweakables/escapedcopsdefaultrepscore";
 pub const ESCAPE_SCALE: &str = "gameplay/tweakables/rep_escapedchaserepscore";
 pub const ESCAPE_INTERVAL: &str = "gameplay/statemachines/escapedscoretimeinterval";
+/// The heat and rep a collision with a cop scores, their multipliers, and the speed
+/// the player must be going for it to count, m/s
+/// (`gameplay/scoring/secondtosecond/addheatoncopcollision`).
+pub const COLLISION_HEAT: &str = "gameplay/tweakables/copcollisiondefaultheatscore";
+pub const COLLISION_HEAT_MULTIPLIER: &str =
+    "gameplay/tweakables/scoring_copcollisionheatmultiplier";
+pub const COLLISION_REP: &str = "gameplay/tweakables/copcollisiondefaultrepscore";
+pub const COLLISION_REP_MULTIPLIER: &str = "gameplay/tweakables/scoring_copcollisionrepmultiplier";
+pub const HIT_SPEED: &str = "gameplay/cops/playerminspeedforchasestart";
 /// Whether the heat converts to rep at a bonus or a penalty.
 pub const CONVERSION_BUFF: &str = "gameplay/tweakables/buff_heatconversion";
 pub const CONVERSION_DEBUFF: &str = "gameplay/tweakables/debuff_heatconversion";
@@ -26,6 +35,9 @@ pub const CONVERSION_DEBUFF: &str = "gameplay/tweakables/debuff_heatconversion";
 /// The power of the heat level a second of chase is scaled by
 /// (`gameplay/tweakables/copchasescoringlogic`'s `MathEntityData`: `x ^ 1.75 * m`).
 pub const CHASE_POWER: f32 = 1.75;
+/// The power of the heat level a cop collision's heat is scaled by
+/// (`addheatoncopcollision`'s `MathEntityData`: `x ^ 2.1 * m`).
+pub const COLLISION_POWER: f32 = 2.1;
 /// The conversion's scale with the buff on, with the debuff on, and with neither
 /// (`gameplay/rewards/heatconversionmodifiers`: 1.5, 0.5, multiplied, else 1).
 pub const BUFF: f32 = 1.5;
@@ -47,6 +59,12 @@ pub struct Heat {
     pub escape_interval: f32,
     /// Rep per point of heat score when it is converted.
     pub conversion: f32,
+    pub collision_heat: i64,
+    pub collision_heat_multiplier: f32,
+    pub collision_rep: i64,
+    pub collision_rep_multiplier: f32,
+    /// The speed above which the player's collision with a cop counts, m/s.
+    pub hit_speed: f32,
 }
 
 impl Heat {
@@ -79,6 +97,11 @@ impl Heat {
             escape_scale: num(ESCAPE_SCALE)?,
             escape_interval: num(ESCAPE_INTERVAL)?,
             conversion,
+            collision_heat: num(COLLISION_HEAT)?.round() as i64,
+            collision_heat_multiplier: num(COLLISION_HEAT_MULTIPLIER)?,
+            collision_rep: num(COLLISION_REP)?.round() as i64,
+            collision_rep_multiplier: num(COLLISION_REP_MULTIPLIER)?,
+            hit_speed: num(HIT_SPEED)?,
         })
     }
 
@@ -93,6 +116,21 @@ impl Heat {
     pub fn chase(&self, level: u32) -> i64 {
         let x = level.clamp(1, MAX_LEVEL) as f32;
         let v = self.chase_score as f32 * x.powf(CHASE_POWER) * self.chase_multiplier;
+        if v.is_finite() { v.round() as i64 } else { 0 }
+    }
+
+    /// The heat score a collision with a cop adds at heat `level`: the collision's heat
+    /// times the level to the [`COLLISION_POWER`] times its multiplier, rounded.
+    pub fn collision(&self, level: u32) -> i64 {
+        let x = level.clamp(1, MAX_LEVEL) as f32;
+        let v =
+            self.collision_heat as f32 * x.powf(COLLISION_POWER) * self.collision_heat_multiplier;
+        if v.is_finite() { v.round() as i64 } else { 0 }
+    }
+
+    /// The rep a collision with a cop scores: its rep times its multiplier, rounded.
+    pub fn collision_rep(&self) -> i64 {
+        let v = self.collision_rep as f32 * self.collision_rep_multiplier;
         if v.is_finite() { v.round() as i64 } else { 0 }
     }
 
@@ -255,6 +293,11 @@ mod tests {
             escape_scale: 1.0,
             escape_interval: 30.0,
             conversion: 1.0,
+            collision_heat: 120,
+            collision_heat_multiplier: 1.0,
+            collision_rep: 20,
+            collision_rep_multiplier: 1.0,
+            hit_speed: 5.0,
         }
     }
 
@@ -298,6 +341,22 @@ mod tests {
         assert_eq!(Heat::fine(10_000, 3), 30_000);
         assert_eq!(Heat::fine(10_000, 0), 10_000);
         assert_eq!(Heat::fine(i64::MAX, 5), i64::MAX);
+    }
+
+    #[test]
+    fn a_cop_collision_scores_more_heat_at_higher_heat() {
+        let h = sample();
+        assert_eq!(h.collision(1), 120);
+        assert_eq!(h.collision(2), 514); // 120 * 2^2.1 = 514.4
+        assert_eq!(h.collision(5), 3524); // 120 * 5^2.1 = 3524.0
+        assert_eq!(h.collision(0), 120);
+        assert_eq!(h.collision_rep(), 20);
+        let double = Heat {
+            collision_heat_multiplier: 2.0,
+            collision_rep_multiplier: 2.0,
+            ..sample()
+        };
+        assert_eq!((double.collision(1), double.collision_rep()), (240, 40));
     }
 
     /// Reads the heat values from the store `NFSH_STORE` points at, checked by hand
