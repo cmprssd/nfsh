@@ -29,7 +29,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, accel and decel layers by throttle, idle below the sweeps).
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
-  a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr.
+  a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr;
+  the rivals (`Rival`: driven along the race's path by `Follower`, `Unstick` off walls) and
+  places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
   escape (`Career`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
@@ -37,7 +39,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
   `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
-  target, close to `FOLLOW` behind) and the pursuit's clock, bust and escape (`Pursuit`,
+  target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
@@ -97,8 +99,10 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings),
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
-  (`route`, `refine`), a gate driven through (`Gate::crossed`), its laps from the gameplay info
-  collection (`lap_counts`, `laps`), the countdown to GO (`countdown`), every race's name.
+  (`route`, `refine`), a gate driven through (`Gate::crossed`), its spawn grid's slots
+  (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
+  (`Info`, `parse_info`, `parse_paths`, `resample`), the countdown to GO (`countdown`),
+  every race's name.
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);

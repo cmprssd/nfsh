@@ -39,25 +39,29 @@ pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (b[0] - a[0]).hypot(b[2] - a[2])
 }
 
-/// What the cop holds this tick to chase `target`: steering toward it, the throttle or
-/// brake to reach the target's speed plus [`CLOSING`] for each metre past [`FOLLOW`],
-/// slower where it must turn round. It never brakes from a stop (that would put it in
-/// reverse).
+/// What the cop holds this tick to chase `target`: [`toward`] it, at the target's
+/// speed plus [`CLOSING`] for each metre past [`FOLLOW`].
 pub fn chase(cop: &Car, h: &Handling, target: &Car) -> Input {
-    let (dx, dz) = (
-        target.position[0] - cop.position[0],
-        target.position[2] - cop.position[2],
-    );
-    let gap = dx.hypot(dz);
+    let gap = distance(cop.position, target.position);
+    let wanted = target.speed.max(0.0) + CLOSING * (gap - FOLLOW);
+    toward(cop, h, target.position, wanted)
+}
+
+/// What a car holds this tick to drive to `point` at `wanted` m/s: steering toward
+/// it, the throttle or brake to reach that speed (at most its top speed), slower where
+/// it must turn round. It never brakes from a stop (that would put it in reverse).
+/// The cops' controller ([`chase`]), and the rivals' ([`crate::race::Follower`]).
+pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
+    let (dx, dz) = (point[0] - car.position[0], point[2] - car.position[2]);
     // As the heading: degrees from +z towards +x; steering right turns that way.
-    let off = wrapped(dx.atan2(dz).to_degrees() - cop.heading);
+    let off = wrapped(dx.atan2(dz).to_degrees() - car.heading);
     let steer = (off / FULL_LOCK_AT).clamp(-1.0, 1.0);
-    let mut wanted = (target.speed.max(0.0) + CLOSING * (gap - FOLLOW)).clamp(0.0, h.top_speed);
+    let mut wanted = wanted.clamp(0.0, h.top_speed);
     if off.abs() > WIDE {
         wanted = wanted.min(TURNING);
     }
-    let error = wanted - cop.speed;
-    let brake = if cop.speed.abs() < STOPPED {
+    let error = wanted - car.speed;
+    let brake = if car.speed.abs() < STOPPED {
         0.0
     } else {
         (-error / PEDAL).clamp(0.0, 1.0)

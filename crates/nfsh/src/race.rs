@@ -2,11 +2,258 @@
 //! grid; each gate counts once it is driven through in turn, the last ends a lap, and
 //! the clock stops when the last lap ends, at the finish ([`frostbite::race`] reads the
 //! route, the laps and the countdown). It starts on Heat's countdown: the car held on
-//! the grid while 3, 2, 1 show, the clock from GO.
+//! the grid while 3, 2, 1 show, the clock from GO. Rivals start on the grid's other
+//! slots and drive the race's path through the gates ([`Follower`]); the player's place among them
+//! ([`place`]) shows on the HUD and is what a finish pays.
 
 use frostbite::race::Race;
+use frostbite::vehicle::Handling;
 
-use crate::drive::{Input, TICK};
+use crate::drive::{Car, Driving, Input, STOPPED, TICK};
+use crate::pursuit::{distance, toward};
+
+/// The sideways grip a rival counts on through a bend, m/s²: its speed there is the
+/// one this holds on the bend's radius (decided by Claude, pending review: Heat's
+/// racing AI isn't read; about 0.7 g, short of what the tyres give).
+pub const GRIP: f32 = 7.0;
+/// How hard a rival plans to brake for a bend, m/s².
+pub const BRAKING: f32 = 6.0;
+/// How far ahead along its path a rival aims: at least [`LOOK_MIN`] metres, else as
+/// far as it goes in [`LOOK_TIME`] seconds.
+pub const LOOK_MIN: f32 = 8.0;
+pub const LOOK_TIME: f32 = 0.6;
+/// How many path points ahead a rival looks for where it is now.
+pub const SEARCH: usize = 40;
+/// Seconds pressing on at a crawl before a rival counts as stuck, and seconds it
+/// then backs away for, steering the other way, at most [`BACK_SPEED`] m/s.
+pub const STUCK_TIME: f32 = 1.5;
+pub const BACK_TIME: f32 = 1.5;
+pub const BACK_SPEED: f32 = 4.0;
+/// Below this speed, m/s, a rival pressing on is getting nowhere.
+pub const CRAWL: f32 = 1.0;
+
+/// A rival: its car, driven along the race's path ([`Follower`], unstuck by
+/// [`Unstick`]), and its own run of the race.
+pub struct Rival {
+    pub d: Driving,
+    pub run: Run,
+    pub follow: Follower,
+    pub unstick: Unstick,
+}
+
+impl Rival {
+    /// What it holds this tick.
+    pub fn input(&mut self) -> Input {
+        let raw = self.follow.input(&self.d.car, &self.d.handling, &self.run);
+        self.unstick.input(&self.d.car, raw)
+    }
+}
+
+/// Backing away from what a car is stuck on: pressing on at a crawl for
+/// [`STUCK_TIME`], it reverses for [`BACK_TIME`] with the steering turned round.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Unstick {
+    pressing: f32,
+    backing: f32,
+}
+
+impl Unstick {
+    /// `raw` (what the car would hold), or backing away when it is stuck.
+    pub fn input(&mut self, car: &Car, raw: Input) -> Input {
+        if self.backing > 0.0 {
+            self.backing -= TICK;
+            // From a stop the brake reverses it, up to BACK_SPEED.
+            return Input {
+                throttle: 0.0,
+                brake: if car.speed > -BACK_SPEED { 1.0 } else { 0.0 },
+                steer: -raw.steer.signum(),
+            };
+        }
+        if raw.throttle > 0.5 && car.speed.abs() < CRAWL {
+            self.pressing += TICK;
+        } else {
+            self.pressing = 0.0;
+        }
+        if self.pressing >= STUCK_TIME {
+            self.pressing = 0.0;
+            self.backing = BACK_TIME;
+        }
+        raw
+    }
+}
+
+/// A car driven along a race's path: the event's ([`Race::path`]), else the line from
+/// the grid through the gates. It keeps the point it has reached.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follower {
+    pub path: std::sync::Arc<[[f32; 3]]>,
+    /// The path point it is nearest, as far as it has come.
+    pub along: usize,
+}
+
+impl Follower {
+    pub fn new(race: &Race) -> Self {
+        let path = if race.path.len() >= 2 {
+            race.path.clone()
+        } else {
+            let line: Vec<[f32; 3]> = std::iter::once(race.grid.trans)
+                .chain(race.gates.iter().map(|g| g.at.trans))
+                .collect();
+            frostbite::race::resample(&line, frostbite::race::PATH_STEP)
+        };
+        Self {
+            path: path.into(),
+            along: 0,
+        }
+    }
+
+    /// The point `k` past `from`: round from the start again on a `circuit`,
+    /// else the last.
+    fn ahead(&self, from: usize, k: usize, circuit: bool) -> usize {
+        let n = self.path.len();
+        if circuit {
+            (from + k) % n
+        } else {
+            (from + k).min(n - 1)
+        }
+    }
+
+    /// Moves on to the nearest point within [`SEARCH`] ahead of `at`; near the path's
+    /// end with `circuit`, to one as near its start if nearer (the path runs a
+    /// lap and on, so the next lap picks it up there).
+    fn advance(&mut self, at: [f32; 3], circuit: bool) {
+        let n = self.path.len();
+        let d = |j: usize| distance(at, self.path[j]);
+        let from = self.along.min(n - 1);
+        let mut best = from;
+        for j in from..(from + SEARCH).min(n) {
+            if d(j) < d(best) {
+                best = j;
+            }
+        }
+        if circuit && best + SEARCH >= n {
+            for j in 0..SEARCH.min(n) {
+                if d(j) < d(best) {
+                    best = j;
+                }
+            }
+        }
+        self.along = best;
+    }
+
+    /// The speed it can take the path at, from where it is: no faster than it can
+    /// brake at [`BRAKING`] to each bend ahead's speed (by [`GRIP`] on its radius)
+    /// by that bend, looking as far as it would need to stop from its top speed.
+    fn speed(&self, h: &Handling, circuit: bool) -> f32 {
+        let step = frostbite::race::PATH_STEP;
+        let reach = h.top_speed * h.top_speed / (2.0 * BRAKING) + 30.0;
+        let points = (reach / step).ceil() as usize;
+        let mut wanted = h.top_speed;
+        for k in 1..points {
+            let j = self.ahead(self.along, k, circuit);
+            let (a, b) = (self.ahead(j, 0, circuit), self.ahead(j, 2, circuit));
+            let before = if circuit || j >= 2 {
+                (j + self.path.len() - 2) % self.path.len()
+            } else {
+                0
+            };
+            let r = radius(self.path[before], self.path[a], self.path[b]);
+            let bend = (GRIP * r).sqrt();
+            let s = k as f32 * step;
+            wanted = wanted.min((bend * bend + 2.0 * BRAKING * s).sqrt());
+            if j == self.path.len() - 1 && !circuit {
+                break;
+            }
+        }
+        wanted
+    }
+
+    /// What the car holds this tick on `run`: toward the point [`LOOK_MIN`] or
+    /// [`LOOK_TIME`] ahead along the path, at [`Follower::speed`]. Once finished, it
+    /// pulls up; before GO, [`Run::held`] holds it.
+    pub fn input(&mut self, car: &Car, h: &Handling, run: &Run) -> Input {
+        if run.finished.is_some() || self.path.is_empty() {
+            let v = car.speed;
+            return Input {
+                brake: if v >= STOPPED { 1.0 } else { 0.0 },
+                throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
+                steer: 0.0,
+            };
+        }
+        // A circuit's path goes round again: its end may come before the line (the
+        // line from the grid through the gates ends on it) or after (the event's runs
+        // on to the first gate), so even the last lap may pass it.
+        let circuit = run.race.laps > 1;
+        self.advance(car.position, circuit);
+        let look = LOOK_MIN.max(car.speed * LOOK_TIME);
+        let k = (look / frostbite::race::PATH_STEP).ceil() as usize;
+        let aim = self.path[self.ahead(self.along, k, circuit)];
+        run.held(toward(car, h, aim, self.speed(h, circuit)))
+    }
+}
+
+/// The radius of the circle through `a`, `b` and `c` in x and z, metres (infinite on a
+/// line).
+fn radius(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> f32 {
+    let (ab, bc, ca) = (distance(a, b), distance(b, c), distance(c, a));
+    let cross = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+    let r = ab * bc * ca / (2.0 * cross.abs());
+    if r.is_nan() { f32::INFINITY } else { r }
+}
+
+/// How far along the race a car is: finished, at what time, else the gates it has
+/// passed (laps and all) and how far it is from the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Standing {
+    pub finished: Option<f64>,
+    pub passed: usize,
+    pub to_next: f32,
+}
+
+impl Standing {
+    /// `run`'s standing with its car at `at`.
+    pub fn of(run: &Run, at: [f32; 3]) -> Self {
+        let gates = &run.race.gates;
+        Self {
+            finished: run.finished,
+            passed: run.laps_done as usize * gates.len() + run.next,
+            to_next: gates
+                .get(run.next)
+                .map_or(0.0, |g| distance(at, g.at.trans)),
+        }
+    }
+
+    /// Whether it is ahead of `other`: finished sooner, or not finished and further
+    /// on (more gates passed, else nearer the next).
+    pub fn ahead_of(&self, other: &Standing) -> bool {
+        match (self.finished, other.finished) {
+            (Some(a), Some(b)) => a < b,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => {
+                self.passed > other.passed
+                    || (self.passed == other.passed && self.to_next < other.to_next)
+            }
+        }
+    }
+}
+
+/// The place, from 1, of `me` among `others`.
+pub fn place(me: &Standing, others: &[Standing]) -> usize {
+    1 + others.iter().filter(|o| o.ahead_of(me)).count()
+}
+
+/// `1ST`, `2ND`, `3RD`, `4TH`... as Heat's HUD says a place.
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "TH",
+        (1, _) => "ST",
+        (2, _) => "ND",
+        (3, _) => "RD",
+        _ => "TH",
+    };
+    format!("{n}{suffix}")
+}
 
 /// Seconds each step of the countdown shows (3, 2, 1, then GO), as Heat's countdown
 /// screen (`ui/hud/hud_eventcountdown_screen`) times them; GO comes at its end.
@@ -150,6 +397,18 @@ impl Run {
         }
     }
 
+    /// The line printed for a rival's `passed`: only its finish, with its place.
+    pub fn rival_line(&self, name: &str, passed: Passed, place: usize) -> Option<String> {
+        match passed {
+            Passed::Finish(t) => Some(format!(
+                "  race: {name} finished {} in {}",
+                ordinal(place).to_lowercase(),
+                clock(t)
+            )),
+            _ => None,
+        }
+    }
+
     /// The line printed for `passed`.
     pub fn line(&self, passed: Passed) -> String {
         let (n, laps) = (self.race.gates.len(), self.race.laps);
@@ -215,6 +474,10 @@ mod tests {
             grid: Transform::IDENTITY,
             gates: vec![gate(100.0), gate(200.0), gate(400.0)],
             laps: 1,
+            slots: Vec::new(),
+            player: 0,
+            racers: 1,
+            path: Vec::new(),
         }
     }
 
@@ -284,6 +547,10 @@ mod tests {
             grid: Transform::IDENTITY,
             gates: vec![gate(100.0), gate(200.0), gate(0.0)],
             laps,
+            slots: Vec::new(),
+            player: 0,
+            racers: 1,
+            path: Vec::new(),
         }
     }
 
@@ -394,6 +661,150 @@ mod tests {
         // No countdown, no count; a bad one is none.
         assert_eq!(Run::new(sprint()).count(), None);
         assert_eq!(Run::new(sprint()).with_countdown(f64::NAN).countdown, 0.0);
+    }
+
+    /// A gate at (x, z) driven through along `dir` (x, z), a unit vector.
+    fn gate_at(x: f32, z: f32, dir: [f32; 2]) -> Gate {
+        Gate {
+            at: Transform {
+                right: [dir[0], 0.0, dir[1]],
+                up: [0.0, 1.0, 0.0],
+                forward: [dir[1], 0.0, -dir[0]],
+                trans: [x, 0.0, z],
+            },
+        }
+    }
+
+    /// Runs `car` driven by a [`Follower`] on `run` for `seconds`; the passes, in
+    /// order.
+    fn rival_run(h: &Handling, car: &mut Car, run: &mut Run, seconds: f32) -> Vec<Passed> {
+        let mut passed = Vec::new();
+        let mut follow = Follower::new(&run.race);
+        for _ in 0..(seconds / TICK) as usize {
+            let input = follow.input(car, h, run);
+            car.step(h, input, TICK);
+            passed.extend(run.tick(car.position));
+        }
+        passed
+    }
+
+    #[test]
+    fn a_rival_drives_the_gates_in_turn_round_a_corner_and_finishes_placed() {
+        // 300 m up +z, a right-angle turn to +x for 300 m, then 150 m on: the rival must
+        // brake for the corner gate to make the next.
+        let race = Race {
+            name: "corner".into(),
+            grid: Transform::IDENTITY,
+            gates: vec![
+                gate_at(0.0, 150.0, [0.0, 1.0]),
+                gate_at(0.0, 300.0, [0.0, 1.0]),
+                gate_at(100.0, 330.0, [1.0, 0.0]),
+                gate_at(300.0, 330.0, [1.0, 0.0]),
+                gate_at(450.0, 330.0, [1.0, 0.0]),
+            ],
+            laps: 1,
+            slots: Vec::new(),
+            player: 0,
+            racers: 2,
+            path: Vec::new(),
+        };
+        let h = gtr();
+        let mut car = Car::new([0.0; 3], 0.0);
+        let mut run = Run::new(race.clone()).with_countdown(4.5);
+        let passed = rival_run(&h, &mut car, &mut run, 60.0);
+        let kinds: Vec<String> = (passed.iter())
+            .map(|p| match p {
+                Passed::Gate(k, _) => format!("g{k}"),
+                Passed::Lap(l, _) => format!("l{l}"),
+                Passed::Finish(_) => "f".into(),
+            })
+            .collect();
+        assert_eq!(kinds, ["g0", "g1", "g2", "g3", "f"], "{passed:?}");
+        let t = run.finished.unwrap();
+        // About 780 m with a corner in it: slower than flat out, not a crawl.
+        assert!(t > 20.0 && t < 45.0, "{t}");
+        // Held through the countdown like the player: nothing passed before GO.
+        let Passed::Gate(0, first) = passed[0] else {
+            unreachable!()
+        };
+        assert!(first > 0.0 && first < t);
+        // Finished, it pulls up and stays.
+        assert!(car.speed.abs() < 1.0, "{}", car.speed);
+        // Its standing is ahead of a player still on the road, who is placed second.
+        let rival = Standing::of(&run, car.position);
+        let mut me = Run::new(race);
+        me.next = 3;
+        let mine = Standing::of(&me, [200.0, 0.0, 330.0]);
+        assert_eq!(place(&mine, &[rival]), 2);
+        assert_eq!(place(&rival, &[mine]), 1);
+        assert_eq!(
+            run.rival_line("car_x", Passed::Finish(t), 1).unwrap(),
+            format!("  race: car_x finished 1st in {}", clock(t))
+        );
+        assert_eq!(run.rival_line("car_x", Passed::Gate(0, 1.0), 1), None);
+    }
+
+    #[test]
+    fn a_rival_runs_a_circuits_laps() {
+        // The loop of gates at 100 m, 200 m and back down to the line at 0: round it
+        // each lap, three laps (its gates are crossed either way).
+        let h = gtr();
+        let race = Race {
+            gates: vec![
+                gate_at(0.0, 100.0, [0.0, 1.0]),
+                gate_at(60.0, 200.0, [1.0, 0.0]),
+                gate_at(120.0, 100.0, [0.0, -1.0]),
+                gate_at(60.0, 0.0, [-1.0, 0.0]),
+            ],
+            ..circuit(3)
+        };
+        let mut car = Car::new([0.0, 0.0, 0.0], 0.0);
+        let mut run = Run::new(race);
+        let passed = rival_run(&h, &mut car, &mut run, 180.0);
+        let laps = passed
+            .iter()
+            .filter(|p| matches!(p, Passed::Lap(..)))
+            .count();
+        assert_eq!(laps, 2, "{passed:?}");
+        assert!(
+            matches!(passed.last(), Some(Passed::Finish(_))),
+            "{passed:?}"
+        );
+        assert_eq!(passed.len(), 12);
+    }
+
+    #[test]
+    fn places_go_by_finish_then_gates_then_distance() {
+        let s = |finished, passed, to_next| Standing {
+            finished,
+            passed,
+            to_next,
+        };
+        let field = [
+            s(Some(80.0), 9, 0.0),
+            s(Some(82.0), 9, 0.0),
+            s(None, 8, 50.0),
+            s(None, 8, 10.0),
+            s(None, 3, 1.0),
+        ];
+        let places: Vec<usize> = (0..field.len())
+            .map(|k| {
+                let others: Vec<_> = (field.iter().enumerate())
+                    .filter(|&(i, _)| i != k)
+                    .map(|(_, o)| *o)
+                    .collect();
+                place(&field[k], &others)
+            })
+            .collect();
+        assert_eq!(places, [1, 2, 4, 3, 5]);
+        assert_eq!(place(&field[4], &[]), 1);
+        let names: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal).to_vec();
+        assert_eq!(
+            names,
+            [
+                "1ST", "2ND", "3RD", "4TH", "11TH", "12TH", "13TH", "21ST", "22ND", "101ST"
+            ]
+        );
     }
 
     #[test]

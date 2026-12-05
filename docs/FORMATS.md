@@ -2050,6 +2050,20 @@ length, plus as much again less how far the step goes along the gate's `right`. 
 157 races, 2,486 of 2,841 gates face their step in the list's order, 2,741 after. One
 gate of `d4_sprintrace_20` is placed at NaN; it is left out.
 
+**The grid's slots.** Of the spawn grids the route places (`SpatialPrefabReferenceObjectData`
+whose blueprint is a `gameplay/gamemodes/spawnlocators/locatorgrid_*` partition: `1x1`,
+`2x2`, `2x2_compact`, `2x2_compact_playerlastspot`, `2x2_spaced`, `2x3_compact`, `2x4`), the
+race's is the one placed on its grid locator (`d7_circuitrace_01` also places a `1x1`
+190 m away). Its blueprint's `LocatorEntityData` are the cars' places in its own space,
+`+z` the way the grid faces: `2x2_compact` has four staggered 2.25 m either side of the
+middle at `z` 7.5, 2.5, -2.5 and -7.5, and a fifth at its origin (between the cars; nfsh
+leaves it out); `2x4` four rows 8 m apart, 2 m either side; `1x1` one at the origin. The
+interface's field ids for the slots come in pairs a row each (hashes of names not found).
+A `StartAreaDirectionEntityData` stands on each car's slot. `2x2_compact_playerlastspot`
+holds the same places and connections as `2x2_compact`: which slot is the player's isn't in
+the data, only the name says it; nfsh puts the player in front, or last on that grid. On
+the 157 races: 136 place a grid of 4 or 6 slots, 13 a `1x1`, 11 none on their locator.
+
 
 ## Gameplay info
 
@@ -2070,6 +2084,19 @@ The lap count is the `GameplayInfoIntData` keyed by `gameplay/gameplayinfo/lapco
 the circuits have 2 laps (19), 3 (52), 4 (3) or 1 (`d2_offroad_circuitrace_11`); drift
 trials and autolog sprints have 2 or 3 too; sprint races have none. nfsh takes none as
 1.
+
+The starting grid is the `GameplayInfoGridData` keyed by `gameplay/gameplayinfo/startinggrid`,
+its `GridSize` how many cars race, the player's among them: 8 for 311 events, 12 for 25,
+1 for 63 (and a few 2, 4, 5, 6). Where it is more than the spawn grid has slots (8 on a
+2x2), nfsh fills the slots alone.
+
+The event's path is the `GameplayInfoSplinesData` keyed by `gameplay/gameplayinfo/eventsplines`:
+its `Beziers`, `DistanceMappedCubicBezier` end to end, each a `MatrixFormCubicBezier`
+(`Matrix`, a `Mat4`) and a distance table (`T0`-`T7`). The point at `t` is the sum of the
+matrix's rows times 1, t, t², t³ (`m11`-`m13` the start); the fourth column sums to the
+length along it. Each starts where the last ends. `d7_circuitrace_01`'s, 105 of them,
+2.4 km, runs from 12 m behind the grid round the lap past the line and on to the first
+gate. 154 of the 157 races have one; nfsh's rivals drive it.
 
 ## Countdown
 

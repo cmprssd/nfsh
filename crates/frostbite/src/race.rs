@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
-use crate::level::{Transform, class_ref, elements, field, instance_object, transform};
+use crate::level::{Transform, class_ref, elements, field, float, instance_object, transform};
 use crate::store::Store;
 use crate::{Result, bail};
 
@@ -21,6 +21,24 @@ pub const EVENT_SUFFIX: &str = "_esp";
 pub const INFO_COLLECTION: &str =
     "levels/test_levels/hashtaggameplayintegration_level/robotgameplayinfocollection";
 pub const LAP_COUNT: &str = "gameplay/gameplayinfo/lapcount";
+/// The key of an event's starting grid (`GameplayInfoGridData`, its `GridSize`: how
+/// many cars race, the player's among them).
+pub const STARTING_GRID: &str = "gameplay/gameplayinfo/startinggrid";
+
+/// The key of an event's path (`GameplayInfoSplinesData`, its `Beziers`): the road
+/// the race takes from its grid, as cubic Béziers end to end.
+pub const EVENT_SPLINES: &str = "gameplay/gameplayinfo/eventsplines";
+/// Metres between the points a race's path is sampled at, at most.
+pub const PATH_STEP: f32 = 5.0;
+
+/// Where the route's spawn grids are (`locatorgrid_2x2_compact`, `_1x1`...): prefabs of
+/// one `LocatorEntityData` per car, and the name's end of those that put the player
+/// in the last spot.
+pub const GRID_PREFIX: &str = "gameplay/gamemodes/spawnlocators/locatorgrid";
+pub const PLAYER_LAST: &str = "_playerlastspot";
+/// How far from the race's grid locator a spawn grid may be placed and still be its
+/// grid, metres (Heat's stand on it; another grid elsewhere in the route is not it).
+pub const GRID_NEAR: f32 = 20.0;
 
 /// A checkpoint's trigger box, half its size across the road and up: the checkpoint
 /// blueprint's `checkpointutility_scaleableobb` (its main box), unscaled.
@@ -66,17 +84,29 @@ pub struct Race {
     /// Times round the gates: a circuit's lap count, 1 for a sprint (or a race the
     /// collection gives none).
     pub laps: u32,
+    /// The grid's car places, front to back, in the world: the route's spawn grid's
+    /// locators; empty without one.
+    pub slots: Vec<Transform>,
+    /// The player's place among [`Race::slots`]: the front, or the last on a grid
+    /// named for it ([`PLAYER_LAST`]).
+    pub player: usize,
+    /// How many cars race, the player's among them: the event's starting grid size, 1
+    /// where the collection gives none.
+    pub racers: u32,
+    /// The road the race takes, from the grid on, as points [`PATH_STEP`] apart at
+    /// most: the event's path from the collection; empty where it gives none.
+    pub path: Vec<[f32; 3]>,
 }
 
 impl Race {
     /// The race `name` from `store`.
     pub fn read(store: &Store, name: &str) -> Result<Self> {
-        Self::read_with(store, name, &lap_counts(store)?)
+        Self::read_with(store, name, &Info::read(store)?)
     }
 
-    /// The race `name` from `store`, its laps from `counts` ([`lap_counts`], read
-    /// once for many races).
-    pub fn read_with(store: &Store, name: &str, counts: &HashMap<u64, u32>) -> Result<Self> {
+    /// The race `name` from `store`, its laps and grid size from `info` ([`Info::read`],
+    /// read once for many races).
+    pub fn read_with(store: &Store, name: &str, info: &Info) -> Result<Self> {
         let name = name.to_ascii_lowercase();
         let partition = partition(&name);
         let Some(asset) = store.ebx(&partition) else {
@@ -88,13 +118,37 @@ impl Race {
             .map_err(|e| crate::Error(format!("{partition}: {e}")))?;
         let p = Partition::parse(&data)?;
         let (grid, gates) = parse(&p)?;
-        let laps = laps(store, &name, counts)?;
+        let (slots, player) = slots(store, &p, &grid)?;
+        let id = event_id(store, &name)?;
+        let of = |m: &HashMap<u64, u32>| id.and_then(|id| m.get(&id).copied()).unwrap_or(1);
         Ok(Self {
             name,
             grid,
             gates,
-            laps,
+            laps: of(&info.laps),
+            slots,
+            player,
+            racers: of(&info.grids),
+            path: id
+                .and_then(|id| info.paths.get(&id).cloned())
+                .unwrap_or_default(),
         })
+    }
+
+    /// Where the player starts: its grid slot, else the grid's locator.
+    pub fn start(&self) -> Transform {
+        self.slots.get(self.player).copied().unwrap_or(self.grid)
+    }
+
+    /// The grid slots the rivals start in, front to back: as many as the grid holds
+    /// past the player's, at most the racers less one.
+    pub fn rival_slots(&self) -> Vec<Transform> {
+        let most = self.racers.saturating_sub(1) as usize;
+        (self.slots.iter().enumerate())
+            .filter(|&(k, _)| k != self.player)
+            .map(|(_, t)| *t)
+            .take(most)
+            .collect()
     }
 
     /// The grid's heading in degrees, as the cars take it: 0 faces +z, 90 +x.
@@ -135,23 +189,37 @@ pub fn countdown(store: &Store) -> Result<f32> {
     }
 }
 
-/// Every event's lap count in `store`, by its gameplay info id: read from
-/// [`INFO_COLLECTION`] by [`parse_lap_counts`].
-pub fn lap_counts(store: &Store) -> Result<HashMap<u64, u32>> {
-    let key = Partition::parse(&read_ebx(store, LAP_COUNT)?)?.header.guid;
-    parse_lap_counts(&Partition::parse(&read_ebx(store, INFO_COLLECTION)?)?, key)
+/// What nfsh reads of every event's gameplay info ([`INFO_COLLECTION`]), by its
+/// gameplay info id: its lap count, its starting grid's size and its path.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Info {
+    pub laps: HashMap<u64, u32>,
+    pub grids: HashMap<u64, u32>,
+    pub paths: HashMap<u64, Vec<[f32; 3]>>,
 }
 
-/// The race `name`'s laps from `counts` ([`lap_counts`]), by the gameplay info id its
-/// event partition names; 1 where it names none or the collection has no count.
-pub fn laps(store: &Store, name: &str, counts: &HashMap<u64, u32>) -> Result<u32> {
+impl Info {
+    /// Read from `store`'s collection by [`parse_info`].
+    pub fn read(store: &Store) -> Result<Self> {
+        let key =
+            |name| Ok::<_, crate::Error>(Partition::parse(&read_ebx(store, name)?)?.header.guid);
+        let data = read_ebx(store, INFO_COLLECTION)?;
+        let p = Partition::parse(&data)?;
+        Ok(Self {
+            laps: parse_info(&p, "GameplayInfoIntData", key(LAP_COUNT)?, "Value")?,
+            grids: parse_info(&p, "GameplayInfoGridData", key(STARTING_GRID)?, "GridSize")?,
+            paths: parse_paths(&p, key(EVENT_SPLINES)?)?,
+        })
+    }
+}
+
+/// The gameplay info id the race `name`'s event partition names, if it has one.
+pub fn event_id(store: &Store, name: &str) -> Result<Option<u64>> {
     let event = format!("{PREFIX}{name}{EVENT_SUFFIX}");
     if store.ebx(&event).is_none() {
-        return Ok(1);
+        return Ok(None);
     }
-    let data = read_ebx(store, &event)?;
-    let id = info_id(&Partition::parse(&data)?)?;
-    Ok(id.and_then(|id| counts.get(&id).copied()).unwrap_or(1))
+    info_id(&Partition::parse(&read_ebx(store, &event)?)?)
 }
 
 /// The gameplay info id an event partition's `GameplayInfoEntityData` names
@@ -166,11 +234,111 @@ pub fn info_id(p: &Partition) -> Result<Option<u64>> {
     Ok(None)
 }
 
-/// The lap counts in a `GameplayInfoCollectionAsset` partition, by gameplay info id:
-/// each `GameplayInfoEntry` (its `SourceInfoEntityId`) whose `InfoData` holds a
-/// `GameplayInfoIntData` keyed by the partition `key` (the lap count's), when at least 1.
-pub fn parse_lap_counts(p: &Partition, key: [u8; 16]) -> Result<HashMap<u64, u32>> {
+/// One whole number per event in a `GameplayInfoCollectionAsset` partition, by
+/// gameplay info id: each `GameplayInfoEntry` (its `SourceInfoEntityId`) whose
+/// `InfoData` holds a value of the type `kind` (`GameplayInfoIntData`) keyed by the
+/// partition `key` (the lap count's), its field `value` when at least 1.
+pub fn parse_info(
+    p: &Partition,
+    kind: &str,
+    key: [u8; 16],
+    value: &str,
+) -> Result<HashMap<u64, u32>> {
     let mut out = HashMap::new();
+    each_value(p, kind, key, |id, d| {
+        // An Int32 in Heat's data: its bits read back as a signed count.
+        if let Some(n) = bits(field(p, d, value)?).map(|n| n as i64 as i32)
+            && n >= 1
+        {
+            out.insert(id, n as u32);
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Every event's path in a `GameplayInfoCollectionAsset` partition, by gameplay info
+/// id: its `GameplayInfoSplinesData` keyed by `key`, each of its `Beziers` (a
+/// `MatrixFormCubicBezier`, the point at `t` being the sum of the matrix's rows times
+/// 1, t, t², t³; the fourth column the length along it) end to end, sampled
+/// [`PATH_STEP`] apart along it ([`resample`]). A path with a point not finite is
+/// left out.
+pub fn parse_paths(p: &Partition, key: [u8; 16]) -> Result<HashMap<u64, Vec<[f32; 3]>>> {
+    let mut out = HashMap::new();
+    each_value(p, "GameplayInfoSplinesData", key, |id, d| {
+        let mut path: Vec<[f32; 3]> = Vec::new();
+        for b in elements(p, d, "Beziers")? {
+            let Value::Struct(b) = b else { continue };
+            let Some(Value::Struct(m)) = field(p, b, "MatrixForm")? else {
+                continue;
+            };
+            let Some(Value::Struct(m)) = field(p, m, "Matrix")? else {
+                continue;
+            };
+            let mut rows = [[0.0f32; 4]; 4];
+            for (r, row) in rows.iter_mut().enumerate() {
+                for (c, x) in row.iter_mut().enumerate() {
+                    *x = float(p, m, &format!("m{}{}", r + 1, c + 1))?;
+                }
+            }
+            let at = |t: f32| -> [f32; 3] {
+                std::array::from_fn(|c| {
+                    rows[0][c] + t * (rows[1][c] + t * (rows[2][c] + t * rows[3][c]))
+                })
+            };
+            let length = (0..4).map(|r| rows[r][3]).sum::<f32>().abs();
+            // Finely, as t doesn't go evenly along it; evened out after.
+            let n = ((4.0 * length / PATH_STEP).ceil() as usize).clamp(1, 4000);
+            if path.is_empty() {
+                path.push(at(0.0));
+            }
+            path.extend((1..=n).map(|k| at(k as f32 / n as f32)));
+        }
+        if !path.is_empty() && path.iter().flatten().all(|x| x.is_finite()) {
+            out.insert(id, resample(&path, PATH_STEP));
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The line through `points` as points `step` apart along it, from its first; its
+/// last kept too.
+pub fn resample(points: &[[f32; 3]], step: f32) -> Vec<[f32; 3]> {
+    let Some(&first) = points.first() else {
+        return Vec::new();
+    };
+    let mut out = vec![first];
+    // How far along the current segment the next point falls.
+    let mut need = step;
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = dist(a, b);
+        let mut at = 0.0;
+        while len - at >= need {
+            at += need;
+            let t = at / len;
+            out.push(std::array::from_fn(|k| a[k] + t * (b[k] - a[k])));
+            need = step;
+        }
+        need -= len - at;
+    }
+    if let Some(&last) = points.last()
+        && out.last().is_some_and(|&l| dist(l, last) > 0.01)
+    {
+        out.push(last);
+    }
+    out
+}
+
+/// Calls `f` with each event's id and each value of its `InfoData` of the type
+/// `kind` keyed by the partition `key`, in a `GameplayInfoCollectionAsset` partition.
+fn each_value(
+    p: &Partition,
+    kind: &str,
+    key: [u8; 16],
+    mut f: impl FnMut(u64, crate::ebx::Object) -> Result<()>,
+) -> Result<()> {
     for (i, inst) in p.instances.iter().enumerate() {
         if p.type_name(inst.type_index) != "GameplayInfoEntry" {
             continue;
@@ -184,24 +352,18 @@ pub fn parse_lap_counts(p: &Partition, key: [u8; 16]) -> Result<HashMap<u64, u32
                 continue;
             };
             let d = instance_object(p, d)?;
-            if p.type_name(d.type_index) != "GameplayInfoIntData" {
+            if p.type_name(d.type_index) != kind {
                 continue;
             }
             let Ref::Import(k) = class_ref(p, d, "Key")? else {
                 continue;
             };
-            if p.imports.get(k).map(|imp| imp.partition) != Some(key) {
-                continue;
-            }
-            // An Int32 in Heat's data: its bits read back as a signed count.
-            if let Some(n) = bits(field(p, d, "Value")?).map(|n| n as i64 as i32)
-                && n >= 1
-            {
-                out.insert(id, n as u32);
+            if p.imports.get(k).map(|imp| imp.partition) == Some(key) {
+                f(id, d)?;
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// A whole number field's bits, signed or not.
@@ -276,6 +438,97 @@ pub fn parse(p: &Partition) -> Result<(Transform, Vec<Gate>)> {
         bail!("{}: the grid at {:?}", p.name, grid.trans);
     }
     Ok((grid, gates))
+}
+
+/// The prefabs a route partition's blueprint places (`SpatialPrefabReferenceObjectData`
+/// whose `Blueprint` is imported): each import's partition and where it stands.
+pub fn placed_prefabs(p: &Partition) -> Result<Vec<([u8; 16], Transform)>> {
+    let Some(root) = p.instances.first() else {
+        bail!("{}: no instances", p.name);
+    };
+    let mut out = Vec::new();
+    for v in elements(p, p.object(root), "Objects")? {
+        let Value::Class(Ref::Internal(i)) = v else {
+            continue;
+        };
+        let o = instance_object(p, i)?;
+        if p.type_name(o.type_index) != "SpatialPrefabReferenceObjectData" {
+            continue;
+        }
+        let Ref::Import(k) = class_ref(p, o, "Blueprint")? else {
+            continue;
+        };
+        let Some(imp) = p.imports.get(k) else {
+            continue;
+        };
+        let at = transform(p, field(p, o, "BlueprintTransform")?)?;
+        if finite(&at) {
+            out.push((imp.partition, at));
+        }
+    }
+    Ok(out)
+}
+
+/// A spawn grid prefab's car places in its own space, front to back (the most `+z`
+/// first, then left to right): its blueprint's `LocatorEntityData`. A grid of several
+/// also has one at its origin, between the cars (its reference, not a car's place),
+/// left out.
+pub fn grid_slots(p: &Partition) -> Result<Vec<Transform>> {
+    let Some(root) = p.instances.first() else {
+        bail!("{}: no instances", p.name);
+    };
+    let mut slots = Vec::new();
+    for v in elements(p, p.object(root), "Objects")? {
+        let Value::Class(Ref::Internal(i)) = v else {
+            continue;
+        };
+        let o = instance_object(p, i)?;
+        if p.type_name(o.type_index) == "LocatorEntityData" {
+            let at = transform(p, field(p, o, "Transform")?)?;
+            if finite(&at) {
+                slots.push(at);
+            }
+        }
+    }
+    if slots.len() > 1 {
+        slots.retain(|t| dot(t.trans, t.trans) > 0.01);
+    }
+    slots.sort_by(|a, b| {
+        (b.trans[2].total_cmp(&a.trans[2])).then(a.trans[0].total_cmp(&b.trans[0]))
+    });
+    Ok(slots)
+}
+
+/// The race's grid slots in the world, front to back, and the player's among them,
+/// from the spawn grid the route partition `p` places nearest the race's `grid` (within
+/// [`GRID_NEAR`]); none if it places none there.
+pub fn slots(store: &Store, p: &Partition, grid: &Transform) -> Result<(Vec<Transform>, usize)> {
+    let mut best: Option<(f32, String, Transform)> = None;
+    for (guid, at) in placed_prefabs(p)? {
+        let Some(name) = store.partition_name(&guid) else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        let d = dist(at.trans, grid.trans);
+        if name.starts_with(GRID_PREFIX)
+            && d <= GRID_NEAR
+            && best.as_ref().is_none_or(|(b, _, _)| d < *b)
+        {
+            best = Some((d, name, at));
+        }
+    }
+    let Some((_, name, at)) = best else {
+        return Ok((Vec::new(), 0));
+    };
+    let data = read_ebx(store, &name)?;
+    let prefab = Partition::parse(&data)?;
+    let slots: Vec<Transform> = grid_slots(&prefab)?.iter().map(|t| t.then(&at)).collect();
+    let player = if name.ends_with(PLAYER_LAST) {
+        slots.len().saturating_sub(1)
+    } else {
+        0
+    };
+    Ok((slots, player))
 }
 
 /// The gates in driving order, from the blueprint's object list (`None` for what is
@@ -578,10 +831,16 @@ mod tests {
         let key = [0x1e; 16];
         let data = info_collection(key);
         let p = Partition::parse(&data).unwrap();
-        let counts = parse_lap_counts(&p, key).unwrap();
-        assert_eq!(counts, HashMap::from([(7, 3)]));
+        let laps = |key| parse_info(&p, "GameplayInfoIntData", key, "Value").unwrap();
+        assert_eq!(laps(key), HashMap::from([(7, 3)]));
         // Keyed by another partition, nothing is a lap count.
-        assert!(parse_lap_counts(&p, [0x55; 16]).unwrap().is_empty());
+        assert!(laps([0x55; 16]).is_empty());
+        // Nor is a value of another type.
+        assert!(
+            parse_info(&p, "GameplayInfoGridData", key, "Value")
+                .unwrap()
+                .is_empty()
+        );
         // An event partition names its info by its GameplayInfoEntityData's id.
         let event = Builder::default()
             .array("DataContainer[]", F::Ref)
@@ -624,6 +883,10 @@ mod tests {
             grid,
             gates: read,
             laps: 1,
+            slots: Vec::new(),
+            player: 0,
+            racers: 1,
+            path: Vec::new(),
         };
         assert_eq!(race.heading(), 90.0);
         let expected = (100.0f32 * 100.0 + 1.0 + 25.0).sqrt() + 100.0f32.hypot(10.0);
@@ -631,6 +894,132 @@ mod tests {
         // Without gates, it is no race.
         let data = route_partition(&[], grid);
         assert!(parse(&Partition::parse(&data).unwrap()).is_err());
+    }
+
+    /// A spawn grid prefab: its blueprint and locators at `places` (x, z).
+    fn grid_prefab(places: &[[f32; 2]]) -> Vec<u8> {
+        let ltf = F::Struct("LinearTransform");
+        let mut b = Builder::default()
+            .ty(
+                "Vec3",
+                false,
+                &[("x", F::F32), ("y", F::F32), ("z", F::F32)],
+            )
+            .ty(
+                "LinearTransform",
+                false,
+                &[
+                    ("right", F::Struct("Vec3")),
+                    ("up", F::Struct("Vec3")),
+                    ("forward", F::Struct("Vec3")),
+                    ("trans", F::Struct("Vec3")),
+                ],
+            )
+            .array("DataContainer[]", F::Ref)
+            .ty(
+                "SpatialPrefabBlueprint",
+                true,
+                &[("Objects", F::Array("DataContainer[]"))],
+            )
+            .ty("LocatorEntityData", true, &[("Transform", ltf)])
+            .ty("StartAreaDirectionEntityData", true, &[("Transform", ltf)]);
+        let mut objects: Vec<V> = (0..places.len()).map(|k| V::Ref(2 + k as u32)).collect();
+        objects.push(V::Ref(2 + places.len() as u32));
+        b = b.instance("SpatialPrefabBlueprint", [1; 16], vec![V::Array(objects)]);
+        let at = |[x, z]: [f32; 2]| Transform {
+            trans: [x, 0.0, z],
+            ..Transform::IDENTITY
+        };
+        for (k, &p) in places.iter().enumerate() {
+            b = b.instance("LocatorEntityData", [10 + k as u8; 16], vec![lt(at(p))]);
+        }
+        b = b.instance(
+            "StartAreaDirectionEntityData",
+            [2; 16],
+            vec![lt(at([9.0, 9.0]))],
+        );
+        b.build("Gameplay/GameModes/SpawnLocators/LocatorGrid_Test", [9; 16])
+    }
+
+    #[test]
+    fn a_line_is_resampled_evenly_along_it() {
+        let line = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 0.0, 9.0]];
+        let out = resample(&line, 5.0);
+        assert_eq!(
+            out,
+            [
+                [0.0, 0.0, 0.0],
+                [3.0, 0.0, 2.0],
+                [3.0, 0.0, 7.0],
+                [3.0, 0.0, 9.0]
+            ]
+        );
+        assert!(resample(&[], 5.0).is_empty());
+        assert_eq!(resample(&[[1.0; 3]], 5.0), [[1.0; 3]]);
+    }
+
+    #[test]
+    fn a_spawn_grid_is_read_front_to_back_without_its_origin() {
+        // Heat's 2x2 compact grid, listed as its blueprint lists it.
+        let data = grid_prefab(&[
+            [2.25, 2.5],
+            [-2.25, -2.5],
+            [-2.25, 7.5],
+            [2.25, -7.5],
+            [0.0, 0.0],
+        ]);
+        let slots = grid_slots(&Partition::parse(&data).unwrap()).unwrap();
+        let at: Vec<[f32; 2]> = slots.iter().map(|t| [t.trans[0], t.trans[2]]).collect();
+        assert_eq!(at, [[-2.25, 7.5], [2.25, 2.5], [-2.25, -2.5], [2.25, -7.5]]);
+        // A row side by side goes left to right; a lone locator at the origin is the slot.
+        let data = grid_prefab(&[[2.0, 12.0], [-2.0, 12.0], [2.0, 4.0]]);
+        let slots = grid_slots(&Partition::parse(&data).unwrap()).unwrap();
+        let x: Vec<f32> = slots.iter().map(|t| t.trans[0]).collect();
+        assert_eq!(x, [-2.0, 2.0, 2.0]);
+        let data = grid_prefab(&[[0.0, 0.0]]);
+        assert_eq!(
+            grid_slots(&Partition::parse(&data).unwrap()).unwrap().len(),
+            1
+        );
+        // Placed, the slots turn with the grid; the rivals take the rest, as many as race.
+        let grid = Transform {
+            right: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [1.0, 0.0, 0.0],
+            trans: [100.0, 0.0, 0.0],
+        };
+        let mut race = Race {
+            name: "test".into(),
+            grid,
+            gates: vec![gate(200.0, 0.0)],
+            laps: 1,
+            slots: [[0.0, 7.5], [0.0, 2.5], [0.0, -2.5]]
+                .map(|[x, z]| {
+                    Transform {
+                        trans: [x, 0.0, z],
+                        ..Transform::IDENTITY
+                    }
+                    .then(&grid)
+                })
+                .to_vec(),
+            player: 0,
+            racers: 8,
+            path: Vec::new(),
+        };
+        assert_eq!(race.start().trans, [107.5, 0.0, 0.0]);
+        assert_eq!(race.start().forward, [1.0, 0.0, 0.0]);
+        assert_eq!(race.rival_slots().len(), 2);
+        race.racers = 2;
+        assert_eq!(race.rival_slots(), vec![race.slots[1]]);
+        race.player = 2;
+        assert_eq!(race.rival_slots(), vec![race.slots[0]]);
+        race.racers = 1;
+        assert!(race.rival_slots().is_empty());
+        // Without slots, the player starts on the grid's locator, alone.
+        race.slots.clear();
+        race.racers = 8;
+        assert_eq!(race.start(), grid);
+        assert!(race.rival_slots().is_empty());
     }
 
     /// Reads the races from the store `NFSH_STORE` points at: two checked by hand
@@ -650,6 +1039,38 @@ mod tests {
         assert_eq!(c.gates.len(), 13);
         // Three laps, by its entry in the gameplay info collection.
         assert_eq!(c.laps, 3);
+        // Eight racers by its starting grid, on a staggered 2x2 grid (2.25 m either side
+        // of the locator, 5 m apart) facing the grid's way: the player in front.
+        assert_eq!(c.racers, 8);
+        assert_eq!(c.slots.len(), 4);
+        assert_eq!(c.player, 0);
+        let ahead = |t: &Transform| dot(sub(t.trans, c.grid.trans), c.grid.forward);
+        let along: Vec<f32> = c.slots.iter().map(ahead).collect();
+        for (a, b) in along.iter().zip([7.5, 2.5, -2.5, -7.5]) {
+            assert!((a - b).abs() < 0.05, "{along:?}");
+        }
+        assert!(
+            c.slots
+                .iter()
+                .all(|t| dot(t.forward, c.grid.forward) > 0.99)
+        );
+        assert_eq!(c.start(), c.slots[0]);
+        // Its path, from the collection: from the grid round to the line.
+        let (first, last) = (c.path[0], c.path[c.path.len() - 1]);
+        let gaps = c.path.windows(2).map(|w| dist(w[0], w[1]));
+        eprintln!(
+            "d7_circuitrace_01 path: {} points, {:.0} m, from {first:?} to {last:?}",
+            c.path.len(),
+            gaps.clone().sum::<f32>()
+        );
+        assert!(gaps.clone().all(|g| g <= PATH_STEP + 0.01));
+        // A lap and on to the first gate: from 12 m behind the grid round past the
+        // line (2.4 km), ending by the first gate.
+        assert!(near(first, [5423.0, 63.5, -658.6]));
+        assert!(dist(last, c.gates[0].at.trans) < 10.0, "{last:?}");
+        let length: f32 = gaps.sum();
+        assert!((length - 2427.0).abs() < 5.0, "{length}");
+        assert_eq!(c.rival_slots(), c.slots[1..].to_vec());
         // Every race starts on Heat's 4.5 s countdown.
         assert_eq!(countdown(&store).unwrap(), 4.5);
         assert!(
@@ -686,12 +1107,19 @@ mod tests {
         let names = names(&store);
         assert!(names.len() > 100, "{}", names.len());
         let (mut read, mut gates, mut along, mut failed) = (0, 0, 0, Vec::new());
-        let counts = lap_counts(&store).unwrap();
+        let mut grids = std::collections::BTreeMap::new();
+        let mut pathed = 0;
+        let info = Info::read(&store).unwrap();
         let mut circuits = std::collections::BTreeMap::new();
         for n in &names {
-            match Race::read_with(&store, n, &counts) {
+            match Race::read_with(&store, n, &info) {
                 Ok(r) => {
                     read += 1;
+                    *grids.entry((r.slots.len(), r.racers)).or_insert(0) += 1;
+                    pathed += usize::from(!r.path.is_empty());
+                    if r.player >= r.slots.len().max(1) {
+                        failed.push(format!("{n}: player in slot {}", r.player));
+                    }
                     // Laps: circuits' (and drift trials' and autolog sprints'),
                     // never a sprint race's.
                     if n.contains("circuit") {
@@ -713,12 +1141,21 @@ mod tests {
             }
         }
         eprintln!(
-            "{read} of {} races read, {gates} gates, {along} met the way they face; circuits by laps {circuits:?}; failed: {failed:?}",
+            "{read} of {} races read, {gates} gates, {along} met the way they face; circuits by laps {circuits:?}; (slots, racers): races {grids:?}; {pathed} with a path; failed: {failed:?}",
             names.len()
         );
         // On 2026-12-05: 19 circuits of 2 laps, 52 of 3, 3 of 4, and one of 1.
         let count = |laps| circuits.get(&laps).map_or(0, Vec::len);
         assert!(count(1) <= 1 && count(3) > 40, "{circuits:?}");
+        // On 2026-12-05: 136 races on a grid of 4 or 6 slots (115 of 4 for 8 racers),
+        // 13 on one, 11 on none placed by their locator.
+        let multi: usize = (grids.iter())
+            .filter(|((slots, _), _)| *slots > 1)
+            .map(|(_, n)| n)
+            .sum();
+        assert!(multi > 120, "{grids:?}");
+        // 154 of 157 with a path, on 2026-12-05.
+        assert!(pathed > 150, "{pathed}");
         assert!(failed.is_empty(), "{failed:?}");
         assert!(along * 100 >= gates * 95, "{along} of {gates}");
     }

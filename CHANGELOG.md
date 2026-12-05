@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-12-05
+
+### Added
+
+- **Races have rivals.** The player starts in the front slot of the race's spawn grid
+  (Heat's `locatorgrid_*` prefab the route places on its grid; the last slot on a
+  `_playerlastspot` grid), and rivals fill the slots behind, as many as Heat's starting
+  grid size allows (`d7_circuitrace_01`: 8 racers, a staggered 2x2 grid, so 3 rivals).
+  They drive the dealership's three cars nearest the player's car in price, are held
+  on the countdown like the player, then follow the event's own path (Heat's event
+  splines, read for 154 of 157 races) through the gates, slowing for its bends. They
+  collide with the player and each other, and back off a wall they're stuck on.
+- **Your place.** The HUD shows `POS 2/4` under the gates. A finish is placed behind the
+  rivals already over the line and pays Heat's payout for that place; stderr says
+  `race: finished 2nd of 4` and each rival's finish with its place.
+
+### Known limits
+
+- Rivals still stall a while against low walls and posts at some tight corners of the
+  city's streets before they get round.
+
 ## [0.100.0] - 2026-12-05
 
 ### Added
