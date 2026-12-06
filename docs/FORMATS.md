@@ -2033,13 +2033,66 @@ A car's engine sound is a sound patch, `audio/vehicles/cars/<car>/<car>_engineex
 (`<car>` the vehicle's name without `car_`: `nissan_gtr_2017`), whose imports name its
 recordings: Octane assets under `octanedata/` and wave assets under `renders/` (idle,
 ignition, shutdown), with the shared graph (`audio/vehicles/shared/nfs20_engineexhaust`)
-and parameters known only by name hash (not read yet). Each recording is one chunk, named by its
+and parameters known by name hash (the mix, below). Each recording is one chunk, named by its
 asset's `Chunks[0].ChunkId` in the GUID byte order the tables use for chunk ids.
 
 The GT-R's layers are tone and noise from the engine (`eng`), the exhaust (`exh`) and the
 intake (`int`), recorded accelerating (`accel`: all six) and off the throttle (`decel`:
 `eng` and `exh`, no `int`). An `OctaneAsset` gives `MinRpm`, `MaxRpm`, `SampleRate`,
 `LengthS`, `IsNoise`, version 2.1.
+
+### The mix
+
+Worked out 2026-12-06 from the graph's own data (Heat isn't run); `frostbite::engine_patch`
+reads it. The shared graph is a `SoundPatchAsset` whose nodes pass values through numbered
+slots: each `AudioGraphNodePort` has a `ValueIndex` (0 when not connected, its
+`UnconnectedValue` then used), the node writing a slot (`Out`, `Result`, `Z`, `Value`) feeds
+every port reading it. `AudioGraphParameter`s (`NameHash`, `DefaultValue`, `ValueIndex`)
+bring the game's inputs and the tuning in, reached through `ReceiveEntry.Source`. The hash
+is the ebx name hash; the names found: `IN_RPM_Normalised`, `IN_EngineLoad`, `IN_Throttle`,
+`IN_Clutch`, `GAIN_ENG_Trim`, `GAIN_EXH_Trim`, `GAIN_INT_Trim`, `GAIN_ENG_Noise_Trim`,
+`GAIN_EXH_Noise_Trim`, `GAIN_INT_Noise_Trim`, the asset slots `Accel_ENG_Tone` ...
+`Decel_EXH_Tone`, `Idle_ENG`, `Idle_EXH`, `Ignition`, `Shutdown_ENG`/`_EXH`.
+
+A car's `_engineexhaust` is a `SoundPatchConfigurationAsset` (`Sound` the graph): its
+`ParameterConfigs` (`AudioGraphValueParameterConfigData`: `NameHash`, `Value`; the asset
+ones name recordings) and `NodeConfigs` (`RaceCurveNodeConfigData`: `Node`, the graph's
+node, and its `CurvePoints`) list its own entries first, then those of its ancestors it
+keeps, imported (the GT-R: `nfs20_engineexhaust_car_v6`, then `nfs20_engineexhaust_base`);
+the first entry for a hash or node wins. A curve config replaces the points only.
+
+A `RaceCurveNodeData` maps `In` from `InMin..InMax` onto 0..1 (held at the ends), through
+its `CurvePoints` (`X`, `Y` on 0..1, `TanInX/Y`, `TanOutX/Y`), onto `OutMin..OutMax`.
+nfsh reads each segment as a cubic Bézier whose handles reach a third of the tangent
+times the segment's width (flat tangents, `(0.5, 0)`, ease in and out); a reading, not
+confirmed.
+
+The rpm: `IN_RPM_Normalised` is 0 at the patch's idle and 1 at its top (two unnamed
+parameters, the GT-R's 1,100 and 6,400 rpm; the Octane players' rpm is rebuilt from it).
+The load: `IN_EngineLoad` (-1 to 1) plus half the car's speed over 60 to the fourth
+power, clamped, then slewed (`ParameterFilterLinearNode`: up 15, down 50 a second in the
+base). Each Octane player's `Gain` is a product of, for its layer:
+
+| layer | decibels | by normalised rpm (dB) | by load |
+|-------|----------|------------------------|---------|
+| accel eng tone | ENG trim | engine curve (-12..0) | accel engine curve |
+| accel eng noise | ENG + ENG noise trims | engine curve | accel engine curve |
+| accel exh tone | EXH trim | exhaust ramp | accel exhaust curve |
+| accel exh noise | EXH + EXH noise trims, a tier curve | noise curve (-20..0), ramp | accel exhaust noise curve |
+| accel int tone/noise | INT (+ INT noise) trims | | intake curve of min(throttle, load), 10 Hz low-pass |
+| decel eng tone/noise | ENG (+ noise) trims | decel engine curve (-60..6), engine curve | decel engine curve (0..1.5) |
+| decel exh tone | EXH trim | decel exhaust curve (-60..6), ramp | decel exhaust curve |
+| decel exh noise | EXH + noise trims, a tier curve | decel exhaust, noise curve (-20..0), ramp | decel exhaust curve |
+
+and, for all, a fade in by normalised rpm over 0 to an unnamed parameter (0.1). The
+exhaust ramp rises linearly from a floor at idle (a curve of the tier parameter, hash
+3429804177, -10..0 dB; the GT-R's -5) to 0 dB at the top. The idle renders' gain is the
+ENG or EXH trim and the engine curve or exhaust ramp, faded out by normalised rpm over 0 to
+another parameter (the GT-R's 0.2); their pitch rises from 1 at idle by a parameter (the
+GT-R's 0.1) at twice the idle rpm. Not read: the mixer sends and master gains common to
+every layer, the trigger envelopes, an exhaust side-chain, the intake's random jitter,
+the noise-tier switch (the car's own exhaust noise recording against two shared noise
+ramps) and the overrun, rev limiter, ignition and shutdown branches.
 
 ### EA-XAS
 

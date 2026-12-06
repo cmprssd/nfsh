@@ -1,10 +1,11 @@
 //! The driven car's engine sound, made from its recordings (frostbite::audio): each
 //! Octane layer plays the grain (one engine cycle) recorded nearest the engine's rpm,
-//! pitched to it exactly, cycle after cycle; the throttle blends the layers recorded
-//! accelerating with those recorded off the throttle, and near idle the idle recordings
+//! pitched to it exactly, cycle after cycle, as loud as the car's sound patch says at
+//! that rpm and engine load (frostbite::engine_patch); near idle the idle recordings
 //! take over. Rendered into a buffer, so a test can listen without a sound device.
 
-use frostbite::audio::{EngineSound, Octane, Pedal, Wave};
+use frostbite::audio::{EngineSound, Octane, Wave};
+use frostbite::engine_patch::{EngineMix, LayerMix, RaceCurve};
 
 /// Seconds a jump between grains, or an idle recording's loop, crossfades over.
 pub(crate) const CROSSFADE: f32 = 0.004;
@@ -13,8 +14,12 @@ pub(crate) const CROSSFADE: f32 = 0.004;
 const SMOOTHING: f32 = 0.03;
 /// How far a layer is pitched beyond the rpm its recordings cover, at most.
 const MAX_STRETCH: f32 = 2.0;
-/// The level of the mix before it is limited: each layer at full scale is 1.
-const LEVEL: f32 = 0.35;
+/// The level of the mix before it is limited: each layer at full scale and 0 dB is 1.
+const LEVEL: f32 = 0.5;
+/// Samples between two readings of the patch's curves; the gains slide between them.
+const CONTROL: usize = 32;
+/// How fast the intake follows the throttle, as the patch's low-pass (Hz).
+const INTAKE_HZ: f32 = 10.0;
 
 /// A read position in a recording, with the crossfade that follows a jump.
 #[derive(Debug, Clone, Copy, Default)]
@@ -65,7 +70,10 @@ pub(crate) fn at(w: &[i16], pos: f64) -> f32 {
 
 /// One Octane layer playing.
 struct Layer {
-    pedal: Pedal,
+    mix: LayerMix,
+    /// Its gain now, and how much it moves each sample towards the next reading.
+    gain: f32,
+    step: f32,
     octane: Octane,
     /// Each grain's rpm.
     rpms: Vec<f32>,
@@ -74,12 +82,14 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(pedal: Pedal, octane: Octane) -> Self {
+    fn new(mix: LayerMix, octane: Octane) -> Self {
         let rpms = (0..octane.grains.len() - 1)
             .map(|k| octane.grain_rpm(k))
             .collect();
         let mut layer = Self {
-            pedal,
+            mix,
+            gain: 0.0,
+            step: 0.0,
             octane,
             rpms,
             grain: 0,
@@ -127,6 +137,9 @@ impl Layer {
 
 /// An idle recording looping.
 struct Idle {
+    mix: LayerMix,
+    gain: f32,
+    step: f32,
     wave: Wave,
     voice: Voice,
 }
@@ -150,31 +163,41 @@ impl Idle {
 pub struct Engine {
     layers: Vec<Layer>,
     idle: Vec<Idle>,
-    /// The engine's idle rpm, which the idle recordings are taken to be at, and the
-    /// lowest the Octane layers reach: between the two, idle gives way to them.
+    /// The patch's rpm range, fades, idle pitch and load rates.
+    mix: EngineMix,
+    /// The lowest rpm taken: the tuning's idle.
     idle_rpm: f32,
-    octane_rpm: f32,
     out_rate: f32,
-    /// The rpm and throttle as smoothed, starting at idle and closed.
+    /// The rpm as smoothed, the engine load (-1 to 1) as it follows the throttle, the
+    /// intake's throttle as low-passed, and samples left until the next reading.
     rpm: f32,
-    throttle: f32,
+    load: f32,
+    intake: f32,
+    countdown: usize,
 }
 
 impl Engine {
     /// The engine of `sound`, idling at `idle_rpm`, rendered `out_rate` samples a
-    /// second.
+    /// second. A recording the patch has no mix for plays at 0 dB whatever the load.
     pub fn new(sound: EngineSound, idle_rpm: f32, out_rate: u32) -> Self {
+        let mix = sound.mix;
+        let even = LayerMix {
+            db: 0.0,
+            rpm_db: Vec::new(),
+            load: RaceCurve::constant(1.0),
+            by_throttle: false,
+        };
+        let of = |name: &str| mix.layer(name).cloned().unwrap_or_else(|| even.clone());
         let layers: Vec<Layer> = (sound.layers.into_iter())
             .filter(|(_, _, o)| o.grains.len() > 1)
-            .map(|(_, pedal, o)| Layer::new(pedal, o))
+            .map(|(name, _, o)| Layer::new(of(&name), o))
             .collect();
-        let octane_rpm = layers
-            .iter()
-            .map(|l| l.octane.min_rpm)
-            .fold(f32::INFINITY, f32::min);
         let idle = (sound.idle.into_iter())
             .filter(|(_, w)| !w.samples.is_empty())
-            .map(|(_, wave)| Idle {
+            .map(|(name, wave)| Idle {
+                mix: of(&name),
+                gain: 0.0,
+                step: 0.0,
                 wave,
                 voice: Voice {
                     fade: 1.0,
@@ -182,19 +205,44 @@ impl Engine {
                 },
             })
             .collect();
-        let idle_rpm = idle_rpm.max(1.0);
+        let idle_rpm = if idle_rpm.is_finite() {
+            idle_rpm.max(1.0)
+        } else {
+            1.0
+        };
         Self {
             layers,
             idle,
+            mix,
             idle_rpm,
-            octane_rpm: if octane_rpm.is_finite() {
-                octane_rpm.max(idle_rpm + 1.0)
-            } else {
-                idle_rpm + 1.0
-            },
             out_rate: out_rate.max(1) as f32,
             rpm: idle_rpm,
-            throttle: 0.0,
+            load: -1.0,
+            intake: 0.0,
+            countdown: 0,
+        }
+    }
+
+    /// The rpm as the patch counts it: 0 at its idle, 1 at its top.
+    fn normalised(&self, rpm: f32) -> f32 {
+        ((rpm - self.mix.idle_rpm) / (self.mix.max_rpm - self.mix.idle_rpm)).clamp(0.0, 1.0)
+    }
+
+    /// Reads the patch's curves at the rpm and load now, and sets every layer's gain
+    /// sliding to them over the next `CONTROL` samples.
+    fn read_gains(&mut self) {
+        let rpm = self.normalised(self.rpm);
+        let fade_in = self.mix.fade_in.at(rpm).max(0.0);
+        let idle_fade = self.mix.idle_fade.at(rpm).max(0.0);
+        let (load, intake) = (self.load, self.intake);
+        let n = CONTROL as f32;
+        for l in &mut self.layers {
+            let to = l.mix.gain(rpm, load, intake) * fade_in;
+            l.step = (to - l.gain) / n;
+        }
+        for i in &mut self.idle {
+            let to = i.mix.gain(rpm, 1.0, 1.0) * idle_fade;
+            i.step = (to - i.gain) / n;
         }
     }
 
@@ -211,38 +259,35 @@ impl Engine {
         } else {
             0.0
         };
-        let follow = 1.0 - (-1.0 / (SMOOTHING * self.out_rate)).exp();
+        // The engine load: the throttle when it is open, overrun (-1) when it is shut
+        // (decided by Claude, pending review: Heat's game code sets it).
+        let target = if throttle > 0.0 { throttle } else { -1.0 };
+        let dt = 1.0 / self.out_rate;
+        let follow = 1.0 - (-dt / SMOOTHING).exp();
+        let intake_follow = 1.0 - (-dt * std::f32::consts::TAU * INTAKE_HZ).exp();
         let fade_step = 1.0 / (CROSSFADE * self.out_rate);
-        let has = |p: Pedal| self.layers.iter().filter(|l| l.pedal == p).count();
-        let (accels, decels) = (has(Pedal::Accel), has(Pedal::Decel));
+        let (up, down) = (self.mix.load_attack * dt, self.mix.load_release * dt);
         for o in out.iter_mut() {
             self.rpm += (rpm - self.rpm) * follow;
-            self.throttle += (throttle - self.throttle) * follow;
-            // Idle below the Octane sweeps, giving way to them across the gap.
-            let up =
-                ((self.rpm - self.idle_rpm) / (self.octane_rpm - self.idle_rpm)).clamp(0.0, 1.0);
-            let idle_weight = if self.idle.is_empty() {
-                0.0
-            } else {
-                1.0 - up * up * (3.0 - 2.0 * up)
-            };
-            let (accel, decel) = match (accels, decels) {
-                (0, _) => (0.0, 1.0),
-                (_, 0) => (1.0, 0.0),
-                _ => (self.throttle, 1.0 - self.throttle),
-            };
+            self.load += (target - self.load).clamp(-down, up);
+            self.intake += (throttle.min(self.load) - self.intake) * intake_follow;
+            if self.countdown == 0 {
+                self.read_gains();
+                self.countdown = CONTROL;
+            }
+            self.countdown -= 1;
             let mut mix = 0.0;
             for l in &mut self.layers {
-                let w = match l.pedal {
-                    Pedal::Accel => accel / (accels.max(1) as f32).sqrt(),
-                    Pedal::Decel => decel / (decels.max(1) as f32).sqrt(),
-                };
-                mix += l.next(self.rpm, self.out_rate, fade_step) * w * (1.0 - idle_weight);
+                l.gain += l.step;
+                mix += l.next(self.rpm, self.out_rate, fade_step) * l.gain;
             }
-            let stretch = (self.rpm / self.idle_rpm).clamp(1.0, MAX_STRETCH);
-            let n = (self.idle.len().max(1) as f32).sqrt();
+            // An idle recording rises in pitch with the rpm, at twice the patch's
+            // idle by `idle_pitch` of its own.
+            let ratio = (self.rpm / self.mix.idle_rpm).clamp(1.0, 2.0);
+            let stretch = (1.0 + (ratio - 1.0) * self.mix.idle_pitch).clamp(1.0, MAX_STRETCH);
             for i in &mut self.idle {
-                mix += i.next(stretch, self.out_rate, fade_step) * idle_weight / n;
+                i.gain += i.step;
+                mix += i.next(stretch, self.out_rate, fade_step) * i.gain;
             }
             *o = (mix * LEVEL).tanh();
         }
@@ -252,6 +297,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frostbite::audio::Pedal;
 
     /// An Octane layer sweeping 1,000 to 4,000 rpm at 24 kHz, each grain one cycle of
     /// a sine: one wave per cycle, so the sound's frequency is rpm / 120.
@@ -287,10 +333,36 @@ mod tests {
 
     /// One second of `e` at `rpm` and full throttle, after half a second to settle.
     fn listen(e: &mut Engine, rpm: f32) -> Vec<f32> {
+        listen_at(e, rpm, 1.0)
+    }
+
+    fn listen_at(e: &mut Engine, rpm: f32, throttle: f32) -> Vec<f32> {
         let mut out = vec![0.0; 48_000];
-        e.render(rpm, 1.0, &mut out[..24_000]);
-        e.render(rpm, 1.0, &mut out);
+        e.render(rpm, throttle, &mut out[..24_000]);
+        e.render(rpm, throttle, &mut out);
         out
+    }
+
+    /// A patch for the tests: 800 to 4,000 rpm, the sweeps fading in and the idle out
+    /// over the first tenth, every layer at 0 dB whatever the load.
+    fn mix() -> EngineMix {
+        let mut m = EngineMix::even(800.0, 4000.0);
+        m.fade_in = RaceCurve::line([0.0, 0.1], 0.0, 1.0);
+        m.idle_fade = RaceCurve::line([0.0, 0.1], 1.0, 0.0);
+        m
+    }
+
+    /// The amplitude of the `hz` sine in `s` at `rate`.
+    fn amplitude(s: &[f32], rate: f32, hz: f32) -> f32 {
+        let w = std::f32::consts::TAU * hz / rate;
+        let (re, im) = s
+            .iter()
+            .enumerate()
+            .fold((0.0f64, 0.0f64), |(re, im), (k, x)| {
+                let a = f64::from(w) * k as f64;
+                (re + f64::from(*x) * a.cos(), im + f64::from(*x) * a.sin())
+            });
+        (2.0 * (re * re + im * im).sqrt() / s.len() as f64) as f32
     }
 
     #[test]
@@ -298,6 +370,7 @@ mod tests {
         let sound = EngineSound {
             layers: vec![("sweep".into(), Pedal::Accel, sine_sweep())],
             idle: Vec::new(),
+            mix: mix(),
         };
         let mut e = Engine::new(sound, 800.0, 48_000);
         for rpm in [1500.0, 2400.0, 3600.0] {
@@ -321,6 +394,7 @@ mod tests {
         let sound = EngineSound {
             layers: vec![("sweep".into(), Pedal::Accel, sine_sweep())],
             idle: vec![("idle".into(), idle)],
+            mix: mix(),
         };
         let mut e = Engine::new(sound, 800.0, 48_000);
         let at_idle = listen(&mut e, 800.0);
@@ -332,6 +406,51 @@ mod tests {
         let mut out = vec![0.0; 100];
         e.render(f32::NAN, f32::INFINITY, &mut out);
         assert!(out.iter().all(|s| s.is_finite()));
+    }
+
+    /// The engine load follows the throttle and each layer is as loud as its load
+    /// curve says: an accelerating layer (one wave a cycle) rising with the load, a
+    /// decelerating one (two waves a cycle) falling.
+    #[test]
+    fn each_layer_follows_its_load_curve() {
+        let mut twice = sine_sweep();
+        for w in twice.grains.windows(2) {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            for (k, s) in twice.wave.samples[a..b].iter_mut().enumerate() {
+                let phase = k as f32 / (b - a) as f32 * 2.0 * std::f32::consts::TAU;
+                *s = (phase.sin() * 16_000.0) as i16;
+            }
+        }
+        let mut m = mix();
+        let by_load = |from: f32, to: f32| LayerMix {
+            db: 0.0,
+            rpm_db: Vec::new(),
+            load: RaceCurve::line([-1.0, 1.0], from, to),
+            by_throttle: false,
+        };
+        assert!(m.insert("car_accel_eng_tone", by_load(0.0, 1.0)));
+        assert!(m.insert("car_decel_eng_tone", by_load(1.0, 0.0)));
+        let sound = EngineSound {
+            layers: vec![
+                ("car_accel_eng_tone".into(), Pedal::Accel, sine_sweep()),
+                ("car_decel_eng_tone".into(), Pedal::Decel, twice),
+            ],
+            idle: Vec::new(),
+            mix: m,
+        };
+        let mut e = Engine::new(sound, 800.0, 48_000);
+        let rpm = 2400.0;
+        let (one, two) = (rpm / 120.0, rpm / 60.0);
+        let levels = |s: &[f32]| (amplitude(s, 48_000.0, one), amplitude(s, 48_000.0, two));
+        // Full throttle: load 1, the accelerating layer alone.
+        let (a, d) = levels(&listen_at(&mut e, rpm, 1.0));
+        assert!(a > 0.05 && d < a * 0.02, "{a} {d}");
+        // Half throttle: load 0.5, three quarters against a quarter.
+        let (a, d) = levels(&listen_at(&mut e, rpm, 0.5));
+        assert!((a / d - 3.0).abs() < 0.3, "{a} {d}");
+        // Shut: overrun, load -1, the decelerating layer alone.
+        let (a, d) = levels(&listen_at(&mut e, rpm, 0.0));
+        assert!(d > 0.05 && a < d * 0.02, "{a} {d}");
     }
 
     /// The GT-R's engine from the store `NFSH_STORE` points at: its mix's cycle (two
@@ -366,5 +485,55 @@ mod tests {
             rms(&low),
             rms(&high)
         );
+    }
+
+    /// The GT-R's engine at idle, mid and redline, on and off the throttle: only the
+    /// idle recordings at idle, the accelerating layers alone at full throttle, the
+    /// decelerating ones louder off it, and louder as the rpm rises. Its levels are
+    /// printed (`--nocapture`) for DECISIONS.
+    #[test]
+    fn the_gtrs_mix_at_idle_mid_and_redline() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
+        let pedals: Vec<Pedal> = sound.layers.iter().map(|l| l.1).collect();
+        let names: Vec<String> = sound.layers.iter().map(|l| l.0.clone()).collect();
+        let mut e = Engine::new(sound, 1100.0, 48_000);
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let level = |e: &mut Engine, rpm: f32, throttle: f32| {
+            let s = listen_at(e, rpm, throttle);
+            let gains: Vec<String> = (e.layers.iter().zip(&names))
+                .map(|(l, n)| format!("{}={:.2}", n.trim_start_matches("nissan_gtr_2017_"), l.gain))
+                .collect();
+            let idle: Vec<String> = e.idle.iter().map(|i| format!("{:.2}", i.gain)).collect();
+            println!(
+                "{rpm} rpm, throttle {throttle}: rms {:.3} | {} | idle {}",
+                rms(&s),
+                gains.join(" "),
+                idle.join(" ")
+            );
+            rms(&s)
+        };
+        let sum = |e: &Engine, p: Pedal| -> f32 {
+            (e.layers.iter().zip(&pedals))
+                .filter(|(_, q)| **q == p)
+                .map(|(l, _)| l.gain)
+                .sum()
+        };
+        let idle = level(&mut e, 1100.0, 0.0);
+        assert!(sum(&e, Pedal::Accel) + sum(&e, Pedal::Decel) < 1e-3);
+        assert!(e.idle.iter().all(|i| i.gain > 0.1) && idle > 0.005);
+        let mid = level(&mut e, 3750.0, 1.0);
+        assert!(sum(&e, Pedal::Decel) < 1e-3 && sum(&e, Pedal::Accel) > 2.0);
+        assert!(e.idle.iter().all(|i| i.gain < 1e-3));
+        let _ = level(&mut e, 3750.0, 0.0);
+        assert!(sum(&e, Pedal::Decel) > sum(&e, Pedal::Accel));
+        let top = level(&mut e, 6400.0, 1.0);
+        let _ = level(&mut e, 6400.0, 0.0);
+        assert!(idle < mid && mid < top, "{idle} {mid} {top}");
+        assert!(top < 0.5);
     }
 }

@@ -3101,3 +3101,47 @@ gradient or a failed one takes the air's light and is listed). Headless shots of
 (4095,250,2650,10,-6, two rings) the far hills go from grey (50, 57, 57%) to teal (44,
 64, 58%), 4.7% over the frame; at midday 3.0%; from 88 m (4095,88,2650,10,-12) 0.9% at
 night and 0.04% at midday. Settles the later file's "distant haze" item.
+
+## 2026-12-06: The engine's mix from its patch
+
+`nfsh view --drive` mixes the car's engine recordings as its `_engineexhaust` patch says
+(`crates/frostbite/src/engine_patch.rs`, FORMATS "The mix"), in place of 0.79.0's equal
+weights (2026-12-04 "The driven car's engine sound"). Heat isn't run: the wiring was read
+from the shared graph's nodes and every number comes from the car's configuration over
+it. The calls below were decided by Claude, pending review.
+
+- **The wiring is written out, the numbers are read.** The graph has 1,163 nodes; nfsh
+  doesn't run it. Each layer's gain path (trims, rpm curves in decibels, load curve, fade
+  in) was traced once and is coded per layer, reading the curves by their node GUIDs and
+  the values by name hash, so another car's curves and trims come through unchanged. A
+  car whose recordings the patch doesn't name plays them at 0 dB.
+- **The load is the throttle when open, -1 when shut**: Heat's game code sets
+  `IN_EngineLoad` and isn't read. Overrun at a shut throttle is what the decel curves
+  expect (full at -1, gone near +0.5). The speed term the patch adds to it isn't fed (the
+  engine isn't given the speed). The load follows at the patch's rates (up 15, down 50 a
+  second).
+- **The curves are Béziers** with handles a third of the tangent times the segment
+  (FORMATS): the one reading under which the GT-R's designed curves (a steep end
+  tangent of 3.2) stay inside 0..1.
+- **Left at their defaults**: the unnamed "tier" parameter (0), the noise-tier switch (the
+  car's own exhaust noise only), the mixer and master gains common to every layer, the
+  trigger envelopes (at sustain), the exhaust side-chain and the intake's jitter (0 dB).
+- **The level**: the sum is scaled by 0.5 and limited by `tanh` as before; the GT-R at
+  redline and full throttle has an rms of 0.17, room left for the skids and blows.
+- **Checked**: unit tests of the curves (a line, flat tangents easing, held ends), the
+  layer names and the hashes; a store test reads the GT-R's mix (1,100 to 6,400 rpm, idle
+  fade 0.2, idle pitch 0.1; the accel engine tone at -1 dB at the top, -13 at idle and
+  silent with no load; the decel exhaust tone at 0 dB at the top off the throttle, -5 at
+  idle, gone under load); a synthetic engine follows its load curves (full throttle the
+  accel layer alone, half three to one, shut the decel layer alone). The GT-R rendered
+  headless into a buffer (`the_gtrs_mix_at_idle_mid_and_redline`):
+
+  | rpm, throttle | rms | layers |
+  |---------------|-----|--------|
+  | 1,100, 0 | 0.019 | idle renders only (eng 0.22, exh 0.56) |
+  | 3,750, 1 | 0.123 | accel: eng 0.54, exh tone 0.75, exh noise 0.63, intake 1.0 |
+  | 3,750, 0 | 0.055 | decel: eng 0.46, exh tone 0.75, exh noise 0.39; accel exh tone 0.15 |
+  | 6,400, 1 | 0.174 | accel: eng 0.89, exh tone 1.0, exh noise 0.71, intake 1.0 |
+  | 6,400, 0 | 0.097 | decel: eng 0.63, exh tone 1.0, exh noise 0.56; accel exh tone 0.20 |
+
+  Not heard live (no window or device opened unattended).

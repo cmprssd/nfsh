@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.108.0] - 2026-12-06
+
+### Changed
+
+- **The engine mixes as its sound patch says**: each of the car's engine and exhaust
+  recordings plays at the gain Heat's patch gives it for the rpm and the engine load
+  (the car's own trims and curves over the shared graph's), in place of every layer at
+  the same weight. Off the throttle the overrun recordings take over, with a little of
+  the exhaust left; the intake follows the throttle; near idle only the idle renders
+  play, fading out over the first fifth of the rev range for the GT-R, and rising a
+  tenth in pitch by twice the idle rpm.
+
 ## [0.107.0] - 2026-12-06
 
 ### Changed

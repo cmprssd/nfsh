@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::ebx::{Partition, Value};
+use crate::engine_patch::EngineMix;
 use crate::level::{elements, field};
 use crate::reader::Reader;
 use crate::store::{Store, guid_order};
@@ -250,18 +251,20 @@ pub enum Pedal {
     Decel,
 }
 
-/// A car's engine sound: its Octane layers and its idle recordings.
+/// A car's engine sound: its Octane layers, its idle recordings and how loud each
+/// plays.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineSound {
     /// Each layer's asset name and pedal.
     pub layers: Vec<(String, Pedal, Octane)>,
     pub idle: Vec<(String, Wave)>,
+    pub mix: EngineMix,
 }
 
 impl EngineSound {
     /// Reads the engine sound of `car` (a vehicle name, e.g. `car_nissan_gtr_2017`)
     /// from `store`: the Octane assets and idle renders its `_engineexhaust` patch
-    /// imports.
+    /// imports, and the mix it configures.
     pub fn read(store: &Store, car: &str) -> Result<Self> {
         let car = car.to_lowercase();
         let short = car.strip_prefix("car_").unwrap_or(&car);
@@ -286,6 +289,7 @@ impl EngineSound {
         let mut sound = Self {
             layers: Vec::new(),
             idle: Vec::new(),
+            mix: EngineMix::read(store, &p).map_err(|e| crate::Error(format!("{name}: {e}")))?,
         };
         for n in names {
             let leaf = n.rsplit('/').next().unwrap_or(&n).to_owned();
@@ -586,6 +590,24 @@ mod tests {
             idle.contains(&("nissan_gtr_2017_idle_exh", 48_000, 390_237)),
             "{idle:?}"
         );
+        // Its patch: 1,100 to 6,400 rpm, the idle fading out over the first fifth.
+        let m = &s.mix;
+        assert_eq!((m.idle_rpm, m.max_rpm, m.idle_pitch), (1100.0, 6400.0, 0.1));
+        assert_eq!((m.fade_in.input[1], m.idle_fade.input[1]), (0.1, 0.2));
+        assert!((m.idle_fade.at(0.0) - 1.0).abs() < 1e-3 && m.idle_fade.at(0.2) < 1e-3);
+        // The accelerating engine: its trim (-1 dB), -12 dB at idle rising to 0 at
+        // the top, silent with no load.
+        let eng = m.layer("nissan_gtr_2017_accel_eng_tone").unwrap();
+        let db = |g: f32| 20.0 * g.log10();
+        assert!((db(eng.gain(1.0, 1.0, 1.0)) + 1.0).abs() < 0.01);
+        assert!((db(eng.gain(0.0, 1.0, 1.0)) + 13.0).abs() < 0.01);
+        assert_eq!(eng.gain(1.0, 0.0, 0.0), 0.0);
+        // The decelerating exhaust: full off the throttle, from -5 dB at idle (the
+        // exhaust's floor) to 0 at the top; gone under full load.
+        let exh = m.layer("nissan_gtr_2017_decel_exh_tone").unwrap();
+        assert!(db(exh.gain(1.0, -1.0, 0.0)).abs() < 0.01);
+        assert!((db(exh.gain(0.0, -1.0, 0.0)) + 5.0).abs() < 0.01);
+        assert!(exh.gain(1.0, 1.0, 1.0) < 1e-3);
     }
 
     /// Heat's skid loops, blows, wind and scrape decode from the store `NFSH_STORE` points at.
