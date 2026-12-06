@@ -48,6 +48,10 @@ nfsh	0.103.0	frame_median_ms	12.83	BASELINE.md: The street lamps on the speedway
 nfsh	0.103.0	frame_low1_ms	16.63	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
 nfsh	0.104.0	frame_median_ms	13.08	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
 nfsh	0.104.0	frame_low1_ms	16.96	BASELINE.md: The street lamps on the speedway path (0.104.0, 2026-12-05)
+nfsh	0.104.0	frame_median_ms	13.11	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
+nfsh	0.104.0	frame_low1_ms	16.93	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
+nfsh	0.105.0	frame_median_ms	14.66	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
+nfsh	0.105.0	frame_low1_ms	18.39	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
 heat	-	load_warm_s	88.8	BASELINE.md: The original's half
 heat	-	frame_median_ms	114.0	BASELINE.md: The original's half (window, Low)
 nfsh	0.4.0	store_gib	28.07	SIZES.md: In short
