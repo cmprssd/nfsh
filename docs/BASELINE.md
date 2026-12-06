@@ -864,6 +864,23 @@ a2fe17e, which grades each frame with the clock's two times' LUTs (autopilot job
   would pay it once; that is a later task.
 - The load is unchanged (one 33 x 33 x 33 LUT a time of day).
 
+## Heat's fog on the speedway path (0.106.0, 2026-12-06)
+
+`bench/baseline.sh` (speedway, headless, midday, `RINGS=0`) on v0.105.0 and on PR #149's
+2ab2fc5, which fogs each fragment with the clock's two times' fog in place of the made-up
+haze (autopilot job 2026-12-06-005, the PC idle; a warm-up, then three runs each; the
+median of the three). Times in ms.
+
+| Release | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| 0.105.0 | 14.30 (70 FPS) | 14.68 | 17.74 | 18.42 | 20.23 | 9.43 (9.45, 9.43, 9.42) |
+| 0.106.0 | 15.16 (66 FPS) | 15.54 | 18.66 | 19.20 | 21.14 | 9.41 (9.45, 9.36, 9.41) |
+
+- **0.86 ms a frame more** (6%), every run against every run. Heat's fog is reckoned in
+  `zone.wgsl` for every fragment shaded, overdraw included, once for each of the clock's
+  two times; like the grading, doing it once per pixel after the scene would pay it once.
+- The load is unchanged; v0.105.0's numbers repeat the last section's within 0.02 ms.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

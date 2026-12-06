@@ -52,6 +52,8 @@ nfsh	0.104.0	frame_median_ms	13.11	BASELINE.md: The colour grading on the speedw
 nfsh	0.104.0	frame_low1_ms	16.93	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
 nfsh	0.105.0	frame_median_ms	14.66	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
 nfsh	0.105.0	frame_low1_ms	18.39	BASELINE.md: The colour grading on the speedway path (0.105.0, 2026-12-06)
+nfsh	0.106.0	frame_median_ms	15.54	BASELINE.md: Heat's fog on the speedway path (0.106.0, 2026-12-06)
+nfsh	0.106.0	frame_low1_ms	19.20	BASELINE.md: Heat's fog on the speedway path (0.106.0, 2026-12-06)
 heat	-	load_warm_s	88.8	BASELINE.md: The original's half
 heat	-	frame_median_ms	114.0	BASELINE.md: The original's half (window, Low)
 nfsh	0.4.0	store_gib	28.07	SIZES.md: In short
