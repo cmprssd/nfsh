@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.111.0] - 2026-12-06
+
+### Added
+
+- **The cops' liveries**: the chasing police cars wear Heat's police liveries, the teal
+  one by day and the black and white one by night, over the paint their livery sets.
+
+### Fixed
+
+- The Crown Vic and Charger cops have their hood, bumpers, fenders, doors, push bar and
+  light bar: their items name only their wheels, so the rest now comes from their body
+  slots' first meshes.
+
 ## [0.110.0] - 2026-12-06
 
 ### Added

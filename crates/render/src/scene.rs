@@ -57,6 +57,9 @@ pub enum Shading {
     /// One colour, linear RGB, no texture: a car's paint, calipers, rims, tyres and
     /// glass ([`car_look`]).
     Solid { colour: [f32; 3] },
+    /// A car's paint, linear RGB, under its livery: the texture's colour over it as
+    /// much as its alpha says, read at the third texture coordinates ([`car_look`]).
+    Livery { paint: [f32; 3] },
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
     /// The ground: the vertex colour (sRGB-encoded), with [`Scene::detail`]'s layers
@@ -328,7 +331,8 @@ pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
 
 /// How material `m` of a car's shader (`vehicles/shaders/...`) is drawn, with what it
 /// leaves to its shader filled in ([`frostbite::carshaders::Shaders::fill`]); `None`
-/// for any other shader. The paint is its `Ext_Carpaint_Diffuse`, calipers their
+/// for any other shader. The paint is its `Ext_Carpaint_Diffuse` under its livery
+/// (`Ext_T_Livery_Diffuse`, transparent but on the cops), calipers their
 /// `Ext_Caliper_Diffuse`, grilles their `DiffuseColor` or `Diffuse`, rims their
 /// `Ext_Rim_Main_Diffuse`, lights' glass the clear, red or orange glass colour its
 /// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), windows [`CAR_GLASS`], tyres [`CAR_RUBBER`], each one colour;
@@ -356,7 +360,19 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
     let coloured = |names: &[&str]| vector(names).and_then(solid);
     let by = |param: &str| m.texture(param).map(CarLook::colour);
     if name.contains("carpaint") {
-        return coloured(&["Ext_Carpaint_Diffuse"]);
+        let paint = vector(&["Ext_Carpaint_Diffuse"])?;
+        return Some(match m.texture(frostbite::carshaders::LIVERY) {
+            Some(t) => CarLook {
+                texture: Some(t),
+                shading: Shading::Livery { paint },
+                second: false,
+            },
+            None => CarLook {
+                texture: None,
+                shading: Shading::Solid { colour: paint },
+                second: false,
+            },
+        });
     }
     if name.starts_with("cs_pbr_caliper_") {
         return coloured(&["Ext_Caliper_Diffuse"]);
@@ -776,6 +792,8 @@ fn add_model(
         let shading = match s.shading {
             // One colour needs no texture.
             Shading::Solid { .. } => s.shading,
+            // Paint without its livery's map or coordinates is the paint alone.
+            Shading::Livery { paint } if texture.is_none() => Shading::Solid { colour: paint },
             // What has no texture is drawn plain grey.
             _ if texture.is_none() => Shading::Colour,
             // The height is in the normal map, which needs the frame.
@@ -1091,13 +1109,23 @@ fn lod_sections(
 
             let (layers, normal_map) = match (look, material) {
                 (Some((_, Shading::Asphalt(_))), Some(m)) => (asphalt_layers(m, noise), None),
-                (Some((_, Shading::Grey { .. } | Shading::Solid { .. })), _) => ([None; 6], None),
+                (
+                    Some((
+                        _,
+                        Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. },
+                    )),
+                    _,
+                ) => ([None; 6], None),
                 (Some((_, Shading::Vista)), Some(m)) => ([None; 6], m.texture("_NT")),
                 _ => ([None; 6], material.and_then(|m| m.texture("Normal"))),
             };
             Some(lod.section(s, data).map(|mut geometry| {
                 if second && geometry.uvs2.is_some() {
                     geometry.uvs = geometry.uvs2.take();
+                }
+                // The livery is laid out on the third coordinates (TEXCOORD2).
+                if matches!(look, Some((_, Shading::Livery { .. }))) {
+                    geometry.uvs = geometry.uvs3.clone();
                 }
                 Section {
                     lod: k,
@@ -1189,6 +1217,22 @@ mod tests {
         assert_eq!(
             look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &paint),
             solid([0.443, 0.086, 0.01])
+        );
+        // Under its livery, read at the third coordinates.
+        let mut liveried = paint.clone();
+        liveried.textures.push(TextureParameter {
+            name: frostbite::carshaders::LIVERY.into(),
+            texture: Some([8; 16]),
+        });
+        assert_eq!(
+            look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &liveried),
+            Some((
+                Some([8; 16]),
+                Shading::Livery {
+                    paint: [0.443, 0.086, 0.01]
+                },
+                false
+            ))
         );
         let caliper = m(&[("Ext_Caliper_Diffuse", [0.3, 0.1, 0.0, 1.0])], &[]);
         assert_eq!(
@@ -2054,7 +2098,7 @@ mod tests {
             count[match d.shading {
                 Shading::Colour | Shading::Ground | Shading::Parallax(_) => 0,
                 Shading::Cutout | Shading::Vista => 1,
-                Shading::Grey { .. } | Shading::Solid { .. } => 2,
+                Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
                 Shading::Decal { .. } => 4,
             }] += 1;

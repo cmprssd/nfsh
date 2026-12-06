@@ -360,8 +360,13 @@ fn linear(x: f32) -> f32 {
 }
 
 // The texture's colour, or its red as grey (tint.w 1), times the tint; the tint alone
-// (tint.w 2: one colour, scene.rs Shading::Solid).
+// (tint.w 2: one colour, scene.rs Shading::Solid); the tint under the texture's
+// colour as much as its alpha (tint.w 3: a car's paint under its livery,
+// Shading::Livery).
 fn albedo(c: vec4<f32>) -> vec3<f32> {
+    if look.tint.w > 2.5 {
+        return mix(look.tint.rgb, c.rgb, c.a);
+    }
     if look.tint.w > 1.5 {
         return look.tint.rgb;
     }

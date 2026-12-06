@@ -68,6 +68,7 @@ impl Pass {
             Shading::Colour
             | Shading::Grey { .. }
             | Shading::Solid { .. }
+            | Shading::Livery { .. }
             | Shading::Parallax(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground => Self::Ground,
@@ -82,7 +83,7 @@ impl Pass {
 #[repr(C)]
 struct Look {
     /// Multiplies the colour; `w` is 1 when the colour is the texture's red as grey,
-    /// 2 when it is this alone.
+    /// 2 when it is this alone, 3 when it is under the texture by its alpha.
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
     select: [f32; 4],
@@ -157,6 +158,7 @@ impl Look {
             Shading::Colour | Shading::Cutout | Shading::Ground => {}
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
+            Shading::Livery { paint } => look.tint = rgb(paint, 3.0),
             // The program cuts where alpha (0.76 + 0.24 noise) is under 0.585, the
             // noise a dither; at the noise's middle, alpha under 0.585 / 0.88.
             Shading::Vista => look.cut = [0.585 / 0.88, 1.0, 0.0, 0.0],

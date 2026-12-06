@@ -98,7 +98,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
 - `vehicle.rs`: a car's ebx: its body mesh, handling (mass, wheelbase, top speed, steering lock),
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
-  sub-items matched to the blueprint's slots), paint; the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
+  sub-items matched to the blueprint's slots; a cop's bare body slots their first mesh), paint;
+  the cops' liveries (`police_livery`, `template_paint`); the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
   `read_in` for a variant in its model's folder.
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
