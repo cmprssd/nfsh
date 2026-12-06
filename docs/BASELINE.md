@@ -881,6 +881,26 @@ median of the three). Times in ms.
   two times; like the grading, doing it once per pixel after the scene would pay it once.
 - The load is unchanged; v0.105.0's numbers repeat the last section's within 0.02 ms.
 
+## The fog gradient on the speedway path (0.107.0, 2026-12-06)
+
+`bench/baseline.sh` (speedway, headless, midday, `RINGS=0`) on v0.106.0 and on PR #150's
+1f55e23, which colours the fog by each time's sky gradient along the view ray (autopilot
+job 2026-12-06-008, the PC idle; a warm-up, then three runs each; the median of the
+three). Times in ms.
+
+| Release | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| 0.106.0 | 15.16 (66 FPS) | 15.57 | 18.65 | 19.19 | 21.60 | 9.43 (9.40, 9.43, 9.43) |
+| 0.107.0 | 16.43 (61 FPS) | 16.81 | 20.17 | 20.61 | 22.55 | 9.44 (9.47, 9.39, 9.44) |
+
+- **1.27 ms a frame more** (8%), every run against every run. The gradient's bearing and
+  elevation (an `atan2`, an `asin`) and a texture read are paid in `zone.wgsl` for every
+  fragment shaded, overdraw included, and twice while the clock blends two times. With
+  the fog (0.106.0) and the grading (0.105.0), the look's per-fragment work has cost 3.7
+  ms since 0.104.0; moving fog and grading to one pass per pixel after the scene is the
+  next step back (the later file).
+- The load is unchanged; v0.106.0's numbers repeat the last section's within 0.03 ms.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

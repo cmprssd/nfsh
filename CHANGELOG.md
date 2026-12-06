@@ -14,6 +14,8 @@ All notable changes are listed here. The format follows
   gradient along the view ray (Heat's `FogGradientEnable`), exposed as the sky is, so
   at night the far hills and city fade into the teal of the sky's horizon instead of
   grey. A time without a gradient keeps the light in the air.
+- The fog gradient costs 1.27 ms a frame on the speedway path (16.81 ms median, from
+  15.57).
 
 ## [0.106.0] - 2026-12-06
 
