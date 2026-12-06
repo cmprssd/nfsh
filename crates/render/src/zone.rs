@@ -361,7 +361,7 @@ pub struct ZoneRenderer {
     /// buffers.
     lamp_layout: vk::DescriptorSetLayout,
     lamp_set: vk::DescriptorSet,
-    lamp_buffers: Option<[Buffer; 2]>,
+    lamp_buffers: Option<[Buffer; 3]>,
     sampler: vk::Sampler,
     pool: vk::DescriptorPool,
     /// One per combination of images the draws use ([`ImageSet`]).
@@ -567,6 +567,7 @@ impl ZoneRenderer {
         let lamp_bindings = [
             storage(0),
             storage(1),
+            storage(3),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(2)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
@@ -692,7 +693,7 @@ impl ZoneRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
-                descriptor_count: 2,
+                descriptor_count: 3,
             },
         ];
         r.pool = unsafe {
@@ -792,12 +793,19 @@ impl ZoneRenderer {
             r.looks = Some(buffer);
         }
 
-        // The lamps: always a set, with one dark light where the zone has none.
+        // The lamps: always a set, with one dark light where the zone has none; and
+        // the times' fogs beside them, with no fog where there are none.
         let (lamps, grid) = crate::lamps::grid(&scene.lights);
+        let fogs = if scene.fogs.is_empty() {
+            vec![crate::fog::Fog::NONE]
+        } else {
+            scene.fogs.clone()
+        };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let buffers = [
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&lamps))?,
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&grid))?,
+            Buffer::upload(gpu, usage, bytemuck::cast_slice(&fogs))?,
         ];
         let layouts = [r.lamp_layout];
         r.lamp_set = unsafe {
@@ -807,14 +815,14 @@ impl ZoneRenderer {
                     .set_layouts(&layouts),
             )?[0]
         };
-        for (binding, b) in buffers.iter().enumerate() {
+        for (binding, b) in [0, 1, 3].into_iter().zip(&buffers) {
             let info = [vk::DescriptorBufferInfo::default()
                 .buffer(b.buffer)
                 .offset(0)
                 .range(vk::WHOLE_SIZE)];
             let write = vk::WriteDescriptorSet::default()
                 .dst_set(r.lamp_set)
-                .dst_binding(binding as u32)
+                .dst_binding(binding)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };

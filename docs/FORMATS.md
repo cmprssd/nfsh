@@ -1700,7 +1700,42 @@ sRGB-encoded, after brightness, contrast about 0.5 and saturation about the Rec.
 luma (DECISIONS 2026-12-05, "colour grading").
 
 The post effects' other components (bloom's weights and colours in their
-`TonemapComponentData`, vignette, film grain, lens flares, their fog) are not read.
+`TonemapComponentData`, vignette, film grain, lens flares) are not read; their fog is
+"Fog" below.
+
+### Fog
+
+Read by `frostbite::lighting::Fog` (2026-12-06). Each time's neutral visual environment
+sets its `FogComponentData` (`PropertyOverrides` lists 16 to 27 fields); its post
+effects' fog lists only `Enable` (midday's, on) or nothing, so the neutral one's
+values stand. A field is taken from the highest-priority environment that lists it,
+else from the neutral one, whose unlisted fields are the defaults.
+
+| field | midday | night | low sun |
+|-------|-------:|------:|--------:|
+| `Start`, `End` (m) | 100, 8,000 | 50, 3,200 | 150, 13,000 |
+| `Curve` | (2.233, -2.123, 0.809, -0.042) | (-0.460, 1.483, -0.035, 0.010) | (0.278, -0.812, 1.520, 0.012) |
+| `HeightFogEnable` | true | true | true |
+| `HeightFogStart`, `HeightFogEnd` (m) | 100, 3,500 | 0, 700 (default start) | 200, 3,500 |
+| `HeightFogCurve` | (2.481, -2.729, 1.280, -0.004) | (0, 0, 0, 1), the default | (5.111, -7.210, 3.503, -0.274) |
+| `HeightFogAltitude`, `HeightFogDepth` (m) | 0, 110 | 150, 200 | 0, 110 |
+| `HeightFogVisibilityRange` (m) | 2,000 | 5,500 | 2,000 |
+| `HeightFogFollowCamera` | 1 | 1 | 1 |
+| `FogColorEnable` | false | false | false |
+| `FogGradientEnable` | true | true | true |
+
+`FogDistanceMultiplier` is 1 throughout. A curve's (x, y, z, w) is read as
+x t³ + y t² + z t + w of the ramp t from `Start` to `End`: each rises from about 0 at
+t = 0 to about 1 at t = 1 (midday's to 0.88), and the default (0, 0, 0, 1) is 1
+throughout, which only this reading makes a no-op curve. The night sets `FogColor`
+(0.49, 0.67, 1.26), `FogColorStart` 200, `FogColorEnd` 2,000 and a `FogColorCurve`,
+but overrides `FogColorEnable` to false. How nfsh reckons the fog from these
+(DECISIONS 2026-12-06, "fog"): the depth fog is the curve of the ramp; the height
+fog's layer is full below `HeightFogAltitude` (plus the eye's height times
+`HeightFogFollowCamera`) and thins linearly to nothing `HeightFogDepth` above it, a
+line through it fading as e^(-3.912 d ρ / `HeightFogVisibilityRange`), times its
+curve. Not read: the participating media (`ParticipatingMediaEnable` is false), the
+forward light scattering, the transparency fade.
 
 ### Lights
 

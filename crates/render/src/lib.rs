@@ -3,6 +3,7 @@
 
 pub mod camera;
 pub mod cull;
+pub mod fog;
 pub mod frame;
 pub mod gpu;
 pub mod grade;

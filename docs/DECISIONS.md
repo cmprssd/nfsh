@@ -3028,3 +3028,43 @@ path two points past the last it reached, facing along it, at rest, and the log 
 where. The player is never moved. Safest choice: a race always ends, whatever a car
 meets, and a rival that never sticks is untouched.
 
+
+## 2026-12-06: fog (decided by Claude, pending review)
+
+nfsh's made-up distance haze (`1 - e^(-d / 5000 m)`) is replaced by each time's
+`FogComponentData` (FORMATS "Fog"), read by `frostbite::lighting::Fog` and reckoned in
+`zone.wgsl`'s `fog_of`. Heat isn't run, so how its values are turned into fog is
+ours, chosen to follow what the data itself shows:
+
+- **Layers**: each field comes from the highest-priority environment whose fog lists
+  it in `PropertyOverrides`, else from the neutral one. Today the post effects list
+  only `Enable`, so this changes nothing, but a later environment that sets more
+  will be read correctly.
+- **Curves** are x t³ + y t² + z t + w of the ramp from start to end, kept in [0, 1]:
+  all three times' curves then rise from 0 to about 1 over their ramp, and the default
+  (0, 0, 0, 1) is a flat 1. Read the other way round (x + y t + …) they would not.
+- **The height fog** is full below its altitude and thins linearly to nothing over its
+  depth; a line through it fades as e^(-3.912 d ρ̄ / visibility range), with ρ̄ the
+  layer's mean density along the line (worked out exactly), so the visibility range
+  is where a dark object keeps 2% of its contrast (Koschmieder). `HeightFogFollowCamera`
+  (1 at every time) raises the altitude by the eye's height. Its curve multiplies it.
+- **Depth and height fog are combined** as two layers of air: what one lets through,
+  the other fogs, `1 - (1 - a)(1 - b)`.
+- **Its colour stays the light in the air** (sky light and sun, as the haze's was):
+  no time enables `FogColor`, and `FogGradientEnable` reads as the fog taking the sky's
+  colour, which the zone shader doesn't have yet. At night this washes the far city
+  towards grey where the sky's horizon is teal; the sky's gradient as the fog's colour
+  is the next task.
+- **The sky isn't fogged**: at its infinite distance the depth fog would cover the
+  panorama with the fog's colour, and its photograph already holds the far haze.
+- **On the GPU**: the three times' fogs are a storage buffer beside the lamps (4
+  vec4 each, `render::fog`), indexed by the same two times and share as the grading,
+  so the push constants stay at 128 bytes and nothing is uploaded per frame.
+
+Checked: unit tests (the fog grows with distance, the layer's mean density, nonsense
+in gives no fog, the shader's packing) and a store test reading the three times'
+values. Headless shots of zone 494: at the camera 4095,88,2650,10,-12 the nearby
+streets change little (mean absolute difference 1.2% at night, 0.6% at midday, as
+the old haze took about as much at 400 m); from 250 m up (4095,250,2650,10,-6, two
+rings) the night's layer hides the far hills and the sea's edge (5.0%), midday's
+lies faint along the ground (0.4%).
