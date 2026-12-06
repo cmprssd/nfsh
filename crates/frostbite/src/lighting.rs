@@ -500,6 +500,9 @@ pub struct Fog {
     pub height_depth: f32,
     pub height_visibility: f32,
     pub height_follow_camera: f32,
+    /// `FogGradientEnable`: the fog takes the sky gradient's colour along the view
+    /// ray (when false, the light in the air).
+    pub gradient: bool,
 }
 
 impl Fog {
@@ -518,6 +521,7 @@ impl Fog {
         height_depth: 0.0,
         height_visibility: 0.0,
         height_follow_camera: 0.0,
+        gradient: false,
     };
 
     /// Reads the fog of visual environments laid over each other, `layers` from the
@@ -578,6 +582,7 @@ impl Fog {
             height_depth: f("HeightFogDepth")?,
             height_visibility: f("HeightFogVisibilityRange")?,
             height_follow_camera: f("HeightFogFollowCamera")?,
+            gradient: b("FogGradientEnable")?,
         })
     }
 

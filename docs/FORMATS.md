@@ -1734,7 +1734,9 @@ but overrides `FogColorEnable` to false. How nfsh reckons the fog from these
 fog's layer is full below `HeightFogAltitude` (plus the eye's height times
 `HeightFogFollowCamera`) and thins linearly to nothing `HeightFogDepth` above it, a
 line through it fading as e^(-3.912 d ρ / `HeightFogVisibilityRange`), times its
-curve. Not read: the participating media (`ParticipatingMediaEnable` is false), the
+curve. With `FogGradientEnable` the fog's colour is the time's `SkyGradientTexture`
+("Sky") along the view ray, times `LuminanceScale` (DECISIONS 2026-12-06, "fog
+gradient"). Not read: the participating media (`ParticipatingMediaEnable` is false), the
 forward light scattering, the transparency fade.
 
 ### Lights

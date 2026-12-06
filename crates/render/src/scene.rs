@@ -475,6 +475,9 @@ pub struct Scene {
     pub grades: Vec<u32>,
     /// Each time of day's fog, in the same order ([`crate::fog`]); none: no fog.
     pub fogs: Vec<crate::fog::Fog>,
+    /// Each fog's sky gradient (`TextureAsset` partition), in the same order; none
+    /// where the fog takes the light in the air ([`crate::fog::gradients`]).
+    pub fog_gradients: Vec<Option<[u8; 16]>>,
 }
 
 /// A mesh as [`build`] takes it: its sections, of all its LODs, and when they take

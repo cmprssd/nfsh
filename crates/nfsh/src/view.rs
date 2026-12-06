@@ -467,6 +467,23 @@ impl Times {
         }
     }
 
+    /// Each time's fog for the shader, coloured by its sky's gradient where it asks
+    /// for that and the time has one, with that gradient.
+    fn fog(&self) -> (Vec<nfsh_render::fog::Fog>, Vec<Option<[u8; 16]>>) {
+        (0..N)
+            .map(|i| {
+                let fog = nfsh_render::fog::Fog::of(&self.fogs[i]);
+                match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
+                    Some(s) => (
+                        fog.with_sky(&self.fogs[i], &sky::Look::new(s, &self.lightings[i])),
+                        s.gradient,
+                    ),
+                    None => (fog, None),
+                }
+            })
+            .unzip()
+    }
+
     /// Which times' skies a viewer at `o`'s clock needs: the one or two it is
     /// between, or all when the clock runs or the viewer can switch; none without a
     /// sky.
@@ -807,7 +824,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let times = Times::read(&store);
     scene.grades = times.grades.concat();
-    scene.fogs = times.fogs.iter().map(nfsh_render::fog::Fog::of).collect();
+    (scene.fogs, scene.fog_gradients) = times.fog();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
     if o.shot.is_some()
         && let Some(d) = &mut driving

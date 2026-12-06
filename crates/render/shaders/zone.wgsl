@@ -23,6 +23,8 @@ struct Push {
 
 var<immediate> push: Push;
 
+const PI: f32 = 3.14159265;
+
 // How a draw's colour comes from its texture (zone.rs, Look).
 struct Look {
     // Multiplies the colour; w = 1: the texture's red as grey; w = 2: this alone.
@@ -99,15 +101,19 @@ struct Lamp {
 // The grading's LUTs (grade.rs): 33 layers a time of day, one per blue step.
 @group(2) @binding(2) var grades: texture_2d_array<f32>;
 // Each time of day's fog (fog.rs): the depth fog's start and end and the height fog's,
-// their cubics, and the height fog's altitude, depth, extinction and how it follows
-// the eye.
+// their cubics, the height fog's altitude, depth, extinction and how it follows the
+// eye, and its sky gradient's scale to exposed light, bearing, and 1 in z where the
+// fog takes its colour.
 struct Fog {
     ramp: vec4<f32>,
     curve: vec4<f32>,
     height_curve: vec4<f32>,
     height: vec4<f32>,
+    sky: vec4<f32>,
 }
 @group(2) @binding(3) var<storage, read> fogs: array<Fog>;
+// The fogs' sky gradients, a layer each (fog.rs, gradients), as sky.wgsl's.
+@group(2) @binding(4) var fog_gradients: texture_2d_array<f32>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -246,21 +252,42 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
     let sun = max(dot(n, push.sun.xyz), 0.0);
     let ambient = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
     var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n));
-    // Heat's fog, the clock's two times blended, its colour the light falling on the
-    // air (none of the times sets its own: FogColorEnable is off).
+    // Heat's fog, the clock's two times blended, its colour each time's sky gradient
+    // along the view ray (FogGradientEnable; none sets its own colour, FogColorEnable
+    // is off), or where a time has none the light falling on the air.
     let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
     let d = length(to_eye);
-    var fog = fog_of(u32(push.eye.w % 4.0), d, world.y);
+    let ray = -to_eye / max(d, 1e-3);
+    let first = u32(push.eye.w % 4.0);
+    var fog = fog_of(first, d, world.y);
+    var tint = fog_colour(first, ray, air);
     if push.sun.w > 0.0 {
-        fog = mix(fog, fog_of(u32(floor(push.eye.w / 4.0)), d, world.y), push.sun.w);
+        let second = u32(floor(push.eye.w / 4.0));
+        fog = mix(fog, fog_of(second, d, world.y), push.sun.w);
+        tint = mix(tint, fog_colour(second, ray, air), push.sun.w);
     }
-    light = mix(light, air, fog);
+    light = mix(light, tint, fog);
     return vec4(graded(filmic(light)), alpha);
 }
 
 // x t³ + y t² + z t + w of `c`, kept in [0, 1].
 fn cubic(c: vec4<f32>, t: f32) -> f32 {
     return saturate(((c.x * t + c.y) * t + c.z) * t + c.w);
+}
+
+// The colour of time `time`'s fog seen along the unit ray `ray` from the eye: its sky
+// gradient there (u from the bearing less the sky's, v from the zenith down to the
+// nadir, as sky.wgsl's fs_sky), exposed; `air` for a time without one.
+fn fog_colour(time: u32, ray: vec3<f32>, air: vec3<f32>) -> vec3<f32> {
+    let i = min(time, arrayLength(&fogs) - 1u);
+    let f = fogs[i];
+    if f.sky.z <= 0.0 {
+        return air;
+    }
+    let bearing = atan2(ray.x, ray.z) / (2.0 * PI);
+    let elevation = asin(clamp(ray.y, -1.0, 1.0));
+    let uv = vec2(fract(bearing - f.sky.y), 0.5 - elevation / PI);
+    return textureSampleLevel(fog_gradients, filtered, uv, i32(i), 0.0).rgb * f.sky.x;
 }
 
 // The height fog layer's density (1 below 0, thinning to 0 at 1) integrated up to u.

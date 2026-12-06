@@ -60,3 +60,5 @@ nfsh	0.4.0	store_gib	28.07	SIZES.md: In short
 nfsh	0.26.0	store_gib	23.08	SIZES.md: In short
 nfsh	0.30.0	install_gib	18.89	SIZES.md: In short
 nfsh	0.30.0	install_bare_gib	4.91	SIZES.md: In short
+nfsh	0.107.0	frame_median_ms	16.81	BASELINE.md: The fog gradient on the speedway path (0.107.0, 2026-12-06)
+nfsh	0.107.0	frame_low1_ms	20.61	BASELINE.md: The fog gradient on the speedway path (0.107.0, 2026-12-06)
