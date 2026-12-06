@@ -27,7 +27,10 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
-  rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps).
+  rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; `start`, the
+  ignition; `set_overrun`, the exhaust customisation).
+- `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
+  lift's pops and backfires by chance each graph update, the ignition.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr;
   the rivals (`Rival`: driven along the race's path by `Follower`, `Unstick` off walls) and
@@ -107,6 +110,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load).
+- `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and
+  recording by rpm and overrun level; the click, the ignition).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), its spawn grid's slots
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection

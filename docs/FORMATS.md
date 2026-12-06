@@ -2092,7 +2092,50 @@ another parameter (the GT-R's 0.2); their pitch rises from 1 at idle by a parame
 GT-R's 0.1) at twice the idle rpm. Not read: the mixer sends and master gains common to
 every layer, the trigger envelopes, an exhaust side-chain, the intake's random jitter,
 the noise-tier switch (the car's own exhaust noise recording against two shared noise
-ramps) and the overrun, rev limiter, ignition and shutdown branches.
+ramps), and the one-shots (below).
+
+### The one-shots
+
+Worked out 2026-12-06 the same way; `frostbite::engine_shots` reads it. More names
+found by hash: the events `Start_Ignition`, `Start_Engine`, `Stop` and
+`IN_RevLimiterThrottleCut` (one per cut of the limiter), the inputs
+`IN_RevLimiterActive`, `IN_ExhaustCustomOverrun` (the player's exhaust customisation,
+0 stock), `IN_UpgradeLevelOverrun` and `IN_IsCop`, the trims `TRIM_Burble`,
+`TRIM_Backfire_RevLimiter`, `TRIM_BackfireUpshift`, `BackfireUpshiftProbability`, the
+assets `BackfireUpshift`, and the graph's own output events `OUT_Pop`, `OUT_Backfire`,
+`OUT_Backfire_Upshift` (for the exhaust's flames, not read).
+
+A sampler plays `Ignition` on `Start_Ignition` at `GAIN_Ignition` dB, the limiter's
+click (asset hash 3843076979) on each cut at an unnamed trim (hash 71462701; the
+base's -20), and `Shutdown_ENG` on `Stop` (the ENG trim and engine curve);
+`Shutdown_EXH` has its own. `Start_Engine` starts the idle (an envelope, 75 ms in).
+
+Two more samplers, taken in turn (a trigger restarts the one it lands on), play the
+pops and backfires: one asset switcher of six cases, its index set by whichever event
+passed last. Each event is a probability gate: its chance is a product of curves,
+times a scale-clamp of `IN_ExhaustCustomOverrun` (the base's -1..1 onto 0.25..2; the
+GT-R configures 0..1 onto 0..1.75, so a stock GT-R never pops). The overrun level is
+`IN_UpgradeLevelOverrun` plus the customisation times a parameter (hash 2149282104, 0);
+it picks each wave switcher's recording (three bands, at 0.35 and 0.65) and a trim per
+band (hashes 3057890367, 2412056086, 3441838312; the GT-R's -5, -5, -2). Every one also
+gains 0..3 dB with the customisation (and a ducking left out).
+
+| case | event | chance | recording | decibels |
+|------|-------|--------|-----------|----------|
+| 0 limiter pop | each cut, while `IN_RevLimiterActive` | curve by level | pop switcher `c809…` | `TRIM_Backfire_RevLimiter` |
+| 1 backfire | overrun, each update | curve by rpm (from 0.3) × by level | backfire switcher `8356…` | 0 |
+| 2 bite | overrun starting above half the rpm | a parameter (hash 3354087226, 0) | asset hash 554859752 (silence) | |
+| 3 falling pop | overrun, each update | rpm falling × curve by rpm × by level | pop switcher `6ec4…` | curve by rpm (-20..0) |
+| 4 upshift | the clutch re-engaging (its change ≤ -0.5) at throttle ≥ 0.5 and rpm ≥ 0.8 | `BackfireUpshiftProbability` (0) | `BackfireUpshift` (silence) | `TRIM_BackfireUpshift` |
+| 5 burble | overrun, each update | curve by rpm (from 0.1) × by level | pop switcher `6ec4…` | `TRIM_Burble` |
+
+Overrun is an event spammer, firing each update while the engine runs, the load is
+under -0.1 and the limiter's flag, through a filter (up 10, down 1 a second) and a
+two-way selector, reads off. Rpm falling: the change of the normalised rpm each update,
+low-passed at 2 Hz, between -1 and -0.001. A bite (case 2) passing disables the
+backfires until overrun starts again. The GT-R's pops and backfires are other cars'
+(`audio/cars/carboltons/overrun/...`: the Subaru WRX's in band 0), wave assets of up
+to 19 variations played at random, never the same twice running.
 
 ### EA-XAS
 

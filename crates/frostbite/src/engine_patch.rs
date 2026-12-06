@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value, name_hash};
+use crate::engine_shots::Shots;
 use crate::level::{elements, field};
 use crate::store::Store;
 use crate::{Result, bail};
@@ -173,6 +174,8 @@ pub struct EngineMix {
     /// How fast the load rises and falls, in units a second.
     pub load_attack: f32,
     pub load_release: f32,
+    /// The one-shots: pops, backfires, the limiter's click, the ignition.
+    pub shots: Shots,
     layers: HashMap<(Option<bool>, Part, bool), LayerMix>,
 }
 
@@ -214,6 +217,7 @@ impl EngineMix {
             idle_pitch: 1.0,
             load_attack: 1000.0,
             load_release: 1000.0,
+            shots: Shots::default(),
             layers,
         }
     }
@@ -238,10 +242,26 @@ impl EngineMix {
                 c.points = points;
             }
         }
+        // A scale-clamp's configuration replaces its ranges.
+        for (guid, [in_min, in_max, out_min, out_max]) in config.scales {
+            curves.insert(guid, RaceCurve::line([in_min, in_max], out_min, out_max));
+        }
         for (hash, v) in config.values {
             values.insert(hash, v);
         }
-        Ok(build(&values, &curves))
+        let name = |part: &[u8; 16]| -> Option<String> {
+            let at = store.partitions(part).ok()?.next()?;
+            Some(store.ebx_at(at)?.1.name.to_lowercase())
+        };
+        let assets: HashMap<u32, String> = (config.assets.iter())
+            .filter_map(|(&h, p)| Some((h, name(p)?)))
+            .collect();
+        let waves: HashMap<[u8; 16], Vec<String>> = (config.waves.iter())
+            .map(|(&g, ps)| (g, ps.iter().filter_map(&name).collect()))
+            .collect();
+        let mut mix = build(&values, &curves);
+        mix.shots = crate::engine_shots::build(&values, &curves, &assets, &waves);
+        Ok(mix)
     }
 }
 
@@ -288,6 +308,25 @@ fn defaults(
                 ) {
                     values.entry(h as u32).or_insert(v as f32);
                 }
+            }
+            "ScaleClampNodeData" => {
+                let Some(guid) = inst.guid else { continue };
+                let port = |name: &str| -> Result<f32> {
+                    match field(p, o, name)? {
+                        Some(Value::Struct(s)) => {
+                            Ok(number(field(p, s, "UnconnectedValue")?).map_or(0.0, |v| v as f32))
+                        }
+                        _ => Ok(0.0),
+                    }
+                };
+                curves.insert(
+                    guid,
+                    RaceCurve::line(
+                        [port("InMin")?, port("InMax")?],
+                        port("OutMin")?,
+                        port("OutMax")?,
+                    ),
+                );
             }
             "RaceCurveNodeData" => {
                 let Some(guid) = inst.guid else { continue };
@@ -352,6 +391,12 @@ fn number(v: Option<Value>) -> Option<f64> {
 struct Config {
     values: HashMap<u32, f32>,
     curves: HashMap<[u8; 16], Vec<CurvePoint>>,
+    /// Scale-clamp nodes' ranges (in min, in max, out min, out max), by node.
+    scales: HashMap<[u8; 16], [f32; 4]>,
+    /// Asset parameters' assets, by name hash, as the partitions they are.
+    assets: HashMap<u32, [u8; 16]>,
+    /// Wave switchers' waves, by node, as partitions.
+    waves: HashMap<[u8; 16], Vec<[u8; 16]>>,
 }
 
 impl Config {
@@ -359,6 +404,9 @@ impl Config {
         let mut config = Self {
             values: HashMap::new(),
             curves: HashMap::new(),
+            scales: HashMap::new(),
+            assets: HashMap::new(),
+            waves: HashMap::new(),
         };
         let Some(root) = p.instances.first() else {
             bail!("{}: no instances", p.name);
@@ -420,15 +468,47 @@ impl Config {
                 }
             }
             "RaceCurveNodeConfigData" => {
-                let node = match field(p, o, "Node")? {
-                    Some(Value::Class(Ref::Import(i))) => p.imports.get(i).map(|i| i.instance),
-                    Some(Value::Class(Ref::Internal(i))) => p.instances.get(i).and_then(|x| x.guid),
-                    _ => None,
-                };
-                if let Some(node) = node {
+                if let Some(node) = node(p, o)? {
                     let pts = points(p, o)?;
                     if !pts.is_empty() {
                         self.curves.entry(node).or_insert(pts);
+                    }
+                }
+            }
+            "ScaleClampNodeConfigData" => {
+                let f = |n: &str| -> Result<Option<f32>> {
+                    Ok(number(field(p, o, n)?)
+                        .map(|v| v as f32)
+                        .filter(|v| v.is_finite()))
+                };
+                if let (Some(node), Some(a), Some(b), Some(c), Some(d)) = (
+                    node(p, o)?,
+                    f("InMin")?,
+                    f("InMax")?,
+                    f("OutMin")?,
+                    f("OutMax")?,
+                ) {
+                    self.scales.entry(node).or_insert([a, b, c, d]);
+                }
+            }
+            "AudioGraphAssetParameterConfigData" => {
+                if let (Some(h), Some(Value::Class(Ref::Import(i)))) =
+                    (number(field(p, o, "NameHash")?), field(p, o, "Asset")?)
+                    && let Some(imp) = p.imports.get(i)
+                {
+                    self.assets.entry(h as u32).or_insert(imp.partition);
+                }
+            }
+            "WaveSwitcherNodeConfigData" => {
+                if let Some(node) = node(p, o)? {
+                    let waves: Vec<[u8; 16]> = (elements(p, o, "Waves")?.into_iter())
+                        .filter_map(|v| match v {
+                            Value::Class(Ref::Import(i)) => p.imports.get(i).map(|i| i.partition),
+                            _ => None,
+                        })
+                        .collect();
+                    if !waves.is_empty() {
+                        self.waves.entry(node).or_insert(waves);
                     }
                 }
             }
@@ -438,8 +518,17 @@ impl Config {
     }
 }
 
+/// The graph node a configuration entry `o` of `p` configures.
+fn node(p: &Partition, o: crate::ebx::Object) -> Result<Option<[u8; 16]>> {
+    Ok(match field(p, o, "Node")? {
+        Some(Value::Class(Ref::Import(i))) => p.imports.get(i).map(|i| i.instance),
+        Some(Value::Class(Ref::Internal(i))) => p.instances.get(i).and_then(|x| x.guid),
+        _ => None,
+    })
+}
+
 /// A shared graph node's GUID, as the dump prints it.
-const fn guid(hex: &str) -> [u8; 16] {
+pub(crate) const fn guid(hex: &str) -> [u8; 16] {
     let b = hex.as_bytes();
     let mut out = [0u8; 16];
     let mut i = 0;
@@ -619,6 +708,7 @@ fn build(values: &HashMap<u32, f32>, curves: &HashMap<[u8; 16], RaceCurve>) -> E
         idle_pitch: value(param::IDLE_PITCH, 1.0),
         load_attack: value(param::LOAD_ATTACK, 1000.0).max(0.0),
         load_release: value(param::LOAD_RELEASE, 1000.0).max(0.0),
+        shots: Shots::default(),
         layers,
     }
 }

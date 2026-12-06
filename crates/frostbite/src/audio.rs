@@ -259,6 +259,9 @@ pub struct EngineSound {
     pub layers: Vec<(String, Pedal, Octane)>,
     pub idle: Vec<(String, Wave)>,
     pub mix: EngineMix,
+    /// The one-shots' recordings (`mix.shots`), each asset's variations by its name;
+    /// one that can't be read is left out.
+    pub shots: HashMap<String, Vec<Wave>>,
 }
 
 impl EngineSound {
@@ -290,7 +293,20 @@ impl EngineSound {
             layers: Vec::new(),
             idle: Vec::new(),
             mix: EngineMix::read(store, &p).map_err(|e| crate::Error(format!("{name}: {e}")))?,
+            shots: HashMap::new(),
         };
+        for n in sound.mix.shots.recordings() {
+            let Ok(streams) = variations(store, &mut entries, &chunks, n, MOST_SHOTS) else {
+                continue;
+            };
+            let waves: Vec<Wave> = (streams.iter())
+                .filter_map(|b| decode_sps(b).ok())
+                .filter(|w| !w.samples.is_empty())
+                .collect();
+            if !waves.is_empty() {
+                sound.shots.insert(n.to_owned(), waves);
+            }
+        }
         for n in names {
             let leaf = n.rsplit('/').next().unwrap_or(&n).to_owned();
             if n.contains("/octanedata/") {
@@ -314,6 +330,10 @@ impl EngineSound {
         Ok(sound)
     }
 }
+
+/// The most variations read of a one-shot (the GT-R's pops have 19): enough that a
+/// run of pops doesn't repeat (decided by Claude, pending review).
+pub const MOST_SHOTS: usize = 12;
 
 /// The first chunk of the sound asset `name`: its first instance's `Chunks[0].ChunkId`.
 fn chunk(
@@ -608,6 +628,51 @@ mod tests {
         assert!(db(exh.gain(1.0, -1.0, 0.0)).abs() < 0.01);
         assert!((db(exh.gain(0.0, -1.0, 0.0)) + 5.0).abs() < 0.01);
         assert!(exh.gain(1.0, 1.0, 1.0) < 1e-3);
+        // Its one-shots: stock, no pops; fully customised, the limiter pops nearly
+        // always (0.8 × 1.75, clamped) and backfires at the top a fifth of the time
+        // (1 × 0.13 × 1.75); a click at -20 dB, the ignition at -4.
+        let sh = &m.shots;
+        use crate::engine_shots::Kind;
+        assert_eq!(sh.chance(Kind::LimiterPop, 1.0, 0.0), 0.0);
+        assert_eq!(sh.chance(Kind::LimiterPop, 1.0, 1.0), 1.0);
+        let backfire = sh.chance(Kind::Backfire, 1.0, 1.0);
+        assert!((backfire - 0.2275).abs() < 0.01, "{backfire}");
+        assert_eq!(sh.chance(Kind::Backfire, 0.2, 1.0), 0.0);
+        assert_eq!(
+            (sh.click_db, sh.ignition_db, sh.burble_db),
+            (-20.0, -4.0, -18.0)
+        );
+        // Band 0 (no upgrades): the patch's first pops and backfires, at -5 dB.
+        assert_eq!(sh.band(1.0), 0);
+        assert!((sh.db(Kind::Backfire, 1.0, 0.0) + 5.0).abs() < 1e-3);
+        let pops = sh.recording(Kind::LimiterPop, 0.0).unwrap();
+        assert_eq!(
+            pops,
+            "audio/cars/carboltons/overrun/subaru_wrx/subaru_wrx_overrun_pop"
+        );
+        assert!(
+            sh.recording(Kind::Backfire, 0.0)
+                .unwrap()
+                .ends_with("subaru_wrx_overrun_backfire")
+        );
+        // Each decodes: the pops in variations, the click and the ignition.
+        assert!(s.shots[pops].len() > 1, "{}", s.shots[pops].len());
+        for n in sh.recordings() {
+            let w = &s.shots.get(n).unwrap_or_else(|| panic!("{n} not read"))[0];
+            assert!(w.samples.len() > 100 && w.rate >= 22_050, "{n}");
+        }
+        assert!(
+            sh.click
+                .as_deref()
+                .unwrap()
+                .ends_with("veh_revlimiter_throttleclick_1")
+        );
+        assert!(
+            sh.ignition
+                .as_deref()
+                .unwrap()
+                .ends_with("nissan_gtr_2017_ignition")
+        );
     }
 
     /// Heat's skid loops, blows, wind and scrape decode from the store `NFSH_STORE` points at.
