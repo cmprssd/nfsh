@@ -225,16 +225,38 @@ impl EngineMix {
     /// Reads the mix configured by the car's `_engineexhaust` patch `car` (parsed),
     /// over the shared graph.
     pub fn read(store: &Store, car: &Partition) -> Result<Self> {
+        let patch = Patch::read(store, SHARED_GRAPH, car)?;
+        let mut mix = build(&patch.values, &patch.curves);
+        mix.shots =
+            crate::engine_shots::build(&patch.values, &patch.curves, &patch.assets, &patch.waves);
+        Ok(mix)
+    }
+}
+
+/// A sound patch as configured: its graph's parameter values by name hash and curves
+/// (race curves, scale-clamps) by node, with the configuration's over them, and the
+/// configured recordings by name: asset parameters by name hash, wave switchers' waves
+/// by node.
+pub(crate) struct Patch {
+    pub values: HashMap<u32, f32>,
+    pub curves: HashMap<[u8; 16], RaceCurve>,
+    pub assets: HashMap<u32, String>,
+    pub waves: HashMap<[u8; 16], Vec<String>>,
+}
+
+impl Patch {
+    /// The graph `graph` (an ebx name) as the configuration `config` sets it.
+    pub fn read(store: &Store, graph: &str, config: &Partition) -> Result<Self> {
         let mut entries = store.entries()?;
-        let Some(asset) = store.ebx(SHARED_GRAPH) else {
-            bail!("no ebx named {SHARED_GRAPH}");
+        let Some(asset) = store.ebx(graph) else {
+            bail!("no ebx named {graph}");
         };
         let data = entries.read(asset.location)?;
         let shared = Partition::parse(&data)?;
         let mut values = HashMap::new();
         let mut curves = HashMap::new();
         defaults(&shared, &mut values, &mut curves)?;
-        let config = Config::read(store, &mut entries, car)?;
+        let config = Config::read(store, &mut entries, config)?;
         // The configuration's curves replace the graph's points, keeping its ranges.
         for (guid, points) in config.curves {
             if let Some(c) = curves.get_mut(&guid) {
@@ -253,15 +275,18 @@ impl EngineMix {
             let at = store.partitions(part).ok()?.next()?;
             Some(store.ebx_at(at)?.1.name.to_lowercase())
         };
-        let assets: HashMap<u32, String> = (config.assets.iter())
+        let assets = (config.assets.iter())
             .filter_map(|(&h, p)| Some((h, name(p)?)))
             .collect();
-        let waves: HashMap<[u8; 16], Vec<String>> = (config.waves.iter())
+        let waves = (config.waves.iter())
             .map(|(&g, ps)| (g, ps.iter().filter_map(&name).collect()))
             .collect();
-        let mut mix = build(&values, &curves);
-        mix.shots = crate::engine_shots::build(&values, &curves, &assets, &waves);
-        Ok(mix)
+        Ok(Self {
+            values,
+            curves,
+            assets,
+            waves,
+        })
     }
 }
 
@@ -375,7 +400,7 @@ fn points(p: &Partition, o: crate::ebx::Object) -> Result<Vec<CurvePoint>> {
     Ok(out)
 }
 
-fn number(v: Option<Value>) -> Option<f64> {
+pub(crate) fn number(v: Option<Value>) -> Option<f64> {
     match v? {
         Value::Float32(x) => Some(f64::from(x)),
         Value::Float64(x) => Some(x),

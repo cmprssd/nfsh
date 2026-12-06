@@ -32,6 +32,7 @@ pub mod reader;
 pub mod sb;
 pub mod scatter;
 pub mod shaderdb;
+pub mod siren;
 pub mod staging;
 pub mod store;
 pub mod suspension;

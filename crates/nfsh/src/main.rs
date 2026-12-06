@@ -24,6 +24,7 @@ mod pursuit;
 mod race;
 mod replay;
 mod shots;
+mod sirens;
 mod sizes;
 mod sound;
 mod texture;
