@@ -19,6 +19,7 @@ const LIGHT: Light = Light {
     sky: [0.3, 0.3, 0.4],
     ground: 0.05,
     lamps: 0.0,
+    grade: (0, 0, 0.0),
 };
 
 /// BC1 (plain, unorm), as Heat codes it.
@@ -145,6 +146,7 @@ fn textures(panorama: [u8; 8], gradient: [u8; 8], mask: [u8; 8]) -> Textures {
         panorama: Some(bc1(panorama)),
         gradient: Some(bc1(gradient)),
         mask: Some(bc1(mask)),
+        grade: Vec::new(),
     }
 }
 
@@ -253,6 +255,7 @@ fn missing_textures_draw_black_and_a_missing_mask_shows_the_panorama() {
             panorama: Some(bc1(RED)),
             gradient: None,
             mask: None,
+            grade: Vec::new(),
         },
     );
     assert!(mostly(pixel(&rgba, W / 2, 4), 0));
@@ -277,4 +280,37 @@ fn shares_of_a_dome_add_up_to_the_dome() {
     // No share, or a share that isn't a number, draws nothing over the black.
     let none = draw_shares(&[], LOOK, textures(RED, GREEN, WHITE), &[0.0, f32::NAN]);
     assert!(none.chunks(4).all(|p| p[..3] == [0, 0, 0]));
+}
+
+/// A grading LUT that swaps red and green.
+fn swap_red_and_green() -> Vec<u32> {
+    let mut lut = Vec::new();
+    for b in 0..33 {
+        for g in 0..33 {
+            for r in 0..33 {
+                lut.push([g, r, b].map(|v| v as f32 / 32.0));
+            }
+        }
+    }
+    frostbite::lighting::Grading::NEUTRAL.bake(Some(&lut))
+}
+
+#[test]
+fn the_sky_is_graded_by_its_times_lut() {
+    let graded = Textures {
+        grade: swap_red_and_green(),
+        ..textures(RED, GREEN, WHITE)
+    };
+    let rgba = draw(&[], LOOK, graded);
+    // The red panorama is drawn green, the green gradient red.
+    assert!(
+        mostly(pixel(&rgba, W / 2, 4), 1),
+        "{:?}",
+        pixel(&rgba, W / 2, 4)
+    );
+    assert!(
+        mostly(pixel(&rgba, W / 2, H - 4), 0),
+        "{:?}",
+        pixel(&rgba, W / 2, H - 4)
+    );
 }

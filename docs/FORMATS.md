@@ -1674,6 +1674,34 @@ Each zone's `worldart_zs_<n>_midday` (and `_tealnight`, …) bundle holds the zo
 precomputed indirect light for that time (a `LayerReferenceObjectData`, a
 `GiGridAssetSelectorData`, Enlighten data); not read yet.
 
+### Colour grading
+
+Read by `frostbite::lighting::Grading` (2026-12-05). Each time of day's neutral visual
+environment sets its `ColorCorrectionComponentData` neutral (no `HdrColorGradingLut`,
+saturation, contrast and brightness 1), at `Priority` 10; its post effects
+(`…_posteffects_ve`, `Priority` 20, so its components win) set the grading:
+
+| time | post effects | LUT (`GradingLutAsset`) | saturation | contrast |
+|------|--------------|-----|-----------:|---------:|
+| midday | `lighting_mainlevel_day_02v03_posteffects_var_01_ve` | `lighting/lut/day_02/day_02_var_01/lut_roboto_day_02_var_01_v17_b_stylised_3_noredmanip` | 0.95 | 1 |
+| night | `lighting_mainlevel_twilight_02_posteffects_ve` | `lighting/lut/twilight_02/lut_roboto_twilight_02_v04` | 0.85 | 1.05 |
+| low sun | `lighting_mainlevel_day_05_morning_posteffects_ve` | `lighting/lut/day_05_morning/lut_roboto_day_05_var_02_v01` | 0.9 | 1 |
+
+Brightness is 1 and `Hue` 0 at all three; `ColorGradingMaxHdrValue` is 1. A
+`GradingLutAsset`'s `Resource` is a texture res like a `TextureAsset`'s: a volume,
+33×33 with 33 layers, one mip, format **0x1B**: 4 bytes a texel, 10:10:10:2 unsigned
+normalized, red in the low 10 bits, then green, then blue, alpha 3 (143,748 bytes).
+Red runs along a row, blue across the layers, and green *up* the rows: row 0 is green
+1. Read that way each LUT is near the identity (a mean difference of 0.036 to 0.047),
+with black black and pure red red: the night's lifts the shadows towards teal (0.125
+grey becomes 0.046, 0.058, 0.067) and steepens the mid-tones; midday's dims white to
+0.87, 0.91, 0.80. Taken (not settled by the data) as indexed by the tonemapped colour
+sRGB-encoded, after brightness, contrast about 0.5 and saturation about the Rec. 709
+luma (DECISIONS 2026-12-05, "colour grading").
+
+The post effects' other components (bloom's weights and colours in their
+`TonemapComponentData`, vignette, film grain, lens flares, their fog) are not read.
+
 ### Lights
 
 Read by `frostbite::lights` (2026-12-05) into each zone's `lights`. A lamp is an

@@ -125,6 +125,11 @@ pub const FORMATS: [Format; 11] = [
     },
 ];
 
+/// Heat's format 0x1B: 10:10:10:2 unsigned normalized, red in the low bits, 4 bytes a
+/// pixel (the grading LUTs'; see `docs/FORMATS.md`, "Colour grading"). Not in
+/// [`FORMATS`], whose formats are block-compressed.
+pub const R10G10B10A2: u32 = 0x1B;
+
 /// The format Heat numbers `code`, if it is worked out.
 pub fn format(code: u32) -> Option<Format> {
     FORMATS.iter().copied().find(|f| f.code == code)

@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.105.0] - 2026-12-05
+
+### Added
+
+- **Heat's colour grading**: each time of day is graded as its post effects set it, a
+  33×33×33 LUT with its saturation and contrast: the night lifts its shadows towards
+  teal and is a little less saturated and more contrasted, midday warms and softens
+  its whites. Between two times, both are blended by the clock.
+
 ## [0.104.0] - 2026-12-05
 
 ### Added

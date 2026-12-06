@@ -1,7 +1,7 @@
 // A zone's meshes: each placement's transform from the instance, the colour from the
 // section's texture as its look says, the normal from the mesh's own bent by its
 // normal map (or, where it has none, from the triangle itself, by its screen-space
-// derivatives), lit by the time of day's sun and sky, exposed, then tonemapped.
+// derivatives), lit by the time of day's sun and sky, exposed, tonemapped, then graded.
 // Decals are blended over what is drawn under them. The ground is its tiles' colour
 // with its layers' diffuse maps over it as detail, its normal (from its heights) bent
 // by their normal maps. Asphalt blends two layers by its road's mask, lays detail
@@ -9,8 +9,9 @@
 
 struct Push {
     view_proj: mat4x4<f32>,
+    // w: the two times whose grading LUTs are blended, first + 4 × second.
     eye: vec4<f32>,
-    // Towards the sun.
+    // Towards the sun; w: the second time's share of the grading.
     sun: vec4<f32>,
     // The sun's light on a white surface facing it, exposed; w: the ground's.
     sun_light: vec4<f32>,
@@ -94,6 +95,8 @@ struct Lamp {
 }
 @group(2) @binding(0) var<storage, read> lamps: array<Lamp>;
 @group(2) @binding(1) var<storage, read> lamp_grid: array<u32>;
+// The grading's LUTs (grade.rs): 33 layers a time of day, one per blue step.
+@group(2) @binding(2) var grades: texture_2d_array<f32>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -175,6 +178,38 @@ fn filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
+// The sRGB encoding of a linear colour, and back: the grading's LUTs take and give
+// encoded colours.
+fn encoded(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3(0.0031308));
+}
+fn decoded(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+}
+
+// The encoded colour `c` through the time `time`'s LUT, between its texels.
+fn lut(c: vec3<f32>, time: f32) -> vec3<f32> {
+    let x = saturate(c) * 32.0;
+    let blue = min(floor(x.b), 31.0);
+    let uv = (x.rg + 0.5) / 33.0;
+    let layer = i32(time * 33.0 + blue);
+    let lo = textureSampleLevel(grades, filtered, uv, layer, 0.0).rgb;
+    let hi = textureSampleLevel(grades, filtered, uv, layer + 1, 0.0).rgb;
+    return mix(lo, hi, x.b - blue);
+}
+
+// A tonemapped colour graded as the clock's times of day grade it (Heat's colour
+// correction, read in lighting.rs, Grading), blended between the two.
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    let e = encoded(saturate(c));
+    let first = push.eye.w % 4.0;
+    var g = lut(e, first);
+    if push.sun.w > 0.0 {
+        g = mix(g, lut(e, floor(push.eye.w / 4.0)), push.sun.w);
+    }
+    return decoded(g);
+}
+
 // Lit by the mesh's normal `mesh` where its w is 1, else by the triangle's.
 fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
     var face = normalize(cross(dpdx(world), dpdy(world)));
@@ -204,7 +239,7 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
     let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
     let haze = 1.0 - exp(-length(to_eye) / 5000.0);
     light = mix(light, air, haze);
-    return vec4(filmic(light), alpha);
+    return vec4(graded(filmic(light)), alpha);
 }
 
 // The light the lamps near `world` give a surface facing `n`, exposed: each as

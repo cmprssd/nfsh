@@ -2988,6 +2988,35 @@ and "Lights"):
   the lamps standing along the roads and pools of light under them (the night's grading
   and fog, which would darken around them, are the next pieces).
 
+## 2026-12-05: colour grading (decided by Claude, pending review)
+
+Heat's grading for each time of day is in its post-effects visual environment, which
+wins over the neutral one by priority (20 over 10): a 33³ LUT and saturation and
+contrast (`docs/FORMATS.md`, "Colour grading"). Heat isn't run, so where the data
+doesn't say, decided:
+
+- **Where the LUT is read**: after the filmic tonemap, on the colour sRGB-encoded (0 to
+  1). `ColorGradingMaxHdrValue` 1 says the LUT spans 0 to 1, and its shape fits an
+  encoded colour: an S-curve about 0.5 with the identity's ends.
+- **Brightness, contrast, saturation** come before the LUT, in the same encoded colour:
+  multiplied, stretched about 0.5, moved from the Rec. 709 luma. They are baked into
+  each time's LUT on the CPU (`Grading::bake`), so the shaders read one LUT a time.
+- **Between times**: the zone reads both times' LUTs and blends them by the clock's
+  share; each sky dome is graded by its own time's and weighted as before.
+- **On the GPU**: the LUTs as a texture array, 33 layers a time (one per blue step),
+  read twice and blended across blue, since an array doesn't filter across layers
+  (`render::grade`). The two times and the share ride in the push constants' spare
+  `eye.w` and `sun.w`, which stay at 128 bytes.
+
+A time whose grading or LUT can't be read is drawn ungraded and the log says so.
+Checked: unit tests on the LUT's layout (green up the rows), the bake (neutral is the
+identity, saturation and contrast), real-device draws (a red-green swap LUT turning a
+sky green, a mesh graded by two LUTs and their blend), and a store test reading the
+three gradings and their LUTs' values above. A headless `--night` shot of zone 494
+(camera 4095,88,2650,10,-12) shows the lamps' pools with the night's teal shadows:
+mean colour (96, 107, 92) before, (92, 106, 91) after; midday's whites go warm and
+a little dim.
+
 ## 2026-12-05: a stuck rival is put back on its path (decided by Claude, pending review)
 
 With the 15,551 placements the street-lamp PR adds, one of d7_sprintrace_16's three
