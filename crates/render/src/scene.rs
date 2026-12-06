@@ -473,6 +473,8 @@ pub struct Scene {
     /// Each time of day's colour grading, baked into a LUT, one after another
     /// ([`crate::grade`]); none: no grading.
     pub grades: Vec<u32>,
+    /// Each time of day's fog, in the same order ([`crate::fog`]); none: no fog.
+    pub fogs: Vec<crate::fog::Fog>,
 }
 
 /// A mesh as [`build`] takes it: its sections, of all its LODs, and when they take

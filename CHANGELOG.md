@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.106.0] - 2026-12-06
+
+### Changed
+
+- **Heat's fog in place of nfsh's made-up haze**: each time of day's depth fog and
+  height fog as its visual environment sets them, blended by the clock. Midday's
+  thickens from 100 m to 8 km and lies low along the ground; the night's closes in by
+  3.2 km, with a layer 150 m deep over the city that hides the far hills. Its colour is
+  still the light in the air, not yet the sky's.
+- The fog costs 0.86 ms a frame on the speedway path (15.54 ms median, from 14.68).
+
 ## [0.105.0] - 2026-12-05
 
 ### Added

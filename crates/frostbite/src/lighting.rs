@@ -4,7 +4,7 @@
 //! "Lighting" and "Sky".
 
 use crate::ebx::{Object, Partition, Value};
-use crate::level::{field, float, vec3};
+use crate::level::{elements, field, float, vec3};
 use crate::store::Store;
 use crate::texture::{R10G10B10A2, Textures, import};
 use crate::{Result, bail};
@@ -471,6 +471,218 @@ pub fn read_lut(textures: &mut Textures, guid: &[u8; 16]) -> Result<Vec<[f32; 3]
     decode_lut(&pixels).map_err(|e| crate::Error(format!("{name}: {e}")))
 }
 
+/// A time of day's fog (a visual environment's `FogComponentData`): a depth fog that
+/// thickens with the distance from the eye, and a height fog lying over the ground.
+/// Both are ramps over a distance shaped by a cubic (`Curve`, `HeightFogCurve`:
+/// x t³ + y t² + z t + w of the ramp's 0 to 1); the height fog's layer is full below
+/// its altitude and thins to nothing over its depth, and is as thick as its
+/// visibility range says inside it. See `docs/FORMATS.md`, "Fog".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fog {
+    /// `Enable`: no fog at all when false.
+    pub enable: bool,
+    /// `Start` and `End` (m), `Curve`, and `FogDistanceMultiplier` (what the distance
+    /// is multiplied by first).
+    pub start: f32,
+    pub end: f32,
+    pub curve: [f32; 4],
+    pub distance_multiplier: f32,
+    /// `HeightFogEnable`, `HeightFogStart` and `HeightFogEnd` (m), `HeightFogCurve`.
+    pub height_enable: bool,
+    pub height_start: f32,
+    pub height_end: f32,
+    pub height_curve: [f32; 4],
+    /// `HeightFogAltitude` and `HeightFogDepth` (m): where the layer is full and how
+    /// far above that it thins out; `HeightFogVisibilityRange` (m), how far one sees
+    /// inside it; `HeightFogFollowCamera`, how much of the eye's height the altitude
+    /// is raised by (1: the layer is measured from the eye).
+    pub height_altitude: f32,
+    pub height_depth: f32,
+    pub height_visibility: f32,
+    pub height_follow_camera: f32,
+}
+
+impl Fog {
+    /// No fog.
+    pub const NONE: Self = Self {
+        enable: false,
+        start: 0.0,
+        end: 0.0,
+        curve: [0.0; 4],
+        distance_multiplier: 1.0,
+        height_enable: false,
+        height_start: 0.0,
+        height_end: 0.0,
+        height_curve: [0.0; 4],
+        height_altitude: 0.0,
+        height_depth: 0.0,
+        height_visibility: 0.0,
+        height_follow_camera: 0.0,
+    };
+
+    /// Reads the fog of visual environments laid over each other, `layers` from the
+    /// lowest priority to the highest: each field from the highest whose
+    /// `FogComponentData` lists it in `PropertyOverrides`, else from the lowest's
+    /// (whose values are the defaults where it doesn't). [`Fog::NONE`] when the lowest
+    /// has no fog component.
+    pub fn parse(layers: &[&Partition]) -> Result<Self> {
+        let mut found = Vec::with_capacity(layers.len());
+        for &p in layers {
+            let fog = p
+                .instances
+                .iter()
+                .map(|i| p.object(i))
+                .find(|o| p.type_name(o.type_index) == "FogComponentData");
+            let overrides = match fog {
+                Some(o) => overrides(p, o)?,
+                None => Vec::new(),
+            };
+            found.push((p, fog, overrides));
+        }
+        let Some(&(base, Some(base_fog), _)) = found.first() else {
+            return Ok(Self::NONE);
+        };
+        // The partition and fog component a field is read from.
+        let source = |name: &str| {
+            found
+                .iter()
+                .rev()
+                .find_map(|(p, o, set)| {
+                    o.filter(|_| set.iter().any(|f| f == name)).map(|o| (*p, o))
+                })
+                .unwrap_or((base, base_fog))
+        };
+        let f = |name: &str| {
+            let (p, o) = source(name);
+            float(p, o, name)
+        };
+        let b = |name: &str| {
+            let (p, o) = source(name);
+            boolean(p, o, name)
+        };
+        let v4 = |name: &str| {
+            let (p, o) = source(name);
+            vec4(p, field(p, o, name)?)
+        };
+        Ok(Self {
+            enable: b("Enable")?,
+            start: f("Start")?,
+            end: f("End")?,
+            curve: v4("Curve")?,
+            distance_multiplier: f("FogDistanceMultiplier")?,
+            height_enable: b("HeightFogEnable")?,
+            height_start: f("HeightFogStart")?,
+            height_end: f("HeightFogEnd")?,
+            height_curve: v4("HeightFogCurve")?,
+            height_altitude: f("HeightFogAltitude")?,
+            height_depth: f("HeightFogDepth")?,
+            height_visibility: f("HeightFogVisibilityRange")?,
+            height_follow_camera: f("HeightFogFollowCamera")?,
+        })
+    }
+
+    /// The fog of the visual environments `names` of `store`, lowest priority first
+    /// (a time's neutral one, then its post effects).
+    pub fn read(store: &Store, names: &[&str]) -> Result<Self> {
+        let data = names
+            .iter()
+            .map(|n| environment(store, n))
+            .collect::<Result<Vec<_>>>()?;
+        let parts = data
+            .iter()
+            .zip(names)
+            .map(|(d, n)| Partition::parse(d).map_err(|e| crate::Error(format!("{n}: {e}"))))
+            .collect::<Result<Vec<_>>>()?;
+        let layers: Vec<&Partition> = parts.iter().collect();
+        Self::parse(&layers)
+    }
+
+    /// How much of a surface's light the fog takes over the `d` m from an eye at
+    /// height `eye` to a point at height `at` (0: none, 1: all fog), as the shader
+    /// reckons it (`zone.wgsl`, `fog_of`): the depth fog and the height fog, each
+    /// letting through what the other leaves.
+    pub fn amount(&self, d: f32, eye: f32, at: f32) -> f32 {
+        if !self.enable || !(d.is_finite() && eye.is_finite() && at.is_finite()) {
+            return 0.0;
+        }
+        let d = d.max(0.0) * self.distance_multiplier.max(0.0);
+        let depth = cubic(self.curve, ramp(d, self.start, self.end));
+        let height = if self.height_enable && self.height_visibility > 0.0 {
+            let base = self.height_altitude + self.height_follow_camera * eye;
+            let density = layer_density(eye, at, base, self.height_depth);
+            let tau = VISIBLE / self.height_visibility * density * d;
+            let ramped = cubic(
+                self.height_curve,
+                ramp(d, self.height_start, self.height_end),
+            );
+            ramped * (1.0 - (-tau).exp())
+        } else {
+            0.0
+        };
+        1.0 - (1.0 - depth) * (1.0 - height)
+    }
+}
+
+/// The optical depth at which a dark object fades into the fog (2% contrast left,
+/// Koschmieder's 3.912): what a visibility range is reckoned by.
+pub const VISIBLE: f32 = 3.912;
+
+/// `c` = (x, y, z, w) as x t³ + y t² + z t + w, kept in [0, 1].
+pub fn cubic(c: [f32; 4], t: f32) -> f32 {
+    (((c[0] * t + c[1]) * t + c[2]) * t + c[3]).clamp(0.0, 1.0)
+}
+
+/// How far `d` is from `start` to `end`, in [0, 1].
+fn ramp(d: f32, start: f32, end: f32) -> f32 {
+    ((d - start) / (end - start).max(1e-3)).clamp(0.0, 1.0)
+}
+
+/// The height fog layer's mean density (1 below `base`, thinning linearly to 0 at
+/// `base + depth`) along a line from height `a` to height `b`.
+fn layer_density(a: f32, b: f32, base: f32, depth: f32) -> f32 {
+    let depth = depth.max(1e-3);
+    let (u, v) = ((a - base) / depth, (b - base) / depth);
+    // The density's integral up to u, from 0 (below 0 it is 1 throughout).
+    let integral = |u: f32| {
+        if u < 0.0 {
+            u
+        } else if u < 1.0 {
+            u - 0.5 * u * u
+        } else {
+            0.5
+        }
+    };
+    if (v - u).abs() < 1e-4 {
+        (1.0 - u).clamp(0.0, 1.0)
+    } else {
+        (integral(v) - integral(u)) / (v - u)
+    }
+}
+
+/// The names a component lists in its `PropertyOverrides`.
+fn overrides(p: &Partition, o: Object) -> Result<Vec<String>> {
+    Ok(elements(p, o, "PropertyOverrides")?
+        .into_iter()
+        .filter_map(|v| match v {
+            Value::String(Some(s)) => Some(s.to_owned()),
+            _ => None,
+        })
+        .collect())
+}
+
+/// A `Vec4` value.
+fn vec4(p: &Partition, v: Option<Value>) -> Result<[f32; 4]> {
+    let Some(Value::Struct(o)) = v else {
+        bail!("{}: {v:?} is not a Vec4", p.name);
+    };
+    Ok([
+        float(p, o, "x")?,
+        float(p, o, "y")?,
+        float(p, o, "z")?,
+        float(p, o, "w")?,
+    ])
+}
+
 fn boolean(p: &Partition, o: Object, name: &str) -> Result<bool> {
     match field(p, o, name)? {
         Some(Value::Bool(b)) => Ok(b),
@@ -897,5 +1109,85 @@ mod tests {
         assert!(near(at(night, [4, 4, 4]), [0.046, 0.058, 0.067]));
         assert!(near(at(night, [32, 32, 32]), [1.0; 3]));
         assert!(near(at(&luts[0], [32, 32, 32]), [0.866, 0.908, 0.797]));
+    }
+
+    /// Each time's fog from the store `NFSH_STORE` points at.
+    #[test]
+    fn reads_the_fogs() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let [day, night, morning] =
+            std::array::from_fn(|i| Fog::read(&store, &[TIMES[i].1, GRADINGS[i]]).unwrap());
+        // Read on the owner's store, 2026-12-06. The post effects override only
+        // Enable (on), so each neutral environment's fog stands.
+        assert!(day.enable && night.enable && morning.enable);
+        assert_eq!((day.start, day.end), (100.0, 8000.0));
+        assert_eq!(day.curve, [2.232666, -2.122824, 0.8088296, -0.041580558]);
+        assert_eq!((day.height_start, day.height_end), (100.0, 3500.0));
+        assert_eq!(
+            (day.height_altitude, day.height_depth, day.height_visibility),
+            (0.0, 110.0, 2000.0)
+        );
+        assert_eq!(day.height_follow_camera, 1.0);
+        // The night's fog is closer, its height fog lies 150 m up, 200 m deep, and
+        // its curve is the default's (1 throughout).
+        assert_eq!((night.start, night.end), (50.0, 3200.0));
+        assert!(night.height_enable);
+        assert_eq!(
+            (
+                night.height_altitude,
+                night.height_depth,
+                night.height_visibility
+            ),
+            (150.0, 200.0, 5500.0)
+        );
+        assert_eq!((night.height_start, night.height_end), (0.0, 700.0));
+        assert_eq!(night.height_curve, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!((morning.start, morning.end), (150.0, 13000.0));
+        for f in [day, night, morning] {
+            assert_eq!(f.distance_multiplier, 1.0);
+            // Next to none by the eye (the night's curve starts at 0.01); most of
+            // the light gone at the far end.
+            assert!(f.amount(0.0, 10.0, 0.0) < 0.02);
+            assert!(f.amount(20_000.0, 10.0, 0.0) > 0.85);
+        }
+    }
+
+    #[test]
+    fn fog_grows_with_distance_and_thins_with_height() {
+        let fog = Fog {
+            enable: true,
+            start: 100.0,
+            end: 1100.0,
+            curve: [0.0, 0.0, 1.0, 0.0],
+            height_enable: true,
+            height_end: 1.0,
+            height_curve: [0.0, 0.0, 0.0, 1.0],
+            height_depth: 100.0,
+            height_visibility: 1000.0,
+            ..Fog::NONE
+        };
+        assert_eq!(fog.amount(50.0, 200.0, 200.0), 0.0);
+        let mut last = 0.0;
+        for d in [200.0, 400.0, 800.0, 1600.0] {
+            let a = fog.amount(d, 200.0, 200.0);
+            assert!(a > last, "{a} at {d} m");
+            last = a;
+        }
+        // The depth fog alone above the layer; the layer adds below it.
+        assert!((fog.amount(600.0, 200.0, 200.0) - 0.5).abs() < 1e-6);
+        let low = fog.amount(600.0, 0.0, 0.0);
+        assert!((low - (1.0 - 0.5 * (-VISIBLE * 0.6f32).exp())).abs() < 1e-5);
+        // Halfway up the layer, half as thick; a line through it, between.
+        assert!((layer_density(50.0, 50.0, 0.0, 100.0) - 0.5).abs() < 1e-6);
+        assert!((layer_density(0.0, 100.0, 0.0, 100.0) - 0.5).abs() < 1e-6);
+        assert!((layer_density(-100.0, 0.0, 0.0, 100.0) - 1.0).abs() < 1e-6);
+        // Off, or given nonsense: none.
+        assert_eq!(Fog::NONE.amount(1e4, 0.0, 0.0), 0.0);
+        assert_eq!(fog.amount(f32::NAN, 0.0, 0.0), 0.0);
+        assert_eq!(fog.amount(f32::INFINITY, 0.0, 0.0), 0.0);
     }
 }

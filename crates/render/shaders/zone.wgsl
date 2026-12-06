@@ -1,7 +1,8 @@
 // A zone's meshes: each placement's transform from the instance, the colour from the
 // section's texture as its look says, the normal from the mesh's own bent by its
 // normal map (or, where it has none, from the triangle itself, by its screen-space
-// derivatives), lit by the time of day's sun and sky, exposed, tonemapped, then graded.
+// derivatives), lit by the time of day's sun and sky, fogged, exposed, tonemapped, then
+// graded.
 // Decals are blended over what is drawn under them. The ground is its tiles' colour
 // with its layers' diffuse maps over it as detail, its normal (from its heights) bent
 // by their normal maps. Asphalt blends two layers by its road's mask, lays detail
@@ -97,6 +98,16 @@ struct Lamp {
 @group(2) @binding(1) var<storage, read> lamp_grid: array<u32>;
 // The grading's LUTs (grade.rs): 33 layers a time of day, one per blue step.
 @group(2) @binding(2) var grades: texture_2d_array<f32>;
+// Each time of day's fog (fog.rs): the depth fog's start and end and the height fog's,
+// their cubics, and the height fog's altitude, depth, extinction and how it follows
+// the eye.
+struct Fog {
+    ramp: vec4<f32>,
+    curve: vec4<f32>,
+    height_curve: vec4<f32>,
+    height: vec4<f32>,
+}
+@group(2) @binding(3) var<storage, read> fogs: array<Fog>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -235,11 +246,47 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
     let sun = max(dot(n, push.sun.xyz), 0.0);
     let ambient = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
     var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n));
-    // Distance haze: the light falling on the air, so depth reads at a glance.
+    // Heat's fog, the clock's two times blended, its colour the light falling on the
+    // air (none of the times sets its own: FogColorEnable is off).
     let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
-    let haze = 1.0 - exp(-length(to_eye) / 5000.0);
-    light = mix(light, air, haze);
+    let d = length(to_eye);
+    var fog = fog_of(u32(push.eye.w % 4.0), d, world.y);
+    if push.sun.w > 0.0 {
+        fog = mix(fog, fog_of(u32(floor(push.eye.w / 4.0)), d, world.y), push.sun.w);
+    }
+    light = mix(light, air, fog);
     return vec4(graded(filmic(light)), alpha);
+}
+
+// x t³ + y t² + z t + w of `c`, kept in [0, 1].
+fn cubic(c: vec4<f32>, t: f32) -> f32 {
+    return saturate(((c.x * t + c.y) * t + c.z) * t + c.w);
+}
+
+// The height fog layer's density (1 below 0, thinning to 0 at 1) integrated up to u.
+fn layer_integral(u: f32) -> f32 {
+    return select(select(0.5, u - 0.5 * u * u, u < 1.0), u, u < 0.0);
+}
+
+// How much of a surface's light the fog of time `time` takes over the `d` m from the
+// eye to a point at height `y` (lighting.rs, Fog::amount).
+fn fog_of(time: u32, d: f32, y: f32) -> f32 {
+    let f = fogs[min(time, arrayLength(&fogs) - 1u)];
+    let depth = cubic(f.curve, saturate((d - f.ramp.x) / max(f.ramp.y - f.ramp.x, 1e-3)));
+    var height = 0.0;
+    if f.height.z > 0.0 {
+        let base = f.height.x + f.height.w * push.eye.y;
+        let thick = max(f.height.y, 1e-3);
+        let u = (push.eye.y - base) / thick;
+        let v = (y - base) / thick;
+        var density = saturate(1.0 - u);
+        if abs(v - u) >= 1e-4 {
+            density = (layer_integral(v) - layer_integral(u)) / (v - u);
+        }
+        let ramp = saturate((d - f.ramp.z) / max(f.ramp.w - f.ramp.z, 1e-3));
+        height = cubic(f.height_curve, ramp) * (1.0 - exp(-f.height.z * density * d));
+    }
+    return 1.0 - (1.0 - depth) * (1.0 - height);
 }
 
 // The light the lamps near `world` give a surface facing `n`, exposed: each as

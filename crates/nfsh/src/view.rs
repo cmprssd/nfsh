@@ -347,7 +347,7 @@ fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32)
 const N: usize = lighting::TIMES.len();
 
 /// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
-/// names, light, sky and grading.
+/// names, light, sky, grading and fog.
 struct Times {
     names: [&'static str; N],
     lightings: [Lighting; N],
@@ -355,6 +355,8 @@ struct Times {
     skies: [Option<SkyData>; N],
     /// Each time's colour grading baked into a LUT ([`lighting::Grading::bake`]).
     grades: [Vec<u32>; N],
+    /// Each time's fog, its neutral environment's with its post effects' over it.
+    fogs: [lighting::Fog; N],
 }
 
 /// The light and the sky at one time on the clock, ready to draw.
@@ -405,11 +407,19 @@ impl Times {
             })
         });
         eprintln!("gradings read in {:.2} s", start.elapsed().as_secs_f64());
+        let fogs = std::array::from_fn(|i| {
+            lighting::Fog::read(store, &[lighting::TIMES[i].1, lighting::GRADINGS[i]])
+                .unwrap_or_else(|e| {
+                    eprintln!("  {}'s fog: {e}; none", names[i]);
+                    lighting::Fog::NONE
+                })
+        });
         Self {
             names,
             lightings: read.map(|r| r.1),
             skies: read.map(|r| r.2),
             grades,
+            fogs,
         }
     }
 
@@ -797,6 +807,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let times = Times::read(&store);
     scene.grades = times.grades.concat();
+    scene.fogs = times.fogs.iter().map(nfsh_render::fog::Fog::of).collect();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
     if o.shot.is_some()
         && let Some(d) = &mut driving
