@@ -12,6 +12,7 @@ pub mod decals;
 pub mod dxbc;
 pub mod ealayer3;
 pub mod ebx;
+pub mod engine_patch;
 pub mod font;
 pub mod frames;
 pub mod heat;
