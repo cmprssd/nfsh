@@ -2244,6 +2244,51 @@ seam (checked: the jump at sample 1,152 is no larger than at the samples around 
 The decoded samples run to a whole granule; the stream header's count cuts them.
 Offset modes other than 0 aren't met and are refused.
 
+More channels than two (the sirens' four, 2026-12-06) are **streams of one or two
+channels whose frames take turns**: the first frames' channels add up to the header's
+(the sirens: two stereo frames), and from then on frame `k` belongs to stream `k mod n`.
+Each stream decodes on its own as above. nfsh averages the channels to one, leaving out
+any silent throughout (the sirens' fourth is: a plain average would lose half the
+level).
+
+### The siren
+
+Worked out 2026-12-06 from the patch's own data (Heat isn't run); `frostbite::siren`
+reads it. A cop's siren is the `SoundEntityData` of the prefab
+`audio/cars/carboltons/siren/sirenaudio_player`, whose sound is the configuration
+`siren_z3_config` over the graph `sirenpatch_nfs18_legacy`; the prefab's inputs pass
+the events `Start`, `Stop` and a third (hash 4217097839) to it, and a
+`VehicleAudioDistancingEntityData` its distance filters. Read through the graph's
+`ValueIndex` slots as for the engine:
+
+- **Modes.** Four wave switchers by mode, the configuration naming each one's waves
+  under `models/`: the loop (node `42137d11…`: wail, yelp, wail, hyperlo2), a second
+  loop (`4cce35a2…`: hyperyelp2, hyperyelp, airhorn2, yelp), and their wind-downs
+  (`f5b2bd5f…`, `f6f5c153…`, under `models/sirendeaths/`). All switch on one index:
+  `Start` draws a number from 0 to 100 and the index is it modulo a parameter (hash
+  865170739, 4), so a cop picks one of the four at random; an event (hash 4108530289)
+  steps it on by a random 0.33 to 2. Each is a wave asset, four channels of EA layer 3
+  at 48,000 Hz (the wail 4.68 s, the yelp 0.61 s).
+- **Playing.** `Start` triggers a looping sampler on the first switcher's wave; `Stop`
+  releases it (`InstantRelease`). The third event triggers a one-shot sampler on the
+  wind-down. The second loop and its own sampler fade in by an ADSR from an event not
+  traced, and out as the first fades back.
+- **Level.** Both loops' amplitude is a decibel sum: a scale-clamp of the listener's
+  `AdaptedRelativeSpeed` low-passed at 1 Hz, 3 to 20 m/s onto -3 to 0 dB, plus a
+  ducking by a mixer send (left out). The graph's `Loudness` is 82, the engine graph's
+  88.
+- **Distance.** The output (`ConeOutputNodeData` "Siren Dry", `MinDistance` 1) takes
+  its `AttenuationCurve` from `audio/system/attenuationcurves`: a `FloatCurve` of
+  points (`X` metres, `Y` decibels) with tangent offsets, 0 dB at 0 easing to -9.78 dB
+  at 95 m, held to its `MaxX` 300. Its minimum distance is overridden by an event
+  switcher (3 by default, 50 after the wind-down's event), not read. The distancing
+  entity low-passes by distance: `DistanceLowPassCutoffNear` 24,000 Hz from
+  `DistanceLowPassMinDistance` 7 m, down to between `...FarMin` 800 and `...FarMax`
+  1,200 Hz at `DspMaxDistance` 180 m; the configuration's `DopplerFactor` is 1.
+
+nfsh reads a `FloatCurve` segment as a cubic Bézier from one point through the
+handles at its out tangent and the next point's in tangent, x kept rising.
+
 ## Races
 
 Worked out 2026-12-04 on `d7_sprintrace_16` and `d7_circuitrace_01`, then read on every

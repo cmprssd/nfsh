@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.110.0] - 2026-12-06
+
+### Added
+
+- **The cops' sirens**: each police car chasing plays Heat's siren, one of its patch's
+  four modes picked at random (wail, yelp, hyperlo), looped while it chases and wound
+  down when it is wrecked; heard by distance as the patch's attenuation curve says,
+  duller far off, a little louder the faster it moves past, Doppler-shifted, and 6 dB
+  under the engine as their patches' loudness has it.
+- Four-channel EA layer 3 recordings (two streams taking turns) decode, mixed to one.
+
 ## [0.109.0] - 2026-12-06
 
 ### Added

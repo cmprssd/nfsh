@@ -51,6 +51,7 @@ use crate::engine::Engine;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
+use crate::sirens::Sirens;
 use crate::sound::Speaker;
 
 /// The window's first size, and the screenshot's.
@@ -1728,18 +1729,29 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let blows = effects.as_ref().map_or(0, |e| {
         e.car_impacts.len() + e.wall_slow.len() + e.wall_fast.len()
     });
+    // The sirens only when cops are about; without them the rest still plays.
+    let siren = (d.cops.is_some())
+        .then(|| {
+            frostbite::siren::Siren::read(store)
+                .inspect_err(|e| eprintln!("  siren: {e}"))
+                .ok()
+        })
+        .flatten();
+    let sirens = siren.as_ref().map_or(0, |s| s.patch.modes);
     let read = reading.elapsed().as_secs_f64();
     let (idle_rpm, max_rpm) = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
     let s = Speaker::open(move |rate| {
         let effects = effects.map(|e| Effects::new(e, rate));
+        let sirens = siren.map(|s| Sirens::new(s, rate));
         let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
         engine.start();
-        (engine, effects)
+        (engine, effects, sirens)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;
     eprintln!(
-        "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, read in {read:.2} s"
+        "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, \
+         {sirens} siren modes, read in {read:.2} s"
     );
     Some(s)
 }
@@ -1939,6 +1951,9 @@ impl View {
                         let braking = input.brake > input.throttle;
                         let speed = d.car.speed.hypot(d.car.slide);
                         s.effects(Skid::of(&d.car, &d.handling, braking), speed, blow);
+                        if let Some(cops) = &mut d.cops {
+                            s.sirens(cops.siren_cues(&d.car));
+                        }
                     }
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.

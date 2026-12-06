@@ -1,17 +1,19 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
-//! blows, wind and scrape ([`Effects`]) where they could be read, on the system's default
-//! output. The frame loop only sets atomics (rpm, throttle, the skid, the speed, the
-//! strongest blow and scrape since the last buffer); the device's own thread renders. With no device the car drives in
-//! silence.
+//! blows, wind and scrape ([`Effects`]) and the chasing cops' sirens ([`Sirens`]) where
+//! they could be read, on the system's default output. The frame loop only sets atomics
+//! (rpm, throttle, the skid, the speed, the strongest blow and scrape since the last
+//! buffer) and the sirens' latest cues, which the sound thread takes without waiting;
+//! the device's own thread renders. With no device the car drives in silence.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
+use crate::sirens::{SirenCue, Sirens};
 
 /// What the frame loop tells the sound thread, as f32 bits: the rpm and throttle, the
 /// skid (and the brakes on, 0 or 1), the car's speed, and the fastest blows and scrape
@@ -27,6 +29,8 @@ struct Controls {
     car_blow: AtomicU32,
     speed: AtomicU32,
     scrape: AtomicU32,
+    /// The sirens' cues, newest last set; none since the sound thread took them.
+    cues: Mutex<Option<Vec<SirenCue>>>,
 }
 
 fn load(a: &AtomicU32) -> f32 {
@@ -38,6 +42,7 @@ fn load(a: &AtomicU32) -> f32 {
 struct Fill {
     engine: Engine,
     effects: Option<Effects>,
+    sirens: Option<Sirens>,
     controls: Arc<Controls>,
     mono: Vec<f32>,
 }
@@ -60,9 +65,18 @@ impl Fill {
                 braking: load(&c.braking) > 0.5,
             };
             e.render(skid, load(&c.speed), &mut self.mono);
-            for s in &mut self.mono {
-                *s = s.clamp(-1.0, 1.0);
+        }
+        if let Some(s) = &mut self.sirens {
+            // Never waits on the frame loop: a locked cue is taken next buffer.
+            if let Ok(mut cues) = c.cues.try_lock()
+                && let Some(cues) = cues.take()
+            {
+                s.cue(&cues);
             }
+            s.render(&mut self.mono);
+        }
+        for s in &mut self.mono {
+            *s = s.clamp(-1.0, 1.0);
         }
         &self.mono
     }
@@ -75,18 +89,21 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// Opens the default output and plays the engine, and the effects if any, that
-    /// `make` builds for its rate.
-    pub fn open(make: impl FnOnce(u32) -> (Engine, Option<Effects>)) -> Result<Self, String> {
+    /// Opens the default output and plays the engine, and the effects and sirens if
+    /// any, that `make` builds for its rate.
+    pub fn open(
+        make: impl FnOnce(u32) -> (Engine, Option<Effects>, Option<Sirens>),
+    ) -> Result<Self, String> {
         let device = (cpal::default_host().default_output_device()).ok_or("no sound output")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
-        let (engine, effects) = make(config.sample_rate);
+        let (engine, effects, sirens) = make(config.sample_rate);
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
             effects,
+            sirens,
             controls: Arc::clone(&controls),
             mono: Vec::new(),
         };
@@ -128,6 +145,14 @@ impl Speaker {
     pub fn set(&self, rpm: f32, throttle: f32) {
         self.controls.rpm.store(rpm.to_bits(), Ordering::Relaxed);
         (self.controls.throttle).store(throttle.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The cops' sirens as the frame loop sees them now, for the sound thread's next
+    /// buffer.
+    pub fn sirens(&self, cues: Vec<SirenCue>) {
+        if let Ok(mut at) = self.controls.cues.lock() {
+            *at = Some(cues);
+        }
     }
 
     /// The tyres' skid, the car's speed in m/s, and the blows against a wall and a car

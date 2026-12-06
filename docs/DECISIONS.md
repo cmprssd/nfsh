@@ -3187,3 +3187,53 @@ decodes, the pops in variations). A headless render of the GT-R (no audio device
 second each: on the limiter stock, 13 clicks, rms 0.200, peak 0.505; customised, 13
 pops, rms 0.221, peak 0.726; three seconds lifted at 6,000 rpm customised, 18 pops and
 backfires, rms 0.126, peak 0.586.
+
+## 2026-12-06: The cops' sirens from their patch
+
+`nfsh view --drive --cop` plays a siren from each chasing police car as Heat's siren
+patch says (`crates/frostbite/src/siren.rs`, `crates/nfsh/src/sirens.rs`, FORMATS
+"The siren"). Heat isn't run: the wiring was traced from the graph
+`sirenpatch_nfs18_legacy` with the same throwaway tracer over `nfsh ebx` as the
+engine's one-shots, the names `Start`, `Stop`, `Distance` and `LocalPlayer` found by
+their hashes, and the recordings, mode count, speed decibels, attenuation curve and
+loudness are read from the configuration `siren_z3_config` (the one the cops' prefab
+`sirenaudio_player` plays) and the curve collection. The calls below were decided by
+Claude, pending review.
+
+- **On and off.** A cop's siren starts when it joins the chase (Heat's `Start`, sent by
+  game code not read) and stops when it leaves it or the pursuit is over (`Stop`); a
+  parked cop is silent. Each start picks one of the patch's four modes at random, as
+  the graph's draw modulo 4 does: wail, yelp, wail again, hyperlo.
+- **A wreck winds down.** A cop wrecked while its siren is on stops its loop and plays
+  its mode's wind-down once (the graph's third event; taken as the wreck, which is what
+  its recordings, `sirendeaths`, are named for).
+- **Level.** The siren sits under the engine by the graphs' loudness, 82 against 88:
+  6 dB under the engine's level. Then the patch's -3 to 0 dB by the speed between the
+  cop and the player (3 to 20 m/s, low-passed at 1 Hz), and the attenuation curve by
+  distance: about -2 dB at 5 m (its steep start), -3.5 at 10 m, -9.8 from 95 m on.
+  The curve read as cubic Béziers through the tangent offsets, a reading.
+- **Far sounds duller.** The cops' distancing entity's low-pass, read as falling
+  evenly in octaves from 24 kHz at 7 m to 1 kHz (between its far 800 and 1,200 Hz) at
+  180 m; its own curve shape (sensitivities, bias) isn't read.
+- **Doppler** by the closing speed (the configuration's factor is 1), kept within an
+  octave either way.
+- **Mixed to one channel.** The recordings are four channels of EA layer 3, two stereo
+  streams taking turns frame by frame (now read by `ealayer3::decode_streams`); the
+  fourth channel is silent throughout and is left out of the average, which would
+  otherwise drop the level by half.
+- **Left out**: the second loop the ADSR crossfades in (hyperyelp, airhorn: its trigger
+  isn't traced), the mode-change event, the ducking under other sounds, the minimum
+  distance switch (3 m, 50 m after the wind-down), reverb sends, panning (nfsh's sound
+  is mono).
+
+Checked: unit tests of the attenuation curve (held outside, falling all along), the
+speed decibels, the Doppler and low-pass, the sirens (on near louder than far by the
+curve, faster past 3 dB louder, parked silent, a wreck's wind-down once and done, off
+silent at once, forgotten when no longer cued, nonsense cues finite), the cues from
+`Cops` (on while chasing, off when parked, wrecked after the takedown, the distance), the
+four-channel mix-down; store tests that read the patch (four modes, the wail first,
+-3..0 dB over 3..20 m/s, loudness 82, the curve 0 dB near and -9.78 dB far) and decode
+every mode's loop and wind-down. A headless render of Heat's siren from a cop five
+seconds (no audio device): rms 0.0112 at 10 m, 0.0053 at 100 m; each mode's loop rms
+0.095 at full scale. Not heard live (no window or device opened unattended).
+

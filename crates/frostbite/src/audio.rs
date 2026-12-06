@@ -93,10 +93,10 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         ((format >> 18) & 0x3F) + 1,
         format & 0x3_FFFF,
     );
-    if ![XAS, PCM16BE, LAYER3].contains(&codec) || (channels != 1 && codec != PCM16BE) {
+    if ![XAS, PCM16BE, LAYER3].contains(&codec) || (channels != 1 && codec == XAS) {
         bail!(
-            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) and \
-             EA layer 3 (6) mono, and PCM (2), are read"
+            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) mono, \
+             EA layer 3 (6) and PCM (2) are read"
         );
     }
     let channels = channels as usize;
@@ -145,7 +145,13 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
             _ => bail!("SPS stream: unknown block {kind:#04x}"),
         }
     }
-    if codec == LAYER3 {
+    if codec == LAYER3 && channels > 1 {
+        let (streams, at) = crate::ealayer3::decode_streams(&layer3, channels)?;
+        if at != rate {
+            bail!("SPS stream: {rate} Hz, its layer 3 frames {at} Hz");
+        }
+        samples = mix_down(&streams, channels, total)?;
+    } else if codec == LAYER3 {
         let (decoded, at, chans) = crate::ealayer3::decode(&layer3)?;
         if (at, chans) != (rate, 1) {
             bail!("SPS stream: {rate} Hz mono, its layer 3 frames {at} Hz with {chans} channels");
@@ -166,6 +172,36 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         );
     }
     Ok(Wave { rate, samples })
+}
+
+/// Streams of interleaved channels, each with its channel count (`channels` in all),
+/// averaged to one channel of `total` samples, never past full scale; a channel silent
+/// throughout (the siren's fourth) is left out, so it doesn't quieten the rest.
+fn mix_down(streams: &[(Vec<i16>, usize)], channels: usize, total: usize) -> Result<Vec<i16>> {
+    if streams.iter().map(|s| s.1).sum::<usize>() != channels
+        || streams.iter().any(|(s, w)| *w == 0 || s.len() < w * total)
+    {
+        bail!("SPS stream: layer 3 streams too short for {total} samples of {channels} channels");
+    }
+    // Each channel as (stream, its channel), those with any sound.
+    let heard: Vec<(usize, usize)> = (streams.iter().enumerate())
+        .flat_map(|(k, (s, w))| {
+            (0..*w)
+                .filter(move |&c| s[..w * total].iter().skip(c).step_by(*w).any(|&v| v != 0))
+                .map(move |c| (k, c))
+        })
+        .collect();
+    if heard.is_empty() {
+        return Ok(vec![0; total]);
+    }
+    Ok((0..total)
+        .map(|i| {
+            let sum: i32 = (heard.iter())
+                .map(|&(k, c)| i32::from(streams[k].0[streams[k].1 * i + c]))
+                .sum();
+            (sum / heard.len() as i32) as i16
+        })
+        .collect())
 }
 
 /// An SPS block's kind and size (its 4-byte header included, at least 4).
@@ -348,7 +384,7 @@ fn chunk(
 
 /// Up to `most` chunks of the sound asset `name`, in its first instance's `Chunks`
 /// order: a wave asset's variations, each its own SPS stream. At least one.
-fn variations(
+pub(crate) fn variations(
     store: &Store,
     entries: &mut crate::store::Entries,
     chunks: &HashMap<[u8; 16], Location>,
@@ -511,6 +547,18 @@ mod tests {
         let mut stereo = sps(200);
         stereo[4..8].copy_from_slice(&(4u32 << 24 | 1 << 18 | 48_000).to_be_bytes());
         assert!(decode_sps(&stereo).is_err());
+    }
+
+    #[test]
+    fn streams_mix_down_to_one_channel_without_their_silent_ones() {
+        // A stereo stream (100, 300; -100, 100) and a mono one, silent.
+        let streams = [(vec![100, 300, -100, 100], 2), (vec![0, 0], 1)];
+        assert_eq!(mix_down(&streams, 3, 2).unwrap(), [200, 0]);
+        // All silent: silence.
+        assert_eq!(mix_down(&[(vec![0, 0], 1)], 1, 2).unwrap(), [0, 0]);
+        // Too short, or the channels don't add up.
+        assert!(mix_down(&streams, 3, 3).is_err());
+        assert!(mix_down(&streams, 4, 2).is_err());
     }
 
     #[test]

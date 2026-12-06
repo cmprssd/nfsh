@@ -21,6 +21,7 @@ use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
 
 use crate::pursuit::{self, Pursuit};
+use crate::sirens::SirenCue;
 
 /// Gravity, m/s².
 pub const G: f32 = 9.81;
@@ -163,6 +164,9 @@ pub struct Cops {
     pub damage: Option<Graph>,
     /// Seconds before the escalation sends anyone after a takedown.
     pub held_back: f32,
+    /// Each car's own number, kept through the reordering a takedown does, so its
+    /// siren stays its own (`siren_cues`); filled in when first asked for.
+    pub ids: Vec<usize>,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -403,6 +407,7 @@ impl Driving {
             wear,
             damage,
             held_back: 0.0,
+            ids: Vec::new(),
         };
         let joined = cops.reinforce(&self.car, true);
         // Parked where the scene first draws them, out of sight.
@@ -825,6 +830,42 @@ fn grounded(surface: &Surface, [x, y, z]: [f32; 3]) -> [f32; 3] {
 }
 
 impl Cops {
+    /// What each police car's siren does, heard from `player`: on while it chases in
+    /// a pursuit not yet over; wrecked once its health is gone; with its distance,
+    /// the speed between them and how fast it closes.
+    pub fn siren_cues(&mut self, player: &Car) -> Vec<SirenCue> {
+        if self.ids.len() != self.cars.len() {
+            self.ids = (0..self.cars.len()).collect();
+        }
+        let over = self.pursuit.over();
+        let velocity = |c: &Car| {
+            let (f, r) = c.axes();
+            [0, 2].map(|k| f[k] * c.speed + r[k] * c.slide)
+        };
+        let v = velocity(player);
+        (self.cars.iter().enumerate())
+            .map(|(k, (_, d))| {
+                let to = [0, 1, 2].map(|i| player.position[i] - d.car.position[i]);
+                let distance = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+                let u = velocity(&d.car);
+                let rel = [u[0] - v[0], u[1] - v[1]];
+                let closing = if distance > 1e-3 {
+                    (rel[0] * to[0] + rel[1] * to[2]) / distance
+                } else {
+                    0.0
+                };
+                SirenCue {
+                    id: self.ids[k],
+                    on: k < self.chasing && !over,
+                    wrecked: k >= self.chasing && self.wear.get(k).is_some_and(|w| w.health <= 0.0),
+                    distance,
+                    relative_speed: rel[0].hypot(rel[1]),
+                    closing,
+                }
+            })
+            .collect()
+    }
+
     /// The distance from the nearest chasing cop to `player`, metres (infinite with
     /// none chasing).
     pub fn gap(&self, player: &Car) -> f32 {
@@ -975,6 +1016,9 @@ impl Cops {
             self.chasing -= 1;
             self.cars.swap(k, self.chasing);
             self.wear.swap(k, self.chasing);
+            if self.ids.len() == self.cars.len() {
+                self.ids.swap(k, self.chasing);
+            }
             self.wear[self.chasing].touching = false;
             self.held_back = REJOIN_TIME;
             eprintln!(
@@ -3294,6 +3338,7 @@ pub(crate) mod tests {
             wear: Vec::new(),
             damage: None,
             held_back: 0.0,
+            ids: Vec::new(),
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -3346,6 +3391,7 @@ pub(crate) mod tests {
             wear: Vec::new(),
             damage: None,
             held_back: 0.0,
+            ids: Vec::new(),
         };
         let mut player = still();
         let mut tick = |cops: &mut Cops, touching: bool| {
@@ -3431,6 +3477,7 @@ pub(crate) mod tests {
             escalation: None,
             night: true,
             wear: vec![Wear::full(35.0), Wear::full(40.0)],
+            ids: Vec::new(),
             damage: Some(flat_graph(20.0)),
             held_back: 0.0,
         };
@@ -3459,6 +3506,15 @@ pub(crate) mod tests {
         };
         tick(&mut cops, true);
         assert_eq!(cops.wear[0].health, 15.0);
+        // The chasing cop's siren is on, 4.6 m off; the parked one's off.
+        let cues = cops.siren_cues(&still().car);
+        assert_eq!(
+            cues.iter()
+                .map(|c| (c.id, c.on, c.wrecked))
+                .collect::<Vec<_>>(),
+            [(0, true, false), (1, false, false)]
+        );
+        assert!((cues[0].distance - 4.6).abs() < 0.1, "{}", cues[0].distance);
         // Another contact sooner than Heat's 0.7 s: heat for the hit, no damage.
         tick(&mut cops, false);
         tick(&mut cops, true);
@@ -3476,6 +3532,9 @@ pub(crate) mod tests {
         assert_eq!(cops.chasing, 0);
         assert_eq!(cops.cars[0].0, "a");
         assert!(cops.wear[0].health <= 0.0);
+        // Its siren off and wrecked: it winds down.
+        let cue = cops.siren_cues(&still().car)[0];
+        assert_eq!((cue.id, cue.on, cue.wrecked), (0, false, true));
         // No one joins for a while; then the escalation sends one, at full health.
         for _ in 0..((REJOIN_TIME - 1.0) / TICK) as usize {
             tick(&mut cops, false);
