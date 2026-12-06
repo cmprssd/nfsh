@@ -2,7 +2,7 @@
 // drawn where nothing else was. Above the horizon, a photographed panorama of the
 // upper half of the sky, laid over a gradient of the whole sky where its mask lets it;
 // below, the gradient alone. The textures' values times LuminanceScale are cd/m²; the
-// sun's disc on top. Exposed and tonemapped as zone.wgsl does. Between two times of
+// sun's disc on top. Exposed, tonemapped and graded as zone.wgsl does. Between two times of
 // day, both times' domes are drawn, each weighted, and added together.
 
 struct Push {
@@ -31,6 +31,8 @@ var<immediate> push: Push;
 @group(0) @binding(2) var mask: texture_2d<f32>;
 // Repeats across (around the horizon), clamps up and down.
 @group(0) @binding(3) var around: sampler;
+// This dome's time of day's grading LUT (grade.rs): 33 layers, one per blue step.
+@group(0) @binding(4) var grade: texture_2d_array<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -53,6 +55,23 @@ fn vs_sky(@builtin(vertex_index) i: u32) -> Out {
 // A filmic curve (Narkowicz's fit of ACES), as zone.wgsl's.
 fn filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+}
+
+// The sRGB encoding and back, and the grading, as zone.wgsl's (one time's LUT: each
+// dome is its own time's).
+fn encoded(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3(0.0031308));
+}
+fn decoded(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+}
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    let x = encoded(saturate(c)) * 32.0;
+    let blue = min(floor(x.b), 31.0);
+    let uv = (x.rg + 0.5) / 33.0;
+    let lo = textureSampleLevel(grade, around, uv, i32(blue), 0.0).rgb;
+    let hi = textureSampleLevel(grade, around, uv, i32(blue) + 1, 0.0).rgb;
+    return decoded(mix(lo, hi, x.b - blue));
 }
 
 // A change in a coordinate that wraps at 1, across the wrap.
@@ -87,5 +106,5 @@ fn fs_sky(in: Out) -> @location(0) vec4<f32> {
     if dot(dir, push.sun.xyz) > push.sun.w {
         light += push.disc.rgb;
     }
-    return vec4(filmic(light), 1.0) * push.scale.z;
+    return vec4(graded(filmic(light)), 1.0) * push.scale.z;
 }

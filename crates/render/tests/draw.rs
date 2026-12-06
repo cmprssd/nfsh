@@ -19,6 +19,7 @@ const LIGHT: Light = Light {
     sky: [0.3, 0.3, 0.4],
     ground: 0.05,
     lamps: 0.0,
+    grade: (0, 0, 0.0),
 };
 
 fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -388,6 +389,53 @@ fn draws_a_placed_mesh_where_the_camera_sees_it() {
         .render(|cmd| renderer.record(cmd, &away, extent, &LIGHT))
         .unwrap();
     assert!(rgba.chunks(4).all(|p| p == [0, 0, 0, 255]));
+}
+
+/// A grading LUT giving every colour `to`.
+fn flat_lut(to: [f32; 3]) -> Vec<u32> {
+    frostbite::lighting::Grading::NEUTRAL.bake(Some(&vec![to; frostbite::lighting::LUT_TEXELS]))
+}
+
+#[test]
+fn a_mesh_is_graded_by_the_two_times_luts_blended() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    // Time 0 grades everything red, time 1 blue.
+    scene.grades = [flat_lut([1.0, 0.0, 0.0]), flat_lut([0.0, 0.0, 1.0])].concat();
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut at = |grade| {
+        let light = Light { grade, ..LIGHT };
+        let rgba = target
+            .render(|cmd| renderer.record(cmd, &camera, extent, &light))
+            .unwrap();
+        pixel(&rgba, W / 2, H / 2)
+    };
+    assert_eq!(at((0, 1, 0.0)), [255, 0, 0, 255]);
+    assert_eq!(at((0, 1, 1.0)), [0, 0, 255, 255]);
+    assert_eq!(at((1, 0, 0.0)), [0, 0, 255, 255]);
+    // Halfway: half of each, as the LUTs give it (encoded).
+    let half = at((0, 1, 0.5));
+    assert!(
+        half[0].abs_diff(128) <= 2 && half[2].abs_diff(128) <= 2,
+        "{half:?}"
+    );
 }
 
 #[test]

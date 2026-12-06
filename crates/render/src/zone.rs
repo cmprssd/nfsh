@@ -205,6 +205,9 @@ struct Push {
     sky: [f32; 4],
 }
 
+// `eye.w` and `sun.w` carry the grading ([`Light::grade`]): the two times' LUTs as
+// first + 4 × second, and the second's share.
+
 /// A time of day's light, as the shader takes it: already exposed, so 1 is white
 /// before the tonemap.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -220,6 +223,9 @@ pub struct Light {
     /// light: the exposure over π, while the lamps are on ([`lamps_on`]); 0 by day,
     /// so the shader skips them.
     pub lamps: f32,
+    /// The colour grading: the two times of day whose LUTs ([`Scene::grades`]) are
+    /// blended, and how much of the second (0: the first alone).
+    pub grade: (u32, u32, f32),
 }
 
 /// The sun's light on a white surface facing it at midday (170,000 lux at EV 15),
@@ -263,6 +269,7 @@ impl Light {
             } else {
                 lamps
             },
+            grade: (0, 0, 0.0),
         }
     }
 }
@@ -557,7 +564,15 @@ impl ZoneRenderer {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT)
         };
-        let lamp_bindings = [storage(0), storage(1)];
+        let lamp_bindings = [
+            storage(0),
+            storage(1),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
         r.lamp_layout = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&lamp_bindings),
@@ -664,7 +679,8 @@ impl ZoneRenderer {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: count * 12,
+                // Each set's images, and the grading's.
+                descriptor_count: count * 12 + 1,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
@@ -804,6 +820,17 @@ impl ZoneRenderer {
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
         r.lamp_buffers = Some(buffers);
+        // The grading's LUTs, beside the lamps.
+        r.images.push(crate::grade::image(gpu, &scene.grades)?);
+        let info = [vk::DescriptorImageInfo::default()
+            .image_view(r.images[r.images.len() - 1].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let write = vk::WriteDescriptorSet::default()
+            .dst_set(r.lamp_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+            .image_info(&info);
+        unsafe { d.update_descriptor_sets(&[write], &[]) };
         Ok(r)
     }
 
@@ -1082,10 +1109,17 @@ impl ZoneRenderer {
     ) {
         let d = &self.gpu.device;
         let [s, l, k] = [light.sun, light.sun_light, light.sky];
+        let (first, second, share) = light.grade;
+        let times = (first.min(3) + 4 * second.min(3)) as f32;
+        let share = if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let push = Push {
             view_proj: camera.view_proj(),
-            eye: [camera.origin[0], camera.origin[1], camera.origin[2], 1.0],
-            sun: [s[0], s[1], s[2], 0.0],
+            eye: [camera.origin[0], camera.origin[1], camera.origin[2], times],
+            sun: [s[0], s[1], s[2], share],
             sun_light: [l[0], l[1], l[2], light.ground],
             sky: [k[0], k[1], k[2], light.lamps],
         };

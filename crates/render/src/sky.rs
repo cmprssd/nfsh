@@ -80,6 +80,9 @@ pub struct Textures {
     pub panorama: Option<Loaded>,
     pub gradient: Option<Loaded>,
     pub mask: Option<Loaded>,
+    /// The time of day's grading, baked into one LUT ([`crate::grade`]); none: no
+    /// grading.
+    pub grade: Vec<u32>,
 }
 
 struct Dome {
@@ -147,6 +150,7 @@ impl Sky {
             image(0),
             image(1),
             image(2),
+            image(4),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(3)
                 .descriptor_type(vk::DescriptorType::SAMPLER)
@@ -180,7 +184,7 @@ impl Sky {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: count * 3,
+                descriptor_count: count * 4,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
@@ -202,12 +206,19 @@ impl Sky {
                 s.domes.push(None);
                 continue;
             };
+            let grade = s.image_at(crate::grade::image(gpu, &textures.grade)?);
             let images = [
                 (textures.panorama, black),
                 (textures.gradient, black),
                 (textures.mask, white),
             ]
             .map(|(loaded, fallback)| s.upload(loaded).unwrap_or(fallback));
+            let images = [
+                (0u32, images[0]),
+                (1, images[1]),
+                (2, images[2]),
+                (4, grade),
+            ];
             let layouts = [s.set_layout];
             let set = unsafe {
                 d.allocate_descriptor_sets(
@@ -216,13 +227,13 @@ impl Sky {
                         .set_layouts(&layouts),
                 )?[0]
             };
-            for (binding, image) in images.into_iter().enumerate() {
+            for (binding, image) in images {
                 let info = [vk::DescriptorImageInfo::default()
                     .image_view(s.images[image].view)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
                 let write = vk::WriteDescriptorSet::default()
                     .dst_set(set)
-                    .dst_binding(binding as u32)
+                    .dst_binding(binding)
                     .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                     .image_info(&info);
                 unsafe { d.update_descriptor_sets(&[write], &[]) };

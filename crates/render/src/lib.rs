@@ -5,6 +5,7 @@ pub mod camera;
 pub mod cull;
 pub mod frame;
 pub mod gpu;
+pub mod grade;
 pub mod lamps;
 pub mod resource;
 pub mod scene;

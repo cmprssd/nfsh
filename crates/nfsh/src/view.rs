@@ -347,12 +347,14 @@ fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32)
 const N: usize = lighting::TIMES.len();
 
 /// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
-/// names, light and sky.
+/// names, light, sky and grading.
 struct Times {
     names: [&'static str; N],
     lightings: [Lighting; N],
     /// Each time's sky; none when it has none or it can't be read.
     skies: [Option<SkyData>; N],
+    /// Each time's colour grading baked into a LUT ([`lighting::Grading::bake`]).
+    grades: [Vec<u32>; N],
 }
 
 /// The light and the sky at one time on the clock, ready to draw.
@@ -381,10 +383,33 @@ impl Times {
             (name, l, sky)
         };
         let read = lighting::TIMES.map(read);
+        let start = Instant::now();
+        let mut textures = Textures::new(store).ok();
+        let names = read.map(|r| r.0);
+        let grades = std::array::from_fn(|i| {
+            let graded = lighting::Grading::read(store, lighting::GRADINGS[i]).and_then(|g| {
+                let lut = match (g.lut, textures.as_mut()) {
+                    (Some(guid), Some(t)) => Some(lighting::read_lut(t, &guid)?),
+                    (Some(_), None) => {
+                        return Err(frostbite::Error(
+                            "the store's textures can't be read".into(),
+                        ));
+                    }
+                    (None, _) => None,
+                };
+                Ok(g.bake(lut.as_deref()))
+            });
+            graded.unwrap_or_else(|e| {
+                eprintln!("  {}'s grading: {e}; not graded", names[i]);
+                lighting::Grading::NEUTRAL.bake(None)
+            })
+        });
+        eprintln!("gradings read in {:.2} s", start.elapsed().as_secs_f64());
         Self {
-            names: read.map(|r| r.0),
+            names,
             lightings: read.map(|r| r.1),
             skies: read.map(|r| r.2),
+            grades,
         }
     }
 
@@ -424,7 +449,10 @@ impl Times {
             .collect();
         Now {
             label,
-            light: Light::new(&l),
+            light: Light {
+                grade: (a as u32, b as u32, if a == b { 0.0 } else { t }),
+                ..Light::new(&l)
+            },
             skies,
         }
     }
@@ -654,13 +682,15 @@ fn skies(
         .iter()
         .zip(wanted)
         .zip(&times.lightings)
-        .map(|((sky, wanted), lighting)| {
+        .zip(&times.grades)
+        .map(|(((sky, wanted), lighting), grade)| {
             let data = sky.as_ref().filter(|_| wanted)?;
             let look = sky::Look::new(data, lighting);
             let textures = sky::Textures {
                 panorama: load(data.panorama),
                 gradient: load(data.gradient),
                 mask: load(data.mask),
+                grade: grade.clone(),
             };
             Some((look, textures))
         })
@@ -766,6 +796,7 @@ pub fn run(o: &Options) -> Result<String, String> {
         None
     };
     let times = Times::read(&store);
+    scene.grades = times.grades.concat();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
     if o.shot.is_some()
         && let Some(d) = &mut driving

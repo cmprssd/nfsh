@@ -6,7 +6,7 @@
 use crate::ebx::{Object, Partition, Value};
 use crate::level::{field, float, vec3};
 use crate::store::Store;
-use crate::texture::import;
+use crate::texture::{R10G10B10A2, Textures, import};
 use crate::{Result, bail};
 
 /// Palm City's midday visual environment (bundle `tod_day3`).
@@ -295,6 +295,182 @@ impl Sky {
     }
 }
 
+/// Each of [`TIMES`]' post effects, in the same order: the visual environment laid
+/// over its neutral one (priority 20 over 10) that sets its colour grading.
+pub const GRADINGS: [&str; 3] = [
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_02v03_posteffects_var_01_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_twilight_02_posteffects_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_05_morning_posteffects_ve",
+];
+
+/// A grading LUT's size along each of its three axes.
+pub const LUT_SIZE: usize = 33;
+/// A grading LUT's texels.
+pub const LUT_TEXELS: usize = LUT_SIZE * LUT_SIZE * LUT_SIZE;
+
+/// A time of day's colour grading (a visual environment's
+/// `ColorCorrectionComponentData`): the tonemapped colour's brightness, contrast and
+/// saturation, then its LUT.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grading {
+    /// `HdrColorGradingLut`: a `GradingLutAsset`'s partition (none: no LUT).
+    pub lut: Option<[u8; 16]>,
+    /// `Brightness`, `Contrast` and `Saturation`, per channel (1: unchanged).
+    pub brightness: [f32; 3],
+    pub contrast: [f32; 3],
+    pub saturation: [f32; 3],
+}
+
+impl Grading {
+    /// No grading: the colour as it is.
+    pub const NEUTRAL: Self = Self {
+        lut: None,
+        brightness: [1.0; 3],
+        contrast: [1.0; 3],
+        saturation: [1.0; 3],
+    };
+
+    /// Reads the `ColorCorrectionComponentData` of the visual environment `p`;
+    /// [`Grading::NEUTRAL`] when it has none, or it or its grading isn't enabled.
+    pub fn parse(p: &Partition) -> Result<Self> {
+        let found = p
+            .instances
+            .iter()
+            .map(|i| p.object(i))
+            .find(|o| p.type_name(o.type_index) == "ColorCorrectionComponentData");
+        let Some(c) = found else {
+            return Ok(Self::NEUTRAL);
+        };
+        if !boolean(p, c, "Enable")? {
+            return Ok(Self::NEUTRAL);
+        }
+        let lut = if boolean(p, c, "ColorGradingEnable")? {
+            import(p, field(p, c, "HdrColorGradingLut")?)?
+        } else {
+            None
+        };
+        let colour = |name| vec3(p, field(p, c, name)?);
+        Ok(Self {
+            lut,
+            brightness: colour("Brightness")?,
+            contrast: colour("Contrast")?,
+            saturation: colour("Saturation")?,
+        })
+    }
+
+    /// The grading of the visual environment in the ebx `name` of `store`.
+    pub fn read(store: &Store, name: &str) -> Result<Self> {
+        let data = environment(store, name)?;
+        let p = Partition::parse(&data).map_err(|e| crate::Error(format!("{name}: {e}")))?;
+        Self::parse(&p)
+    }
+
+    /// This grading as one LUT of [`LUT_TEXELS`] texels, each packed as `lut_texel`
+    /// does, red fastest, then green, then blue: what the colour (sRGB-encoded, from 0
+    /// to 1) becomes. Brightness multiplies the colour, contrast stretches it about 0.5,
+    /// saturation moves it from its luma (Rec. 709) and towards it; then `lut` (as
+    /// [`decode_lut`] gives it; none: the colour as it is) is read between its texels.
+    pub fn bake(&self, lut: Option<&[[f32; 3]]>) -> Vec<u32> {
+        let lut = lut.filter(|l| l.len() == LUT_TEXELS);
+        let last = (LUT_SIZE - 1) as f32;
+        let mut out = Vec::with_capacity(LUT_TEXELS);
+        for b in 0..LUT_SIZE {
+            for g in 0..LUT_SIZE {
+                for r in 0..LUT_SIZE {
+                    let mut c = [r, g, b].map(|v| v as f32 / last);
+                    for k in 0..3 {
+                        c[k] = (c[k] * self.brightness[k] - 0.5) * self.contrast[k] + 0.5;
+                    }
+                    let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                    for k in 0..3 {
+                        c[k] = (luma + (c[k] - luma) * self.saturation[k]).clamp(0.0, 1.0);
+                    }
+                    let graded = match lut {
+                        Some(l) => trilinear(l, c),
+                        None => c,
+                    };
+                    out.push(lut_texel(graded));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A colour packed as a 10:10:10:2 texel: red in the low 10 bits, then green, then
+/// blue, alpha 3 (Vulkan's `A2B10G10R10_UNORM_PACK32`).
+pub fn lut_texel(c: [f32; 3]) -> u32 {
+    let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 1023.0).round() as u32);
+    r | g << 10 | b << 20 | 3 << 30
+}
+
+/// A grading LUT's pixels (a `GradingLutAsset`'s texture: a 33×33×33 volume of
+/// format 0x1B, 10:10:10:2) as colours, red fastest, then green, then blue. In
+/// Heat's texels red runs along a row, blue across the slices and green up the rows:
+/// row 0 is green 1.
+pub fn decode_lut(pixels: &[u8]) -> Result<Vec<[f32; 3]>> {
+    if pixels.len() != LUT_TEXELS * 4 {
+        bail!(
+            "a grading LUT of {} bytes, not {}",
+            pixels.len(),
+            LUT_TEXELS * 4
+        );
+    }
+    let n = LUT_SIZE;
+    let mut out = Vec::with_capacity(LUT_TEXELS);
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                let at = 4 * (r + n * (n - 1 - g) + n * n * b);
+                let w = u32::from_le_bytes(pixels[at..at + 4].try_into().expect("4 bytes"));
+                out.push([0, 10, 20].map(|s| ((w >> s) & 1023) as f32 / 1023.0));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `lut` (red fastest) at the colour `c`, between its eight nearest texels.
+fn trilinear(lut: &[[f32; 3]], c: [f32; 3]) -> [f32; 3] {
+    let n = LUT_SIZE;
+    let x = c.map(|v| v.clamp(0.0, 1.0) * (n - 1) as f32);
+    let lo = x.map(|v| (v.floor() as usize).min(n - 2));
+    let f = [0, 1, 2].map(|k| x[k] - lo[k] as f32);
+    let mut out = [0.0; 3];
+    for corner in 0..8 {
+        let d = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
+        let w: f32 = (0..3)
+            .map(|k| if d[k] == 1 { f[k] } else { 1.0 - f[k] })
+            .product();
+        let t = lut[(lo[0] + d[0]) + n * (lo[1] + d[1]) + n * n * (lo[2] + d[2])];
+        for k in 0..3 {
+            out[k] += w * t[k];
+        }
+    }
+    out
+}
+
+/// A `GradingLutAsset`'s LUT (the partition `guid`), by `textures`, as [`decode_lut`]
+/// gives it.
+pub fn read_lut(textures: &mut Textures, guid: &[u8; 16]) -> Result<Vec<[f32; 3]>> {
+    let (name, texture) = textures.by_partition(guid)?;
+    let n = LUT_SIZE as u16;
+    if texture.format != R10G10B10A2 || (texture.width, texture.height, texture.layers) != (n, n, n)
+    {
+        bail!(
+            "{name}: a {}×{}×{} texture of format {:#04x}, not a 33×33×33 LUT",
+            texture.width,
+            texture.height,
+            texture.layers,
+            texture.format
+        );
+    }
+    let (_, pixels) = textures
+        .pixels(&texture)
+        .map_err(|e| crate::Error(format!("{name}: {e}")))?;
+    decode_lut(&pixels).map_err(|e| crate::Error(format!("{name}: {e}")))
+}
+
 fn boolean(p: &Partition, o: Object, name: &str) -> Result<bool> {
     match field(p, o, name)? {
         Some(Value::Bool(b)) => Ok(b),
@@ -575,6 +751,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_lut_is_read_with_green_up_the_rows() {
+        // Heat's identity LUT: red along a row, green up the rows, blue across slices.
+        let mut pixels = Vec::new();
+        for b in 0..33u32 {
+            for row in 0..33u32 {
+                for r in 0..33u32 {
+                    let g = 32 - row;
+                    let w = [r, g, b].map(|v| v * 1023 / 32);
+                    pixels.extend((w[0] | w[1] << 10 | w[2] << 20 | 3 << 30).to_le_bytes());
+                }
+            }
+        }
+        let lut = decode_lut(&pixels).unwrap();
+        assert_eq!(lut[0], [0.0; 3]);
+        assert_eq!(lut[32], [1.0, 0.0, 0.0]);
+        assert_eq!(lut[32 * 33], [0.0, 1.0, 0.0]);
+        assert_eq!(lut[32 * 33 * 33], [0.0, 0.0, 1.0]);
+        assert!(decode_lut(&pixels[4..]).is_err());
+        // Baked with no change, it is itself; and the same as no LUT.
+        // (within a code: the LUT above is rounded down).
+        let baked = Grading::NEUTRAL.bake(Some(&lut));
+        let codes = |w: u32| [0, 10, 20].map(|s| ((w >> s) & 1023) as i32);
+        for (a, b) in baked.iter().zip(Grading::NEUTRAL.bake(None)) {
+            let (a, b) = (codes(*a), codes(b));
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() <= 1), "{a:?} {b:?}");
+        }
+        assert_eq!(baked.len(), LUT_TEXELS);
+        assert_eq!(baked[0], 3 << 30);
+        assert_eq!(baked[LUT_TEXELS - 1], u32::MAX);
+        // Between texels it is read between them: half red at red 16.5 of 32.
+        let mid = trilinear(&lut, [16.5 / 32.0, 0.0, 0.0]);
+        assert!((mid[0] - 16.5 / 32.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn saturation_and_contrast_are_baked_into_the_lut() {
+        let red = |w: u32| (w & 1023) as f32 / 1023.0;
+        let green = |w: u32| ((w >> 10) & 1023) as f32 / 1023.0;
+        let at = |r: usize, g: usize, b: usize| r + 33 * g + 33 * 33 * b;
+        // No saturation: pure red becomes its luma, grey.
+        let grey = Grading {
+            saturation: [0.0; 3],
+            ..Grading::NEUTRAL
+        }
+        .bake(None);
+        let w = grey[at(32, 0, 0)];
+        assert!((red(w) - 0.2126).abs() < 1e-3 && (green(w) - 0.2126).abs() < 1e-3);
+        // More contrast: a quarter goes darker, mid-grey stays.
+        let steep = Grading {
+            contrast: [2.0; 3],
+            ..Grading::NEUTRAL
+        }
+        .bake(None);
+        assert_eq!(red(steep[at(8, 8, 8)]), 0.0);
+        assert!((red(steep[at(16, 16, 16)]) - 0.5).abs() < 1e-3);
+        // A LUT of the wrong size is left out.
+        assert_eq!(
+            Grading::NEUTRAL.bake(Some(&[[0.5; 3]; 8])),
+            Grading::NEUTRAL.bake(None)
+        );
+    }
+
     /// Reads midday and tealnight from the store `NFSH_STORE` points at.
     #[test]
     fn reads_midday_and_tealnight() {
@@ -622,5 +861,41 @@ mod tests {
         assert_eq!(morning.exposure_compensation, 0.9);
         let sky = Sky::read(&store, MORNING).unwrap().unwrap();
         assert_eq!((sky.luminance_scale, sky.rotation), (88.3, 0.836));
+    }
+
+    /// Each time's grading and LUT from the store `NFSH_STORE` points at.
+    #[test]
+    fn reads_the_gradings_and_their_luts() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut textures = Textures::new(&store).unwrap();
+        // Read on the owner's store, 2026-12-05: the neutral night sets no LUT, its
+        // post effects do (lut_roboto_twilight_02_v04), with less saturation and a
+        // little more contrast.
+        assert_eq!(Grading::read(&store, TEALNIGHT).unwrap().lut, None);
+        let [day, night, morning] = GRADINGS.map(|name| Grading::read(&store, name).unwrap());
+        assert_eq!(night.saturation, [0.85; 3]);
+        assert_eq!(night.contrast, [1.05; 3]);
+        assert_eq!(night.brightness, [1.0; 3]);
+        assert_eq!((day.saturation, day.contrast), ([0.95; 3], [1.0; 3]));
+        assert_eq!((morning.saturation, morning.contrast), ([0.9; 3], [1.0; 3]));
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 0.002);
+        let at = |l: &[[f32; 3]], [r, g, b]: [usize; 3]| l[r + 33 * g + 33 * 33 * b];
+        let luts: Vec<_> = [day, night, morning]
+            .map(|g| read_lut(&mut textures, &g.lut.unwrap()).unwrap())
+            .into();
+        // Black stays black and pure red red; the night's lifts its shadows towards
+        // teal and keeps white, midday's dims white.
+        for l in &luts {
+            assert!(near(at(l, [0, 0, 0]), [0.0; 3]));
+            assert_eq!(at(l, [32, 0, 0])[1..], [0.0, 0.0]);
+        }
+        let night = &luts[1];
+        assert!(near(at(night, [4, 4, 4]), [0.046, 0.058, 0.067]));
+        assert!(near(at(night, [32, 32, 32]), [1.0; 3]));
+        assert!(near(at(&luts[0], [32, 32, 32]), [0.866, 0.908, 0.797]));
     }
 }

@@ -81,7 +81,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned),
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
-  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`).
+  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`); each time's colour
+  grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake.
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
@@ -128,7 +129,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, sky and lamp lighting, tonemap.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, sky and lamp lighting, tonemap, grading.
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
 - `src/resource.rs`: buffers, images, offscreen target (RAII).
@@ -142,6 +143,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
+- `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
