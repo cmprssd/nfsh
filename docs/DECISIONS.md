@@ -3068,3 +3068,36 @@ streets change little (mean absolute difference 1.2% at night, 0.6% at midday, a
 the old haze took about as much at 400 m); from 250 m up (4095,250,2650,10,-6, two
 rings) the night's layer hides the far hills and the sea's edge (5.0%), midday's
 lies faint along the ground (0.4%).
+
+
+## 2026-12-06: fog gradient (decided by Claude, pending review)
+
+The fog of 0.106.0 faded to the light in the air, so at night the far city went grey
+under a teal horizon. Every time sets `FogGradientEnable` (FORMATS "Fog"), read here as
+the fog taking the sky gradient's colour where the view ray meets the dome. Heat isn't
+run; this is the reading that the data supports (the gradient is the one texture that
+covers the dome below the horizon, where the fogged ground is seen):
+
+- **Colour**: `zone.wgsl`'s `fog_colour` samples the time's `SkyGradientTexture` as
+  `sky.wgsl` does (u from the ray's bearing less `PanoramicRotation`, v = 0.5 -
+  elevation/π), times that time's `LuminanceScale` × exposure (`sky::Look::scale`). The
+  clock's two times each get their own colour and amount, blended by the grading's
+  share, as the domes are.
+- **On the GPU**: the gradients are one texture array beside the lamps, a layer per
+  time, each its top mip (`render::fog::gradients`); the fog entry gains a vec4 (scale,
+  bearing, on). A time whose fog doesn't ask for it, or whose gradient is missing,
+  can't be sampled or isn't the first one's format and size, is a black layer with the
+  flag off and takes the light in the air, listed in `missing`. The push constants stay
+  at 128 bytes.
+- **Not the panorama**: above the horizon the sky shows the photographed panorama, but
+  fogged surfaces are seen at or below it, where the dome is the gradient alone, so the
+  fog meets the sky without a seam where it matters. The fog is sampled at mip 0
+  (128×64, smooth), so no derivatives are needed.
+
+Checked: a unit test (`with_sky` colours only a fog that asks, and nothing broken),
+two draw tests on the real device (a full fog takes an all-red gradient's red; no
+gradient or a failed one takes the air's light and is listed). Headless shots of zone
+494 against 0.106.0 (`compare -metric MAE`): from 250 m up at night
+(4095,250,2650,10,-6, two rings) the far hills go from grey (50, 57, 57%) to teal (44,
+64, 58%), 4.7% over the frame; at midday 3.0%; from 88 m (4095,88,2650,10,-12) 0.9% at
+night and 0.04% at midday. Settles the later file's "distant haze" item.

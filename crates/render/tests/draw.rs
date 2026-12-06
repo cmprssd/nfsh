@@ -1094,3 +1094,64 @@ fn each_placement_is_drawn_at_the_lod_its_distance_chooses() {
     // So far that it covers under 0.5% of the screen (past about 510 m): nothing.
     assert_eq!(lod_middle(600.0), [0, 0, 0, 255]);
 }
+
+/// The square at 5 m in a fog that takes all of it, the fog's colour from a gradient
+/// `load` gives (all red) where `gradient` names one: the middle pixel and what was
+/// reported missing.
+fn fogged(
+    gradient: Option<[u8; 16]>,
+    load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+) -> ([u8; 4], Vec<(String, String)>) {
+    use nfsh_render::fog::Fog;
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    // A depth fog whose curve is 1 throughout: all fog from the eye on.
+    let fog = Fog {
+        ramp: [0.0, 1.0, 0.0, 1.0],
+        curve: [0.0, 0.0, 0.0, 1.0],
+        sky: [1.0, 0.0, 1.0, 0.0],
+        ..Fog::NONE
+    };
+    scene.fogs = vec![fog];
+    scene.fog_gradients = vec![gradient];
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        load,
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .unwrap();
+    (pixel(&rgba, W / 2, H / 2), renderer.missing.clone())
+}
+
+#[test]
+fn the_fog_takes_its_sky_gradients_colour_along_the_view_ray() {
+    let (p, missing) = fogged(Some([9; 16]), |_| Ok(bc1(0x36, RED)));
+    assert!(missing.is_empty(), "{missing:?}");
+    assert!(p[0] > 150 && p[1] < 30 && p[2] < 30, "{p:?}");
+}
+
+#[test]
+fn a_fog_without_its_gradient_takes_the_light_in_the_air() {
+    // None named, and one that can't be loaded (listed): the air's light, which the
+    // sun and sky give a blue tinge, not the red.
+    let (none, _) = fogged(None, |_| unreachable!());
+    let (failed, missing) = fogged(Some([9; 16]), |_| Err(frostbite::Error("gone".into())));
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(none, failed);
+    assert!(none[2] >= none[0] && none[0] > 30, "{none:?}");
+}

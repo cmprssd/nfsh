@@ -1,8 +1,17 @@
 //! Each time of day's fog ([`frostbite::lighting::Fog`]) as the shader reads it: one
 //! entry a time, in a storage buffer beside the lamps; zone.wgsl's `fog_of` reckons
-//! it as [`frostbite::lighting::Fog::amount`] does.
+//! it as [`frostbite::lighting::Fog::amount`] does. Its colour is the time's sky
+//! gradient along the view ray (`fog_colour`), the gradients one layer a time in a
+//! texture array ([`gradients`]); a time without one takes the light in the air.
 
+use std::sync::Arc;
+
+use ash::vk;
 use frostbite::lighting::{self, VISIBLE};
+
+use crate::gpu::{Gpu, Result};
+use crate::resource::{Image, Mip};
+use crate::zone::{Loaded, mips, sampled_format};
 
 /// One time's fog for the shader.
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -18,6 +27,10 @@ pub struct Fog {
     /// The height fog's altitude, depth, extinction per metre at full density (0: no
     /// height fog) and how much the eye's height raises the altitude.
     pub height: [f32; 4],
+    /// The sky gradient's values to exposed light (`LuminanceScale` × the time's
+    /// exposure, as [`crate::sky::Look::scale`]), the bearing of its left edge in
+    /// turns, and 1 where the fog takes its colour (0: the light in the air).
+    pub sky: [f32; 4],
 }
 
 impl Fog {
@@ -27,6 +40,7 @@ impl Fog {
         curve: [0.0; 4],
         height_curve: [0.0; 4],
         height: [0.0; 4],
+        sky: [0.0; 4],
     };
 
     /// `f` for the shader; [`Fog::NONE`] when it is off or its numbers aren't finite.
@@ -50,6 +64,7 @@ impl Fog {
                 },
                 f.height_follow_camera,
             ],
+            sky: [0.0; 4],
         };
         let all = [out.ramp, out.curve, out.height_curve, out.height];
         if all.iter().flatten().all(|v| v.is_finite()) {
@@ -58,6 +73,102 @@ impl Fog {
             Self::NONE
         }
     }
+
+    /// `self` coloured by its time's sky gradient, drawn as `look` draws it, where
+    /// `f` (the fog it was made of) asks for that; unchanged where it doesn't or the
+    /// look's numbers aren't finite.
+    pub fn with_sky(self, f: &lighting::Fog, look: &crate::sky::Look) -> Self {
+        let ok = look.scale.is_finite() && look.scale >= 0.0 && look.rotation.is_finite();
+        if !f.gradient || !ok || self == Self::NONE {
+            return self;
+        }
+        Self {
+            sky: [look.scale, look.rotation, 1.0, 0.0],
+            ..self
+        }
+    }
+}
+
+/// The times' sky gradients `loaded` (one per time, in [`Fog`]'s order) as one
+/// texture array, each its top mip, and which of them made it in: a gradient that is
+/// missing, can't be sampled, or isn't the first usable one's format and size is a
+/// black layer, and listed in `missing` with why. One black texel a layer where none
+/// is usable.
+pub fn gradients(
+    gpu: &Arc<Gpu>,
+    loaded: &[Option<Loaded>],
+    missing: &mut Vec<(String, String)>,
+) -> Result<(Image, Vec<bool>)> {
+    // Each usable one's format, top mip and its bytes.
+    let mut top: Vec<Option<(vk::Format, Mip, &[u8])>> = loaded
+        .iter()
+        .map(|l| {
+            let (name, texture, data) = l.as_ref()?;
+            let made = sampled_format(gpu, texture).and_then(|format| {
+                let m = *mips(texture, data.len())?.first().ok_or("no mips")?;
+                let end = texture
+                    .mip(0, 0)
+                    .filter(|r| r.end <= data.len())
+                    .ok_or("its top mip is past the chunk")?
+                    .end;
+                Ok((format, m, &data[m.offset as usize..end]))
+            });
+            made.map_err(|why| missing.push((name.clone(), why))).ok()
+        })
+        .collect();
+    let first = top
+        .iter()
+        .flatten()
+        .next()
+        .map(|&(f, m, d)| (f, m.width, m.height, d.len()));
+    let Some((format, width, height, bytes)) = first else {
+        let mip = Mip {
+            offset: 0,
+            width: 1,
+            height: 1,
+        };
+        let n = loaded.len().max(1);
+        let black = vec![0u8; 4 * n];
+        let image = Image::sampled_array(
+            gpu,
+            vk::Format::R8G8B8A8_UNORM,
+            &[mip],
+            (n as u32, 4),
+            &black,
+        )?;
+        return Ok((image, vec![false; loaded.len()]));
+    };
+    for (t, l) in top.iter_mut().zip(loaded) {
+        if let Some((f, m, d)) = *t
+            && (f, m.width, m.height, d.len()) != (format, width, height, bytes)
+        {
+            if let Some((name, ..)) = l {
+                missing.push((
+                    name.clone(),
+                    format!(
+                        "{f:?} {}×{}, not the first gradient's {format:?} {width}×{height}",
+                        m.width, m.height
+                    ),
+                ));
+            }
+            *t = None;
+        }
+    }
+    // All zeros is black in the block formats a gradient comes in, as in the others.
+    let mut data = vec![0u8; bytes * top.len().max(1)];
+    for (i, t) in top.iter().enumerate() {
+        if let Some((.., d)) = t {
+            data[i * bytes..][..bytes].copy_from_slice(d);
+        }
+    }
+    let mip = Mip {
+        offset: 0,
+        width,
+        height,
+    };
+    let layers = top.len().max(1) as u32;
+    let image = Image::sampled_array(gpu, format, &[mip], (layers, bytes as u64), &data)?;
+    Ok((image, top.iter().map(Option::is_some).collect()))
 }
 
 #[cfg(test)]
@@ -73,6 +184,38 @@ mod tests {
             ..lighting::Fog::NONE
         };
         assert_eq!(Fog::of(&broken), Fog::NONE);
+    }
+
+    #[test]
+    fn the_sky_colours_only_a_fog_that_asks_for_its_gradient() {
+        let f = lighting::Fog {
+            enable: true,
+            end: 1000.0,
+            curve: [0.0, 0.0, 0.0, 1.0],
+            ..lighting::Fog::NONE
+        };
+        let look = crate::sky::Look {
+            scale: 0.5,
+            rotation: 0.25,
+            uv: [0.0; 4],
+            sun: [0.0, 1.0, 0.0],
+            disc_radius: 0.0,
+            disc: [0.0; 3],
+        };
+        assert_eq!(Fog::of(&f).with_sky(&f, &look).sky, [0.0; 4]);
+        let g = lighting::Fog {
+            gradient: true,
+            ..f
+        };
+        assert_eq!(Fog::of(&g).with_sky(&g, &look).sky, [0.5, 0.25, 1.0, 0.0]);
+        let broken = crate::sky::Look {
+            scale: f32::NAN,
+            ..look
+        };
+        assert_eq!(Fog::of(&g).with_sky(&g, &broken).sky, [0.0; 4]);
+        // No fog stays none.
+        let off = lighting::Fog { enable: false, ..g };
+        assert_eq!(Fog::of(&off).with_sky(&off, &look), Fog::NONE);
     }
 
     #[test]

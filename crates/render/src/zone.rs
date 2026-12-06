@@ -564,16 +564,14 @@ impl ZoneRenderer {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT)
         };
-        let lamp_bindings = [
-            storage(0),
-            storage(1),
-            storage(3),
+        let image = |binding| {
             vk::DescriptorSetLayoutBinding::default()
-                .binding(2)
+                .binding(binding)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-        ];
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+        };
+        let lamp_bindings = [storage(0), storage(1), storage(3), image(2), image(4)];
         r.lamp_layout = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&lamp_bindings),
@@ -680,8 +678,8 @@ impl ZoneRenderer {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                // Each set's images, and the grading's.
-                descriptor_count: count * 12 + 1,
+                // Each set's images, the grading's and the fogs' gradients.
+                descriptor_count: count * 12 + 2,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
@@ -796,11 +794,28 @@ impl ZoneRenderer {
         // The lamps: always a set, with one dark light where the zone has none; and
         // the times' fogs beside them, with no fog where there are none.
         let (lamps, grid) = crate::lamps::grid(&scene.lights);
-        let fogs = if scene.fogs.is_empty() {
+        let mut fogs = if scene.fogs.is_empty() {
             vec![crate::fog::Fog::NONE]
         } else {
             scene.fogs.clone()
         };
+        // Their sky gradients, a layer each; a fog whose gradient didn't make it in
+        // takes the light in the air.
+        let loaded: Vec<Option<Loaded>> = (0..fogs.len())
+            .map(|i| {
+                let guid = scene.fog_gradients.get(i).copied().flatten()?;
+                fogs[i].sky[2].gt(&0.0).then_some(())?;
+                load(&guid)
+                    .map_err(|e| r.missing.push(("fog gradient".into(), e.0)))
+                    .ok()
+            })
+            .collect();
+        let (gradients, made) = crate::fog::gradients(gpu, &loaded, &mut r.missing)?;
+        for (fog, made) in fogs.iter_mut().zip(made) {
+            if !made {
+                fog.sky[2] = 0.0;
+            }
+        }
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let buffers = [
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&lamps))?,
@@ -828,17 +843,21 @@ impl ZoneRenderer {
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
         r.lamp_buffers = Some(buffers);
-        // The grading's LUTs, beside the lamps.
+        // The grading's LUTs and the fogs' gradients, beside the lamps.
         r.images.push(crate::grade::image(gpu, &scene.grades)?);
-        let info = [vk::DescriptorImageInfo::default()
-            .image_view(r.images[r.images.len() - 1].view)
-            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-        let write = vk::WriteDescriptorSet::default()
-            .dst_set(r.lamp_set)
-            .dst_binding(2)
-            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-            .image_info(&info);
-        unsafe { d.update_descriptor_sets(&[write], &[]) };
+        r.images.push(gradients);
+        let n = r.images.len();
+        for (binding, image) in [(2, n - 2), (4, n - 1)] {
+            let info = [vk::DescriptorImageInfo::default()
+                .image_view(r.images[image].view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let write = vk::WriteDescriptorSet::default()
+                .dst_set(r.lamp_set)
+                .dst_binding(binding)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&info);
+            unsafe { d.update_descriptor_sets(&[write], &[]) };
+        }
         Ok(r)
     }
 
