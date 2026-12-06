@@ -1729,10 +1729,12 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         e.car_impacts.len() + e.wall_slow.len() + e.wall_fast.len()
     });
     let read = reading.elapsed().as_secs_f64();
-    let idle_rpm = d.handling.powertrain.idle;
+    let (idle_rpm, max_rpm) = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
     let s = Speaker::open(move |rate| {
         let effects = effects.map(|e| Effects::new(e, rate));
-        (Engine::new(sound, idle_rpm, rate), effects)
+        let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
+        engine.start();
+        (engine, effects)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;

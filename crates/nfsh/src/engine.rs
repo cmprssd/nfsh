@@ -2,10 +2,13 @@
 //! Octane layer plays the grain (one engine cycle) recorded nearest the engine's rpm,
 //! pitched to it exactly, cycle after cycle, as loud as the car's sound patch says at
 //! that rpm and engine load (frostbite::engine_patch); near idle the idle recordings
-//! take over. Rendered into a buffer, so a test can listen without a sound device.
+//! take over; its one-shots play beside them (`shots`). Rendered into a buffer, so a
+//! test can listen without a sound device.
 
 use frostbite::audio::{EngineSound, Octane, Wave};
 use frostbite::engine_patch::{EngineMix, LayerMix, RaceCurve};
+
+use crate::shots::Player;
 
 /// Seconds a jump between grains, or an idle recording's loop, crossfades over.
 pub(crate) const CROSSFADE: f32 = 0.004;
@@ -165,8 +168,11 @@ pub struct Engine {
     idle: Vec<Idle>,
     /// The patch's rpm range, fades, idle pitch and load rates.
     mix: EngineMix,
-    /// The lowest rpm taken: the tuning's idle.
+    /// The lowest rpm taken, the tuning's idle, and the rpm its limiter holds at.
     idle_rpm: f32,
+    max_rpm: f32,
+    /// The pops, backfires, limiter clicks and ignition.
+    shots: Player,
     out_rate: f32,
     /// The rpm as smoothed, the engine load (-1 to 1) as it follows the throttle, the
     /// intake's throttle as low-passed, and samples left until the next reading.
@@ -177,10 +183,16 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// The engine of `sound`, idling at `idle_rpm`, rendered `out_rate` samples a
-    /// second. A recording the patch has no mix for plays at 0 dB whatever the load.
-    pub fn new(sound: EngineSound, idle_rpm: f32, out_rate: u32) -> Self {
-        let mix = sound.mix;
+    /// The engine of `sound`, idling at `idle_rpm`, its limiter at `max_rpm`, rendered
+    /// `out_rate` samples a second. A recording the patch has no mix for plays at 0 dB
+    /// whatever the load.
+    pub fn new(sound: EngineSound, idle_rpm: f32, max_rpm: f32, out_rate: u32) -> Self {
+        let mut mix = sound.mix;
+        let shots = Player::new(
+            std::mem::take(&mut mix.shots),
+            sound.shots,
+            out_rate.max(1) as f32,
+        );
         let even = LayerMix {
             db: 0.0,
             rpm_db: Vec::new(),
@@ -210,17 +222,46 @@ impl Engine {
         } else {
             1.0
         };
+        let max_rpm = if max_rpm.is_finite() {
+            max_rpm
+        } else {
+            f32::INFINITY
+        };
         Self {
             layers,
             idle,
             mix,
             idle_rpm,
+            max_rpm,
+            shots,
             out_rate: out_rate.max(1) as f32,
             rpm: idle_rpm,
             load: -1.0,
             intake: 0.0,
             countdown: 0,
         }
+    }
+
+    /// Starts the engine: the ignition plays.
+    pub fn start(&mut self) {
+        self.shots.ignite();
+    }
+
+    /// Sets Heat's exhaust customisation, 0 (stock, no pops) to 1: how often the car
+    /// pops and backfires, and how loud.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "set by the garage's exhaust customisation, to come"
+        )
+    )]
+    pub fn set_overrun(&mut self, custom: f32) {
+        self.shots.custom = if custom.is_finite() {
+            custom.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     /// The rpm as the patch counts it: 0 at its idle, 1 at its top.
@@ -267,6 +308,8 @@ impl Engine {
         let intake_follow = 1.0 - (-dt * std::f32::consts::TAU * INTAKE_HZ).exp();
         let fade_step = 1.0 / (CROSSFADE * self.out_rate);
         let (up, down) = (self.mix.load_attack * dt, self.mix.load_release * dt);
+        // The limiter holds when the throttle is open at its rpm (within a percent).
+        let limiter = throttle > 0.0 && rpm >= self.max_rpm * 0.99;
         for o in out.iter_mut() {
             self.rpm += (rpm - self.rpm) * follow;
             self.load += (target - self.load).clamp(-down, up);
@@ -289,6 +332,8 @@ impl Engine {
                 i.gain += i.step;
                 mix += i.next(stretch, self.out_rate, fade_step) * i.gain;
             }
+            let norm = self.normalised(self.rpm);
+            mix += self.shots.next(norm, target, limiter);
             *o = (mix * LEVEL).tanh();
         }
     }
@@ -371,8 +416,9 @@ mod tests {
             layers: vec![("sweep".into(), Pedal::Accel, sine_sweep())],
             idle: Vec::new(),
             mix: mix(),
+            shots: Default::default(),
         };
-        let mut e = Engine::new(sound, 800.0, 48_000);
+        let mut e = Engine::new(sound, 800.0, 4000.0, 48_000);
         for rpm in [1500.0, 2400.0, 3600.0] {
             let f = frequency(&listen(&mut e, rpm), 48_000.0);
             assert!((f - rpm / 120.0).abs() <= 1.0, "{rpm} rpm: {f} Hz");
@@ -395,8 +441,9 @@ mod tests {
             layers: vec![("sweep".into(), Pedal::Accel, sine_sweep())],
             idle: vec![("idle".into(), idle)],
             mix: mix(),
+            shots: Default::default(),
         };
-        let mut e = Engine::new(sound, 800.0, 48_000);
+        let mut e = Engine::new(sound, 800.0, 4000.0, 48_000);
         let at_idle = listen(&mut e, 800.0);
         assert!((frequency(&at_idle, 48_000.0) - 50.0).abs() <= 1.0);
         let up = listen(&mut e, 3000.0);
@@ -437,8 +484,9 @@ mod tests {
             ],
             idle: Vec::new(),
             mix: m,
+            shots: Default::default(),
         };
-        let mut e = Engine::new(sound, 800.0, 48_000);
+        let mut e = Engine::new(sound, 800.0, 4000.0, 48_000);
         let rpm = 2400.0;
         let (one, two) = (rpm / 120.0, rpm / 60.0);
         let levels = |s: &[f32]| (amplitude(s, 48_000.0, one), amplitude(s, 48_000.0, two));
@@ -463,7 +511,7 @@ mod tests {
         };
         let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
         let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
-        let mut e = Engine::new(sound, 1000.0, 48_000);
+        let mut e = Engine::new(sound, 1000.0, 7350.0, 48_000);
         let cycle = |s: &[f32], rpm: f32| {
             let expect = 120.0 * 48_000.0 / rpm;
             let lags = (expect * 0.8) as usize..(expect * 1.25) as usize;
@@ -501,7 +549,7 @@ mod tests {
         let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
         let pedals: Vec<Pedal> = sound.layers.iter().map(|l| l.1).collect();
         let names: Vec<String> = sound.layers.iter().map(|l| l.0.clone()).collect();
-        let mut e = Engine::new(sound, 1100.0, 48_000);
+        let mut e = Engine::new(sound, 1100.0, 7350.0, 48_000);
         let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
         let level = |e: &mut Engine, rpm: f32, throttle: f32| {
             let s = listen_at(e, rpm, throttle);
@@ -535,5 +583,65 @@ mod tests {
         let _ = level(&mut e, 6400.0, 0.0);
         assert!(idle < mid && mid < top, "{idle} {mid} {top}");
         assert!(top < 0.5);
+    }
+
+    /// The GT-R's one-shots from the store `NFSH_STORE` points at, rendered headless:
+    /// stock, the limiter clicks at each cut and never pops; customised, it pops with
+    /// the cuts and a lift from high revs pops and backfires; the ignition plays at the
+    /// start. Its levels are printed (`--nocapture`) for DECISIONS.
+    #[test]
+    fn the_gtrs_limiter_and_lift() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
+        let mut e = Engine::new(sound, 1100.0, 7350.0, 48_000);
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        e.start();
+        let mut start = vec![0.0; 48_000];
+        e.render(1100.0, 0.0, &mut start);
+        assert_eq!(e.shots.started[2], 1);
+        // Stock, on the limiter: a click a cut, no pops.
+        let mut s = vec![0.0; 48_000];
+        e.render(7350.0, 1.0, &mut s);
+        let [pops, clicks, _] = e.shots.started;
+        assert!(pops == 0 && (11..=14).contains(&clicks), "{pops} {clicks}");
+        println!(
+            "limiter, stock: {clicks} clicks, rms {:.3}, peak {:.3}",
+            rms(&s),
+            peak(&s)
+        );
+        // Customised: a pop with nearly every cut.
+        e.set_overrun(1.0);
+        e.render(7350.0, 1.0, &mut s);
+        let pops = e.shots.started[0];
+        assert!(pops >= 10, "{pops}");
+        println!(
+            "limiter, customised: {pops} pops, rms {:.3}, peak {:.3}",
+            rms(&s),
+            peak(&s)
+        );
+        // Three seconds lifted at 6,000 rpm once the limiter has let go: pops and
+        // backfires, a few a second.
+        e.render(6000.0, 1.0, &mut s);
+        let before = e.shots.started[0];
+        let mut lifted = vec![0.0; 3 * 48_000];
+        e.render(6000.0, 0.0, &mut lifted);
+        let lift = e.shots.started[0] - before;
+        assert!(lift >= 5, "{lift}");
+        println!(
+            "3 s lifted at 6000 rpm, customised: {lift} pops and backfires, rms {:.3}, peak {:.3}",
+            rms(&lifted),
+            peak(&lifted)
+        );
+        // Stock, the same lift: none.
+        e.set_overrun(0.0);
+        let before = e.shots.started[0];
+        e.render(6000.0, 0.0, &mut s);
+        assert_eq!(e.shots.started[0], before);
+        assert!(s.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     }
 }

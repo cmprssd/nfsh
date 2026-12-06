@@ -3145,3 +3145,45 @@ it. The calls below were decided by Claude, pending review.
   | 6,400, 0 | 0.097 | decel: eng 0.63, exh tone 1.0, exh noise 0.56; accel exh tone 0.20 |
 
   Not heard live (no window or device opened unattended).
+
+## 2026-12-06: The engine's one-shots from its patch
+
+`nfsh view --drive` plays the engine's one-shots as the car's `_engineexhaust` patch
+configures them (`crates/frostbite/src/engine_shots.rs`, `crates/nfsh/src/shots.rs`,
+FORMATS "The one-shots"): the ignition when the drive starts, the rev limiter's click
+at each cut, and the pops and backfires on the limiter and on a lift. Heat isn't run:
+the wiring was traced from the shared graph (a throwaway tracer over `nfsh ebx`'s dump,
+following each port's `ValueIndex`), the parameters' names found by their hashes, and
+every number and recording is the car's configuration over the graph. The calls below
+were decided by Claude, pending review.
+
+- **Stock cars don't pop.** The patch multiplies every pop and backfire chance by a
+  scale-clamp of `IN_ExhaustCustomOverrun`, the player's exhaust customisation; the
+  GT-R's maps 0 onto 0. nfsh has no such customisation yet, so it plays 0 and a stock
+  GT-R only clicks at the limiter, as Heat's data says it should. `Engine::set_overrun`
+  takes the setting for when the garage offers it (the later file).
+- **Upgrades are 0**: `IN_UpgradeLevelOverrun` is the car's overrun upgrade, which nfsh
+  doesn't have; band 0 picks the patch's first recordings (the GT-R: the Subaru WRX's
+  pops and backfires, at -5 dB).
+- **The events are made from what nfsh renders.** The limiter holds when the throttle is
+  open and the rpm is within 1 % of the tuning's limit; Heat's game code sends a cut
+  event, nfsh one every 80 ms while it holds. The graph's updates, each a chance for
+  each overrun event, are every 1,024 samples at 48 kHz (an audio frame), a reading:
+  the graph's event spammer fires once an update. Overrun is the raw load (the
+  throttle when open, -1 when shut) under -0.1, as the graph reads it.
+- **Left out**: the bite (its chance is 0 in the base and its asset silence), the
+  upshift backfire (chance 0, silence; nfsh has no clutch signal for the sound), the
+  shutdown (the drive doesn't end with the engine off), the ducking of one-shots under
+  other sounds, the cop's selector (`IN_IsCop`, the player's path taken), the output
+  events for the exhaust's flames.
+- **Memory**: up to 12 variations of each recording are read (the GT-R's pops have 19).
+
+Checked: unit tests of the chances (customisation, rpm, clamping, NaN), the player
+(a click a cut, pops with them only when customised, backfires only overrunning above
+the patch's rpm and half a second after the limiter, the ignition once), and a store
+test that reads the GT-R's one-shots (chances 0 stock, 1 at the limiter and 0.23 at the
+top on a lift customised; -20 dB click, -4 dB ignition, -18 dB burble; every recording
+decodes, the pops in variations). A headless render of the GT-R (no audio device), one
+second each: on the limiter stock, 13 clicks, rms 0.200, peak 0.505; customised, 13
+pops, rms 0.221, peak 0.726; three seconds lifted at 6,000 rpm customised, 18 pops and
+backfires, rms 0.126, peak 0.586.

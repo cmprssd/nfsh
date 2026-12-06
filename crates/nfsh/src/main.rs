@@ -23,6 +23,7 @@ mod path;
 mod pursuit;
 mod race;
 mod replay;
+mod shots;
 mod sizes;
 mod sound;
 mod texture;

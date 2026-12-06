@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.109.0] - 2026-12-06
+
+### Added
+
+- **The engine's one-shots, as its sound patch says**: the ignition when the drive
+  starts; at the rev limiter, the throttle click at each cut (the GT-R's at -20 dB);
+  and the pops and backfires Heat's graph plays on the limiter and on a lift, by the
+  car's chances and recordings for rpm, load and overrun level. A stock car has no
+  pops: the patch scales every chance by the exhaust customisation, which is 0 until
+  nfsh has one (the GT-R customised pops with each cut and about six times a second
+  on a lift from 6,000 rpm).
+
 ## [0.108.0] - 2026-12-06
 
 ### Changed
