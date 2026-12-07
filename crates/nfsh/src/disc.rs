@@ -1,6 +1,7 @@
 //! `nfsh disc plan`: what a store or an install takes on a recordable disc, the smallest
-//! disc that holds it, and the order its files go on the disc (`docs/DECISIONS.md`,
-//! "The disc and installer, in steps").
+//! disc that holds it, and the order its files go on the disc; `nfsh disc image` writes
+//! that disc's UDF image ([`crate::udf`]) in that order (`docs/DECISIONS.md`, "The disc
+//! and installer, in steps").
 //!
 //! A disc is written from its centre outwards, and a drive reads its outer tracks about
 //! two and a half times as fast as its inner ones, so the order is the layout: what is
@@ -15,9 +16,10 @@ use frostbite::plan::{BASE, tier};
 use frostbite::store::{INDEX, Store, pack_name};
 
 use crate::inventory::size;
+use crate::udf::{self, Layout};
 
 /// A disc's sector: every file starts on one and takes whole ones.
-pub const SECTOR: u64 = 2048;
+pub const SECTOR: u64 = udf::SECTOR;
 
 /// The recordable discs, smallest first, with the bytes a blank one holds (its sectors
 /// as the media's standards give them, times [`SECTOR`]).
@@ -30,17 +32,13 @@ pub const DISCS: [(&str, u64); 6] = [
     ("BD-R XL 100 GB", 48_878_592 * SECTOR),
 ];
 
-/// The file system's own sectors, an allowance until the image writer measures them:
-/// UDF's volume structures and anchors at both ends of the disc.
-pub const FILE_SYSTEM: u64 = 2 << 20;
-/// And for each file: its entry and its name in the folder.
-pub const PER_FILE: u64 = 2 * SECTOR;
-
 /// One file the disc holds, and where in the layout it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscFile {
     pub name: String,
     pub size: u64,
+    /// Where it is read from.
+    pub path: PathBuf,
     /// Smaller goes nearer the centre; see [`order`].
     pub order: (u8, u8, u8),
     /// What the file is, for the plan's table.
@@ -64,21 +62,26 @@ pub fn order(part: Option<u8>, file_tier: u8) -> (u8, u8, u8) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub files: Vec<DiscFile>,
-    /// The files' bytes, each rounded up to whole sectors, plus the file system's.
+    /// Where the image puts each file, and its file system's own sectors.
+    pub layout: Layout,
+    /// The image's bytes: the files', each rounded up to whole sectors, and UDF's.
     pub needs: u64,
     /// The smallest of [`DISCS`] that holds it; `None` when none does.
     pub disc: Option<usize>,
 }
 
-pub fn plan(mut files: Vec<DiscFile>) -> Plan {
+pub fn plan(mut files: Vec<DiscFile>) -> Result<Plan> {
     files.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
-    let needs = FILE_SYSTEM
-        + files
-            .iter()
-            .map(|f| f.size.div_ceil(SECTOR) * SECTOR + PER_FILE)
-            .sum::<u64>();
+    let names: Vec<_> = files.iter().map(|f| (f.name.clone(), f.size)).collect();
+    let layout = Layout::new(&names)?;
+    let needs = layout.sectors * SECTOR;
     let disc = DISCS.iter().position(|&(_, holds)| needs <= holds);
-    Plan { files, needs, disc }
+    Ok(Plan {
+        files,
+        layout,
+        needs,
+        disc,
+    })
 }
 
 /// The files of the store or install in `dir`, with `extra` files (nfsh's programs, a
@@ -86,10 +89,11 @@ pub fn plan(mut files: Vec<DiscFile>) -> Plan {
 pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
     let store = Store::open(dir)?;
     let mut files = Vec::new();
-    let mut add = |name: String, size: u64, order, what: String| {
+    let mut add = |name: String, size: u64, path: PathBuf, order, what: String| {
         files.push(DiscFile {
             name,
             size,
+            path,
             order,
             what,
         });
@@ -102,7 +106,7 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        add(name, len, order(None, 0), "extra".into());
+        add(name, len, path.clone(), order(None, 0), "extra".into());
     }
     let len = |name: &str| -> Result<u64> {
         let path = dir.join(name);
@@ -110,12 +114,19 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
             .map_err(|e| frostbite::Error(format!("{}: {e}", path.display())))?
             .len())
     };
-    add(INDEX.into(), len(INDEX)?, order(None, 0), "index".into());
+    add(
+        INDEX.into(),
+        len(INDEX)?,
+        dir.join(INDEX),
+        order(None, 0),
+        "index".into(),
+    );
     match &store.placement {
         Some(placement) => {
             add(
                 PLACEMENT.into(),
                 len(PLACEMENT)?,
+                dir.join(PLACEMENT),
                 order(None, 0),
                 "placement".into(),
             );
@@ -127,6 +138,7 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
                 add(
                     f.name.clone(),
                     f.size,
+                    dir.join(&f.name),
                     order(Some(f.part), f.tier),
                     format!("{part}, {}", tier::name(f.tier)),
                 );
@@ -138,6 +150,7 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
                 add(
                     pack_name(n as u8),
                     size,
+                    dir.join(pack_name(n as u8)),
                     order(Some(BASE), tier::WHOLE),
                     "pack".into(),
                 );
@@ -153,7 +166,6 @@ pub fn markdown(p: &Plan) -> String {
         out,
         "| # | file | what | size | starts at |\n|--:|------|------|-----:|----------:|"
     );
-    let mut at = FILE_SYSTEM / 2;
     for (n, f) in p.files.iter().enumerate() {
         let _ = writeln!(
             out,
@@ -162,18 +174,17 @@ pub fn markdown(p: &Plan) -> String {
             f.name,
             f.what,
             size(f.size),
-            size(at)
+            size(p.layout.starts[n] * SECTOR)
         );
-        at += f.size.div_ceil(SECTOR) * SECTOR + PER_FILE;
     }
     let _ = writeln!(
         out,
-        "\nThe disc needs {} ({} bytes: {} files rounded to whole sectors, and an \
-         allowance of {} for the file system).\n",
+        "\nThe disc needs {} ({} bytes: {} files rounded to whole sectors, and {} \
+         sectors of UDF's).\n",
         size(p.needs),
         p.needs,
         p.files.len(),
-        size(FILE_SYSTEM + PER_FILE * p.files.len() as u64)
+        p.layout.overhead()
     );
     let _ = writeln!(out, "| disc | holds | left |\n|------|------:|-----:|");
     for (n, &(name, holds)) in DISCS.iter().enumerate() {
@@ -200,20 +211,100 @@ pub fn markdown(p: &Plan) -> String {
     out
 }
 
-/// Reads `plan DIR [EXTRA…]`; `None` when it isn't that.
-pub fn options(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
+/// `nfsh disc plan DIR [EXTRA…]` or `nfsh disc image DIR OUT [EXTRA…]`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Options {
+    pub dir: PathBuf,
+    /// Where `image` writes the image; `None` for `plan`.
+    pub image: Option<PathBuf>,
+    pub extra: Vec<PathBuf>,
+}
+
+/// Reads the options; `None` when they aren't `plan` or `image`'s.
+pub fn options(args: &[String]) -> Option<Options> {
+    let extra = |e: &[String]| e.iter().map(PathBuf::from).collect();
     match args {
-        [cmd, dir, extra @ ..] if cmd == "plan" => {
-            Some((dir.into(), extra.iter().map(PathBuf::from).collect()))
-        }
+        [cmd, dir, rest @ ..] if cmd == "plan" => Some(Options {
+            dir: dir.into(),
+            image: None,
+            extra: extra(rest),
+        }),
+        [cmd, dir, out, rest @ ..] if cmd == "image" => Some(Options {
+            dir: dir.into(),
+            image: Some(out.into()),
+            extra: extra(rest),
+        }),
         _ => None,
     }
 }
 
-/// `nfsh disc plan`: the plan as Markdown; counts a failure when no disc holds it.
-pub fn run(dir: &Path, extra: &[PathBuf]) -> Result<(String, u64)> {
-    let p = plan(files(dir, extra)?);
-    Ok((markdown(&p), u64::from(p.disc.is_none())))
+/// The plan as Markdown, and with `image`, the image written and read back; counts a
+/// failure when no disc holds it.
+pub fn run(o: &Options) -> Result<(String, u64)> {
+    let p = plan(files(&o.dir, &o.extra)?)?;
+    let mut out = markdown(&p);
+    if let Some(image) = &o.image {
+        if p.disc.is_none() {
+            return Err(frostbite::Error(format!(
+                "no recordable disc holds {} ({}): no image written",
+                o.dir.display(),
+                size(p.needs)
+            )));
+        }
+        write_image(&p, image)?;
+        let _ = writeln!(
+            out,
+            "\nWrote {} ({} bytes), read back: {} files where the plan put them.",
+            image.display(),
+            p.needs,
+            p.files.len()
+        );
+    }
+    Ok((out, u64::from(p.disc.is_none())))
+}
+
+/// Writes the plan's image next to `out`, reads its listing back against the plan, then
+/// gives it its name; a failed write leaves no image.
+pub fn write_image(p: &Plan, out: &Path) -> Result<()> {
+    let mut part = out.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let sources: Vec<&Path> = p.files.iter().map(|f| f.path.as_path()).collect();
+    // Every descriptor records the newest file's time, so the same files make the same
+    // image.
+    let unix = sources
+        .iter()
+        .filter_map(|s| std::fs::metadata(s).and_then(|m| m.modified()).ok())
+        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .max()
+        .unwrap_or(0);
+    let checked = udf::write(&part, &p.layout, &sources, unix).and_then(|()| {
+        let mut f = std::fs::File::open(&part)
+            .map_err(|e| frostbite::Error(format!("{}: {e}", part.display())))?;
+        let listed = udf::list(&mut f)?;
+        let same = listed.len() == p.files.len()
+            && listed.iter().zip(&p.files).enumerate().all(|(n, (l, f))| {
+                l.name == f.name
+                    && l.size == f.size
+                    && l.extents
+                        .first()
+                        .is_none_or(|e| e.0 == p.layout.starts[n] * SECTOR)
+            });
+        if same {
+            Ok(())
+        } else {
+            Err(frostbite::Error(format!(
+                "{}: the image read back doesn't match the plan",
+                part.display()
+            )))
+        }
+    });
+    if let Err(e) = checked {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    std::fs::rename(&part, out).map_err(|e| frostbite::Error(format!("{}: {e}", out.display())))
 }
 
 #[cfg(test)]
@@ -224,6 +315,7 @@ mod tests {
         DiscFile {
             name: name.into(),
             size,
+            path: PathBuf::new(),
             order,
             what: String::new(),
         }
@@ -257,23 +349,63 @@ mod tests {
 
     #[test]
     fn the_smallest_disc_that_holds_the_files_with_sectors_and_file_system() {
-        // Exactly a DVD's sectors less the allowance: a DVD.
-        let dvd = DISCS[1].1 - FILE_SYSTEM - PER_FILE;
-        let p = plan(vec![file("a", dvd, (4, 0, 0))]);
+        // UDF's own sectors for one file named "a".
+        let udf = plan(vec![file("a", 0, (4, 0, 0))]).unwrap().needs;
+        assert!(udf < 300 * SECTOR, "{udf}");
+        // Exactly a DVD's sectors with UDF's: a DVD.
+        let dvd = DISCS[1].1 - udf;
+        let p = plan(vec![file("a", dvd, (4, 0, 0))]).unwrap();
         assert_eq!(p.needs, DISCS[1].1);
         assert_eq!(p.disc, Some(1));
         // One byte more takes a whole sector more: a dual-layer DVD.
-        let p = plan(vec![file("a", dvd + 1, (4, 0, 0))]);
+        let p = plan(vec![file("a", dvd + 1, (4, 0, 0))]).unwrap();
         assert_eq!(p.needs, DISCS[1].1 + SECTOR);
         assert_eq!(p.disc, Some(2));
-        // A small file still takes a sector, and its entry.
-        let p = plan(vec![file("a", 1, (0, 0, 0))]);
-        assert_eq!(p.needs, FILE_SYSTEM + SECTOR + PER_FILE);
+        // A small file still takes a sector.
+        let p = plan(vec![file("a", 1, (0, 0, 0))]).unwrap();
+        assert_eq!(p.needs, udf + SECTOR);
         assert_eq!(p.disc, Some(0));
         // More than any disc holds.
-        let p = plan(vec![file("a", DISCS[5].1, (4, 0, 0))]);
+        let p = plan(vec![file("a", DISCS[5].1, (4, 0, 0))]).unwrap();
         assert_eq!(p.disc, None);
         assert!(markdown(&p).contains("No recordable disc holds it."));
+    }
+
+    #[test]
+    fn the_image_holds_the_files_where_the_plan_put_them() {
+        let dir = std::env::temp_dir().join(format!("nfsh-disc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files = Vec::new();
+        for (name, size, o) in [
+            ("base.nfsh", 5000, order(Some(BASE), tier::WHOLE)),
+            ("en.nfsh", 2048, order(Some(1), tier::WHOLE)),
+            ("index.nfsh", 3, order(None, 0)),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, vec![name.len() as u8; size]).unwrap();
+            files.push(DiscFile {
+                path,
+                ..file(name, size as u64, o)
+            });
+        }
+        let p = plan(files).unwrap();
+        let out = dir.join("disc.iso");
+        write_image(&p, &out).unwrap();
+        assert_eq!(std::fs::metadata(&out).unwrap().len(), p.needs);
+        let listed = udf::list(&mut std::fs::File::open(&out).unwrap()).unwrap();
+        let names: Vec<_> = listed.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["index.nfsh", "en.nfsh", "base.nfsh"]);
+        let image = std::fs::read(&out).unwrap();
+        let at = listed[2].extents[0].0 as usize;
+        assert_eq!(&image[at..at + 5000], &[9u8; 5000][..]);
+        assert!(!dir.join("disc.iso.part").exists());
+        // A file that changed since the plan leaves no image.
+        std::fs::write(dir.join("en.nfsh"), [0u8; 10]).unwrap();
+        let out2 = dir.join("again.iso");
+        assert!(write_image(&p, &out2).is_err());
+        assert!(!out2.exists() && !dir.join("again.iso.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -284,7 +416,8 @@ mod tests {
             file("en.nfsh", 2, order(Some(1), tier::WHOLE)),
             file("base.mip0.nfsh", 5, order(Some(BASE), tier::TOP)),
             file("README.txt", 1, order(None, 0)),
-        ]);
+        ])
+        .unwrap();
         let names: Vec<_> = p.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
@@ -304,10 +437,15 @@ mod tests {
     #[test]
     fn options_are_plan_a_folder_and_extra_files() {
         let args = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
-        let (dir, extra) = options(&args("plan S nfsh nfsh.exe")).unwrap();
-        assert_eq!(dir, PathBuf::from("S"));
-        assert_eq!(extra, [PathBuf::from("nfsh"), PathBuf::from("nfsh.exe")]);
+        let o = options(&args("plan S nfsh nfsh.exe")).unwrap();
+        assert_eq!(o.dir, PathBuf::from("S"));
+        assert_eq!(o.image, None);
+        assert_eq!(o.extra, [PathBuf::from("nfsh"), PathBuf::from("nfsh.exe")]);
+        let o = options(&args("image S out.iso nfsh")).unwrap();
+        assert_eq!(o.image, Some(PathBuf::from("out.iso")));
+        assert_eq!(o.extra, [PathBuf::from("nfsh")]);
         assert_eq!(options(&args("plan")), None);
+        assert_eq!(options(&args("image S")), None);
         assert_eq!(options(&args("burn S")), None);
     }
 }

@@ -30,6 +30,7 @@ mod sirens;
 mod sizes;
 mod sound;
 mod texture;
+mod udf;
 mod verify;
 mod view;
 
@@ -62,9 +63,13 @@ usage: nfsh install STORE DEST [--languages L,...] [--cut TIER,...] [--bare-mini
 usage: nfsh disc plan DIR [EXTRA...]
   What the store or install in the folder DIR takes on a recordable disc, with the
   files EXTRA (nfsh's programs, a read-me) first: each file in the order it goes on
-  the disc, from the centre out, rounded to whole sectors, with an allowance for the
-  file system, and the smallest disc that holds it (CD, DVD, dual-layer DVD, BD-R 25,
-  50 or 100). Fails when no disc holds it.
+  the disc, from the centre out, rounded to whole sectors, with the UDF file
+  system's own sectors, and the smallest disc that holds it (CD, DVD, dual-layer
+  DVD, BD-R 25, 50 or 100). Fails when no disc holds it.
+usage: nfsh disc image DIR OUT [EXTRA...]
+  Writes that disc as a UDF 1.02 image to the file OUT, the files in the plan's
+  order, and reads it back against the plan; any system's own burning tool writes it
+  to a blank disc. Writes nothing when no disc holds it.
 usage: nfsh reindex STORE
   Lists every ebx's partition GUID in the index of the store in the folder STORE
   (the import does it; this adds them to a store made before nfsh 0.6.0).
@@ -258,11 +263,16 @@ fn main() -> ExitCode {
         };
     }
     if let Some(("disc", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
-        let Some((dir, extra)) = disc::options(rest) else {
+        let Some(options) = disc::options(rest) else {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         };
-        return finish("disc plan", Instant::now(), disc::run(&dir, &extra));
+        let cmd = if options.image.is_some() {
+            "disc image"
+        } else {
+            "disc plan"
+        };
+        return finish(cmd, Instant::now(), disc::run(&options));
     }
     if let Some(("install", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = install::options(rest) else {

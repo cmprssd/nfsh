@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.124.0] - 2026-12-07
+
+### Added
+
+- **`nfsh disc image DIR OUT`**: writes the disc as a UDF image, nfsh's own writer, the
+  files in the plan's order and each in one run of sectors, then reads it back against
+  the plan. Windows' own burner writes it to a blank disc; no other tool is needed.
+
+### Changed
+
+- `nfsh disc plan` counts UDF's real sectors (287 for the devbox's store) in place of the
+  2 MiB allowance: the store still needs a BD-R 25, with 818 MiB left.
+
 ## [0.123.0] - 2026-12-07
 
 ### Added
