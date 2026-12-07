@@ -19,7 +19,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy the store into an install of kept languages and tiers.
-- `disc.rs`: `nfsh disc plan`, a store's or install's files in disc layout order, the smallest disc (`DISCS`).
+- `disc.rs`: `nfsh disc plan`/`image`, a store's or install's files in disc layout order, the smallest disc (`DISCS`).
+- `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.

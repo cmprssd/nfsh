@@ -3758,3 +3758,30 @@ Choices in step 1:
 - **The discs' sizes are the sectors of the media's standards**, times 2048 bytes (a BD-R
   25 holds 12,219,392 sectors, 23.31 GiB). Free space past the smallest disc that holds it
   is worth nothing, so the plan never picks a bigger one.
+
+## 2026-12-07: The disc image, written by nfsh (0.124.0)
+
+Decided by Claude, pending review. Step 2 of "The disc and installer, in steps":
+`nfsh disc image DIR OUT [EXTRA…]` writes the plan's disc as an image file.
+
+- **UDF 1.02, one folder.** Every system that reads UDF reads 1.02 (Windows since 98,
+  macOS, Linux); it holds files over 4 GiB, each as extents of up to 1 GiB in its entry.
+  One root folder for now: the disc's root (step 7) can add folders when it needs them.
+- **Read-only and mastered:** a read-only partition with no free-space bitmap, anchors at
+  sector 256 and the last sector, descriptors and their reserve copy, a closed integrity
+  record. All the files' entries sit together after the directory, then the data back
+  to back in the plan's order, so reading a file never seeks.
+- **The plan counts the image.** The 2 MiB-plus-two-sectors-a-file allowance is gone:
+  the plan's size is the image's, sector for sector (a test writes the image and
+  compares). The devbox's store needs 287 sectors of UDF's, 574 KiB: still 22.51 GiB,
+  a BD-R 25 with 818 MiB left.
+- **The same files make the same image:** every descriptor records the newest file's
+  time. The image is written as `OUT.part`, read back (every descriptor's tag and CRC,
+  each file's name, size and first sector against the plan) and only then renamed; a
+  failure, or a file that changed size since the plan, leaves no image. No image is
+  written when no disc holds it.
+- **How it was checked:** nfsh's own reader in the tests, every byte of every file read
+  back through the image's extents; util-linux's `blkid` reads the test image as UDF
+  1.02 (its volume, logical volume and block size). Not checked on the devbox: the
+  kernel's mount (no root, and udisks refuses a headless loop device), `udfinfo` (not
+  installed) and Windows' own reader; the owner's first burn is the check of the last.
