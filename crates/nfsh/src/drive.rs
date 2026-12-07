@@ -611,7 +611,7 @@ impl Driving {
         let state = Car::new(grounded(&surface, start), heading);
         let h = car.handling;
         let ride = car.ride_height();
-        let world = raised(state.transform(), ride);
+        let world = drawn(&state, ride);
         let spin = vec![0.0; car.wheels.len()];
         let mut pieces = Vec::new();
         // Without the cars' shaders the car is drawn as its materials name it alone.
@@ -652,8 +652,10 @@ impl Driving {
             };
             for corner in 0..8 {
                 let v = [0, 1, 2].map(|k| piece.local[(corner >> k) & 1][k]);
-                let w = [0, 1, 2]
+                let mut w = [0, 1, 2]
                     .map(|k| t.right[k] * v[0] + t.up[k] * v[1] + t.forward[k] * v[2] + t.trans[k]);
+                // From the mesh's space to the car's, +x its right.
+                w[0] = -w[0];
                 for k in 0..3 {
                     reach[0][k] = reach[0][k].min(w[k]);
                     reach[1][k] = reach[1][k].max(w[k]);
@@ -709,7 +711,7 @@ impl Driving {
     pub fn put(&mut self, start: [f32; 3], heading: f32) {
         self.car = Car::new(grounded(&self.surface, start), heading);
         self.lag = 0.0;
-        self.world = raised(self.car.transform(), self.ride);
+        self.world = drawn(&self.car, self.ride);
     }
 
     /// Drives the car `dt` seconds with `input` held, in [`TICK`]s (what is left
@@ -736,13 +738,13 @@ impl Driving {
                 self.tick_rivals();
             }
         }
-        self.world = raised(self.car.transform(), self.ride);
+        self.world = drawn(&self.car, self.ride);
         for r in &mut self.rivals {
-            r.d.world = raised(r.d.car.transform(), r.d.ride);
+            r.d.world = drawn(&r.d.car, r.d.ride);
         }
         if let Some(cops) = &mut self.cops {
             for (_, d) in &mut cops.cars[..cops.chasing] {
-                d.world = raised(d.car.transform(), d.ride);
+                d.world = drawn(&d.car, d.ride);
             }
         }
     }
@@ -1100,10 +1102,20 @@ fn dressed(
 }
 
 /// Which of [`Car::travel`]'s corners `wheel` is at: front left, front right, rear
-/// left, rear right, its right towards the car's +x as [`Car::transform`] draws it.
+/// left, rear right; a car mesh's +x is its left (see [`drawn`]).
 fn corner(wheel: &Wheel) -> usize {
     let axle = if wheel.front { 0 } else { 2 };
-    axle + usize::from(wheel.centre[0] > 0.0)
+    axle + usize::from(wheel.centre[0] < 0.0)
+}
+
+/// Where a car's meshes are drawn: [`Car::transform`] raised `ride` metres, mirrored
+/// in x, for a car mesh's +x is the car's left (the Crown Vic's steering wheel is at
+/// +x, its livery's lettering reads right this way round). The renderer culls no
+/// faces and turns normals back under a mirroring transform.
+fn drawn(car: &Car, ride: f32) -> Transform {
+    let mut t = raised(car.transform(), ride);
+    t.right = t.right.map(|v| -v);
+    t
 }
 
 /// `t` moved `ride` metres along its up.
@@ -1112,10 +1124,10 @@ fn raised(mut t: Transform, ride: f32) -> Transform {
     t
 }
 
-/// Where `part` is in the car's space: a wheel's part turned `spin` (radians, by
-/// wheel) about the axle if it spins, then `steer` degrees about up if its wheel is a
-/// front one (positive towards the car's heading's turn, as [`Car::steer`]), at its
-/// wheel's centre; any other part where it is fitted.
+/// Where `part` is in the car mesh's space (+x the car's left, see [`drawn`]): a
+/// wheel's part turned `spin` (radians, by wheel) about the axle if it spins, then
+/// `steer` degrees about up if its wheel is a front one (positive towards the car's
+/// right, as [`Car::steer`]), at its wheel's centre; any other part where it is fitted.
 pub fn place_part(part: &Part, wheels: &[Wheel], steer: f32, spin: &[f32]) -> Transform {
     let Some((w, wheel)) = part.wheel.and_then(|w| Some((w, wheels.get(w)?))) else {
         return part.transform;
@@ -1132,8 +1144,8 @@ pub fn place_part(part: &Part, wheels: &[Wheel], steer: f32, spin: &[f32]) -> Tr
         });
     }
     if wheel.front {
-        // As the car's heading: from +z towards +x.
-        let (s, c) = steer.to_radians().sin_cos();
+        // Positive towards the car's right: from +z towards the mesh's -x.
+        let (s, c) = (-steer).to_radians().sin_cos();
         t = t.then(&Transform {
             right: [c, 0.0, -s],
             up: [0.0, 1.0, 0.0],
@@ -3275,11 +3287,11 @@ pub(crate) mod tests {
         let t = place_part(&part(0, true), &WHEELS, 0.0, &still);
         assert!(close(t.trans, WHEELS[0].centre));
         assert!(close(t.right, [1.0, 0.0, 0.0]) && close(t.forward, [0.0, 0.0, 1.0]));
-        // Steered right, the front wheel turns as the heading would: its forward
-        // towards +x. Its centre stays.
+        // Steered right, the front wheel turns towards the car's right, the mesh's
+        // -x. Its centre stays.
         let t = place_part(&part(0, true), &WHEELS, 30.0, &still);
         assert!(close(t.trans, WHEELS[0].centre));
-        assert!(close(t.forward, [0.5, 0.0, 0.866_025_4]));
+        assert!(close(t.forward, [-0.5, 0.0, 0.866_025_4]));
         // The rear wheel doesn't steer.
         let t = place_part(&part(1, true), &WHEELS, 30.0, &still);
         assert!(close(t.forward, [0.0, 0.0, 1.0]) && close(t.trans, WHEELS[1].centre));
@@ -3293,6 +3305,21 @@ pub(crate) mod tests {
             ..part(0, true)
         };
         assert_eq!(place_part(&body, &WHEELS, 30.0, &still), body.transform);
+    }
+
+    #[test]
+    fn a_car_mesh_is_drawn_with_its_plus_x_on_the_left() {
+        // Facing +z, the car's right is the world's +x: the mesh's +x goes to -x.
+        let mut car = Car::new([0.0; 3], 0.0);
+        let (_, right) = car.axes();
+        let t = drawn(&car, 0.0);
+        assert!(close(t.right, right.map(|v| -v)), "{:?} {:?}", t.right, right);
+        // The GT-R's wheel at +x is its front left, the one at -x its rear right.
+        assert_eq!((super::corner(&WHEELS[0]), super::corner(&WHEELS[1])), (0, 3));
+        // Rolled its right side up, the mesh's -x side rises.
+        car.roll = 0.1;
+        let t = drawn(&car, 0.0);
+        assert!(t.right[1] < 0.0, "{:?}", t.right);
     }
 
     #[test]

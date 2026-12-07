@@ -3286,3 +3286,32 @@ Crown Vics are white with teal by day and black and white by night, push bars an
 bars on. A debug build driving the Crown Vic in its livery, seen close from four sides,
 shows the panels as the colour maps lay them out, the lettering mirrored as above. Not
 driven live (no window opened unattended).
+
+## 2026-12-07: Cars drawn the right way round (decided by Claude, pending review)
+
+A car mesh's +x is the car's left (DECISIONS "The cops' liveries", FORMATS "Handedness"),
+and nfsh drew it as the car's right, so every car was mirrored. Heat isn't run: settled
+from the data, the Crown Vic's steering wheel at +0.4 m and its livery's lettering.
+
+- **One mirror, where the car is drawn.** `drive::drawn` is `Car::transform` raised by
+  the ride height with its x axis reversed (diag(-1, 1, 1) in the mesh's space). The
+  physics keeps its own space (+x the car's right: `Car::axes`, `Wheels`), and the meshes,
+  their parts and the wheels' centres stay as the blueprint has them, in the mesh's space.
+  Mirroring the meshes' vertices on load instead would have meant rewriting normals,
+  tangents and winding for every car part; one transform does it.
+- **What reads the mesh's space turns its x over**: a wheel's corner of the springs
+  (`corner`: the wheel at -x is a right one), the front wheels' steer (`place_part`: a
+  turn right is towards the mesh's -x) and the body's box for walls and other cars
+  (`Body`'s centre, from the parts' box with its x reversed). Spin about the axle is
+  unchanged by a mirror in x.
+- **The renderer needed nothing**: it culls no faces (`zone.rs`) and turns normals and
+  tangents back where an instance's transform mirrors (`zone.wgsl`).
+
+Checked: unit tests (a car mesh's +x drawn to the car's left, the GT-R's wheel at +x its
+front left and the one at -x its rear right, a turn right steering the front wheels
+towards the mesh's -x, rolled right side up the mesh's -x side rising). Headless shots on
+zone 544: the Crown Vic, driven in its day livery with a local patch not committed, from
+both sides, front and back, "POLICE", "911", "TO PROTECT & SERVE" and the hood's and boot's
+lettering read the right way, the Ford badge on the grille, lit as before; the chasing cops
+by day and with `--night` (`--cop --orbit 168`), and the GT-R and the M3, drawn and lit
+as before but for the mirror. Not driven live (no window opened unattended).
