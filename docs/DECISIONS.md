@@ -3473,3 +3473,41 @@ by night stderr `pursuit: the night's heat carried, 8000 (heat 3)` and the HUD `
 by day `career: banked at the night's end, 1000 rep at heat 3: ... rep +3000`;
 `nfsh career STORE bank` banks the same and then says `nothing to bank`. No pursuit
 driven to an escape live (no window opened unattended).
+
+## 2026-12-07: Spike strips (decided by Claude, pending review)
+
+A raised spike strip roadblock's spikes burst the tyres that roll over them, and a
+burst tyre's wheel rolls on its rim until it reinflates (`roadblock::meet`,
+`drive::Car::burst_tyre`, `frostbite::rim`; FORMATS "Burst tyres"). Heat isn't run:
+the grip comes from the material grid's relation between the wheels' rim and the
+asphalt.
+
+- **Which tyres**: each wheel's contact point (half the track either side, the axles
+  by the weight bias) over a spike prop's box seen from above, within 0.1 m, bursts
+  that tyre, once; the strip stays (no longer knocked away), so the rear tyres meet it
+  after the front. Touching it is the roadblock's hit, as before.
+- **The rim's grip**: a burst wheel's grip along and across is the tyre's times the
+  rim's `SurfaceGripLong` 0.2 and `SurfaceGripLat` 0.3 (read against a tyre's 1: nfsh
+  doesn't model surface grip yet, and Heat's road tyres on asphalt are 1 to 1.05). Its
+  drag, `MinDrag` 9 to `MaxDrag` 12 over 0 to 15 degrees of slip, is read as
+  hundredths of the wheel's load, against its rolling: four rims coasting slow the car
+  about 0.09 g more (0.12 sliding). The unit isn't in the data; this keeps a spiked car drivable but
+  slow, as a pursuit wants. `VelocityDrag` (1.5) and the rim's rolling resistance (0.01,
+  under nfsh's 0.015) aren't applied.
+- **Repaired**: by reinflating, 15 s after the burst. Heat's tyres reinflate, its
+  reinflatable-tyres items cutting the time by 0.4 and 0.8, but the base time wasn't
+  found in any ebx; 15 s makes the best item's 3 s. Items aren't equipped in nfsh yet,
+  so neither cut applies.
+- **Not done**: the wheel sitting lower on its rim (no radius found), the burst's
+  sound (`spikestrip_deflate`), effect (`fx_spikestrip_hit`) and camera shake, the
+  cops' spike lines (`broadblock_spike_strips_hit`), cops bursting their own tyres.
+- **`nfsh ebx STORE GLOB TEXT`** searches every matching ebx for a text, to find
+  which assets carry a field (the whole store in about 9 minutes).
+
+Checked: unit tests (a strip under the front left tyre bursts it alone, the rear left
+next and none twice, the car not slowed or the strip knocked; a burst car corners
+under 0.3 of its grip, brakes later and coasts to a stop sooner; a tyre reinflates
+after 15 s); store tests (the rim's material 0x703488, grip 0.2 and 0.3, drag 9 to 12
+over 0 to 15 degrees, matching `drive::RIM_GRIP` and `RIM_DRAG`). Not looked at: the
+change shows only in driving, and no window is opened unattended.
+

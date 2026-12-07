@@ -67,6 +67,9 @@ usage: nfsh ebx STORE NAME
   store lists them), then each instance with its fields.
   NAME may be a partition's GUID as this prints them (32 hex digits), or a glob
   with `*` (e.g. 'audio/*skid*'): the names it matches, one a line.
+usage: nfsh ebx STORE GLOB TEXT
+  Searches every ebx matching GLOB for TEXT (ignoring case): each one holding it,
+  with its lines that do and their instances (e.g. 'gameplay/*' reinflate).
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as
@@ -265,6 +268,11 @@ fn main() -> ExitCode {
         }
         [cmd] => (cmd.as_str(), env_install(), None),
         [cmd, path] => (cmd.as_str(), Some(PathBuf::from(path)), None),
+        [cmd, path, glob, needle] if cmd == "ebx" => {
+            let start = Instant::now();
+            let result = ebx::search(path.as_ref(), glob, needle);
+            return finish(cmd, start, result.map(|text| (text, 0)));
+        }
         [cmd, path, name, file] if cmd == "mesh" || cmd == "texture" => {
             let start = Instant::now();
             let result = match cmd.as_str() {

@@ -19,7 +19,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy the store into an install of kept languages and tiers.
-- `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob.
+- `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
@@ -49,11 +49,11 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   (`wind`) and the scrape along a wall, rendered beside the engine.
 - `roadblock.rs`: `view --drive --cop`: Heat's roadblocks raised ahead (`Roadblocks`: placed up
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
-  hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
+  spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' cues by `view.rs`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
@@ -125,6 +125,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
   the countdown to GO (`countdown`), every race's name.
+- `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab) and each
   escalation level's chance per kind by day and night (`Chances`).
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).

@@ -3,9 +3,10 @@
 //! kind; when the player comes within [`ROLL_FAR`] metres of a spot ahead during a
 //! pursuit, the spot is raised at its kind's chance for the escalation level, by night
 //! or by day ([`frostbite::roadblock::Chances`]), once per approach. A raised roadblock's
-//! barriers, bollards and vehicles are solid; its cones, sawhorses, signs, lamps and
-//! spikes are knocked out of the way. Driving into it counts a hit, past it untouched
-//! an avoidance. See DECISIONS "2026-12-07: Roadblocks".
+//! barriers, bollards and vehicles are solid; its cones, sawhorses, signs and lamps are
+//! knocked out of the way; its spike strips stay and burst each tyre that rolls over
+//! them ([`crate::drive::Car::burst_tyre`]). Driving into it counts a hit, past it
+//! untouched an avoidance. See DECISIONS "2026-12-07: Roadblocks" and "Spike strips".
 
 use std::collections::HashMap;
 
@@ -47,6 +48,15 @@ pub fn solid(name: &str) -> bool {
             .any(|s| n.contains(s))
 }
 
+/// Whether a prop whose mesh is `name` is a spike strip.
+pub fn spikes(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("metalspikes")
+}
+
+/// How far past a spike strip's box, metres, a tyre's contact still meets it: about
+/// half a tyre's width (decided by Claude, pending review).
+pub const SPIKE_MARGIN: f32 = 0.1;
+
 /// Whether a spot at `to` from the player (x, z), the player facing `forward`, is in
 /// the roll window: [`ROLL_NEAR`] to [`ROLL_FAR`] metres away and ahead.
 pub fn in_window(to: [f32; 2], forward: [f32; 2]) -> bool {
@@ -73,6 +83,8 @@ pub struct Prop {
     pub local: Bounds,
     pub transform: Transform,
     pub solid: bool,
+    /// A spike strip: driven over, not knocked, it bursts the tyres on it.
+    pub spikes: bool,
     /// Knocked out of the way (drawn out of sight) this approach.
     pub knocked: bool,
 }
@@ -110,6 +122,8 @@ pub struct Roadblocks {
     seed: u64,
     pub hits: u32,
     pub avoided: u32,
+    /// Tyres burst on spike strips.
+    pub burst: u32,
 }
 
 impl Roadblocks {
@@ -164,6 +178,7 @@ impl Roadblocks {
                     local,
                     transform,
                     solid: solid(&mesh.name),
+                    spikes: spikes(&mesh.name),
                     knocked: false,
                 });
             }
@@ -184,6 +199,7 @@ impl Roadblocks {
             seed: 0x9E37_79B9_7F4A_7C15,
             hits: 0,
             avoided: 0,
+            burst: 0,
         };
         for (i, instance, _) in r.instances() {
             if let Some(at) = scene.instances.get_mut(i) {
@@ -253,10 +269,20 @@ impl Roadblocks {
                 }
                 State::Raised => {
                     let s = &mut self.spots[k];
-                    if d < AT + 20.0 && meet(s, car, body, handling) && !s.hit {
+                    let (touched, burst) = if d < AT + 20.0 {
+                        meet(s, car, body, handling)
+                    } else {
+                        (false, 0)
+                    };
+                    if touched && !s.hit {
                         s.hit = true;
                         self.hits += 1;
                         lines.push(format!("pursuit: {} roadblock hit", s.kind.name()));
+                    }
+                    if burst > 0 {
+                        self.burst += burst;
+                        let s = if burst == 1 { "" } else { "s" };
+                        lines.push(format!("pursuit: spike strip burst {burst} tyre{s}"));
                     }
                     s.reached |= d < AT;
                     if s.reached && d > PASSED && !s.hit && !s.counted {
@@ -295,12 +321,23 @@ impl Roadblocks {
     }
 }
 
-/// The player's car meeting a raised spot's props: pushed out of the solid ones, the
-/// others knocked away. Whether it touched any.
-fn meet(s: &mut Placed, car: &mut Car, body: &Body, handling: &Handling) -> bool {
+/// The player's car meeting a raised spot's props: pushed out of the solid ones, its
+/// tyres burst on the spike strips, the others knocked away. Whether it touched any,
+/// and how many tyres it burst.
+fn meet(s: &mut Placed, car: &mut Car, body: &Body, handling: &Handling) -> (bool, u32) {
     let mut touched = false;
+    let mut burst = 0;
     for p in &mut s.props {
         if p.knocked {
+            continue;
+        }
+        if p.spikes {
+            for (k, at) in car.wheel_points(handling).into_iter().enumerate() {
+                if on(p, at) {
+                    touched = true;
+                    burst += u32::from(car.burst_tyre(k));
+                }
+            }
             continue;
         }
         let (mut prop, prop_body) = as_car(p);
@@ -342,7 +379,23 @@ fn meet(s: &mut Placed, car: &mut Car, body: &Body, handling: &Handling) -> bool
             p.knocked |= !p.solid;
         }
     }
-    touched
+    (touched, burst)
+}
+
+/// Whether the point `at` (x, z on the level) is over prop `p`'s box, seen from above,
+/// within [`SPIKE_MARGIN`].
+fn on(p: &Prop, at: [f32; 2]) -> bool {
+    let t = &p.transform;
+    let d = [at[0] - t.trans[0], at[1] - t.trans[2]];
+    // Into the prop's own x and z (its axes, unit and level).
+    let local = [
+        d[0] * t.right[0] + d[1] * t.right[2],
+        d[0] * t.forward[0] + d[1] * t.forward[2],
+    ];
+    let [lo, hi] = p.local;
+    [(0, 0), (1, 2)]
+        .iter()
+        .all(|&(i, j)| (lo[j] - SPIKE_MARGIN..=hi[j] + SPIKE_MARGIN).contains(&local[i]))
 }
 
 /// A prop as the car collisions see it: a car standing where it does, facing its
@@ -374,6 +427,10 @@ mod tests {
         assert!(!solid("prop_brk_cones_small_cops_mesh"));
         assert!(!solid("prop_brk_sawhorse_01_mesh"));
         assert!(!solid("prop_metalspikes_01_mesh"));
+        assert!(spikes(
+            "worldassets_hashtag/conversion/props/cops/prop_metalspikes_01_mesh"
+        ));
+        assert!(!spikes("prop_brk_cones_small_cops_mesh"));
     }
 
     #[test]
@@ -406,6 +463,7 @@ mod tests {
             seed: 1,
             hits: 0,
             avoided: 0,
+            burst: 0,
         }
     }
 
@@ -474,6 +532,7 @@ mod tests {
                 ..Transform::IDENTITY
             },
             solid: true,
+            spikes: false,
             knocked: false,
         }
     }
@@ -530,5 +589,51 @@ mod tests {
         assert_eq!((r.hits, r.avoided), (0, 1), "{lines:?}");
         // Drawn only while raised, a knocked prop out of sight.
         assert!(r.instances()[0].1[7] > -1.0);
+    }
+
+    /// A spike strip across the left half of the road at z = 100: 3 m wide (x from
+    /// -3 to 0), 0.6 m deep.
+    fn strip() -> Prop {
+        Prop {
+            local: [[-3.0, 0.0, -0.3], [0.0, 0.28, 0.3]],
+            solid: false,
+            spikes: true,
+            ..barrier()
+        }
+    }
+
+    #[test]
+    fn a_spike_strip_bursts_the_tyres_over_it_and_stays() {
+        let mut r = one(Kind::Spikestrip, [0.0, 0.0, 100.0], vec![strip()]);
+        r.always = true;
+        let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+        tick(&mut r, &mut car, 1, true);
+        assert_eq!(r.spots[0].state, State::Raised);
+        let h = crate::drive::tests::gtr();
+        // The car straddling the strip's edge, its front axle on the strip: only the
+        // front left tyre (at x = -half track) is over it.
+        let front = car.wheel_points(&h)[0][1] - car.position[2];
+        car.position = [0.0, 0.0, 100.0 - front];
+        car.speed = 20.0;
+        let lines = tick(&mut r, &mut car, 1, true);
+        assert_eq!(car.burst.map(|b| b > 0.0), [true, false, false, false]);
+        assert_eq!((r.burst, r.hits), (1, 1), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "pursuit: spike strip burst 1 tyre")
+        );
+        assert_eq!(car.speed, 20.0, "driven over, not stopped");
+        assert!(!r.spots[0].props[0].knocked, "the strip stays");
+        // On over it, the rear left's turn: a burst tyre isn't burst again.
+        let rear = car.wheel_points(&h)[2][1] - car.position[2];
+        car.position = [0.0, 0.0, 100.0 - rear];
+        tick(&mut r, &mut car, 1, true);
+        assert_eq!(car.burst.map(|b| b > 0.0), [true, false, true, false]);
+        assert_eq!((r.burst, r.hits), (2, 1));
+        // Beside it, the right side's tyres are never touched.
+        let mut beside = Car::new([4.0, 0.0, 100.0], 0.0);
+        tick(&mut r, &mut beside, 1, true);
+        assert_eq!(beside.burst, [0.0; 4]);
     }
 }
