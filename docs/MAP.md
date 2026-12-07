@@ -13,12 +13,13 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 
 ## Entry points (`crates/nfsh/src`)
 
-- `main.rs`: command dispatch (inventory, verify, import, install, reindex, ebx, level, mesh,
+- `main.rs`: command dispatch (inventory, verify, import, install, disc, reindex, ebx, level, mesh,
   texture, sizes, sizes-trial, view, camera, replay).
 - `inventory.rs`: `nfsh inventory`, counts and bytes per superbundle and resource type.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy the store into an install of kept languages and tiers.
+- `disc.rs`: `nfsh disc plan`, a store's or install's files in disc layout order, the smallest disc (`DISCS`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
