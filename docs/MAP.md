@@ -51,7 +51,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' cues by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
-  the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`),
+  the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, parked, joining by heat; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
@@ -151,7 +151,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
-  `place` adds one more model (the car); `look` and `car_look`, how a material is drawn.
+  `place` adds one more model (the car); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`).
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`).

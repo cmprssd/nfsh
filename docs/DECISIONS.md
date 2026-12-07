@@ -3315,3 +3315,45 @@ both sides, front and back, "POLICE", "911", "TO PROTECT & SERVE" and the hood's
 lettering read the right way, the Ford badge on the grille, lit as before; the chasing cops
 by day and with `--night` (`--cop --orbit 168`), and the GT-R and the M3, drawn and lit
 as before but for the mirror. Not driven live (no window opened unattended).
+
+## 2026-12-07: The cops' lights (decided by Claude, pending review)
+
+A chasing police car's lights glow red and blue in turn (`drive::Bar`, `bar`,
+`Shading::CopLight`; FORMATS "Car materials", "Police cars"). Heat isn't run: the
+colours, the channels and the timing come from the cop light shader's constants and
+program and from the cop blueprint's `CopLightComponentData`.
+
+- **What glows.** Every `cs_pbr_coplight_max` section: the bar's bulbs, the push bar's
+  and the rear doors' lights. Each vertex colour channel takes one of the shader's four
+  colours (r `Color3`, g `Color4`, b `Color1`, a `Color2`) times its level in
+  `EXT_CopLights`, at `EmissiveStrenght` (20000 cd/m²) and the time of day's exposure
+  (carried to the shader in each time's fog, `Fog::with_exposure`). The bulbs' colour map
+  is drawn and lit under the glow. The `_e` map, which scales the glow in Heat, isn't
+  read: the whole bulb glows.
+- **The flash**: red (`RedCycleEmissivenessColor`, 3 on r and g) for `CycleInterval`
+  0.15 s, then blue (3 on b and a), over and over; dark (`LightsDisabled`) while a cop
+  isn't chasing or once wrecked. The data doesn't say which comes first: red. A cop's
+  bar starts as it joins the chase, every other cop a cycle on, so two side by side
+  show opposite colours.
+- **One phase shown at a time.** The scene is fixed once drawn and only instances move,
+  so each car's bulbs are placed once per phase (dark, red, blue: a few hundred
+  triangles each) and the phases not shown are moved out of sight as parked cops are
+  (`Driving::instances`). No per-frame data goes to the GPU.
+- **Hue kept**: a lit bulb is thousands of times white at night, which the tonemap,
+  channel by channel, turns white. Each channel's glow is held to 4 times its colour
+  once exposed (`GLOW_MAX`), so a red stays red; by day it is about 1.5 times. How
+  Heat keeps the hue (bloom, its tonemap) isn't read.
+- **The bar's glass isn't drawn.** The Crown Vic's bar glass covers its bulbs and nfsh
+  draws light glass opaque; its shader draws it a tenth opaque (`GlassOpacitySmooth`
+  0.1), so a light glass its material tints blue (`HeadLightColor`) is left out
+  (`car_light_bar_glass`) and the bulbs show.
+- **Not done**: the lights the bar casts on the road and cars around it (six lights,
+  `IntensityMultiplier` 0.2) and its lens flares.
+
+Checked: unit tests (the flash's phases and levels, one phase's bulbs shown at a time);
+headless shots on zone 544 with a local patch not committed driving the Crown Vic with its
+bar lit, at night: the red phase lights the bar's left half red and leaves the blue dark,
+the blue phase the other way round; `--drive --cop --orbit 168 --shot` by day and with
+`--night`: the first cop's bar red, the second's blue. Not driven live (no window opened
+unattended).
+

@@ -133,6 +133,9 @@ pub struct Driving {
     pub orbit: f32,
     /// Seconds of frame time not yet stepped: less than a [`TICK`].
     pub lag: f32,
+    /// Seconds its light bar has been flashing ([`bar`]); none while it is dark: a cop
+    /// not chasing, or any other car.
+    pub lights: Option<f32>,
     /// The race being driven, timed each tick; none for a free drive.
     pub race: Option<crate::race::Run>,
     /// The police cars chasing this one, if any (`--cop`).
@@ -290,6 +293,54 @@ pub struct Piece {
     pub instance: usize,
     pub local: Bounds,
     pub part: Option<usize>,
+    /// For a light bar's bulbs, the phase they are drawn for: each bar is placed once
+    /// per [`Bar`], and only its car's phase now is shown ([`Driving::instances`]).
+    pub bar: Option<Bar>,
+}
+
+/// A police car's light bar's phase: dark, or its red or blue side lit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    Off,
+    Red,
+    Blue,
+}
+
+impl Bar {
+    /// Every phase, in the order the bar's pieces are placed.
+    pub const ALL: [Bar; 3] = [Bar::Off, Bar::Red, Bar::Blue];
+
+    /// The bulbs' levels in this phase, by vertex colour channel as
+    /// [`scene::CopLight::lights`] takes them: the cop's `CopLightComponentData`'s
+    /// `RedCycleEmissivenessColor` (3, 3, 0, 0) and `BlueCycleEmissivenessColor`
+    /// (0, 0, 3, 3), into its shader's `EXT_CopLights`.
+    pub fn lights(self) -> [f32; 4] {
+        match self {
+            Bar::Off => [0.0; 4],
+            Bar::Red => [3.0, 3.0, 0.0, 0.0],
+            Bar::Blue => [0.0, 0.0, 3.0, 3.0],
+        }
+    }
+}
+
+/// How long each side of a light bar stays lit, seconds: the cop's
+/// `CopLightComponentData`'s `CycleInterval` (the same for the three cop cars).
+pub const BAR_CYCLE: f32 = 0.15;
+
+/// The light bar's phase `lit` seconds after it started flashing (none: dark): red
+/// for [`BAR_CYCLE`], then blue, and over (decided by Claude, pending review: the data
+/// gives the interval and each cycle's levels, not which comes first).
+pub fn bar(lit: Option<f32>) -> Bar {
+    match lit {
+        Some(t) if t.is_finite() && t >= 0.0 => {
+            if ((t / BAR_CYCLE) as u64).is_multiple_of(2) {
+                Bar::Red
+            } else {
+                Bar::Blue
+            }
+        }
+        _ => Bar::Off,
+    }
 }
 
 impl Driving {
@@ -625,14 +676,45 @@ impl Driving {
          -> Result<(), String> {
             let model = dressed(&mut meshes, mesh, shaders.as_mut(), car.paint, car.livery)
                 .map_err(|e| format!("{name}: {e}"))?;
-            let instance = scene::place(scene, name, model, transform)
-                .ok_or_else(|| format!("{name}: no triangles"))?;
-            let local = cull::local_bounds(scene, instance).ok_or("no box")?;
-            pieces.push(Piece {
-                instance,
-                local,
-                part,
+            // A light bar's bulbs are placed apart, once per phase: the sections
+            // whose vertex colours say which colour each bulb takes (not the
+            // unnamed ones, positions alone, that share their material).
+            let switches = model.switches;
+            let (bulbs, rest): (Vec<_>, Vec<_>) = (model.sections.into_iter()).partition(|s| {
+                matches!(s.shading, Shading::CopLight(_)) && s.geometry.colours.is_some()
             });
+            let mut models = Vec::new();
+            if !rest.is_empty() || bulbs.is_empty() {
+                models.push((
+                    None,
+                    scene::Model {
+                        sections: rest,
+                        switches,
+                    },
+                ));
+            }
+            if !bulbs.is_empty() {
+                for b in Bar::ALL {
+                    let mut sections = bulbs.clone();
+                    for s in &mut sections {
+                        if let Shading::CopLight(c) = &mut s.shading {
+                            c.lights = b.lights();
+                        }
+                    }
+                    models.push((Some(b), scene::Model { sections, switches }));
+                }
+            }
+            for (bar, model) in models {
+                let instance = scene::place(scene, name, model, transform)
+                    .ok_or_else(|| format!("{name}: no triangles"))?;
+                let local = cull::local_bounds(scene, instance).ok_or("no box")?;
+                pieces.push(Piece {
+                    instance,
+                    local,
+                    part,
+                    bar,
+                });
+            }
             Ok(())
         };
         put(&car.mesh.name, &car.mesh, &world, None)?;
@@ -685,7 +767,7 @@ impl Driving {
             surface.wall_count(),
             gathered
         );
-        Ok(Self {
+        let d = Self {
             name: car.name.clone(),
             car: state,
             handling: h,
@@ -699,11 +781,20 @@ impl Driving {
             world,
             orbit: 0.0,
             lag: 0.0,
+            lights: None,
             race: None,
             cops: None,
             rivals: Vec::new(),
             career: None,
-        })
+        };
+        // Drawn as it stands from the first frame: its light bar's other phases out
+        // of sight.
+        for (i, instance, _) in d.instances() {
+            if let Some(at) = scene.instances.get_mut(i) {
+                *at = instance;
+            }
+        }
+        Ok(d)
     }
 
     /// Puts the car at `start` (on the surface as [`Driving::new`] places it), facing
@@ -822,8 +913,16 @@ impl Driving {
             }
             None => self.world,
         };
+        let shown = bar(self.lights);
         let mut out: Vec<_> = (self.pieces.iter())
-            .map(|p| (p.instance, scene::instance(&t(p)), p.local))
+            .map(|p| {
+                let mut instance = scene::instance(&t(p));
+                // A light bar's other phases, out of sight.
+                if p.bar.is_some_and(|b| b != shown) {
+                    instance[7] -= PARKED_DEPTH;
+                }
+                (p.instance, instance, p.local)
+            })
             .collect();
         if let Some(cops) = &self.cops {
             out.extend(cops.instances());
@@ -918,6 +1017,9 @@ impl Cops {
             // From above, so it lands on the road behind, not under it.
             let start = [0, 1, 2].map(|k| p[k] - forward[k] * behind + [0.0, 2.0, 0.0][k]);
             d.put(start, player.heading);
+            // Its bar starts flashing as it joins, every other cop a cycle on, so two
+            // side by side show red and blue (decided by Claude, pending review).
+            d.lights = Some(BAR_CYCLE * (self.chasing % 2) as f32);
             self.chasing += 1;
             behind += COP_SPACING;
             if !quiet {
@@ -960,6 +1062,7 @@ impl Cops {
                 pursuit::chase(&d.car, &d.handling, target)
             };
             d.tick(held);
+            d.lights = Some(d.lights.unwrap_or(0.0) + TICK);
             let speed = target.speed;
             let contact = collide_cars(
                 Meeting {
@@ -1029,6 +1132,7 @@ impl Cops {
                 eprintln!("{line}");
             }
             self.chasing -= 1;
+            self.cars[k].1.lights = None;
             self.cars.swap(k, self.chasing);
             self.wear.swap(k, self.chasing);
             if self.ids.len() == self.cars.len() {
@@ -2677,6 +2781,56 @@ pub(crate) mod tests {
     }
 
     /// The GT-R's footprint, about as drawn: 1.9 by 4.7 m, from 0.1 to 1.4 m.
+    /// The light bar alternates red and blue every `CycleInterval`, starting red, and
+    /// is dark when not flashing; each phase lights its side's two channels at 3.
+    #[test]
+    fn a_light_bar_flashes_red_then_blue_each_cycle() {
+        assert_eq!(bar(None), Bar::Off);
+        assert_eq!(bar(Some(f32::NAN)), Bar::Off);
+        assert_eq!(bar(Some(-1.0)), Bar::Off);
+        let at = |t: f32| bar(Some(t));
+        assert_eq!(at(0.0), Bar::Red);
+        assert_eq!(at(0.14), Bar::Red);
+        assert_eq!(at(0.16), Bar::Blue);
+        assert_eq!(at(0.29), Bar::Blue);
+        assert_eq!(at(0.31), Bar::Red);
+        // A second's worth of ticks: as long red as blue, switching every 0.15 s.
+        let phases: Vec<Bar> = (0..120).map(|k| at(k as f32 * TICK)).collect();
+        let reds = phases.iter().filter(|&&b| b == Bar::Red).count();
+        assert!(reds.abs_diff(60) <= 9, "{reds} of 120 ticks red");
+        let switches = phases.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(switches, (120.0 * TICK / BAR_CYCLE) as usize);
+        assert_eq!(Bar::Off.lights(), [0.0; 4]);
+        assert_eq!(Bar::Red.lights(), [3.0, 3.0, 0.0, 0.0]);
+        assert_eq!(Bar::Blue.lights(), [0.0, 0.0, 3.0, 3.0]);
+    }
+
+    /// A cop's bar flashes while it chases, one phase of its bulbs shown at a time,
+    /// and goes dark when it is out of the chase.
+    #[test]
+    fn only_the_bar_phase_now_is_shown() {
+        let mut d = still();
+        let local = [[0.0; 3], [1.0; 3]];
+        d.pieces = Bar::ALL
+            .iter()
+            .enumerate()
+            .map(|(k, &b)| Piece {
+                instance: k,
+                local,
+                part: None,
+                bar: Some(b),
+            })
+            .collect();
+        let shown = |d: &Driving| -> Vec<bool> {
+            d.instances().iter().map(|(_, m, _)| m[7] > -1.0).collect()
+        };
+        assert_eq!(shown(&d), [true, false, false], "dark");
+        d.lights = Some(0.0);
+        assert_eq!(shown(&d), [false, true, false], "red");
+        d.lights = Some(BAR_CYCLE * 1.5);
+        assert_eq!(shown(&d), [false, false, true], "blue");
+    }
+
     /// A test car standing at the origin on flat ground, facing +z.
     fn still() -> Driving {
         Driving {
@@ -2693,6 +2847,7 @@ pub(crate) mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            lights: None,
             race: None,
             cops: None,
             rivals: Vec::new(),
@@ -3353,6 +3508,7 @@ pub(crate) mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            lights: None,
             race: None,
             cops: None,
             rivals: Vec::new(),

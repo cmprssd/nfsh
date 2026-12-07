@@ -474,12 +474,14 @@ impl Times {
         (0..N)
             .map(|i| {
                 let fog = nfsh_render::fog::Fog::of(&self.fogs[i]);
+                let exposure = self.lightings[i].exposure();
                 match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
                     Some(s) => (
-                        fog.with_sky(&self.fogs[i], &sky::Look::new(s, &self.lightings[i])),
+                        fog.with_sky(&self.fogs[i], &sky::Look::new(s, &self.lightings[i]))
+                            .with_exposure(exposure),
                         s.gradient,
                     ),
-                    None => (fog, None),
+                    None => (fog.with_exposure(exposure), None),
                 }
             })
             .unzip()

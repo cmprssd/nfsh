@@ -1968,6 +1968,13 @@ day, a night and a cargo tag), with their liveries in
   (`gamemodes/pursuitoutofrangecountdownplb`) and `pursuittargetlostlogic` are
   schematics whose comparisons are in the executable.
 
+- **The light bar's timing** is the cop blueprint's `CopLightComponentData`
+  (the Crown Vic's, `vehicles/player/<car>/<car>`): `CycleInterval` 0.15,
+  `RedCycleEmissivenessColor` (3, 3, 0, 0) and `BlueCycleEmissivenessColor` (0, 0, 3, 3),
+  read as the shader's `EXT_CopLights` in each half of the cycle, `LightsDisabled`
+  (0, 0, 0, 0), `RedCycleColor` and `BlueCycleColor` white, `IntensityMultiplier` 0.2,
+  and six lights and twelve lens flares at `LightLocation_LeftFront` and `_RightFront`.
+
 ### Police liveries
 
 Worked out 2026-12-06 from the data. Each cop car has two static liveries: a colour map
@@ -2031,6 +2038,21 @@ by the game.
   `M_LightGlass_Orange_SetB_Low`), and a red one sets its own `C_RedGlass`. The
   vertex colour's alpha comes in fifths (0.2 to 0.8) and differs left and right: the
   light's function, not its glass.
+- **Cop lights** (`vehicles/shaders/cs_pbr_coplight_max`; the Crown Vic's light bar
+  `roof_setf`, push bar and rear doors, the Charger's roof and bumper): the material
+  names nothing; the shader's constants are `Color1`, `Color2` (blue, 0.012, 0.032,
+  0.687), `Color3`, `Color4` (red, 0.791, 0.014, 0.013), `EmissiveStrenght` 20000,
+  `EXT_CopLights` (default 0, 1, 0, 0) and `EXT_Supercop` 0, set by the game, and it binds
+  `shared_car_copprops_lights_d`, `_e` (BC4), `_m` and `_n`. Its program (read for
+  behaviour) multiplies the vertex colour by `EXT_CopLights` channel by channel and
+  sums `Color3` × r, `Color4` × g, `Color1` × b and `Color2` × a (each moved towards
+  (0, 0.013, 1) by `EXT_Supercop`), glowing at `EmissiveStrenght` times the `_e` map.
+  The vertex colours say which bulb is which: on the Crown Vic's bar (1, 1, 0, 0) on
+  the mesh's +x half, the car's left, red, and (0, 0, 1, 1) on its right, blue. The bar's
+  glass (`M_LightGlass_Red_Max`, `_Low`) sets `HeadLightColor` blue (0.007, 0.003,
+  0.787) and its vertex alpha is 0.4 on the red side, 0.2 on the blue; the light glass
+  shader's `GlassOpacitySmooth` is 0.1. The meshes' unnamed sections (positions alone)
+  share the bulbs' material.
 - **One colour**: calipers `Ext_Caliper_Diffuse` (the material's, 0.314, 0.089,
   0.006), grilles `DiffuseColor` or `Diffuse`, rims `Ext_Rim_Main_Diffuse` (0.527),
   tyres a texture-less rubber with `shared_tire_01_m`, windows `Ext_WindowTint` (1, so

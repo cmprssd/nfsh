@@ -78,6 +78,32 @@ pub enum Shading {
     /// The texture's colour, at coordinates moved as its normal map's blue, a
     /// height, says the surface stands out (manholes, the grass of planters and plots).
     Parallax(Parallax),
+    /// A police car's light bulbs (`cs_pbr_coplight_max`): the texture's colour, lit,
+    /// and glowing as its program says, each vertex colour channel (r, g, b, a) the
+    /// share of its colour in [`CopLight::colours`] at `strength` (cd/m²) times its
+    /// level in `lights` (the game's `EXT_CopLights`; all 0, dark).
+    CopLight(CopLight),
+}
+
+/// [`Shading::CopLight`]'s colours and levels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CopLight {
+    /// Linear RGB, by vertex colour channel: the shader's `Color3`, `Color4` (red),
+    /// `Color1`, `Color2` (blue).
+    pub colours: [[f32; 3]; 4],
+    /// The shader's `EmissiveStrenght`, cd/m² at level 1.
+    pub strength: f32,
+    pub lights: [f32; 4],
+}
+
+impl CopLight {
+    /// The four channels' glow: each colour with its luminance (cd/m²) in `w`.
+    pub fn glow(&self) -> [[f32; 4]; 4] {
+        std::array::from_fn(|k| {
+            let [r, g, b] = self.colours[k];
+            [r, g, b, self.strength * self.lights[k].max(0.0)]
+        })
+    }
 }
 
 /// How `rd_dcl_base_parallax` and `…_noopacity` move a surface's coordinates (see
@@ -383,6 +409,23 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
     if name == "cs_rim" {
         return coloured(&["Ext_Rim_Main_Diffuse", "_Rim_DefaultColor"]);
     }
+    if name.starts_with("cs_pbr_coplight") {
+        let colour = |n: &str| vector(&[n]).unwrap_or([0.0; 3]);
+        let bulbs = m
+            .textures
+            .iter()
+            .find(|t| t.name.ends_with("_d") && t.texture.is_some())
+            .and_then(|t| t.texture);
+        return Some(CarLook {
+            texture: bulbs,
+            shading: Shading::CopLight(CopLight {
+                colours: ["Color3", "Color4", "Color1", "Color2"].map(colour),
+                strength: m.vector("EmissiveStrenght").map_or(0.0, |v| v[0]),
+                lights: [0.0; 4],
+            }),
+            second: false,
+        });
+    }
     if name.starts_with("cs_lglass") || name.starts_with("cs_pbr_lightglass") {
         // The material's name says which glass it is: `M_LGlass_InnerRed_Max`,
         // `M_LightGlass_Orange_SetB_Low`.
@@ -417,6 +460,21 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
             _ => None,
         }
     })
+}
+
+/// Whether material `m` of a car's shader is the glass over a police car's light
+/// bulbs, which is not drawn: a light glass its material tints blue
+/// (`HeadLightColor`, grey by its shader's default; the Crown Vic's bar), which its
+/// shader draws nine tenths see-through (`GlassOpacitySmooth` 0.1), so the bulbs under
+/// it show (decided by Claude, pending review).
+pub fn car_light_bar_glass(shader: &str, m: &Material) -> bool {
+    let shader = shader.to_lowercase();
+    let Some(name) = shader.strip_prefix("vehicles/shaders/") else {
+        return false;
+    };
+    name.starts_with("cs_pbr_lightglass")
+        && m.vector("HeadLightColor")
+            .is_some_and(|[r, g, b, _]| b > 0.0 && b > 10.0 * r.max(g))
 }
 
 /// The trim's swatch atlas, as [`frostbite::carshaders::Shaders::fill`] names it.
@@ -790,8 +848,8 @@ fn add_model(
             .map(&mut index);
         let mut layers = [None; 6];
         let shading = match s.shading {
-            // One colour needs no texture.
-            Shading::Solid { .. } => s.shading,
+            // One colour needs no texture, nor does a glow.
+            Shading::Solid { .. } | Shading::CopLight(_) => s.shading,
             // Paint without its livery's map or coordinates is the paint alone.
             Shading::Livery { paint } if texture.is_none() => Shading::Solid { colour: paint },
             // What has no texture is drawn plain grey.
@@ -1096,7 +1154,10 @@ fn lod_sections(
                 .unwrap_or_default();
             // Shadow casters are never seen, and cat's eyes only as a glint: not
             // decoded, not drawn, not solid.
-            if frostbite::texture::shadow_only(shader) || frostbite::texture::cat_eyes(shader) {
+            if frostbite::texture::shadow_only(shader)
+                || frostbite::texture::cat_eyes(shader)
+                || material.is_some_and(|m| car_light_bar_glass(shader, m))
+            {
                 return None;
             }
             let car = material.and_then(|m| car_look(shader, &s.name, m));
@@ -1194,6 +1255,63 @@ mod tests {
         s.texture = Some([texture; 16]);
         s.shading = shading;
         s
+    }
+
+    /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
+    /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
+    /// out, other light glass not.
+    #[test]
+    fn a_cops_bulbs_glow_by_channel_and_its_bar_glass_is_left_out() {
+        let red = [0.79, 0.014, 0.013, 0.0];
+        let blue = [0.012, 0.032, 0.687, 0.0];
+        let bulbs = Material {
+            vectors: vec![
+                ("EmissiveStrenght".into(), [20000.0, 0.0, 0.0, 0.0]),
+                ("Color1".into(), blue),
+                ("Color2".into(), blue),
+                ("Color3".into(), red),
+                ("Color4".into(), red),
+            ],
+            textures: vec![TextureParameter {
+                name: "shared_car_copprops_lights_d".into(),
+                texture: Some([5; 16]),
+            }],
+            ..Material::default()
+        };
+        let look = car_look(
+            "vehicles/shaders/cs_pbr_coplight_max",
+            "M_CopLights_Max",
+            &bulbs,
+        )
+        .unwrap();
+        assert_eq!(look.texture, Some([5; 16]));
+        let Shading::CopLight(mut c) = look.shading else {
+            panic!("{look:?}");
+        };
+        let (r, b) = ([0.79, 0.014, 0.013], [0.012, 0.032, 0.687]);
+        assert_eq!(c.colours, [r, r, b, b]);
+        assert!(c.glow().iter().all(|g| g[3] == 0.0), "dark");
+        c.lights = [3.0, 3.0, 0.0, 0.0];
+        assert_eq!(c.glow()[0], [0.79, 0.014, 0.013, 60000.0]);
+        assert_eq!(c.glow()[2][3], 0.0);
+
+        let glass = |head: [f32; 4]| Material {
+            vectors: vec![("HeadLightColor".into(), head)],
+            ..Material::default()
+        };
+        let lightglass = "vehicles/shaders/cs_pbr_lightglass_max";
+        assert!(car_light_bar_glass(
+            lightglass,
+            &glass([0.0066, 0.0028, 0.787, 1.0])
+        ));
+        assert!(!car_light_bar_glass(
+            lightglass,
+            &glass([0.607, 0.671, 0.682, 0.0])
+        ));
+        assert!(!car_light_bar_glass(
+            "vehicles/shaders/cs_pbr_glass_max",
+            &glass([0.0, 0.0, 1.0, 0.0])
+        ));
     }
 
     #[test]
@@ -2096,7 +2214,9 @@ mod tests {
         let mut count = [0; 5];
         for d in scene.draws.iter().filter(|d| d.lod == 0) {
             count[match d.shading {
-                Shading::Colour | Shading::Ground | Shading::Parallax(_) => 0,
+                Shading::Colour | Shading::Ground | Shading::Parallax(_) | Shading::CopLight(_) => {
+                    0
+                }
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
