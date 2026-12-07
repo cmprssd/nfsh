@@ -901,6 +901,24 @@ three). Times in ms.
   next step back (the later file).
 - The load is unchanged; v0.106.0's numbers repeat the last section's within 0.03 ms.
 
+## Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
+
+`bench/baseline.sh` (speedway, headless, midday, `RINGS=0`) on v0.120.0 and on PR #164's
+b1dff01, which looks up the GI grid cells' own probes per lit pixel (autopilot job
+2026-12-07-022, the PC idle; a warm-up, then three runs each; the median of the three).
+Times in ms.
+
+| Release | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| 0.120.0 | 17.56 (57 FPS) | 17.94 | 21.43 | 21.92 | 24.17 | 10.18 (10.18, 10.13, 10.18) |
+| 0.121.0 | 20.52 (49 FPS) | 20.87 | 25.13 | 25.68 | 27.82 | 10.32 (10.34, 10.32, 10.29) |
+
+- **2.96 ms a frame more** (17%), every run against every run: the probe tree walk and
+  eight storage reads a time, twice while the clock blends two times, for every fragment
+  shaded, overdraw included. The frame is now over 60 FPS's 16.7 ms on the HD 630;
+  moving per-fragment look work to one pass per pixel after the scene is the next task.
+- The load is 0.14 s longer: the cells' probe pages read from the store.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

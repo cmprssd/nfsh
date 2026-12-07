@@ -1727,11 +1727,46 @@ The time's visual environment's `EnlightenComponentData` sets
 the low sun, 0.4 overcast and 1 at night.
 
 **The packed probes** (`PackedStreamingGroupResource`, 509,392 bytes in zone 494's
-midday): a u32 cell count, then per cell its index, chunk count and the offset of its
-chunk table (each chunk a size and an offset, u32 pairs, 16 bytes a row). A chunk
-starts `RTXE` (a 0x40-byte header), then a `PIPC` block whose header holds the cell's
-corner and size as floats (3,840, 46, 1,792 and 512 for cell 44), then what reads as
-a sparse brick tree: 64-bit child masks (4×4×4) with child indices. Not decoded yet.
+midday; read 2026-12-07 by `frostbite::giprobes`): a u32 cell count and the u32 offset
+of the cell table (0x10), each row 16 bytes: the cell's index, its chunk count and the
+offset of its chunk table, whose rows are a chunk's size and offset (16 bytes). A chunk
+is a 0x40-byte `RTXE` header, then at 0x48 a `PIPC` block (the cell's tree) or a `PBPC`
+block (pages of probes). Offsets in a block count from its magic plus 8 (`base`).
+
+- **`PIPC`**: at base+0x1c the nodes' count and offset, at base+0x28 the probes', at
+  base+0x34 the levels' (4 rows of 8 bytes: each level's first probe and count), at
+  base+0x40 the cell's corner and edge as floats (3,840, 46, 1,792 and 512 for cell
+  44). A node is 16 bytes: its first child's node, its first probe's index, a 27-bit
+  child mask and a 27-bit probe mask, bit x + 3y + 9z (y up). Children and probes are
+  stored in mask-bit order. A node splits into 3×3×3 children a third its edge, and
+  its probes sit on its children's near corners, so each level's probes over all its
+  nodes lie on one lattice a third as fine as the last: 170.7, 56.9, 19 and 6.3 m in
+  four levels (cell 44: 227 nodes, 2,737 probes: 22, 225, 2,042, 448 a level). This
+  placing, rather than at the children's centres, is the one where a parent's probe
+  and its child's at the same place agree (median 6 to 9% apart in cells 51 and 182,
+  against 20 to 23%). A probe is 4 bytes: its page less one in the low u16, its slot
+  x + 8y + 64z in the high.
+- **`PBPC`**: at base+0x14 the page numbers' count and offset (a u32 each, 1 to 4 in
+  the first chunk, 5 on in a second), at base+0x24 the offset of a row: the page size
+  (0x2000), a 4, all the pages' bytes and their offset. A cell shared by zones spreads
+  its pages over their groups: zone 494 holds cell 44's pages 1 to 4 of 24, and none
+  of cell 74's.
+- **A page** is 512 probes of 16 bytes, 8×8×8. A probe's first u32 is its constant
+  term as an R11G11B10 unsigned float (red in the low bits), in cd/m², the default
+  probe's units: cell 44's root probe 171 m up at the cell's corner is 6,848, 9,472,
+  11,520 (the default 5,681, 9,433, 12,020), the one below it on the ground 1,296,
+  1,984, 2,560. A probe inside a wall has a first u32 below 512 (0, or a slot of the
+  page, perhaps the probe standing in for it) and small numbers after it. The other 12
+  bytes of a lit probe, three u32s, a signed byte then three bytes near 128, look like
+  the x, y and z terms against the constant one; their scale isn't settled (taken
+  directly, they don't point at the sun as the default probe's do), so only the
+  constant term is drawn.
+
+The light at a point is the finest level whose eight probes around it are lit for
+more than a third of their trilinear weight, those weighted (nfsh's rule: Heat's own
+sampler is in its shaders, not read). In zone 494 the midday light is 0.63 to 1.34
+times the default probe's (5th to 95th percentile, median 1.02); tealnight's 0.85 to
+10.9 (median 3.7: the bake holds the city's lamps, the default only the moon's sky).
 
 ### Colour grading
 

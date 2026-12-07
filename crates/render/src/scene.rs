@@ -552,6 +552,11 @@ pub struct Scene {
     /// Each fog's sky gradient (`TextureAsset` partition), in the same order; none
     /// where the fog takes the light in the air ([`crate::fog::gradients`]).
     pub fog_gradients: Vec<Option<[u8; 16]>>,
+    /// The times' local light grids, one after another, each point its light over
+    /// the time's default probe's, red, green, blue, and 1 (0 throughout where no
+    /// probe reaches); where each starts and lies is in its fog
+    /// ([`crate::fog::Fog::with_local`]).
+    pub local_light: Vec<[f32; 4]>,
 }
 
 /// A mesh as [`build`] takes it: its sections, of all its LODs, and when they take

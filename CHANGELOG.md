@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.121.0] - 2026-12-07
+
+### Changed
+
+- **Heat's baked local light**: the sky light now changes from place to place as
+  Heat baked it, from its GI grid cells' own probes (19 m apart near the ground):
+  dimmer in shade, and at night brighter round the lamps whose light the bake holds.
+  Where no probe reaches (high in the air) the open-sky light stays.
+
 ## [0.120.0] - 2026-12-07
 
 ### Changed

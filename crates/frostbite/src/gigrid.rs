@@ -8,7 +8,7 @@
 //! harmonics of the incoming light, red, green and blue, in cd/m² with the sun's
 //! direct light left out. A zone's `_<time>` variant (`worldart_zs_494_midday`) names
 //! its time's grid in its `GiGridAssetSelectorData`. The cells' own probes (in each
-//! variant's `GiGridStreamingGroupAsset`) are not read yet.
+//! variant's `GiGridStreamingGroupAsset`) are [`crate::giprobes`].
 
 use crate::ebx::{Object, Partition, Value};
 use crate::level::{elements, field, float, instance_object};
@@ -158,8 +158,9 @@ pub fn selected_grid(p: &Partition) -> Result<[u8; 16]> {
 /// How much of the sun's light the ground sends back up to what it lights, as
 /// [`bounce`] reckons it: an 18% grey ground (the grey card the exposure meters),
 /// decided by Claude, pending review: the default probe is open sky, while Heat
-/// bounces the sun off the city in its Enlighten lightmaps and the cells' probes,
-/// which aren't read; this stands in for them.
+/// bounces the sun off the city in its Enlighten lightmaps, which aren't read, and
+/// the cells' probes, of which only the average is ([`crate::giprobes`]); this stands
+/// in for the rest.
 pub const GROUND_ALBEDO: f32 = 0.18;
 
 /// The share of the sun's illuminance on level ground that reaches a surface from

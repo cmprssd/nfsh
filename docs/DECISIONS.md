@@ -3619,3 +3619,52 @@ ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`
   `--shot` of zone 494 at 13:00 and 02:00 from the gallery's palms and garage-high
   cameras: by day the shaded faces of the towers grey-blue and the water side of the
   breakwater in shade, at night a dark teal city under its lamps.
+
+
+## 2026-12-07: Heat's baked local light (decided by Claude, pending review)
+
+The handoff asked for the zones' own GI grid probes, so shade darkens where Heat baked
+it. Heat isn't run; the format is read from the data alone (`docs/FORMATS.md`, "The
+packed probes").
+
+- **Settled by the data**: the cell table, the `PIPC` tree (3×3×3 nodes with 27-bit
+  child and probe masks, four levels, probes on the children's near corners), the
+  `PBPC` pages (512 probes of 16 bytes), the probe addresses (page, slot), the
+  constant term as R11G11B10 in the default probe's cd/m² (cell 44's sky-side root
+  probe within 10% of the default), and probes inside walls (first u32 below 512).
+  The corner placing won over the centre one by how well parent and child probes at
+  one place agree (6 to 9% against 20 to 23%).
+- **Not settled, so not drawn**: the 12 bytes after the constant term, which look like
+  the x, y and z terms (a signed byte and three near 128 each) but whose scale doesn't
+  give the sun's direction as the default probe's does. Only the constant term is
+  used: each time's default probe keeps its direction and colour, scaled per channel
+  by the local constant term over the default's (at most 16×). The sun's ground
+  bounce is scaled the same way, shade taking it down too.
+- **Sampling** (nfsh's rule): the finest level whose eight probes round a point are
+  lit for more than a third of their weight. The CPU puts that on a grid a point
+  every 19 m (the third level's lattice; 57 m where a zone would need over 524,288
+  points) at load (0.4 s for zone 494's four times, 126,280 points each, 8 MB of
+  storage buffer), and zone.wgsl's `local_of` reads it trilinearly, eight storage
+  reads a time shown. Points no probe reaches (the air above the towers, three fifths
+  of the grid in zone 494) leave the default probe's light, so the open sky is as
+  before.
+- **Only the zone's own groups**: a cell shared by zones keeps its pages in each one's
+  group (zone 494 holds cell 44's pages 1 to 4 of 24); probes on pages not loaded are
+  missing and the coarser level stands in. The neighbours' groups are not read yet.
+- **What changes**: by day a few percent (shade by the airfield's buildings and under
+  the trees darker, 0.63 to 1.34 of the default); by night the lamp-lit lots and roads
+  brighter, as the night bake holds the city's lamps (3.7× the moonlit default at the
+  median), the open ground a little darker.
+- **Checked**: unit tests (a built group: tree, pages, a left-out probe, the finest
+  level round a point, the grid on the lattice, broken and looping groups refused or
+  ended); a store test (zone 494's midday: its six cells, cell 44's 2,737 probes and
+  pages, two probes' exact values, sky-like light 150 m up in cell 51, the grid's
+  size). Headless `--shot` of zone 494 at 13:00 and 02:00 from (4150, 110, 2350)
+  against 0.120.0: by day RMSE 0.5%, at night 1.6%, the lots by the hangars lit.
+- **Cost**: eight more storage reads a time per lit pixel: 2.96 ms a frame more on the
+  speedway path (17.56 → 20.52 ms mean, 1% low 21.92 → 25.68; autopilot job
+  2026-12-07-022, BASELINE.md "Heat's baked local light on the speedway path"). Paid in
+  `zone.wgsl` per shaded fragment, overdraw included; the next task moves fog and grading
+  to one pass per pixel, and the probe lookup is a candidate for the same (or a coarser
+  per-object fetch) if the frame stays over budget.
+
