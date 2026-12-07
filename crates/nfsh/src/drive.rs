@@ -3313,9 +3313,17 @@ pub(crate) mod tests {
         let mut car = Car::new([0.0; 3], 0.0);
         let (_, right) = car.axes();
         let t = drawn(&car, 0.0);
-        assert!(close(t.right, right.map(|v| -v)), "{:?} {:?}", t.right, right);
+        assert!(
+            close(t.right, right.map(|v| -v)),
+            "{:?} {:?}",
+            t.right,
+            right
+        );
         // The GT-R's wheel at +x is its front left, the one at -x its rear right.
-        assert_eq!((super::corner(&WHEELS[0]), super::corner(&WHEELS[1])), (0, 3));
+        assert_eq!(
+            (super::corner(&WHEELS[0]), super::corner(&WHEELS[1])),
+            (0, 3)
+        );
         // Rolled its right side up, the mesh's -x side rises.
         car.roll = 0.1;
         let t = drawn(&car, 0.0);
