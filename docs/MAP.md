@@ -153,17 +153,17 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`) and lamp lighting, fog (`fog_of`, its colour `fog_colour`), tonemap, grading.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`): fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
-- `src/resource.rs`: buffers, images, offscreen target (RAII).
+- `src/resource.rs`: buffers, images, the light buffer's format (`LIGHT_FORMAT`), offscreen target (`Target`, `render_layered`) (RAII).
 - `src/swapchain.rs`: window swapchain.
-- `src/frame.rs`: `FrameLoop`, frames in flight, GPU timing, presenting.
+- `src/frame.rs`: `FrameLoop`, frames in flight, GPU timing, presenting; `Layers`, the scene's light and depth, and the two renderings (scene, then the pass after, sky and text).
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
   `place` adds one more model (the car); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`).
-- `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`).
+- `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals; moves an instance (`move_instance`); the pass after it (`post`).
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`).
 - `src/sky.rs`: sky upload and the one-triangle draw.

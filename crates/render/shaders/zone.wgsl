@@ -1,8 +1,8 @@
 // A zone's meshes: each placement's transform from the instance, the colour from the
 // section's texture as its look says, the normal from the mesh's own bent by its
 // normal map (or, where it has none, from the triangle itself, by its screen-space
-// derivatives), lit by the time of day's sun and sky, fogged, exposed, tonemapped, then
-// graded.
+// derivatives), lit by the time of day's sun and sky, exposed; then, once a pixel
+// after the scene (fs_post), fogged, tonemapped and graded.
 // Decals are blended over what is drawn under them. The ground is its tiles' colour
 // with its layers' diffuse maps over it as detail, its normal (from its heights) bent
 // by their normal maps. Asphalt blends two layers by its road's mask, lays detail
@@ -264,26 +264,64 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
 
 // Lit by the unit normal `n` as it stands.
 fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
-    let to_eye = push.eye.xyz - world;
     let sun = max(dot(n, push.sun.xyz), 0.0);
     let ambient = ambient_of(world, n);
-    var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
-    // Heat's fog, the clock's two times blended, its colour each time's sky gradient
-    // along the view ray (FogGradientEnable; none sets its own colour, FogColorEnable
-    // is off), or where a time has none the light falling on the air.
+    let light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
+    return vec4(light, alpha);
+}
+
+// Fog, the tonemap and the grading come after the scene, once a pixel (fs_post): the
+// scene's draws give their exposed light alone.
+
+// The scene's light, exposed, before fog, tonemap and grading, and its depth
+// (frame.rs, Layers), read by the pass after it.
+@group(3) @binding(0) var scene_light: texture_2d<f32>;
+@group(3) @binding(1) var scene_depth: texture_depth_2d;
+
+// One triangle over the screen at depth 0, infinitely far: its depth test passes only
+// where the scene drew (zone.rs, the post pipeline), so the sky is left to sky.wgsl.
+@vertex
+fn vs_post(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let xy = vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    return vec4(xy, 0.0, 1.0);
+}
+
+// The pass after the scene: each pixel's light fogged, tonemapped and graded. Its
+// point comes back from the depth: push.view_proj holds, for this pass, the camera's
+// forward, right times the half-width tangent and up times the half-height one in
+// its first three columns, and the near distance in the fourth's x (zone.rs,
+// ZoneRenderer::post); depth is near over the distance along forward.
+@fragment
+fn fs_post(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(at.xy);
+    let light = textureLoad(scene_light, p, 0).rgb;
+    let depth = max(textureLoad(scene_depth, p, 0), 1e-30);
+    let ndc = at.xy / vec2<f32>(textureDimensions(scene_light)) * 2.0 - 1.0;
+    let m = push.view_proj;
+    let along = m[3].x / depth;
+    // Clip y points down the screen.
+    let to_point = along * (m[0].xyz + ndc.x * m[1].xyz - ndc.y * m[2].xyz);
+    return vec4(graded(filmic(fogged(light, to_point))), 1.0);
+}
+
+// Heat's fog over the light `light` of the point `to_point` from the eye, the clock's
+// two times blended, its colour each time's sky gradient along the view ray
+// (FogGradientEnable; none sets its own colour, FogColorEnable is off), or where a
+// time has none the light falling on the air.
+fn fogged(light: vec3<f32>, to_point: vec3<f32>) -> vec3<f32> {
     let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
-    let d = length(to_eye);
-    let ray = -to_eye / max(d, 1e-3);
+    let d = length(to_point);
+    let ray = to_point / max(d, 1e-3);
+    let y = push.eye.y + to_point.y;
     let first = u32(push.eye.w % 4.0);
-    var fog = fog_of(first, d, world.y);
+    var fog = fog_of(first, d, y);
     var tint = fog_colour(first, ray, air);
     if push.sun.w > 0.0 {
         let second = u32(floor(push.eye.w / 4.0));
-        fog = mix(fog, fog_of(second, d, world.y), push.sun.w);
+        fog = mix(fog, fog_of(second, d, y), push.sun.w);
         tint = mix(tint, fog_colour(second, ray, air), push.sun.w);
     }
-    light = mix(light, tint, fog);
-    return vec4(graded(filmic(light)), alpha);
+    return mix(light, tint, fog);
 }
 
 // x t³ + y t² + z t + w of `c`, kept in [0, 1].
