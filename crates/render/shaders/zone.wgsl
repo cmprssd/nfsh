@@ -65,6 +65,9 @@ struct Look {
     // Parallax (scene.rs, Parallax): its height (0: none), steps face on and edge
     // on, and the blue that lies on the surface.
     parallax: vec4<f32>,
+    // A police car's light bulbs' glow (scene.rs, Shading::CopLight): by vertex colour
+    // channel, a colour with its luminance (cd/m²) in w; all 0 for none.
+    glow: array<vec4<f32>, 4>,
 }
 
 @group(0) @binding(0) var colour: texture_2d<f32>;
@@ -102,8 +105,9 @@ struct Lamp {
 @group(2) @binding(2) var grades: texture_2d_array<f32>;
 // Each time of day's fog (fog.rs): the depth fog's start and end and the height fog's,
 // their cubics, the height fog's altitude, depth, extinction and how it follows the
-// eye, and its sky gradient's scale to exposed light, bearing, and 1 in z where the
-// fog takes its colour.
+// eye, and its sky gradient's scale to exposed light, bearing, 1 in z where the
+// fog takes its colour, and in w what a luminance (cd/m²) is multiplied by to give
+// exposed light at that time (fog.rs, Fog::with_exposure).
 struct Fog {
     ramp: vec4<f32>,
     curve: vec4<f32>,
@@ -251,7 +255,7 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
     let to_eye = push.eye.xyz - world;
     let sun = max(dot(n, push.sun.xyz), 0.0);
     let ambient = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
-    var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n));
+    var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
     // Heat's fog, the clock's two times blended, its colour each time's sky gradient
     // along the view ray (FogGradientEnable; none sets its own colour, FogColorEnable
     // is off), or where a time has none the light falling on the air.
@@ -373,8 +377,41 @@ fn albedo(c: vec4<f32>) -> vec3<f32> {
     return select(c.rgb, vec3(c.r), look.tint.w > 0.5) * look.tint.rgb;
 }
 
+// What a surface gives off on its own, exposed, added to the light it gives back
+// (lit); set by the fragment shader that draws a glow.
+var<private> emission: vec3<f32>;
+
+// What a luminance (cd/m²) is multiplied by to give exposed light, as the clock's two
+// times expose it, blended between them.
+fn exposure() -> f32 {
+    let last = arrayLength(&fogs) - 1u;
+    var e = fogs[min(u32(push.eye.w % 4.0), last)].sky.w;
+    if push.sun.w > 0.0 {
+        e = mix(e, fogs[min(u32(floor(push.eye.w / 4.0)), last)].sky.w, push.sun.w);
+    }
+    return e;
+}
+
+// The most a glow's colour is multiplied by once exposed: a bulb at night is
+// thousands of times white, which the tonemap, channel by channel, would turn white;
+// at four times its colour a red stays red (decided by Claude, pending review: how
+// Heat keeps the hue, its bloom and tonemap, isn't read).
+const GLOW_MAX: f32 = 4.0;
+
+// A police car's light bulbs' glow by its vertex colour `c` (scene.rs,
+// Shading::CopLight), exposed: each channel's share of its colour at its luminance,
+// at most GLOW_MAX times the colour.
+fn glow(c: vec4<f32>) -> vec3<f32> {
+    let g = look.glow;
+    let e = exposure();
+    let share = c * vec4(g[0].w, g[1].w, g[2].w, g[3].w) * e;
+    let level = min(share, vec4(GLOW_MAX));
+    return g[0].rgb * level.x + g[1].rgb * level.y + g[2].rgb * level.z + g[3].rgb * level.w;
+}
+
 @fragment
 fn fs_main(in: Out) -> @location(0) vec4<f32> {
+    emission = glow(in.vertex_colour);
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
     let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
     return shade(in.world, n, albedo(textureSample(colour, filtered, uv)), 1.0);

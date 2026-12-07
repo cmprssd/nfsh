@@ -29,7 +29,8 @@ pub struct Fog {
     pub height: [f32; 4],
     /// The sky gradient's values to exposed light (`LuminanceScale` × the time's
     /// exposure, as [`crate::sky::Look::scale`]), the bearing of its left edge in
-    /// turns, and 1 where the fog takes its colour (0: the light in the air).
+    /// turns, 1 where the fog takes its colour (0: the light in the air), and the
+    /// time's exposure ([`Fog::with_exposure`]), which the zone shader's glows take.
     pub sky: [f32; 4],
 }
 
@@ -86,6 +87,20 @@ impl Fog {
             sky: [look.scale, look.rotation, 1.0, 0.0],
             ..self
         }
+    }
+}
+
+impl Fog {
+    /// `self` carrying its time's exposure (what a luminance, cd/m², is multiplied by
+    /// to give exposed light: [`frostbite::lighting::Lighting::exposure`]), 0 where it
+    /// isn't finite or is negative. Taken after [`Fog::with_sky`].
+    pub fn with_exposure(mut self, exposure: f32) -> Self {
+        self.sky[3] = if exposure.is_finite() && exposure > 0.0 {
+            exposure
+        } else {
+            0.0
+        };
+        self
     }
 }
 

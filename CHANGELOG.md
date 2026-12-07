@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.113.0] - 2026-12-07
+
+### Added
+
+- **The cops' lights flash**: a chasing police car's light bar, push bar and mirror
+  lights glow red and blue in turn, every 0.15 s, as Heat's cop cars set them; dark
+  while a cop isn't chasing. Two cops side by side flash opposite colours.
+
 ## [0.112.0] - 2026-12-07
 
 ### Fixed

@@ -69,7 +69,8 @@ impl Pass {
             | Shading::Grey { .. }
             | Shading::Solid { .. }
             | Shading::Livery { .. }
-            | Shading::Parallax(_) => Self::Opaque,
+            | Shading::Parallax(_)
+            | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground => Self::Ground,
             Shading::Cutout | Shading::Vista => Self::Cutout,
@@ -125,6 +126,9 @@ struct Look {
     /// [`Shading::Parallax`]'s height (0 for none), steps face on and edge on, and
     /// neutral blue.
     parallax: [f32; 4],
+    /// [`Shading::CopLight`]'s glow: by vertex colour channel, a colour with its
+    /// luminance (cd/m²) in `w`; all 0 for none.
+    glow: [[f32; 4]; 4],
 }
 
 /// Where each look starts in the looks buffer: a multiple of 256 bytes, the most any
@@ -152,6 +156,7 @@ impl Look {
             ground_map: [0.0; 4],
             cut: [0.5, 0.0, 0.0, 0.0],
             parallax: [0.0; 4],
+            glow: [[0.0; 4]; 4],
         };
         let rgb = |c: [f32; 3], w| [c[0], c[1], c[2], w];
         match *shading {
@@ -165,6 +170,7 @@ impl Look {
             Shading::Parallax(p) => {
                 look.parallax = [p.height, p.steps[0], p.steps[1], p.neutral];
             }
+            Shading::CopLight(c) => look.glow = c.glow(),
             Shading::Asphalt(a) => {
                 look.tint = rgb(a.tint[0], 1.0);
                 look.tint_bg = rgb(a.tint[1], 0.0);
