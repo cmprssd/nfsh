@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.116.0] - 2026-12-07
+
+### Added
+
+- **Night heat carried**: by night the heat a pursuit builds stays with the player. An
+  escape no longer banks at once: its rep waits unbanked and the next pursuit starts at
+  the heat reached (its level and cops from there). The night is banked, times Heat's
+  heat multiplier (x1.5 at heat 1, x2, x3, x4, x5 at heat 5, read from the game's
+  data), with `nfsh career STORE bank` (a safehouse) or when the clock passes into day;
+  a bust loses it with the fine. `nfsh career` shows the night's heat and unbanked rep.
+  By day an escape still banks at once.
+- `nfsh ebx` prints boxed values (an interface field's default) as their values.
+
 ## [0.115.0] - 2026-12-07
 
 ### Added

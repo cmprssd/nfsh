@@ -259,6 +259,7 @@ mod tests {
             save,
             path,
             progression,
+            heat: None,
         })
     }
 

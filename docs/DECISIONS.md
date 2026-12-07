@@ -3437,3 +3437,39 @@ the pursuit is over); store tests (both tables' waves; with Heat's night table a
 13-car pool, a wave of two Crown Vics comes at 40 s, stderr: `pursuit: heat 1, a wave
 of 2 cops sent after 40 s` and their two joins). Not driven live (no window opened
 unattended).
+
+## 2026-12-07: Night heat carried (decided by Claude, pending review)
+
+By night, a pursuit's heat and rep carry through the night and are banked later, as
+Heat's banking prefabs say (FORMATS, "Heat": `heatconversionplb`, `sec2sec_scorebanking`,
+`robotoheatbuildinglogic`). Heat isn't run; read from the data, the rest guessed:
+
+- **The multiplier** is the data's: the bonus by heat level, 0.5, 1, 2, 3, 4 at heat 1
+  to 5 (shown as ×1.5 to ×5), read from the heat-building prefab's interface defaults,
+  boxed values the ebx reader now decodes. Banked: the unbanked rep plus
+  `round(unbanked × bonus)` (the `ConvertedHeatReward`), at the carried heat's level.
+- **What waits unbanked**: an escape's whole rep (the time chased, the heat this pursuit
+  built converted, hits and takedowns). The heat carried in isn't converted again by
+  the next pursuit: only the heat each one builds.
+- **Carried**: the heat score the last escape ended at, saved in the career (`heat`,
+  `unbanked` lines, written only when not 0, so older saves still read). A night
+  pursuit starts at it; its cops climb to that level on the first tick.
+- **Banked when**: `nfsh career STORE bank` stands for driving into a safehouse
+  (`entergaragesummaryeventrelay`; nfsh has no safehouse to drive to yet), and the clock
+  passing from night (20:00 to 06:00, nfsh's existing split) into day, which is
+  `blocktransitionfromnight`. A drive started by day banks what a past night left.
+- **A bust** fines at the pursuit's level (now including the carried heat) and loses the
+  unbanked rep and the heat: the prefab zeroes the conversion when busted, and Heat's
+  night is known for losing it all; the unbanked rep itself going too is our reading.
+- **By day** nothing changes: an escape banks at once with no bonus (hub input 0 is 0).
+- `unbankedreptable` (unbanked rep levelled in 10,000s) isn't read: no use found yet.
+
+Checked: unit tests (a pursuit started at carried heat, converting only its own; the
+night's escapes carried and unbanked, a day's banked; banking ×3 at heat 3, ×1.5 at heat
+1, ×1 without Heat's values; a bust losing it; the save lines round-tripping; boxed
+values none and out of range); store test (the bonus table 0, 0.5, 1, 2, 3, 4 read from
+the data). Live, headless on zone 544 with a save carrying heat 8000 and 1,000 unbanked:
+by night stderr `pursuit: the night's heat carried, 8000 (heat 3)` and the HUD `HEAT 3`;
+by day `career: banked at the night's end, 1000 rep at heat 3: ... rep +3000`;
+`nfsh career STORE bank` banks the same and then says `nothing to bank`. No pursuit
+driven to an escape live (no window opened unattended).

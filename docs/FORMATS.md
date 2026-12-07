@@ -171,7 +171,7 @@ Then, back to back from 0x40:
 | *pad to 16* | |
 | array repeaters | 12 bytes: offset, count, type index; the first is an empty array |
 | *pad to 16* | |
-| boxed value refs | 8 bytes each |
+| boxed value refs | 8 bytes each: where the value is from the boxed values' start (u32), its type index (u16), its kind (u16, the field kind codes below) |
 | *pad to 16* | ends exactly at the meta size |
 | strings | NUL-terminated; the first is the partition's own name (`levels/MainLevel/MainLevel`) |
 | *pad to 16* | |
@@ -220,6 +220,12 @@ not the record. Elements are the member field's kind, or the struct's size each.
 
 A **class reference** is 0 for none, an import index with the top bit set
 (0x80000000 | index), or an instance index plus one.
+
+A boxed value field (kind 0x1A, 16 bytes) starts with the index of its boxed value ref
+(0xFFFFFFFF: none); the value itself is stored at the ref's offset from where the boxed
+values start (the header's 0x3C, from the instance data's start), as a field of its kind
+would be. Worked out 2026-12-07 on interface defaults (an `InterfaceDescriptorData`'s
+`DataField.BoxedValue`): floats (kind 0x13), int32 (0x0F) and bools (0x0A) seen.
 
 Checked on the whole install, 2026-10-31: every ebx in nfsh's store (725,119
 locations, 2.57 GiB decompressed) has the magic, sizes that add up to the entry, field
@@ -2530,7 +2536,20 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   (`"30"`), rounded down.
 - **Banking**: `gameplay/scoring/secondtosecond/sec2sec_scorebanking` converts the heat
   to rep under the reason `gameplay/rewards/convertedheatreward`, zero when busted or
-  wrecked; `gameplay/rewards/heatconversionmodifiers` scales it by 1.5 with
+  wrecked: a `MathEntityData` scores `round(unbanked × bonus)` (a busted-or-wrecked flag,
+  or no unbanked score, makes it 0), times the interface's global multiplier (`"1"`); a
+  second one shows the potential total `round(unbanked × (bonus + 1))`. It banks into
+  score tags (`unbankedscoreatlastbank`, `heatlevelatlastbank`, `totalbankedscoretag`,
+  ...). `gameplay/scoring/heatconversionplb` runs it on `entergaragesummaryeventrelay`
+  (the garage, a safehouse), `gameplay/daynight/blocktransitionfromnight_fromnightgamemode`
+  (the night's end) and `gameplay/cops/participantbusted`. The bonus by heat level is in
+  `gameplay/scoring/secondtosecond/robotoheatbuildinglogic` (run by
+  `gameplay/scoring/nightheatgenerationplb`, the night's heat building): a
+  `FloatHubEntityData` of six inputs, each fed by an interface field whose boxed default
+  is 0 (input 0, no heat), 0.5, 1, 2, 3 and 4 (heat 1 to 5); its own `MathEntityData`
+  shows it as `bonus + 1` under `ui/presentationcontextkeys/heatmultiplier` (×1.5 to
+  ×5). `gameplay/scoring/unbankedreptable` levels the unbanked rep in steps of 10,000
+  (not read); `gameplay/rewards/heatconversionmodifiers` scales it by 1.5 with
   `gameplay/tweakables/buff_heatconversion` on and 0.5 with `debuff_heatconversion` on
   (both `"false"`), so by 1.
 - **The cops by escalation**: `gameplay/cops/nightheatescalationtable` and

@@ -83,7 +83,13 @@ pub enum Kind {
 
 impl Kind {
     pub fn from_flags(flags: u16) -> Self {
-        match (flags >> 5) & 0x1f {
+        Self::from_code((flags >> 5) & 0x1f)
+    }
+
+    /// The kind its five-bit code names (a field's flags bits 5 to 9; a boxed value
+    /// record's last two bytes).
+    pub fn from_code(code: u16) -> Self {
+        match code {
             0x00 => Self::Base,
             0x02 => Self::Struct,
             0x03 => Self::Class,
@@ -247,7 +253,8 @@ pub struct Partition<'a> {
     pub types: Vec<Type>,
     pub instances: Vec<Instance>,
     pub arrays: Vec<Array>,
-    /// The boxed value records (8 bytes each; meaning not worked out).
+    /// The boxed value records (8 bytes each: where the value is, from the boxed
+    /// values' start, its type index and its kind; [`Partition::boxed`]).
     pub boxed: Vec<[u8; 8]>,
     names: HashMap<u32, &'a str>,
     strings: &'a [u8],
@@ -540,6 +547,34 @@ impl<'a> Partition<'a> {
     /// The value of `field` in the object whose fields start at `base`.
     pub fn value(&self, field: &Field, base: usize) -> Result<Value<'a>> {
         self.read(field.kind(), field.type_index, base + field.offset as usize)
+    }
+
+    /// What a boxed value field holds: its first four bytes index the boxed value
+    /// records (0xFFFFFFFF: none), whose record says where its value is, from the
+    /// boxed values' start, its type and its kind. A struct, array or a kind not worked
+    /// out is an error.
+    pub fn boxed(&self, value: &[u8; 16]) -> Result<Option<Value<'a>>> {
+        let index = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+        if index == u32::MAX {
+            return Ok(None);
+        }
+        let Some(r) = self.boxed.get(index as usize) else {
+            bail!(
+                "ebx boxed value {index} is out of range ({})",
+                self.boxed.len()
+            );
+        };
+        let offset = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
+        let type_index = u16::from_le_bytes([r[4], r[5]]);
+        let kind = Kind::from_code(u16::from_le_bytes([r[6], r[7]]));
+        if matches!(
+            kind,
+            Kind::Base | Kind::Struct | Kind::Array | Kind::Other(_)
+        ) {
+            bail!("ebx boxed value {index} is a {kind:?}, not read");
+        }
+        let at = self.instances_start() + self.header.boxed_offset as usize + offset;
+        self.read(kind, type_index, at).map(Some)
     }
 
     /// The array's element `index`.
@@ -1217,6 +1252,16 @@ pub(crate) mod tests {
         let count_at = bad.len() - 16;
         bad[count_at] = 4; // the array's stored count disagrees with its record
         assert!(Partition::parse(&bad).unwrap_err().0.contains("array 1"));
+    }
+
+    #[test]
+    fn a_boxed_value_out_of_range_is_an_error_and_none_is_none() {
+        let data = sample();
+        let p = Partition::parse(&data).unwrap();
+        let mut none = [0u8; 16];
+        none[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(p.boxed(&none).unwrap(), None);
+        assert!(p.boxed(&[0; 16]).is_err());
     }
 
     #[test]
