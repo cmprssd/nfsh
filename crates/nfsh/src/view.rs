@@ -4,7 +4,8 @@
 //! faster, N to switch between day and night, Esc to quit. The title shows
 //! the time of day, the frame rate and frame time. `--time HH:MM` sets the clock
 //! (13:00 by default, 02:00 with `--night`) and `--day-minutes N` runs it, one game day
-//! every N real minutes; the light and sky are blended between Heat's times of day. With `--shot`, one frame is drawn
+//! every N real minutes; the light and sky are blended between Heat's times of day.
+//! `--heat-day SEED` dresses the day as Heat does instead (frostbite::daynight). With `--shot`, one frame is drawn
 //! without a window and written as a PNG. With `--path`, the camera flies a recorded
 //! path (crate::path) instead, and the frame times along it and the time to the first
 //! frame are printed at its end; `--headless` draws that path without a window, and
@@ -109,6 +110,9 @@ pub struct Options {
     pub clock: Clock,
     /// Real minutes per game day (`--day-minutes`); 0 holds the clock still.
     pub day_minutes: f32,
+    /// By day, Heat's own day ([`frostbite::daynight::Day`]) with its picks seeded
+    /// so (`--heat-day SEED`), rather than the clock's look.
+    pub heat_day: Option<u64>,
     /// Leave the sky out (black behind everything), its textures not loaded.
     pub no_sky: bool,
     /// Where the camera starts, and its yaw and pitch in degrees, rather than the
@@ -150,7 +154,7 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 }
 
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
-/// [--day-minutes N] [--no-sky]
+/// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop [--roadblock]]] [--garage]`: a
 /// path is not a screenshot, only a path is drawn headless, only a headless path writes
@@ -163,7 +167,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock) = (None, false, false);
-    let (mut time, mut day_minutes) = (None, 0.0);
+    let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -176,6 +180,7 @@ pub fn options(args: &[String]) -> Option<Options> {
                     .ok()
                     .filter(|m| m.is_finite() && *m >= 0.0)?
             }
+            "--heat-day" => heat_day = Some(it.next()?.parse::<u64>().ok()?),
             "--night" => night = true,
             "--no-sky" => no_sky = true,
             "--rings" => rings = it.next()?.parse().ok()?,
@@ -208,6 +213,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (car.is_some() && !drive)
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
+        || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
         || (garage && (drive || path.is_some()))
     {
         return None;
@@ -221,6 +227,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         vsync,
         clock,
         day_minutes,
+        heat_day,
         no_sky,
         camera: start,
         path,
@@ -380,6 +387,48 @@ struct Times {
     grades: [Vec<u32>; N],
     /// Each time's fog, its neutral environment's with its post effects' over it.
     fogs: [lighting::Fog; N],
+    /// Heat's day, when it sets the look by day.
+    day: Option<HeatDay>,
+}
+
+/// Heat's day ([`frostbite::daynight::Day`]), each of its looks as one of
+/// [`lighting::TIMES`], and the seed of its picks.
+struct HeatDay {
+    day: frostbite::daynight::Day,
+    times: Vec<usize>,
+    seed: u64,
+}
+
+impl HeatDay {
+    /// Heat's day from `store`, seeded `seed`; none, and why, when it can't be read
+    /// or one of its looks isn't one of [`lighting::TIMES`].
+    fn read(store: &Store, seed: u64) -> Option<Self> {
+        let day = frostbite::daynight::Day::read(store)
+            .map_err(|e| eprintln!("  Heat's day: {e}; the clock's look instead"))
+            .ok()?;
+        let times = (day.looks.iter())
+            .map(|l| lighting::TIMES.iter().position(|t| t.1 == l.environment))
+            .collect::<Option<Vec<_>>>();
+        let Some(times) = times else {
+            eprintln!("  Heat's day: a look nfsh doesn't light; the clock's look instead");
+            return None;
+        };
+        eprintln!(
+            "  Heat's day: {} held {} minutes each",
+            (times.iter().map(|&i| lighting::TIMES[i].0))
+                .collect::<Vec<_>>()
+                .join(", "),
+            day.minutes
+        );
+        Some(Self { day, times, seed })
+    }
+
+    /// The two of [`lighting::TIMES`] shown `seconds` into the day and the share of
+    /// the second.
+    fn at(&self, seconds: f64) -> (usize, usize, f32) {
+        let (a, b, t) = self.day.at(self.seed, seconds);
+        (self.times[a], self.times[b], t)
+    }
 }
 
 /// The light and the sky at one time on the clock, ready to draw.
@@ -395,7 +444,7 @@ impl Times {
     /// Heat's times of day from `store`; a time whose lighting can't be read is lit
     /// by [`Lighting::FALLBACK`], one whose sky can't is drawn without one, and each
     /// says so.
-    fn read(store: &Store) -> Self {
+    fn read(store: &Store, heat_day: Option<u64>) -> Self {
         let read = |(name, partition): (&'static str, &str)| {
             let l = Lighting::read(store, partition).unwrap_or_else(|e| {
                 eprintln!("  {name}: {e}; lit by a default sun instead");
@@ -443,6 +492,7 @@ impl Times {
             skies: read.map(|r| r.2),
             grades,
             fogs,
+            day: heat_day.and_then(|seed| HeatDay::read(store, seed)),
         }
     }
 
@@ -450,16 +500,31 @@ impl Times {
     /// sky is exposed for its own time and weighted by how near that time is (one
     /// exposed for the blended light would wash midday's out at dusk), its sun disc
     /// where the blended sun is.
-    fn at(&self, clock: Clock) -> Now {
-        let (a, b, t) = clock.blend();
-        let l = Lighting::blend(&self.lightings[a], &self.lightings[b], t);
-        let label = if t <= 0.0 {
-            self.names[a].to_string()
-        } else if a == b {
-            format!("{} {}", clock.label(), self.names[a])
-        } else {
-            format!("{} {} to {}", clock.label(), self.names[a], self.names[b])
+    /// By day with Heat's day, its look `seconds` into the day instead.
+    fn at(&self, clock: Clock, seconds: f64) -> Now {
+        let (a, b, t, label) = match self.day.as_ref().filter(|_| !is_night(clock)) {
+            Some(day) => {
+                let (a, b, t) = day.at(seconds);
+                let label = if t <= 0.0 {
+                    format!("Heat's day, {}", self.names[a])
+                } else {
+                    format!("Heat's day, {} to {}", self.names[a], self.names[b])
+                };
+                (a, b, t, label)
+            }
+            None => {
+                let (a, b, t) = clock.blend();
+                let label = if t <= 0.0 {
+                    self.names[a].to_string()
+                } else if a == b {
+                    format!("{} {}", clock.label(), self.names[a])
+                } else {
+                    format!("{} {} to {}", clock.label(), self.names[a], self.names[b])
+                };
+                (a, b, t, label)
+            }
         };
+        let l = Lighting::blend(&self.lightings[a], &self.lightings[b], t);
         let shares = if a == b {
             vec![(a, 1.0)]
         } else {
@@ -510,11 +575,11 @@ impl Times {
     }
 
     /// Which times' skies a viewer at `o`'s clock needs: the one or two it is
-    /// between, or all when the clock runs or the viewer can switch; none without a
-    /// sky.
+    /// between, or all when the clock runs, Heat's day picks or the viewer can
+    /// switch; none without a sky.
     fn wanted(o: &Options, switches: bool) -> [bool; N] {
         let (a, b, t) = o.clock.blend();
-        let all = switches || o.day_minutes > 0.0;
+        let all = switches || o.day_minutes > 0.0 || o.heat_day.is_some();
         std::array::from_fn(|i| !o.no_sky && (all || (i == a && t < 1.0) || (i == b && t > 0.0)))
     }
 }
@@ -859,7 +924,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     } else {
         None
     };
-    let times = Times::read(&store);
+    let times = Times::read(&store, o.heat_day);
     scene.grades = times.grades.concat();
     (scene.fogs, scene.fog_gradients) = times.fog();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
@@ -936,7 +1001,7 @@ fn headless(
         let [x, y, z, yaw, pitch] = path.at(at);
         let camera = Camera::new([x, y, z], yaw, pitch, SIZE.0, SIZE.1);
         let begin = Instant::now();
-        let now = times.at(clock_after(o.clock, o.day_minutes, at));
+        let now = times.at(clock_after(o.clock, o.day_minutes, at), at);
         let pixels = target
             .render(|cmd| renderer.record(cmd, &camera, extent, &now, &[]))
             .map_err(|e| e.to_string())?;
@@ -957,7 +1022,7 @@ fn headless(
         load_line(started, first.unwrap_or(started)),
         stats.line(),
         gpu.name,
-        times.at(o.clock).label
+        times.at(o.clock, 0.0).label
     ))
 }
 
@@ -1616,7 +1681,7 @@ fn shot(
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
-    let now = times.at(o.clock);
+    let now = times.at(o.clock, 0.0);
     let labels = hud(driving, garage, extent);
     let pixels = target
         .render(|cmd| renderer.record(cmd, &camera, extent, &now, &labels))
@@ -1668,6 +1733,7 @@ fn window(
         garage,
         times,
         clock: o.clock,
+        day_seconds: 0.0,
         view: None,
         error: None,
         frames: 0,
@@ -1686,7 +1752,7 @@ fn window(
             .ok_or("the window closed before a frame was drawn")?;
         let stats = Stats::of(&app.path_ms).ok_or("the window closed before the path was timed")?;
         let present = if o.vsync { "vsync" } else { "no vsync" };
-        let time = times.at(o.clock).label;
+        let time = times.at(o.clock, 0.0).label;
         return Ok(format!(
             "{}{} (window, {present}, {time})\n",
             load_line(started, first.0),
@@ -1713,6 +1779,8 @@ struct App<'a> {
     times: &'a Times,
     /// The time of day, advanced each frame when the clock runs.
     clock: Clock,
+    /// Real seconds since the window opened: how far into Heat's day it is.
+    day_seconds: f64,
     view: Option<View>,
     error: Option<String>,
     /// Frames presented and the time between them, for the summary at the end.
@@ -2134,7 +2202,7 @@ impl ApplicationHandler for App<'_> {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let at = self.times.at(self.clock);
+                let at = self.times.at(self.clock, self.day_seconds);
                 let title = format!("{} | {}", self.title, at.label);
                 let now = Instant::now();
                 let path = self
@@ -2151,6 +2219,7 @@ impl ApplicationHandler for App<'_> {
                 };
                 let before = self.clock;
                 self.clock = clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
+                self.day_seconds += dt.as_secs_f64();
                 night_ends(before, self.clock, view.driving.as_mut());
                 self.frames += 1;
                 self.total += dt;
@@ -2528,6 +2597,53 @@ mod tests {
     }
 
     #[test]
+    fn by_day_heats_day_sets_the_look_and_by_night_the_clock_does() {
+        use frostbite::daynight::{Day, Look};
+        let look = |t: usize| Look {
+            database: format!("Day{t}"),
+            environment: lighting::TIMES[t].1.into(),
+            weight: 1.0,
+        };
+        let day = Day::new(120.0, vec![look(3), look(0), look(2)]).unwrap();
+        let seed = (0..).find(|&s| day.pick(s, 0) != day.pick(s, 1)).unwrap();
+        let heat = HeatDay {
+            day,
+            times: vec![3, 0, 2],
+            seed,
+        };
+        let times = Times {
+            names: lighting::TIMES.map(|t| t.0),
+            lightings: [Lighting::FALLBACK; N],
+            skies: [None, None, None, None],
+            grades: std::array::from_fn(|_| Vec::new()),
+            fogs: [lighting::Fog::NONE; N],
+            day: Some(heat),
+        };
+        let first = times.day.as_ref().unwrap().at(0.0).0;
+        let noon = times.at(Clock::new(13.0), 0.0);
+        assert_eq!(noon.light.grade, (first as u32, first as u32, 0.0));
+        assert_eq!(
+            noon.label,
+            format!("Heat's day, {}", lighting::TIMES[first].0)
+        );
+        // Two hours on, the next look; half a change before that, both.
+        let next = times.day.as_ref().unwrap().at(7200.0).0;
+        assert_ne!(next, first);
+        assert_eq!(
+            times.at(Clock::new(13.0), 7200.0).light.grade.0,
+            next as u32
+        );
+        let changing = times.at(Clock::new(13.0), 7200.0 - 15.0);
+        assert_eq!(changing.light.grade, (first as u32, next as u32, 0.5));
+        // By night the clock's look, tealnight, whatever Heat's day would show; and a
+        // pursuit started then reads the night's table.
+        let night = times.at(Clock::new(2.0), 7200.0);
+        let (shown, _, share) = night.light.grade;
+        assert_eq!((shown, share, night.label.as_str()), (1, 0.0, "tealnight"));
+        assert!(is_night(Clock::new(2.0)) && !is_night(Clock::new(13.0)));
+    }
+
+    #[test]
     fn the_clock_runs_a_game_day_in_its_minutes() {
         let noon = Clock::new(12.0);
         assert_eq!(clock_after(noon, 0.0, 1e6), noon);
@@ -2568,27 +2684,38 @@ mod tests {
         let o = options(&args("store 495 --night --no-sky")).unwrap();
         assert!(o.no_sky);
         assert_eq!(Times::wanted(&o, true), [false; N]);
-        // Times are midday, tealnight, morning (lighting::TIMES).
+        // Times are midday, tealnight, morning, overcast (lighting::TIMES).
         let o = options(&args("store 495 --night")).unwrap();
         assert!(!o.no_sky);
         assert_eq!(o.clock, Clock::new(2.0));
-        assert_eq!(Times::wanted(&o, false), [false, true, false]);
+        assert_eq!(Times::wanted(&o, false), [false, true, false, false]);
         assert_eq!(Times::wanted(&o, true), [true; N]);
         let o = options(&args("store 495")).unwrap();
         assert_eq!((o.clock, o.day_minutes), (Clock::new(13.0), 0.0));
-        assert_eq!(Times::wanted(&o, false), [true, false, false]);
+        assert_eq!(Times::wanted(&o, false), [true, false, false, false]);
         // Between two times, both their skies; a running clock wants them all.
         let o = options(&args("store 495 --time 17:00")).unwrap();
-        assert_eq!(Times::wanted(&o, false), [true, false, true]);
+        assert_eq!(Times::wanted(&o, false), [true, false, true, false]);
         let o = options(&args("store 495 --time 17:00 --day-minutes 2")).unwrap();
         assert_eq!(o.day_minutes, 2.0);
         assert_eq!(Times::wanted(&o, false), [true; N]);
+        // Heat's day picks any of its looks: all are wanted. It starts by day, or
+        // by night with --night; it runs on its own hold, not a clock's.
+        let o = options(&args("store 495 --heat-day 7")).unwrap();
+        assert_eq!((o.heat_day, o.clock), (Some(7), Clock::new(13.0)));
+        assert_eq!(Times::wanted(&o, false), [true; N]);
+        let o = options(&args("store 495 --heat-day 7 --night")).unwrap();
+        assert!(is_night(o.clock));
         for bad in [
             "--time 25:00",
             "--time",
             "--night --time 13:00",
             "--day-minutes -1",
             "--day-minutes NaN",
+            "--heat-day",
+            "--heat-day -1",
+            "--heat-day 1 --time 13:00",
+            "--heat-day 1 --day-minutes 2",
         ] {
             assert!(
                 options(&args(&format!("store 495 {bad}"))).is_none(),

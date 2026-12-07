@@ -7,6 +7,7 @@ pub mod carshaders;
 pub mod cas;
 pub mod copy;
 pub mod damage;
+pub mod daynight;
 pub mod dbobject;
 pub mod decals;
 pub mod dxbc;

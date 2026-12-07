@@ -90,7 +90,7 @@ usage: nfsh sizes-trial STORE
   the textures split into a frame per tier (top mip, second, third, the rest), and
   compares with what they store now. Nothing is written.
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
-                 [--day-minutes N] [--no-sky]
+                 [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
                  [--drive [--car CAR] [--orbit DEG] [--cop [--roadblock]]] [--race RACE]
                  [--garage]
@@ -104,7 +104,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   frame of the whole of them is drawn without a window and written to the file PNG.
   --vsync waits for the display; --time starts the clock at HH:MM (default 13:00,
   midday), --night at 02:00 (tealnight), and --day-minutes runs it, a game day every N
-  real minutes, the light and sky blended between Heat's times of day; --no-sky leaves the
+  real minutes, the light and sky blended between Heat's times of day; --heat-day
+  dresses the day as Heat does instead, one of midday, low sun and overcast held 120
+  minutes each, picked at random from SEED; --no-sky leaves the
   sky out (black, its textures not loaded); --camera starts at the
   point X,Y,Z turned YAW degrees from +z towards +x and PITCH up, rather than above
   the zone. --path flies the camera path in FILE (lines of T X Y Z YAW PITCH, time

@@ -21,11 +21,18 @@ pub const TEALNIGHT: &str =
 pub const MORNING: &str =
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_05_morning_neutral_ve";
 
-/// The times of day a clock passes through, in the order [`Clock`] indexes them.
-pub const TIMES: [(&str, &str); 3] = [
+/// Palm City's overcast visual environment (bundle `ToD_Day9`): one of the three
+/// looks Heat's day is picked from ([`crate::daynight`]), off the 24-hour clock.
+pub const OVERCAST: &str =
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_04_overcast_neutral_ve";
+
+/// Heat's looks: the times of day a clock passes through, in the order [`Clock`]
+/// indexes them, then the overcast day, which only Heat's day picks.
+pub const TIMES: [(&str, &str); 4] = [
     ("midday", MIDDAY),
     ("tealnight", TEALNIGHT),
     ("morning", MORNING),
+    ("overcast", OVERCAST),
 ];
 
 /// Where each of [`TIMES`] stands on a 24-hour clock, in hours, in order around the
@@ -297,10 +304,11 @@ impl Sky {
 
 /// Each of [`TIMES`]' post effects, in the same order: the visual environment laid
 /// over its neutral one (priority 20 over 10) that sets its colour grading.
-pub const GRADINGS: [&str; 3] = [
+pub const GRADINGS: [&str; 4] = [
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_02v03_posteffects_var_01_ve",
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_twilight_02_posteffects_ve",
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_05_morning_posteffects_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_04_overcast_posteffects_var_01_ve",
 ];
 
 /// A grading LUT's size along each of its three axes.
@@ -1093,7 +1101,14 @@ mod tests {
         // post effects do (lut_roboto_twilight_02_v04), with less saturation and a
         // little more contrast.
         assert_eq!(Grading::read(&store, TEALNIGHT).unwrap().lut, None);
-        let [day, night, morning] = GRADINGS.map(|name| Grading::read(&store, name).unwrap());
+        let [day, night, morning, overcast] =
+            GRADINGS.map(|name| Grading::read(&store, name).unwrap());
+        // The overcast day's post effects set a LUT and leave the rest neutral.
+        assert!(overcast.lut.is_some());
+        assert_eq!(
+            (overcast.saturation, overcast.contrast),
+            ([1.0; 3], [1.0; 3])
+        );
         assert_eq!(night.saturation, [0.85; 3]);
         assert_eq!(night.contrast, [1.05; 3]);
         assert_eq!(night.brightness, [1.0; 3]);
@@ -1124,8 +1139,9 @@ mod tests {
             return;
         };
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
-        let [day, night, morning] =
+        let [day, night, morning, overcast] =
             std::array::from_fn(|i| Fog::read(&store, &[TIMES[i].1, GRADINGS[i]]).unwrap());
+        assert!(overcast.enable && overcast.end > overcast.start);
         // Read on the owner's store, 2026-12-06. The post effects override only
         // Enable (on), so each neutral environment's fog stands.
         assert!(day.enable && night.enable && morning.enable);
