@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.126.0] - 2026-12-07
+
+### Added
+
+- **`nfsh setup SOURCE [DEST]`, the setup screen** of a complete install (the disc's), in
+  the terminal: the languages, one Look (Original, Reduced, Minimum) or each tier in its
+  advanced section, and every file the copy keeps with its exact size and the running
+  total, which is the copy's size to the byte. It then copies the choice to DEST, or
+  plays from SOURCE with nothing copied. Typed lines drive it, so a test plays it.
+- The complete install's and the disc's sizes, measured, in `docs/SIZES.md`: 22.50 GiB,
+  and a disc of 22.51 GiB on a BD-R 25 with 817 MiB to spare.
+
 ## [0.125.0] - 2026-12-07
 
 ### Added

@@ -3808,3 +3808,35 @@ Decided by Claude, pending review. Step 3 of "The disc and installer, in steps".
   lacks refused. The devbox's complete install, a subset from it and the disc plan on it
   are a queued job (`install-from-install`); its numbers go in `docs/SIZES.md` with the
   next PR.
+
+## 2026-12-07: The setup screen (0.126.0)
+
+Decided by Claude, pending review. Step 4 of "The disc and installer, in steps":
+`nfsh setup SOURCE [DEST]` over a complete install.
+
+- **Text in the terminal, driven by typed lines** (a row's number, `a`, `g`, `q`). Why:
+  the model is plain state a test plays line by line with no window or terminal, it needs
+  no new dependency, and it runs the same on every system from the disc's start file
+  (step 7). A windowed screen in Heat's font can draw the same rows later.
+- **Sizes are the copy's, to the byte:** `copy::planned` decides the files with the same
+  code the copy uses and counts the index and the new placement, so the total shown is
+  what lands on the drive. Checked on the devbox's complete install: the Minimum look in
+  English shows 5,268,543,049 bytes, the copy through the screen wrote that, and `du -sb`
+  of the folder says that.
+- **The Looks:** Original keeps everything; **Reduced** leaves out the textures' top mip
+  and the meshes' LOD 0 (English: 10.75 GiB of 18.89); **Minimum** is `--bare-minimum`
+  (4.91 GiB). Why Reduced cuts only those two: they are the largest tiers (8.14 GiB) and
+  the ones a screen at 1080p or below shows least; video, voices and music change what
+  the game has, not how it looks, so they stay in the advanced section.
+- **English is kept by default** when the source holds it, else its first language; at
+  least one language must stay. A language without its own cinematic lines brings
+  `others` in, as the copy does.
+- **Playing from the disc is offered but marked unchecked** until step 5's throttled
+  check exists, and it runs `nfsh view SOURCE 494 --drive` (the game has no one entry
+  point yet). The Look chosen applies only to a copy for now: playing from the disc reads
+  every tier. Without DEST only playing is offered.
+- **Not in this step:** screenshots per Look (rendered when the disc is built, kept on the
+  disc only) and the Test this setup button (a fixed scene timed on the player's PC), as
+  "One disc, stripping down" planned them; both are in the later file. Free space on the
+  drive isn't shown yet.
+

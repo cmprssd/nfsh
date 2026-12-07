@@ -5,7 +5,8 @@
 # metric: load_warm_s and load_cold_s (zone 494 to its first frame, the median; Heat:
 # Play Solo to the garage's menu), peak_mib (peak working set of a zone 494 load),
 # frame_median_ms and frame_low1_ms (garage-drive.path, headless unless the source says
-# window), store_gib, install_gib and install_bare_gib (SIZES.md).
+# window), store_gib, install_gib, install_bare_gib, complete_install_gib and disc_gib
+# (SIZES.md).
 # source: the section that has the runs.
 who	release	metric	value	source
 nfsh	0.33.0	load_warm_s	12.35	BASELINE.md: Where zone 494's load goes
@@ -68,3 +69,5 @@ nfsh	0.121.0	frame_median_ms	20.87	BASELINE.md: Heat's baked local light on the 
 nfsh	0.121.0	frame_low1_ms	25.68	BASELINE.md: Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
 nfsh	0.122.0	frame_median_ms	18.06	BASELINE.md: Fog and grading once a pixel on the speedway path (0.122.0, 2026-12-07)
 nfsh	0.122.0	frame_low1_ms	22.22	BASELINE.md: Fog and grading once a pixel on the speedway path (0.122.0, 2026-12-07)
+nfsh	0.125.0	complete_install_gib	22.50	SIZES.md: The complete install and the disc
+nfsh	0.125.0	disc_gib	22.51	SIZES.md: The complete install and the disc

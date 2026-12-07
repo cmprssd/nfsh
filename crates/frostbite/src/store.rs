@@ -2567,7 +2567,13 @@ mod tests {
         // install from the store did.
         let small = root.join("small");
         let mut said = Vec::new();
+        let before = crate::copy::planned(&install, &choice).unwrap();
+        assert!(crate::copy::planned(&store, &choice).is_err());
+        assert!(crate::copy::planned(&install, &de_only).is_ok());
         let copied = copy(&install, &small, &choice, &mut |s| said.push(s.to_owned())).unwrap();
+        // The sizes shown before copying are the bytes copied.
+        assert_eq!(before.files, copied.files);
+        assert_eq!(before.total(), copied.bytes + copied.index);
         let names: Vec<&str> = copied.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["base.nfsh", "en.nfsh"]);
         assert_eq!(copied.frames_cut, 3);
