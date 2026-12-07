@@ -9,15 +9,19 @@
 use frostbite::race::Race;
 use frostbite::vehicle::Handling;
 
-use crate::drive::{Car, Driving, Input, STOPPED, TICK};
+use crate::drive::{Car, Driving, G, Input, STOPPED, TICK};
 use crate::pursuit::{distance, toward};
+use frostbite::pacing::Paced;
 
-/// The sideways grip a rival counts on through a bend, m/s²: its speed there is the
-/// one this holds on the bend's radius (decided by Claude, pending review: Heat's
-/// racing AI isn't read; about 0.7 g, short of what the tyres give).
-pub const GRIP: f32 = 7.0;
-/// How hard a rival plans to brake for a bend, m/s².
-pub const BRAKING: f32 = 6.0;
+/// The share of its tyres' peak grip a rival plans on, sideways through a bend and
+/// braking for one, before Heat's pacing scales its bends
+/// ([`frostbite::pacing::Paced::grip`]): the car's own tyres, as Heat's racers drive
+/// their own cars' physics (decided by Claude, pending review: what Heat's AI counts
+/// on isn't in its data; the tyres' peak isn't held through a bend by pure pursuit,
+/// which steers late and loads one side).
+pub const GRIP_SHARE: f32 = 0.7;
+/// The least a rival plans on cornering or braking at, m/s², whatever its tyres read.
+pub const LEAST_PLANNED: f32 = 4.0;
 /// How far ahead along its path a rival aims: at least [`LOOK_MIN`] metres, else as
 /// far as it goes in [`LOOK_TIME`] seconds.
 pub const LOOK_MIN: f32 = 8.0;
@@ -64,6 +68,35 @@ impl Rival {
         self.d.put(at, heading);
         self.unstick = Unstick::default();
         Some(at)
+    }
+}
+
+/// Heat's pacing of the rivals: how far each is behind the player along the race's
+/// path sets its pace ([`frostbite::pacing::Pacing::paced`]).
+pub struct Pacer {
+    pub pacing: frostbite::pacing::Pacing,
+    /// The player's progress along the same path.
+    pub player: Follower,
+}
+
+impl Pacer {
+    pub fn new(pacing: frostbite::pacing::Pacing, race: &Race) -> Self {
+        Self {
+            pacing,
+            player: Follower::new(race),
+        }
+    }
+
+    /// Paces each of `rivals` by the player, at `at`, this tick.
+    pub fn tick(&mut self, at: [f32; 3], circuit: bool, rivals: &mut [Rival]) {
+        self.player.advance(at, circuit);
+        let player = self.player.travelled();
+        for r in rivals {
+            if r.run.finished.is_some() {
+                continue;
+            }
+            r.follow.paced = self.pacing.paced(player - r.follow.travelled());
+        }
     }
 }
 
@@ -138,6 +171,10 @@ pub struct Follower {
     pub path: std::sync::Arc<[[f32; 3]]>,
     /// The path point it is nearest, as far as it has come.
     pub along: usize,
+    /// How many times it has come round the path again (a circuit's laps).
+    pub rounds: u32,
+    /// What Heat's pacing makes of it this tick ([`Paced::FULL`] unpaced).
+    pub paced: Paced,
 }
 
 impl Follower {
@@ -153,6 +190,8 @@ impl Follower {
         Self {
             path: path.into(),
             along: 0,
+            rounds: 0,
+            paced: Paced::FULL,
         }
     }
 
@@ -170,7 +209,7 @@ impl Follower {
     /// Moves on to the nearest point within [`SEARCH`] ahead of `at`; near the path's
     /// end with `circuit`, to one as near its start if nearer (the path runs a
     /// lap and on, so the next lap picks it up there).
-    fn advance(&mut self, at: [f32; 3], circuit: bool) {
+    pub fn advance(&mut self, at: [f32; 3], circuit: bool) {
         let n = self.path.len();
         let d = |j: usize| distance(at, self.path[j]);
         let from = self.along.min(n - 1);
@@ -187,15 +226,26 @@ impl Follower {
                 }
             }
         }
+        if best + SEARCH < from {
+            self.rounds += 1;
+        }
         self.along = best;
     }
 
+    /// How far along the path it has come, metres (laps and all).
+    pub fn travelled(&self) -> f32 {
+        (self.rounds as usize * self.path.len() + self.along) as f32 * frostbite::race::PATH_STEP
+    }
+
     /// The speed it can take the path at, from where it is: no faster than it can
-    /// brake at [`BRAKING`] to each bend ahead's speed (by [`GRIP`] on its radius)
-    /// by that bend, looking as far as it would need to stop from its top speed.
+    /// brake (at [`stopping`]) to each bend ahead's speed (by [`cornering`] on its
+    /// radius) by that bend, looking as far as it would need to stop from its top
+    /// speed; then scaled by its pacing.
     fn speed(&self, h: &Handling, circuit: bool) -> f32 {
         let step = frostbite::race::PATH_STEP;
-        let reach = h.top_speed * h.top_speed / (2.0 * BRAKING) + 30.0;
+        let grip = cornering(h) * self.paced.grip;
+        let braking = stopping(h) * self.paced.grip;
+        let reach = h.top_speed * h.top_speed / (2.0 * braking) + 30.0;
         let points = (reach / step).ceil() as usize;
         let mut wanted = h.top_speed;
         for k in 1..points {
@@ -207,14 +257,14 @@ impl Follower {
                 0
             };
             let r = radius(self.path[before], self.path[a], self.path[b]);
-            let bend = (GRIP * r).sqrt();
+            let bend = (grip * r).sqrt();
             let s = k as f32 * step;
-            wanted = wanted.min((bend * bend + 2.0 * BRAKING * s).sqrt());
+            wanted = wanted.min((bend * bend + 2.0 * braking * s).sqrt());
             if j == self.path.len() - 1 && !circuit {
                 break;
             }
         }
-        wanted
+        wanted * self.paced.speed
     }
 
     /// What the car holds this tick on `run`: toward the point [`LOOK_MIN`] or
@@ -238,6 +288,28 @@ impl Follower {
         let k = (look / frostbite::race::PATH_STEP).ceil() as usize;
         let aim = self.path[self.ahead(self.along, k, circuit)];
         run.held(toward(car, h, aim, self.speed(h, circuit)))
+    }
+}
+
+/// The sideways acceleration a car plans on through a bend, m/s²: [`GRIP_SHARE`] of
+/// its weaker axle's peak lateral grip.
+pub fn cornering(h: &Handling) -> f32 {
+    let [front, rear] = h.powertrain.tyres;
+    planned(GRIP_SHARE * front.lateral.peak.min(rear.lateral.peak) * G)
+}
+
+/// The deceleration a car plans on braking for a bend, m/s²: [`GRIP_SHARE`] of its
+/// tyres' peak braking grip.
+pub fn stopping(h: &Handling) -> f32 {
+    planned(GRIP_SHARE * h.powertrain.braking * G)
+}
+
+/// `a`, or [`LEAST_PLANNED`] for a car whose tyres give no grip to plan on.
+fn planned(a: f32) -> f32 {
+    if a.is_finite() {
+        a.max(LEAST_PLANNED)
+    } else {
+        LEAST_PLANNED
     }
 }
 
@@ -820,6 +892,75 @@ mod tests {
             "{passed:?}"
         );
         assert_eq!(passed.len(), 12);
+    }
+
+    /// A circuit whose path is a circle of `r` metres, points 5 m apart.
+    fn ring(r: f32) -> Race {
+        let n = (std::f32::consts::TAU * r / frostbite::race::PATH_STEP).round() as usize;
+        let path = (0..n)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / n as f32;
+                [r * a.sin(), 0.0, r - r * a.cos()]
+            })
+            .collect();
+        Race { path, ..circuit(3) }
+    }
+
+    #[test]
+    fn a_rival_takes_a_bend_at_its_tyres_grip_scaled_by_its_pace() {
+        let h = gtr();
+        // The GT-R's weaker axle peaks at 2.15 g across: it plans on GRIP_SHARE of it.
+        assert!(
+            (cornering(&h) - 0.7 * 2.15 * G).abs() < 1e-4,
+            "{}",
+            cornering(&h)
+        );
+        assert!(
+            (stopping(&h) - 0.7 * 1.8 * G).abs() < 1e-4,
+            "{}",
+            stopping(&h)
+        );
+        // Round a 50 m circle all out: the speed that grip holds on it, braking to it
+        // over the first point ahead, 5 m: about 29 m/s.
+        let step = frostbite::race::PATH_STEP;
+        let mut f = Follower::new(&ring(50.0));
+        let all_out = f.speed(&h, true);
+        let expected = (cornering(&h) * 50.0 + 2.0 * stopping(&h) * step).sqrt();
+        assert!(
+            (all_out - expected).abs() / expected < 0.03,
+            "{all_out} vs {expected}"
+        );
+        // Held back by Heat's medium pacing well ahead of the player: 80% of its grip
+        // on the bend, then 0.8 × 0.98 of that speed.
+        f.paced = Paced {
+            speed: 0.8 * 0.98,
+            grip: 0.8,
+        };
+        let held = f.speed(&h, true);
+        let expected = (0.8 * (cornering(&h) * 50.0 + 2.0 * stopping(&h) * step)).sqrt() * 0.784;
+        assert!(
+            (held - expected).abs() / expected < 0.03,
+            "{held} vs {expected}"
+        );
+        // A car whose tyres read no grip still plans on some.
+        let mut bare = gtr();
+        bare.powertrain.tyres = Default::default();
+        assert_eq!(cornering(&bare), LEAST_PLANNED);
+    }
+
+    #[test]
+    fn a_rival_counts_the_metres_it_has_come_round_a_circuit() {
+        let race = ring(50.0);
+        let n = race.path.len();
+        let mut f = Follower::new(&race);
+        // Round the circle twice and a quarter, a point at a time.
+        for i in 1..=(2 * n + n / 4) {
+            f.advance(race.path[i % n], true);
+        }
+        assert_eq!(f.rounds, 2);
+        assert_eq!(f.along, n / 4);
+        let metres = (2 * n + n / 4) as f32 * frostbite::race::PATH_STEP;
+        assert_eq!(f.travelled(), metres);
     }
 
     #[test]
