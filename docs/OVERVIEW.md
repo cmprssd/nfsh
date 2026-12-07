@@ -118,7 +118,7 @@ Rules that shape it:
   result, with a recommendation. Choices that come up mid-build are made by Claude,
   marked *decided by Claude, pending review* in DECISIONS.md, and listed in the PR.
   <!-- progress:process -->
-  So far: 131 decision entries, 11 chosen by the owner, 75 made by Claude for review.
+  So far: 132 decision entries, 11 chosen by the owner, 75 made by Claude for review.
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
@@ -137,7 +137,7 @@ Rules that shape it:
 
 <!-- progress:history -->
 166 commits, 165 merged PRs from 2026-10-30 to 2026-12-07, on 24 working days: 121 feat,
-20 docs, 12 fix, 7 perf, 2 ci, 2 chore, 1 The. About 85,208 lines added and 6,237
+20 docs, 12 fix, 7 perf, 2 ci, 2 chore, 1 The. About 85,231 lines added and 6,237
 removed; 129 tracked files.
 
 ```mermaid
