@@ -49,8 +49,8 @@ usage: nfsh import [INSTALL] STORE
   STORE (created if missing; an earlier store there is replaced): identical content
   once, chunks nothing names left out, every frame tagged with its part and tier.
   Checks the copy and prints its size. Windows only, like verifying an install.
-usage: nfsh install STORE DEST [--languages L,...] [--cut TIER,...] [--bare-minimum]
-  Copies the store in the folder STORE into an install in the folder DEST (created
+usage: nfsh install SOURCE DEST [--languages L,...] [--cut TIER,...] [--bare-minimum]
+  Copies the store or install in the folder SOURCE into an install in the folder DEST (created
   if missing; an earlier store or install there is replaced), one file per part and
   tier: the base, the languages L (en, de, es, fr, it, jp, pl, ru; default: every
   one the store has), and every tier but the ones cut: mip0, mip1 and mip2 for a
@@ -59,7 +59,10 @@ usage: nfsh install STORE DEST [--languages L,...] [--cut TIER,...] [--bare-mini
   A texture keeps its smallest mip and a mesh its last LOD. A language the store
   has no Win32/loc table for also keeps the part others: the cinematics' lines in
   the languages without one. --bare-minimum cuts mip0 to mip2, lod0, lod1, video,
-  voices and music. Every other command reads an install as it does a store.
+  voices and music. With no choice the install is complete: every language and
+  tier, the disc's install. From an install the copy is its whole files, with no
+  frame read again; a language it doesn't hold is refused. Every other command
+  reads an install as it does a store.
 usage: nfsh disc plan DIR [EXTRA...]
   What the store or install in the folder DIR takes on a recordable disc, with the
   files EXTRA (nfsh's programs, a read-me) first: each file in the order it goes on

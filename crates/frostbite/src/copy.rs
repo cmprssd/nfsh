@@ -521,32 +521,9 @@ fn assign(
     (of, files)
 }
 
-/// Copies the store `store` into an install in `dest`, keeping what `choice` says. An
-/// earlier store or install in `dest` is replaced; anything else there is refused.
-/// `say` hears each step. The placement is written last, so an install cut short
-/// doesn't open.
-pub fn copy(
-    store: &Store,
-    dest: &Path,
-    choice: &Choice,
-    say: &mut dyn FnMut(&str),
-) -> Result<Copied> {
-    if store.frames.is_empty() {
-        bail!(
-            "{}: a store made before parts can't be installed; import it again",
-            store.dir.display()
-        );
-    }
-    if store.placement.is_some() {
-        bail!("{} is an install; copy from the store", store.dir.display());
-    }
-    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
-    if same(&store.dir, dest) {
-        bail!(
-            "{}: the install can't replace its own store",
-            dest.display()
-        );
-    }
+/// By part, whether `choice` keeps it: the base always, the chosen languages (every
+/// one when `None`), and `others` for a chosen language with no `loc` table.
+fn parts_kept(store: &Store, choice: &Choice) -> Result<Vec<bool>> {
     let mut keep_part = vec![false; store.parts.len()];
     keep_part[usize::from(BASE)] = true;
     match &choice.languages {
@@ -583,6 +560,134 @@ pub fn copy(
                 }
             }
         }
+    }
+    Ok(keep_part)
+}
+
+/// Copies the install `store` into `dest`, keeping its whole files that `choice` keeps:
+/// no frame is read or tiered again, so a complete install (a disc's) gives any smaller
+/// one at the speed of copying files. A chosen language the source has no file of is
+/// refused; a tier it lacks stays left out.
+fn copy_files(
+    store: &Store,
+    placement: &Placement,
+    dest: &Path,
+    choice: &Choice,
+    keep_part: &[bool],
+    say: &mut dyn FnMut(&str),
+) -> Result<Copied> {
+    let kept = |f: &PartFile| {
+        keep_part.get(usize::from(f.part)) == Some(&true) && !choice.cut.contains(&f.tier)
+    };
+    for l in choice.languages.iter().flatten() {
+        let has = placement
+            .files
+            .iter()
+            .any(|f| store.parts.get(usize::from(f.part)) == Some(l));
+        if !has {
+            bail!("{}: the install holds no {l:?} files", store.dir.display());
+        }
+    }
+    let mut number: Vec<u8> = vec![CUT; placement.files.len()];
+    let mut files = Vec::new();
+    for (n, f) in placement.files.iter().enumerate() {
+        if kept(f) {
+            number[n] = files.len() as u8;
+            files.push(f.clone());
+        }
+    }
+    let of: Vec<u8> = placement
+        .at
+        .iter()
+        .map(|at| at.map_or(CUT, |(file, _)| number[usize::from(file)]))
+        .collect();
+    let frames_cut = of.iter().filter(|&&f| f == CUT).count() as u64;
+
+    clear(dest)?;
+    let index = store.dir.join(INDEX);
+    std::fs::copy(&index, dest.join(INDEX)).map_err(|e| io_error(&index, e))?;
+    for (n, f) in files.iter().enumerate() {
+        say(&format!(
+            "copying {} ({} of {})",
+            f.name,
+            n + 1,
+            files.len()
+        ));
+        let (from, to) = (store.dir.join(&f.name), dest.join(&f.name));
+        let len = std::fs::copy(&from, &to).map_err(|e| io_error(&from, e))?;
+        if len != f.size {
+            bail!(
+                "{}: {len} bytes copied, the install says {}",
+                from.display(),
+                f.size
+            );
+        }
+        File::open(&to)
+            .and_then(|file| file.sync_all())
+            .map_err(|e| io_error(&to, e))?;
+    }
+    place(store, dest, files, &of, frames_cut, say)
+}
+
+/// Writes the install's placement in `dest` last, checks the install opens with
+/// these files, and says what it holds.
+fn place(
+    store: &Store,
+    dest: &Path,
+    files: Vec<PartFile>,
+    of: &[u8],
+    frames_cut: u64,
+    say: &mut dyn FnMut(&str),
+) -> Result<Copied> {
+    let tmp = dest.join(format!("{PLACEMENT}.tmp"));
+    let placement = encode(&files, of);
+    std::fs::write(&tmp, &placement).map_err(|e| io_error(&tmp, e))?;
+    let path = dest.join(PLACEMENT);
+    std::fs::rename(&tmp, &path).map_err(|e| io_error(&path, e))?;
+    say("checking the install opens");
+    let opened = Store::open(dest)?;
+    if opened.placement.as_ref().map(|p| &p.files) != Some(&files) {
+        bail!("{}: the install reads back differently", dest.display());
+    }
+    let index = std::fs::metadata(dest.join(INDEX)).map_err(|e| io_error(dest, e))?;
+    Ok(Copied {
+        index: index.len() + placement.len() as u64,
+        bytes: files.iter().map(|f| f.size).sum(),
+        files,
+        parts: store.parts.clone(),
+        frames: store.frames.len() as u64,
+        frames_cut,
+        store_bytes: store.packs.iter().sum(),
+    })
+}
+
+/// Copies the store or install `store` into an install in `dest`, keeping what `choice`
+/// says (from an install, whole files: [`copy_files`]). An
+/// earlier store or install in `dest` is replaced; anything else there is refused.
+/// `say` hears each step. The placement is written last, so an install cut short
+/// doesn't open.
+pub fn copy(
+    store: &Store,
+    dest: &Path,
+    choice: &Choice,
+    say: &mut dyn FnMut(&str),
+) -> Result<Copied> {
+    if store.frames.is_empty() {
+        bail!(
+            "{}: a store made before parts can't be installed; import it again",
+            store.dir.display()
+        );
+    }
+    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    if same(&store.dir, dest) {
+        bail!(
+            "{}: the install can't replace its own store",
+            dest.display()
+        );
+    }
+    let keep_part = parts_kept(store, choice)?;
+    if let Some(placement) = &store.placement {
+        return copy_files(store, placement, dest, choice, &keep_part, say);
     }
     say("reading the mesh sets for their last LODs, and the ebx for the media they name");
     let tiers = install_tiers(store)?;
@@ -641,26 +746,7 @@ pub fn copy(
     for (path, w) in writers {
         finish(&path, w)?;
     }
-    let tmp = dest.join(format!("{PLACEMENT}.tmp"));
-    let placement = encode(&files, &of);
-    std::fs::write(&tmp, &placement).map_err(|e| io_error(&tmp, e))?;
-    let path = dest.join(PLACEMENT);
-    std::fs::rename(&tmp, &path).map_err(|e| io_error(&path, e))?;
-    say("checking the install opens");
-    let opened = Store::open(dest)?;
-    if opened.placement.as_ref().map(|p| &p.files) != Some(&files) {
-        bail!("{}: the install reads back differently", dest.display());
-    }
-    let index = std::fs::metadata(dest.join(INDEX)).map_err(|e| io_error(dest, e))?;
-    Ok(Copied {
-        index: index.len() + placement.len() as u64,
-        bytes: files.iter().map(|f| f.size).sum(),
-        files,
-        parts: store.parts.clone(),
-        frames: store.frames.len() as u64,
-        frames_cut,
-        store_bytes: store.packs.iter().sum(),
-    })
+    place(store, dest, files, &of, frames_cut, say)
 }
 
 #[cfg(test)]

@@ -3785,3 +3785,26 @@ Decided by Claude, pending review. Step 2 of "The disc and installer, in steps":
   1.02 (its volume, logical volume and block size). Not checked on the devbox: the
   kernel's mount (no root, and udisks refuses a headless loop device), `udfinfo` (not
   installed) and Windows' own reader; the owner's first burn is the check of the last.
+
+## 2026-12-07: The disc holds a complete install (0.125.0)
+
+Decided by Claude, pending review. Step 3 of "The disc and installer, in steps".
+
+- **The complete install is `nfsh install STORE DEST` with no choice**: every language
+  and tier, one file per part and tier. No `--all` flag: keeping everything was already
+  the default. The disc image is made from that folder (`nfsh disc image COMPLETE OUT`),
+  so the disc holds whole files ordered by part (0.123.0's order), not the store's packs.
+- **`nfsh install` takes an install as its source**: the copy is the chosen whole files
+  and a new placement renumbering them; no frame is read, tiered or placed again, so
+  installing from the disc costs what copying the files does and skips the store's ebx
+  and mesh-set scan. Why not re-split frames: an install's files are already one part
+  and tier each, so every choice is a set of whole files.
+- **A chosen language the source doesn't hold is refused**; a tier it lacks stays left
+  out, as the source has it (the result's table lists every file it holds). Why: a
+  missing language is a wrong source, while copying from a stripped install to a more
+  stripped one is a fair use.
+- **How it was checked:** the store test copies a complete install into a smaller one
+  and back to complete, every entry reading as from the store, and a language the source
+  lacks refused. The devbox's complete install, a subset from it and the disc plan on it
+  are a queued job (`install-from-install`); its numbers go in `docs/SIZES.md` with the
+  next PR.

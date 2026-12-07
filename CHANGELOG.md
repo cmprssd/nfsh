@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.125.0] - 2026-12-07
+
+### Added
+
+- **`nfsh install` from an install**: a complete install (every language and tier,
+  what `nfsh install STORE DEST` makes with no choice, and what the disc will hold) is a
+  source too. The copy is the chosen whole files and a new placement, with no frame read
+  or tiered again; a language the source doesn't hold is refused.
+
 ## [0.124.0] - 2026-12-07
 
 ### Added
