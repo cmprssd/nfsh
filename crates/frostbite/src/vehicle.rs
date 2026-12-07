@@ -75,6 +75,9 @@ pub struct Car {
     /// Its paint as sold, linear RGB: the item's `DefaultPaint`, which the paint
     /// shaders take as `Ext_Carpaint_Diffuse`; `None` when the item has none.
     pub paint: Option<[f32; 3]>,
+    /// The livery over its paint, its colour map's partition (`…_d`); `None` for
+    /// none, as every car is sold ([`police_livery`] gives a cop's).
+    pub livery: Option<[u8; 16]>,
 }
 
 /// One of a car's parts: its mesh and where it goes.
@@ -324,6 +327,9 @@ pub struct Slot {
     pub infos: Vec<[u8; 16]>,
     pub wheel: Option<usize>,
     pub spins: bool,
+    /// Whether it is a body slot (`MeshCustomizationComponentData`, not `Excluded`):
+    /// one that keeps its first mesh when no item fills it.
+    pub body: bool,
 }
 
 /// The slots and wheels of a car's blueprint `p`, the wheels' radii left at
@@ -412,6 +418,7 @@ pub fn slots(p: &Partition) -> Result<(Vec<Slot>, Vec<Wheel>)> {
             _ => None,
         };
         let kind = p.type_name(i.type_index);
+        let excluded = matches!(field(p, o, "Excluded"), Ok(Some(Value::Bool(true))));
         slots.push(Slot {
             // A wheel's parts are placed by their wheel, from its centre.
             transform: if linked[k].is_some() {
@@ -423,6 +430,7 @@ pub fn slots(p: &Partition) -> Result<(Vec<Slot>, Vec<Wheel>)> {
             infos,
             wheel: linked[k],
             spins: kind != "CaliperCustomizationComponentData",
+            body: kind == "MeshCustomizationComponentData" && !excluded,
         });
     }
     Ok((slots, wheels))
@@ -557,10 +565,11 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
     let mut infos: HashMap<[u8; 16], Option<([u8; 16], String)>> = HashMap::new();
     let mut parts = Vec::new();
     let mut missing = Vec::new();
+    let mut filled = vec![false; slots.len()];
     for item in &items {
         for f in &item.fits {
             let mut found = None;
-            'slots: for s in &slots {
+            'slots: for (k, s) in slots.iter().enumerate() {
                 if f.tag.is_some() && s.tag != f.tag {
                     continue;
                 }
@@ -570,6 +579,7 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
                         && *bp == f.blueprint
                     {
                         found = Some((s, name.clone()));
+                        filled[k] = true;
                         break 'slots;
                     }
                 }
@@ -597,6 +607,25 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
                 wheel: slot.wheel,
                 spins: slot.spins,
             });
+        }
+    }
+    // A car whose item names no body part (a cop's names its wheels alone) keeps
+    // each body slot's first mesh: its hood, bumpers, doors and light bar (decided by
+    // Claude, pending review: the slot's mesh index taken to start at 0). A player
+    // car's item names its body, and its other slots' first meshes are add-ons
+    // (canards, spoilers) it isn't sold with.
+    let bare = !items.iter().any(|i| matches!(i.role, Role::Body));
+    for (s, _) in (slots.iter().zip(&filled)).filter(|(s, f)| bare && s.body && !**f) {
+        let Some(g) = s.infos.first() else { continue };
+        let mesh = info(store, g).and_then(|(bp, name)| blueprint_mesh(store, &name, &bp));
+        match mesh {
+            Ok(mesh) => parts.push(Part {
+                mesh,
+                transform: s.transform,
+                wheel: s.wheel,
+                spins: s.spins,
+            }),
+            Err(e) => missing.push(e.to_string()),
         }
     }
     Ok((parts, wheels, missing))
@@ -760,7 +789,78 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
         wheels,
         left_out,
         paint,
+        livery: None,
     })
+}
+
+/// A police car's livery: the paint under it and its colour map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Livery {
+    /// The template item's `DefaultPaint`, linear RGB, if it sets one.
+    pub paint: Option<[f32; 3]>,
+    /// The colour map's partition (`…_d`: the livery's colour, its alpha how much of
+    /// it covers the paint).
+    pub diffuse: [u8; 16],
+}
+
+/// Where the police car `model`'s liveries are, as their folder under
+/// `staticliveries/` and the car's name in theirs; `None` for a car with none.
+fn livery_name(model: &str) -> Option<(&'static str, &'static str)> {
+    match model {
+        COP_CAR => Some(("police", "ford_crownvictoriapoliceinterceptor_2008")),
+        "car_dodge_chargersrt8_2013" => Some(("cops", "dodge_chargersrt8_2013")),
+        "car_chevrolet_corvettegscop_2017" => Some(("police", "chevrolet_corvettegspolice_2017")),
+        _ => None,
+    }
+}
+
+/// The livery the police car `model` wears by day (Heat's first, the teal one) or by
+/// night (its second, black and white): its colour map
+/// (`vehicles/customization/liveries/staticliveries/<folder>/police_livery_0N_<car>_d`)
+/// and its template item's paint (`items/templateitems/<folder>/police_livery_0N_<car>`).
+/// Heat's data don't say which a cop wears; by the clock is nfsh's choice.
+/// `None` when the car has none or the store lacks its colour map.
+pub fn police_livery(store: &Store, model: &str, night: bool) -> Option<Livery> {
+    let (folder, car) = livery_name(model)?;
+    let n = if night { 2 } else { 1 };
+    let name = format!("police_livery_{n:02}_{car}");
+    let texture = format!("vehicles/customization/liveries/staticliveries/{folder}/{name}_d");
+    let read = |name: &str| -> Option<Vec<u8>> {
+        let asset = store.ebx(name)?;
+        store.entries().ok()?.read(asset.location).ok()
+    };
+    let diffuse = Partition::parse(&read(&texture)?).ok()?.header.guid;
+    let paint = read(&format!("items/templateitems/{folder}/{name}"))
+        .and_then(|d| template_paint(&Partition::parse(&d).ok()?));
+    Some(Livery { paint, diffuse })
+}
+
+/// The `DefaultPaint` a template item in `p` (its first instance) sets among its
+/// `PropertyModifications`, written `(r, g, b)`.
+pub fn template_paint(p: &Partition) -> Option<[f32; 3]> {
+    let o = p.object(p.instances.first()?);
+    for m in elements(p, o, "PropertyModifications").ok()? {
+        let Value::Struct(m) = m else { continue };
+        for info in elements(p, m, "Modifications").unwrap_or_default() {
+            let Value::Struct(info) = info else { continue };
+            let text = |f| match field(p, info, f) {
+                Ok(Some(Value::String(s))) => s,
+                _ => None,
+            };
+            if text("PropertyName") == Some("DefaultPaint") {
+                return parse_vec3(text("PropertyValue")?);
+            }
+        }
+    }
+    None
+}
+
+/// `(r, g, b)` as three numbers.
+fn parse_vec3(text: &str) -> Option<[f32; 3]> {
+    let inner = text.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let mut parts = inner.split(',').map(|v| v.trim().parse::<f32>().ok());
+    let v = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(v)
 }
 
 /// The `DefaultPaint` of the car item in `p` (its first instance), if it has one.
@@ -886,6 +986,7 @@ mod tests {
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],
             left_out: Vec::new(),
             paint: None,
+            livery: None,
         };
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();
@@ -947,7 +1048,50 @@ mod tests {
         assert!(h.mass > 1500.0 && h.mass < 2500.0, "{}", h.mass);
         assert!(h.wheelbase > 2.5 && h.wheelbase < 3.3, "{}", h.wheelbase);
         assert_eq!(car.wheels.len(), 4);
-        assert!(!car.parts.is_empty());
+        // Its body from its slots: the hood and the light bar's roof among them.
+        let has = |part: &str| car.parts.iter().any(|p| p.mesh.name.contains(part));
+        assert!(
+            has("_hood_seta_mesh") && has("_roof_setf_mesh"),
+            "{:?}",
+            car.parts
+        );
+        assert!(car.parts.len() > 20, "{}", car.parts.len());
+    }
+
+    #[test]
+    fn a_templates_paint_is_read_from_its_text() {
+        assert_eq!(parse_vec3("(0.5, 0.25, 1)"), Some([0.5, 0.25, 1.0]));
+        assert_eq!(parse_vec3(" (0, 0, 0) "), Some([0.0; 3]));
+        assert_eq!(parse_vec3("(1, 2)"), None);
+        assert_eq!(parse_vec3("(1, 2, 3, 4)"), None);
+        assert_eq!(parse_vec3("1, 2, 3"), None);
+    }
+
+    /// Each police car's day and night liveries, from the store `NFSH_STORE` points
+    /// at: the Crown Vic's teal one over light grey by day, its black and white one by
+    /// night.
+    #[test]
+    fn reads_the_police_liveries_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let day = police_livery(&store, COP_CAR, false).unwrap();
+        let night = police_livery(&store, COP_CAR, true).unwrap();
+        assert_ne!(day.diffuse, night.diffuse);
+        let grey = day.paint.unwrap();
+        assert!(
+            (grey[0] - 0.6235).abs() < 1e-3 && grey[0] == grey[2],
+            "{grey:?}"
+        );
+        for (_, model) in [COP_CHARGER, COP_CORVETTE] {
+            for night in [false, true] {
+                let l = police_livery(&store, model, night);
+                assert!(l.is_some_and(|l| l.paint.is_some()), "{model} {night}");
+            }
+        }
+        assert_eq!(police_livery(&store, DEFAULT_CAR, false), None);
     }
 
     /// The Charger and the Corvette the police chase in at higher heat, as the store

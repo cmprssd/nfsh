@@ -265,6 +265,19 @@ pub fn cop_model(tag: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// The police car `car` (of `model`) in the livery it wears by day or by `night`, on
+/// the paint under it ([`vehicle::police_livery`]); as it is when it has none.
+fn liveried(store: &Store, mut car: vehicle::Car, model: &str, night: bool) -> vehicle::Car {
+    match vehicle::police_livery(store, model, night) {
+        Some(l) => {
+            car.paint = l.paint.or(car.paint);
+            car.livery = Some(l.diffuse);
+        }
+        None => eprintln!("pursuit: {model} has no livery"),
+    }
+    car
+}
+
 /// How far from the driven car, metres, the cop's blows sound half as loud.
 pub const BLOW_HALF_AT: f32 = 10.0;
 
@@ -358,7 +371,7 @@ impl Driving {
             if model != vehicle::COP_CAR && !models.iter().any(|(m, _)| *m == model) {
                 if !unread.contains(&model) {
                     match vehicle::read_in(store, folder, model) {
-                        Ok(car) => models.push((model, car)),
+                        Ok(car) => models.push((model, liveried(store, car, model, night))),
                         Err(e) => {
                             eprintln!(
                                 "pursuit: {model} unread, its cops drive the Crown Vic ({e})"
@@ -373,7 +386,7 @@ impl Driving {
             }
             if !models.iter().any(|(m, _)| *m == model) {
                 let car = vehicle::read(store, model).map_err(|e| e.to_string())?;
-                models.push((model, car));
+                models.push((model, liveried(store, car, model, night)));
             }
             let car = &models
                 .iter()
@@ -610,7 +623,7 @@ impl Driving {
                        transform: &Transform,
                        part: Option<usize>|
          -> Result<(), String> {
-            let model = dressed(&mut meshes, mesh, shaders.as_mut(), car.paint)
+            let model = dressed(&mut meshes, mesh, shaders.as_mut(), car.paint, car.livery)
                 .map_err(|e| format!("{name}: {e}"))?;
             let instance = scene::place(scene, name, model, transform)
                 .ok_or_else(|| format!("{name}: no triangles"))?;
@@ -1061,12 +1074,13 @@ impl Cops {
 }
 
 /// The model of `mesh`, its materials filled in from `shaders` (the paint's colour
-/// `paint`) where given.
+/// `paint` and its livery's colour map `livery`) where given.
 fn dressed(
     meshes: &mut Meshes,
     mesh: &frostbite::level::Mesh,
     shaders: Option<&mut carshaders::Shaders>,
     paint: Option<[f32; 3]>,
+    livery: Option<[u8; 16]>,
 ) -> frostbite::Result<scene::Model> {
     let mut plan = scene::plan(meshes, mesh)?;
     let store = meshes.store();
@@ -1077,7 +1091,9 @@ fn dressed(
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or("");
             let shader = shader.to_owned();
-            shaders.fill(m, &shader, paint, |name| carshaders::partition(store, name));
+            shaders.fill(m, &shader, paint, livery, |name| {
+                carshaders::partition(store, name)
+            });
         }
     }
     scene::decode(plan, &mut store.entries()?, store, None)

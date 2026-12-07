@@ -1968,6 +1968,39 @@ day, a night and a cargo tag), with their liveries in
   (`gamemodes/pursuitoutofrangecountdownplb`) and `pursuittargetlostlogic` are
   schematics whose comparisons are in the executable.
 
+### Police liveries
+
+Worked out 2026-12-06 from the data. Each cop car has two static liveries: a colour map
+`vehicles/customization/liveries/staticliveries/<folder>/police_livery_0N_<car>_d`
+(4096², BC3 sRGB: the livery's colour, its alpha how much of it covers the paint) and a
+material map `…_m` (BC1: red 0 on the body's panels, green where the livery covers),
+with the template item `items/templateitems/<folder>/police_livery_0N_<car>` and its
+`staticliveryitems/…_staticliveryitem` (no textures named; the link is by name). The
+folders and names: `police/…_ford_crownvictoriapoliceinterceptor_2008`,
+`cops/…_dodge_chargersrt8_2013`, `police/…_chevrolet_corvettegspolice_2017`. Livery 01 is
+teal, 02 black and white.
+
+- **The template** (`TemplateItemData`) lists the wheels, tyres, licence plate background
+  and the livery item as `SubItems`, and sets the car's properties as text in
+  `PropertyModifications[].Modifications[]` (`PropertyName`, `PropertyValue`):
+  `DefaultPaint` `(r, g, b)` (Crown Vic 0.6235 grey for 01, 0.6275 for 02; Charger 0.6275
+  and 0.161; Corvette (0.039, 0.255, 0.357) and 0.0157), `Material`, `WindowTint` 0.9,
+  `DefaultLicensePlateText` "PCPD"; then per wheel (`ItemLocation_Front`, `_Rear`)
+  `RimSelection`, `PrimaryPaint`, `SecondaryPaint` and their materials.
+- **On the body**: the paint (`CS_PBR_CarPaint_Max`) names `Ext_T_Livery_Diffuse` and
+  `Ext_T_Livery_Material`, both `vehicles/commontextures/constants/default_black`
+  (transparent black) unless the game sets a livery. The colour map is laid out on the
+  third texture coordinates (`TEXCOORD2`, element 0x23; v from -0.98 to 0.71 on the
+  Crown Vic, read with wrapping): the roof, the greenhouse and the door panels land on
+  their islands. The windows name the same two maps; not drawn.
+- **A cop's body**: its item (`items/<folder>/<car>_cop`) names only wheels and tyres;
+  the blueprint's body slots (`MeshCustomizationComponentData`) list their meshes'
+  `CustomizableMeshInfo`s, and where a slot lists several the cop's is first (the Crown
+  Vic: `roof_setf` before `_setd`, `_sete`; `bumperf_setb` before `_seta`, `_setc`,
+  `_setg`; `doorrl_setf` before `_seta`).
+- **Handedness**: a car mesh's +x is its left (the Crown Vic's steering wheel is at
+  +0.4 m), so the livery's lettering reads backwards on a car drawn with +x to its right.
+
 ### Car materials
 
 Worked out on 2026-12-04 from the GT-R's 37 meshes, its item and the programs. A car's

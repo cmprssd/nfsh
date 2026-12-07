@@ -3237,3 +3237,52 @@ every mode's loop and wind-down. A headless render of Heat's siren from a cop fi
 seconds (no audio device): rms 0.0112 at 10 m, 0.0053 at 100 m; each mode's loop rms
 0.095 at full scale. Not heard live (no window or device opened unattended).
 
+
+## 2026-12-06: The cops' liveries (decided by Claude, pending review)
+
+The chasing police cars wear Heat's police liveries over the paint their livery's template
+sets (`vehicle::police_livery`, `drive::liveried`, `Shading::Livery`; FORMATS "Police
+liveries"). Heat isn't run: the layout was settled from the data (the liveries' colour maps
+against the body's texture coordinates) and the program wasn't read.
+
+- **Day teal, night black and white.** Each cop car has two liveries
+  (`items/templateitems/{police,cops}/police_livery_01_<car>` and `_02_`), and no ebx read
+  says which one a cop wears. The first is teal (with gold trim on the Crown Vic and
+  Charger, white and gold on the Corvette), the second black and white, so nfsh puts on
+  the first by day and the second by night, by the pursuit's clock.
+- **The paint under it** is the template's `DefaultPaint`, linear as the car items' paint
+  is taken: the Crown Vic's 0.62 grey (near white once lit) where its livery's alpha is 0.
+  The templates' `PrimaryPaint` and `SecondaryPaint` are on their wheel modifications and
+  are left to the rims.
+- **Colour over paint by its alpha**, at the third texture coordinates (`TEXCOORD2`): the
+  roof's and doors' panels land on their islands in the colour map there and nowhere else.
+  Every car's paint is now drawn this way: the others' livery is `default_black`, whose
+  alpha is 0, so they look as before. The livery's material map (`_m`, red and green: the
+  panels and the livery's cover) isn't used.
+- **A cop's body from its slots.** A cop car's item names its wheels and tyres alone, so
+  the Crown Vic and the Charger were drawn with no hood, bumpers, fenders or doors (8
+  parts): the dark engine bay showed through. A car whose item names no body part now
+  takes each body slot's first mesh (`MeshCustomizationComponentData`, not `Excluded`):
+  the Crown Vic gets 24 more, among them the push bar (`bumperchassisf_setb`), the cop
+  doors and the light bar (`roof_setf`). Every slot with several meshes lists a cop one
+  first, which is taken as the default (index 0). Player cars' items name their body,
+  and their slots' first meshes are add-ons they aren't sold with (canards, splitters,
+  spoilers: 5 on the GT-R), so they are left as they were.
+- **Found: every car is drawn mirrored.** The liveries' lettering ("POLICE", "911") reads
+  backwards on both sides, the hood and the boot. The Crown Vic's steering wheel is at
+  the mesh's +x (interior vertices at the dashboard's height cluster at x 0.2 to 0.6, none
+  on the other side), so a car mesh's +x is its left, while nfsh draws it as its right
+  (`Car::transform`); the world's roads are the right way round (traffic keeps to the
+  right of the yellow line). Not fixed here: it touches every car's placement, its wheels
+  and steering; taken as the next task.
+
+Checked: unit tests (the livery filled into a paint material and no other, a paint
+material with a livery drawn as `Livery`, a template's paint text), store tests (the
+Crown Vic's day and night liveries differ, its day paint 0.6235 grey, every cop car's two
+liveries read with a paint, none for the GT-R; the Crown Vic fitted with its hood and
+light bar, over 20 parts). Headless `--drive --cop --orbit 168 --shot` on zone 544 by
+day and with `--night`, against 0.110.0 (near-black cops with no hood): the two chasing
+Crown Vics are white with teal by day and black and white by night, push bars and light
+bars on. A debug build driving the Crown Vic in its livery, seen close from four sides,
+shows the panels as the colour maps lay them out, the lettering mirrored as above. Not
+driven live (no window opened unattended).
