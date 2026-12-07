@@ -3706,5 +3706,7 @@ Decided by Claude, pending review.
   the speedway path at 0.121.0) stays in the scene's shaders, as ambient light needs each
   surface's normal. It is the next per-fragment cost to cut: fetched per object, on a
   coarser grid, or with the scene drawn depth-first so each pixel shades once.
-- **Cost**: queued as an autopilot timing job (speedway path, v0.121.0 against this
-  branch); the result goes in BASELINE.md before the merge.
+- **Cost**: 2.72 ms a frame less on the speedway path (20.51 to 17.79 ms mean, median
+  20.87 to 18.06, 1% low 25.61 to 22.22; autopilot job 2026-12-07-025, BASELINE.md):
+  fog, tonemap and grading no longer run for overdrawn fragments. Still above 60 FPS's
+  16.7 ms; the probe lookup above is the next cut.
