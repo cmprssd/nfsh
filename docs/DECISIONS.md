@@ -3405,3 +3405,35 @@ and 0.2, none by day). Headless `view 544 --night --drive --cop --roadblock --ca
 4732.1,74.6,-935.0,0,0 --shot`: a smashable roadblock's barriers and truck across the
 road 85 m ahead (22 spots placed, 586 props, 84 solid). Not driven live (no window
 opened unattended).
+
+## 2026-12-07: Waves of cops (decided by Claude, pending review)
+
+A pursuit sends reinforcements as Heat's escalation tables say, each entry's
+`NumberOfWaveCops` and `TimeBetweenWaves` read with its cars (FORMATS, "Heat").
+
+- **When**: a clock runs while the pursuit does; each time it reaches the level's
+  `TimeBetweenWaves` a wave comes and the clock restarts. A level whose entry sends
+  none (0 cops or 0 s) holds the clock at 0. The level's period is read each tick, so
+  a climb mid-wait takes the new one.
+- **How many**: the data gives a wave's size and period, not whether waves pile up. A
+  wave brings the chase back up to the level's cars and `NumberOfWaveCops` more: the
+  first adds them, later ones replace the wrecked. Read as additive (not a total),
+  since night level 8's wave (3) is fewer than its own cars (5); refilling rather than
+  piling keeps a long chase hard without an endless swarm on the HD 630.
+- **Who**: no ebx names a wave's cars, so it takes the level's car tags in turn
+  (night heat 1: two more Crown Vics; heat 9: six cars and seven more).
+- **After a takedown**: a wave comes even within `REJOIN_TIME` of one, so the wrecked
+  car's place is filled by the wave as Heat's reinforcement would.
+- **Leaving**: nothing in the entry says a wave's cars leave; they stay while the
+  pursuit lasts, and drop out only when wrecked.
+- **Placed up front**: the pool now holds each level's cars and its wave's (night: 13
+  cars, was 6). A night `view 544 --drive --cop --shot` loads in 21.8 s against 19.7 s
+  before, with the same shot.
+
+Checked: unit tests (each level's wave and its cars, taken in turn; none before the
+time between waves, two joining behind and apart after it, a wrecked cop back with the
+next wave before its rejoin time, no growth past the level's and the wave's, none once
+the pursuit is over); store tests (both tables' waves; with Heat's night table and its
+13-car pool, a wave of two Crown Vics comes at 40 s, stderr: `pursuit: heat 1, a wave
+of 2 cops sent after 40 s` and their two joins). Not driven live (no window opened
+unattended).

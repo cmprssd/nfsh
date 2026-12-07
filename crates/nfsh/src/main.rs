@@ -116,7 +116,8 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
   it steers toward the car and closes to 8 m behind; the pursuit's start and, every
   5 s, the distance and the heat built are printed, and HEAT n shows at the top left.
-  By night, Heat's roadblocks rise ahead at the heat's chance; one hit or avoided is
+  More cops join as the heat climbs, and in waves every so often as Heat's tables
+  say; each wave is printed. By night, Heat's roadblocks rise ahead at the heat's chance; one hit or avoided is
   printed. With --drive only.
   --roadblock raises every roadblock spot ahead, to look at them. With --cop only.
   --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with

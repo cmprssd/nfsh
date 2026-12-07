@@ -1,7 +1,7 @@
 //! Heat's heat: the score a pursuit builds, the heat level it reaches, the rep it
 //! converts to when the player gets away, and the fine by heat level when busted (see
 //! `docs/FORMATS.md`, "Heat"), the heat and rep a collision with a cop scores; and the cops each escalation level sends, by day and by
-//! night ([`Escalation`]).
+//! night ([`Escalation`]), and the waves of more cops each level sends ([`Wave`]).
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{elements, field, instance_object};
@@ -210,27 +210,50 @@ impl Chaser {
     }
 }
 
+/// An escalation entry's reinforcements: `cops` more cars every `every` seconds of
+/// chase (`NumberOfWaveCops`, `TimeBetweenWaves`); none when either is 0.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wave {
+    pub cops: u32,
+    pub every: f32,
+}
+
+impl Wave {
+    /// Whether this entry sends waves at all.
+    pub fn sends(&self) -> bool {
+        self.cops > 0 && self.every > 0.0
+    }
+}
+
 /// The cops a pursuit escalates through: the score each escalation level starts at,
-/// and the chasers each level sends, by day and by night (entry 0 is no pursuit's).
+/// and the chasers and waves each level sends, by day and by night (entry 0 is no
+/// pursuit's).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Escalation {
     pub thresholds: Vec<i64>,
     pub day: Vec<Vec<Chaser>>,
     pub night: Vec<Vec<Chaser>>,
+    /// Each entry's waves, as the tables are ordered (missing ones send none).
+    pub day_waves: Vec<Wave>,
+    pub night_waves: Vec<Wave>,
 }
 
 impl Escalation {
     /// Reads the thresholds and both tables from `store`.
     pub fn read(store: &Store) -> Result<Self> {
-        let table = |name: &str| -> Result<Vec<Vec<Chaser>>> {
+        let table = |name: &str| -> Result<(Vec<Vec<Chaser>>, Vec<Wave>)> {
             let data = ebx(store, name)?;
             let p = Partition::parse(&data)?;
             parse_table(store, &p)
         };
+        let (day, day_waves) = table(DAY_TABLE)?;
+        let (night, night_waves) = table(NIGHT_TABLE)?;
         Ok(Self {
             thresholds: thresholds(store, ESCALATION_TABLE)?,
-            day: table(DAY_TABLE)?,
-            night: table(NIGHT_TABLE)?,
+            day,
+            night,
+            day_waves,
+            night_waves,
         })
     }
 
@@ -255,6 +278,29 @@ impl Escalation {
             .collect()
     }
 
+    /// The wave the level `score` has reached sends, by day or by night.
+    pub fn wave(&self, score: i64, night: bool) -> Wave {
+        let waves = if night {
+            &self.night_waves
+        } else {
+            &self.day_waves
+        };
+        waves.get(self.level(score)).copied().unwrap_or_default()
+    }
+
+    /// The cars a wave at `score` brings: `cops` of them, taking the level's car tags
+    /// in turn (no ebx names a wave's cars; decided by Claude, pending review).
+    pub fn wave_cars(&self, score: i64, night: bool) -> Vec<&str> {
+        let cars = self.cars(score, night);
+        let wave = self.wave(score, night);
+        if cars.is_empty() || !wave.sends() {
+            return Vec::new();
+        }
+        (0..wave.cops as usize)
+            .map(|k| cars[k % cars.len()])
+            .collect()
+    }
+
     /// The most cars any level sends, by day or by night.
     pub fn most(&self, night: bool) -> usize {
         let table = if night { &self.night } else { &self.day };
@@ -273,10 +319,14 @@ impl Escalation {
 /// The most of one tag an entry may send: more is read as a broken table.
 const MOST_OF_A_TAG: i64 = 16;
 
+/// The most cops one wave may bring: more is read as a broken table.
+const MOST_IN_A_WAVE: i64 = 16;
+
 /// A `HeatEscalationTableAsset`'s entries: each one's `ChaseCopsStructure`, its tags'
-/// names read from the store's partition names.
-fn parse_table(store: &Store, p: &Partition) -> Result<Vec<Vec<Chaser>>> {
+/// names read from the store's partition names, and its wave.
+fn parse_table(store: &Store, p: &Partition) -> Result<(Vec<Vec<Chaser>>, Vec<Wave>)> {
     let mut table = Vec::new();
+    let mut waves = Vec::new();
     for entry in elements(p, instance_object(p, 0)?, "Entries")? {
         let Value::Struct(e) = entry else {
             bail!("{}: an entry is {entry:?}", p.name);
@@ -304,11 +354,23 @@ fn parse_table(store: &Store, p: &Partition) -> Result<Vec<Vec<Chaser>>> {
             chasers.push(Chaser { tag, count });
         }
         table.push(chasers);
+        let cops = match field(p, e, "NumberOfWaveCops")? {
+            Some(Value::Int(n)) if (0..=MOST_IN_A_WAVE).contains(&n) => n as u32,
+            Some(Value::UInt(n)) if n <= MOST_IN_A_WAVE as u64 => n as u32,
+            other => bail!("{}: NumberOfWaveCops is {other:?}", p.name),
+        };
+        let every = match field(p, e, "TimeBetweenWaves")? {
+            Some(Value::Float32(x)) if x.is_finite() && x >= 0.0 => x,
+            Some(Value::Int(n)) if n >= 0 => n as f32,
+            Some(Value::UInt(n)) => n as f32,
+            other => bail!("{}: TimeBetweenWaves is {other:?}", p.name),
+        };
+        waves.push(Wave { cops, every });
     }
     if table.len() < 2 {
         bail!("{}: {} entries, too few", p.name, table.len());
     }
-    Ok(table)
+    Ok((table, waves))
 }
 
 #[cfg(test)]
@@ -446,12 +508,24 @@ mod tests {
             chasers(&[(ch, 2), (cv, 1)]),
             chasers(&[("helicoptervehicletag", 1), (vette, 4), (ks, 2)]),
         ];
+        let waves = [
+            (0, 0.0),
+            (2, 40.0),
+            (2, 30.0),
+            (3, 25.0),
+            (3, 30.0),
+            (7, 30.0),
+        ]
+        .map(|(cops, every)| Wave { cops, every })
+        .to_vec();
         Escalation {
             thresholds: vec![
                 0, 3000, 5300, 7600, 15650, 23700, 55000, 86300, 117550, 148800,
             ],
             day: night.clone(),
             night,
+            day_waves: waves.clone(),
+            night_waves: waves,
         }
     }
 
@@ -483,14 +557,67 @@ mod tests {
     }
 
     #[test]
+    fn each_level_sends_its_waves_of_its_own_cars() {
+        let e = escalation();
+        assert_eq!(
+            e.wave(0, true),
+            Wave {
+                cops: 2,
+                every: 40.0
+            }
+        );
+        assert_eq!(
+            e.wave(5300, false),
+            Wave {
+                cops: 3,
+                every: 25.0
+            }
+        );
+        assert_eq!(
+            e.wave(7600, false),
+            Wave {
+                cops: 3,
+                every: 30.0
+            }
+        );
+        assert_eq!(e.wave(i64::MAX, true).cops, 7);
+        // The level's tags in turn: 2 Chargers and a Crown Vic.
+        assert_eq!(
+            e.wave_cars(7600, true),
+            [
+                "cop_dodgecharger_night_vehicletag",
+                "cop_dodgecharger_night_vehicletag",
+                "cop_crownvic_night_vehicletag"
+            ]
+        );
+        // Seven from six cars: the first comes round again.
+        let top = e.wave_cars(i64::MAX, true);
+        assert_eq!(top.len(), 7);
+        assert_eq!(top[6], top[0]);
+        // Entry 0 sends no wave; neither does one with no time between them.
+        assert!(
+            !Wave {
+                cops: 3,
+                every: 0.0
+            }
+            .sends()
+        );
+        assert!(!e.night_waves[0].sends());
+    }
+
+    #[test]
     fn an_empty_table_sends_no_one() {
         let e = Escalation {
             thresholds: vec![0],
             day: Vec::new(),
             night: Vec::new(),
+            day_waves: Vec::new(),
+            night_waves: Vec::new(),
         };
         assert_eq!(e.level(100), 0);
         assert!(e.cars(100, true).is_empty());
+        assert!(!e.wave(100, true).sends());
+        assert!(e.wave_cars(100, true).is_empty());
         assert_eq!(e.most(false), 0);
     }
 
@@ -511,5 +638,28 @@ mod tests {
         assert_eq!(e.night[9], want.night[5]);
         assert_eq!(e.day[1], chasers(&[("cop_crownvic_day_vehicletag", 2)]));
         assert_eq!((e.most(true), e.most(false)), (6, 6));
+        let night: Vec<_> = e.night_waves.iter().map(|w| (w.cops, w.every)).collect();
+        assert_eq!(
+            night,
+            [
+                (0, 0.0),
+                (2, 40.0),
+                (2, 30.0),
+                (3, 25.0),
+                (3, 30.0),
+                (3, 30.0),
+                (4, 30.0),
+                (5, 30.0),
+                (3, 30.0),
+                (7, 30.0)
+            ]
+        );
+        assert_eq!(
+            e.day_waves[1],
+            Wave {
+                cops: 1,
+                every: 50.0
+            }
+        );
     }
 }

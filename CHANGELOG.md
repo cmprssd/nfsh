@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-07
+
+### Added
+
+- **Waves of cops**: a long pursuit keeps getting harder, as Heat's escalation tables
+  say: every `TimeBetweenWaves` seconds at the heat reached (40 s at night heat 1, 50 by
+  day, 30 from heat 3 or so), a wave of `NumberOfWaveCops` more cars (2 at heat 1, up to
+  7 at the top) joins behind, the heat's own cars taken in turn. A wave refills the
+  chase to the heat's cars and its own, so a wrecked cop comes back with it. Each wave
+  is printed.
+
 ## [0.114.0] - 2026-12-07
 
 ### Added
