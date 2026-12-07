@@ -24,7 +24,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; `start`, the
@@ -90,7 +90,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned),
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
-  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`); each time's colour
+  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`), the overcast look off the clock (`OVERCAST`); each time's colour
   grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake; each
   time's fog (`Fog`: read over its layers, `amount`).
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
@@ -126,6 +126,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
   the countdown to GO (`countdown`), every race's name.
+- `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab) and each

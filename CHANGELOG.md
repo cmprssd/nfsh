@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.119.0] - 2026-12-07
+
+### Added
+
+- **Heat's own day**: `nfsh view --heat-day SEED` dresses the day as Heat does, read
+  from its day and night logic: one of its three day looks (midday, low sun, overcast),
+  picked at random and held for 120 minutes, each shown once before any repeats, a 30 s
+  change between them. Night stays a mode (`--night`, or `N` in the window), as in Heat.
+- **The overcast day** is drawn: its light, sky, grading and fog (thick: 400 m of
+  height fog that follows the camera).
+
 ## [0.118.0] - 2026-12-07
 
 ### Changed

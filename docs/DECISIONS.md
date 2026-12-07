@@ -3545,3 +3545,41 @@ racing AI tuning, read from its data (Heat isn't run; `docs/FORMATS.md`, "Racing
   circuit; the pacing curves and the pace ahead and behind); a store test reads the
   medium racer's values; the store test `rivals_drive_a_circuit_of_palm_city` with
   `NFSH_RIVAL_SECONDS=300` now asserts every rival finishes the 3 laps.
+
+
+## 2026-12-07: Heat's own day (decided by Claude, pending review)
+
+The handoff asked for Heat's time-of-day clock. Heat's data has none: night is a mode
+the player enters, and by day a selector holds one of three looks for a while and then
+picks again (`docs/FORMATS.md`, "Day and night"). Heat isn't run; all of this is read
+from its ebx.
+
+- **What Heat does by day**: every `TimeOfDay_ChangeRateMinutes` (120) real minutes it
+  picks Day4 (midday), Day8 (low sun) or Day9 (overcast), weights 33/33/34, and shows
+  each once before any repeats. `nfsh view --heat-day SEED` does that
+  (`frostbite::daynight::Day`): the picks drawn by weight without putting back, from
+  a seeded generator so a run can be repeated; the first look at the start.
+- **The change between looks**: Heat streams the new database's sublevel in; how long
+  its look blends isn't in the data read. nfsh eases over the hold's last 30 s.
+- **Overcast** is drawn now, a fourth look beside midday, tealnight and the low sun
+  (light, sky, grading, fog), off the 24-hour clock: only Heat's day picks it. The
+  earlier call that it was weather, not a time, is reversed: it is one of the three
+  day looks. Its fog is Heat's (400 m of height fog following the camera, 900 m below
+  it, 300 m deep), which from the 950 m overview hides most of the city.
+- **The 24-hour clock stays**, as nfsh's own (`--time`, `--day-minutes`): it is what
+  blends the day into night for the views and films. `--heat-day` doesn't run with it.
+  The default view is unchanged (13:00), so the history and bench stay comparable.
+- **Night, the cops and the rep follow the mode**: by night (`--night`, or `N`)
+  tealnight is drawn whatever Heat's day would show, a pursuit reads the night's
+  escalation table, the heat carries, and switching to day banks the night, as before.
+  Heat's day only ever dresses the day, so it never changes which table the cops read.
+- **Not done**: the weather variants (rain, post-rain) each database also carries; the
+  6-input selector beside the day's (always 5).
+- **Checked**: unit tests (each look shown once a round, for 200 seeds by 20 rounds;
+  each comes first about a third of the time; a look holds its 120 minutes then eases
+  to the next, 0 to 1 and never back; bad input; by day Heat's day sets the look and
+  its change, by night the clock's tealnight); store tests (Heat's day: 120 minutes,
+  Day4, Day8, Day9 and their neutral environments, weights 33, 33, 34; the overcast
+  grading's LUT and its neutral values, its fog). Headless `--shot` of zone 494 with
+  `--heat-day 0` (overcast: grey sky, the city in fog) and `--heat-day 1` (the low sun).
+

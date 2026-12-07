@@ -2650,6 +2650,33 @@ wheel rolls on its rim until the tyre reinflates.
   `race/cameras/subbehaviours/chasecamera_bursttiresshake`; the spike strip prop
   (`prop_metalspikes_01`) is a static mesh, about 0.97 m wide and 0.28 m high.
 
+## Day and night
+
+Worked out 2026-12-07; `frostbite::daynight` reads the day. Heat runs no 24-hour clock:
+
+- **Night is a mode**, entered from the garage (`gameplay/daynight/*`: `daycontext`,
+  `nightcontext`, `gotodaystate`, the `daynightstatemachine`), not reached by time.
+- **The day's look**: `gameplay/daynight/presentation/daynighttimeselector`, a logic
+  prefab. A `MathEntityData` turns the tweakable `gameplay/daynight/
+  timeofday_changerateminutes` (`TweakableVarAsset`, `DefaultValue` "120", an int) into
+  seconds (× 60) for two looping `DelayEntityData`s; each firing triggers a
+  `RandomMultiEventEntityData` (weights 33, 33, 34; `UniformDistribution`,
+  `DisableOutputOnTrigger` and `ResetOutputsWhenAllHasTriggered` true: no output fires
+  twice until all have). Its event connections wire `Out0`, `Out1`, `Out2` (event ids
+  are the name hash, `ebx::name_hash`) to `Select6`, `Select10`, `Select11` of a
+  12-input `SelectIntEntityData`, whose `SelectedIndex` goes out through the
+  `DayNightTimeOfDayControl` feature. A 6-input selector beside it is always set to
+  `Select5` (not followed).
+- **The index names a database**: `levels/mainlevel/timeofday_databases_schematic`'s
+  `SelectEventEntityData` `Events`: Day1, Day2, Day3, Night1, Night2, Night3, Day4 to
+  Day9. Each is a sublevel `levels/mainlevel/tod_<name>` importing a radiosity bake and
+  its visual environments. Day1 to Day4 are midday (`day_02v03_neutral_ve`; dry, rain,
+  post-rain, all three), Day5 to Day8 the low sun (`day_05_morning_neutral_ve`, the
+  sunset bakes; the same four), Day9 overcast (`day_04_overcast_neutral_ve`, rain and
+  post-rain), Night1 to Night3 tealnight (rain, post-rain, all). So the day picks Day4,
+  Day8 and Day9: midday, low sun and overcast, each with its weather variants.
+- **Not found**: how long a change of database takes to blend.
+
 ## Racing AI
 
 Worked out 2026-12-07; `frostbite::pacing` reads the pacing. Heat's AI racers' tuning is
