@@ -6,6 +6,26 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.128.0] - 2026-12-08
+
+### Added
+
+- **`nfsh disc check DIR TRACE [EXTRA…]`**: plays a recorded read trace against the
+  disc's drive (a 6x BD for a BD-R: 10.3 MiB/s at the centre to 25.7 at the edge, 0.2 s
+  a seek), each read where the disc plan puts its file. Reports the load's reads, seeks
+  and seconds on the disc and the frames whose reads put them over 16.7 ms; fails when
+  any does or the load's reads take over 60 s. On the devbox's complete install the
+  speedway path passes its frames (nothing is read in play) and fails its load: 14,375
+  reads, 10,208 seeks, 2,108 s on the disc.
+- **The read trace's time and frames**: each `NFSH_READ_TRACE` line has its time in ms,
+  and `# frame MS` marks each frame's start; `nfsh replay` reads both kinds of trace.
+
+### Fixed
+
+- A read trace of an install's base file, over 4 GiB, no longer fails to parse; a
+  view's last frames' marks are written out at exit.
+- Setup's play-from-disc row says the check fails it, instead of not yet checked.
+
 ## [0.127.0] - 2026-12-08
 
 ### Added

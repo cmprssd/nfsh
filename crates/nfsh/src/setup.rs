@@ -312,7 +312,7 @@ impl<'a> Setup<'a> {
         row(
             &mut out,
             play_mark,
-            "play from the disc, nothing copied (not yet checked against the disc's speed)".into(),
+            "play from the disc, nothing copied (slow to load: nfsh disc check fails it so far)".into(),
         );
         match &planned {
             Ok(p) => {

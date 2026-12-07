@@ -13,6 +13,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use sha1::{Digest, Sha1};
 
@@ -223,16 +224,32 @@ pub fn read_so_far() -> (u64, u64) {
     )
 }
 
-/// Where each read is written as `file offset size` (decimal) when `NFSH_READ_TRACE`
+/// The open read trace and when it was opened.
+struct Trace {
+    out: BufWriter<File>,
+    began: Instant,
+}
+
+impl Trace {
+    fn ms(&self) -> f64 {
+        self.began.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+/// Where each read is written as `file offset size ms` (decimal) when `NFSH_READ_TRACE`
 /// names a file: what a load asks of the disk, in order. `file` is a pack's number,
-/// or an install file's index.
-fn trace() -> Option<&'static Mutex<BufWriter<File>>> {
-    static TRACE: OnceLock<Option<Mutex<BufWriter<File>>>> = OnceLock::new();
+/// or an install file's index; `ms` is when it was asked, since the trace was opened.
+/// A frame's start is a `# frame ms` line ([`trace_frame`]).
+fn trace() -> Option<&'static Mutex<Trace>> {
+    static TRACE: OnceLock<Option<Mutex<Trace>>> = OnceLock::new();
     TRACE
         .get_or_init(|| {
             let path = std::env::var_os("NFSH_READ_TRACE")?;
             match File::create(&path) {
-                Ok(f) => Some(Mutex::new(BufWriter::new(f))),
+                Ok(f) => Some(Mutex::new(Trace {
+                    out: BufWriter::new(f),
+                    began: Instant::now(),
+                })),
                 Err(e) => {
                     eprintln!("NFSH_READ_TRACE {}: {e}", Path::new(&path).display());
                     None
@@ -247,7 +264,18 @@ pub fn flush_trace() {
     if let Some(t) = trace()
         && let Ok(mut w) = t.lock()
     {
-        let _ = w.flush();
+        let _ = w.out.flush();
+    }
+}
+
+/// Marks a frame's start in the read trace, so that a check can tell which reads a
+/// frame asked for (`nfsh disc check`); nothing without a trace.
+pub fn trace_frame() {
+    if let Some(t) = trace()
+        && let Ok(mut w) = t.lock()
+    {
+        let ms = w.ms();
+        let _ = writeln!(w.out, "# frame {ms:.3}");
     }
 }
 
@@ -259,7 +287,8 @@ pub(crate) fn read_at(file: &File, id: u16, buf: &mut [u8], offset: u64) -> std:
     if let Some(t) = trace()
         && let Ok(mut w) = t.lock()
     {
-        let _ = writeln!(w, "{id} {offset} {}", buf.len());
+        let ms = w.ms();
+        let _ = writeln!(w.out, "{id} {offset} {} {ms:.3}", buf.len());
     }
     read_exact_at(file, buf, offset)
 }

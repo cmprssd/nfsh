@@ -13,52 +13,95 @@ use frostbite::{CasRef, Location};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Read {
     pub file: u8,
-    pub offset: u32,
+    /// An install's base file is over 4 GiB.
+    pub offset: u64,
     pub size: u32,
 }
 
-/// The reads of a trace, one `file offset size` line each, of a store's packs.
+/// The reads of a trace, one `file offset size [ms]` line each, of a store's packs;
+/// `#` lines (a frame's start) are left out.
 pub fn parse(text: &str) -> Result<Vec<Read>, String> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(n, line)| {
-            let mut f = line.split_whitespace();
-            match (
-                f.next().map(str::parse),
-                f.next().map(str::parse),
-                f.next().map(str::parse),
+    Ok(parse_timed(text)?
+        .into_iter()
+        .filter_map(|(_, read)| read)
+        .collect())
+}
+
+/// A trace's lines in order, each its time in milliseconds (0 when the trace has none)
+/// and its read, or `None` for a frame's start (`# frame ms`). Other `#` lines are
+/// left out.
+pub fn parse_timed(text: &str) -> Result<Vec<(f64, Option<Read>)>, String> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let mut f = line.split_whitespace();
+        if line.trim_start().starts_with('#') {
+            if let (Some("#"), Some("frame"), Some(Ok(ms)), None) = (
                 f.next(),
-            ) {
-                (Some(Ok(file)), Some(Ok(offset)), Some(Ok(size)), None) => {
-                    Ok(Read { file, offset, size })
-                }
-                _ => Err(format!("line {}: not FILE OFFSET SIZE: {line}", n + 1)),
+                f.next(),
+                f.next().map(str::parse::<f64>),
+                f.next(),
+            ) && ms.is_finite()
+            {
+                out.push((ms, None));
             }
-        })
-        .collect()
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let read = match (
+            f.next().map(str::parse),
+            f.next().map(str::parse),
+            f.next().map(str::parse),
+            f.next().map(str::parse::<f64>),
+            f.next(),
+        ) {
+            (Some(Ok(file)), Some(Ok(offset)), Some(Ok(size)), ms, None) => match ms {
+                None => Some((0.0, Read { file, offset, size })),
+                Some(Ok(ms)) if ms.is_finite() => Some((ms, Read { file, offset, size })),
+                Some(_) => None,
+            },
+            _ => None,
+        };
+        match read {
+            Some((ms, read)) => out.push((ms, Some(read))),
+            None => {
+                return Err(format!("line {}: not FILE OFFSET SIZE [MS]: {line}", n + 1));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The reads to make: the trace's own without a gap; otherwise sorted and merged as
-/// nfsh's read-ahead does ([`frostbite::cas::spans`]).
+/// nfsh's read-ahead does ([`frostbite::cas::spans`]). A store's packs are under
+/// 4 GiB; reads past that (an install's) are read as traced.
 pub fn plan(reads: &[Read], gap: Option<u32>) -> Vec<Read> {
     let Some(gap) = gap else {
         return reads.to_vec();
     };
-    let locations = reads.iter().map(|r| Location {
-        cas: CasRef {
-            patch: false,
-            package: 0,
-            cas: r.file,
-        },
-        offset: r.offset,
-        size: r.size,
-    });
+    let Some(locations) = reads
+        .iter()
+        .map(|r| {
+            Some(Location {
+                cas: CasRef {
+                    patch: false,
+                    package: 0,
+                    cas: r.file,
+                },
+                offset: u32::try_from(r.offset).ok()?,
+                size: r.size,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return reads.to_vec();
+    };
     frostbite::cas::spans(locations, gap)
         .into_iter()
         .map(|(l, _)| Read {
             file: l.cas.cas,
-            offset: l.offset,
+            offset: u64::from(l.offset),
             size: l.size,
         })
         .collect()
@@ -122,7 +165,7 @@ fn time(store: &Path, planned: &[Read]) -> Result<Timed, String> {
         let Some(file) = open[i].as_ref() else {
             return Err("pack not open".into());
         };
-        bytes += read_aligned(file, &mut buf, r.offset.into(), r.size.into())
+        bytes += read_aligned(file, &mut buf, r.offset, r.size.into())
             .map_err(|e| format!("pack {}: {} bytes at {}: {e}", r.file, r.size, r.offset))?;
     }
     Ok(Timed {
@@ -198,7 +241,7 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
 mod tests {
     use super::*;
 
-    fn r(file: u8, offset: u32, size: u32) -> Read {
+    fn r(file: u8, offset: u64, size: u32) -> Read {
         Read { file, offset, size }
     }
 
@@ -210,11 +253,32 @@ mod tests {
         );
         assert_eq!(
             parse("1 2\n"),
-            Err("line 1: not FILE OFFSET SIZE: 1 2".into())
+            Err("line 1: not FILE OFFSET SIZE [MS]: 1 2".into())
         );
         assert!(parse("256 0 1\n").is_err());
-        assert!(parse("0 5000000000 1\n").is_err());
-        assert!(parse("1 2 3 4\n").is_err());
+        assert_eq!(parse("0 5000000000 1\n"), Ok(vec![r(0, 5_000_000_000, 1)]));
+        assert!(parse("0 1 5000000000\n").is_err());
+        assert!(parse("1 2 3 x\n").is_err());
+        assert!(parse("1 2 3 4 5\n").is_err());
+        // A time and frame marks: the reads alone.
+        assert_eq!(
+            parse("# frame 1.5\n3 4096 10 2.25\n"),
+            Ok(vec![r(3, 4096, 10)])
+        );
+        assert_eq!(
+            parse_timed("1 0 1 0.5\n# frame 1.5\n# note\n2 0 1\n"),
+            Ok(vec![
+                (0.5, Some(r(1, 0, 1))),
+                (1.5, None),
+                (0.0, Some(r(2, 0, 1)))
+            ])
+        );
+    }
+
+    #[test]
+    fn reads_past_4_gib_are_not_merged() {
+        let reads = [r(0, 5_000_000_000, 10), r(0, 0, 10)];
+        assert_eq!(plan(&reads, Some(50)), reads.to_vec());
     }
 
     #[test]
