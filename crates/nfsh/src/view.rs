@@ -118,6 +118,8 @@ pub struct Options {
     pub race: Option<String>,
     /// A police car chases the driven car ([`crate::pursuit`]).
     pub cop: bool,
+    /// Every roadblock spot rolled for is raised, to look at them ([`crate::roadblock`]).
+    pub roadblock: bool,
     /// The car driven (`car_ford_mustang_1965`); default: the career's (a new one's
     /// first starter), else [`frostbite::vehicle::DEFAULT_CAR`] when there is none.
     pub car: Option<String>,
@@ -138,16 +140,17 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop]] [--garage]`: a path is not a
-/// screenshot, only a path is drawn headless, only a headless path writes its frames, a
-/// path is neither driven nor raced, only a driven car is chased or chosen, and the
-/// garage is neither driven nor flown along a path.
+/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop [--roadblock]]] [--garage]`: a
+/// path is not a screenshot, only a path is drawn headless, only a headless path writes
+/// its frames, a path is neither driven nor raced, only a driven car is chased or
+/// chosen, only a chase raises every roadblock, and the garage is neither driven nor
+/// flown along a path.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
-    let (mut car, mut garage) = (None, false);
+    let (mut car, mut garage, mut roadblock) = (None, false, false);
     let (mut time, mut day_minutes) = (None, 0.0);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -171,6 +174,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
             "--cop" => cop = true,
+            "--roadblock" => roadblock = true,
             "--garage" => garage = true,
             "--car" => car = Some(it.next()?.to_ascii_lowercase()),
             "--race" => race = Some(it.next()?.clone()),
@@ -188,6 +192,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (drive && path.is_some())
         || (orbit.is_some() && !drive)
         || (cop && !drive)
+        || (roadblock && !cop)
         || (car.is_some() && !drive)
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
@@ -213,6 +218,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         orbit: orbit.unwrap_or(0.0),
         race,
         cop,
+        roadblock,
         car,
         garage,
     })
@@ -803,6 +809,7 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         if o.cop {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
+            d.add_roadblocks(&store, &mut scene, o.roadblock);
         }
         // A kept career remembers the car; a new one is kept once it earns.
         if let Some((mut c, kept)) = career

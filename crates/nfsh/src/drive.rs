@@ -170,6 +170,8 @@ pub struct Cops {
     /// Each car's own number, kept through the reordering a takedown does, so its
     /// siren stays its own (`siren_cues`); filled in when first asked for.
     pub ids: Vec<usize>,
+    /// The roadblocks raised ahead of the player ([`Driving::add_roadblocks`]).
+    pub roadblocks: Option<Box<crate::roadblock::Roadblocks>>,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -472,6 +474,7 @@ impl Driving {
             damage,
             held_back: 0.0,
             ids: Vec::new(),
+            roadblocks: None,
         };
         let joined = cops.reinforce(&self.car, true);
         // Parked where the scene first draws them, out of sight.
@@ -491,6 +494,37 @@ impl Driving {
         }
         self.cops = Some(Box::new(cops));
         Ok(())
+    }
+
+    /// Places Heat's roadblock spots around the car for its pursuit
+    /// ([`crate::roadblock`]); every roll raises its spot when `always`. Without a
+    /// pursuit, or what they need unread (said on stderr), there are none.
+    pub fn add_roadblocks(&mut self, store: &Store, scene: &mut Scene, always: bool) {
+        let Some(cops) = &mut self.cops else {
+            return;
+        };
+        match crate::roadblock::Roadblocks::place(store, scene, self.car.position, always) {
+            Ok(r) => {
+                let mut r = Box::new(r);
+                // Rolled for from where the chase starts.
+                let level = cops.level();
+                let player = Meeting {
+                    car: &mut self.car,
+                    body: &self.body,
+                    handling: &self.handling,
+                };
+                for line in r.tick(player, level, cops.night, !cops.pursuit.over()) {
+                    eprintln!("{line}");
+                }
+                for (i, instance, _) in r.instances() {
+                    if let Some(at) = scene.instances.get_mut(i) {
+                        *at = instance;
+                    }
+                }
+                cops.roadblocks = Some(r);
+            }
+            Err(e) => eprintln!("pursuit: no roadblocks ({e})"),
+        }
     }
 
     /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
@@ -988,6 +1022,11 @@ impl Cops {
             .fold(f32::INFINITY, f32::min)
     }
 
+    /// The escalation level the pursuit's score has reached (1 without the tables).
+    pub fn level(&self) -> usize {
+        (self.escalation.as_ref()).map_or(1, |e| e.level(self.pursuit.score))
+    }
+
     /// How many cars the escalation wants chasing now (at least one, at most those
     /// placed).
     pub fn wanted(&self) -> usize {
@@ -1159,6 +1198,17 @@ impl Cops {
                 }
             }
         }
+        let (level, night, chasing) = (self.level(), self.night, !self.pursuit.over());
+        if let Some(r) = &mut self.roadblocks {
+            let player = Meeting {
+                car: target,
+                body,
+                handling,
+            };
+            for line in r.tick(player, level, night, chasing) {
+                eprintln!("{line}");
+            }
+        }
     }
 
     /// Each car's instances: the chasing ones where they are, the rest parked
@@ -1174,6 +1224,9 @@ impl Cops {
                 }
             }
             out.extend(own);
+        }
+        if let Some(r) = &self.roadblocks {
+            out.extend(r.instances());
         }
         out
     }
@@ -3546,6 +3599,7 @@ pub(crate) mod tests {
             damage: None,
             held_back: 0.0,
             ids: Vec::new(),
+            roadblocks: None,
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -3599,6 +3653,7 @@ pub(crate) mod tests {
             damage: None,
             held_back: 0.0,
             ids: Vec::new(),
+            roadblocks: None,
         };
         let mut player = still();
         let mut tick = |cops: &mut Cops, touching: bool| {
@@ -3685,6 +3740,7 @@ pub(crate) mod tests {
             night: true,
             wear: vec![Wear::full(35.0), Wear::full(40.0)],
             ids: Vec::new(),
+            roadblocks: None,
             damage: Some(flat_graph(20.0)),
             held_back: 0.0,
         };

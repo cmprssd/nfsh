@@ -2561,6 +2561,41 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   (`"0.25"`), 25, through `scoring_repbaserewardmultiplication_server`. What sends the
   event (a cop wrecked by the player) isn't in the prefab.
 
+## Roadblocks
+
+Worked out 2026-12-07; `frostbite::roadblock` reads it. Heat raises its roadblocks on
+spots the level places, not where the player happens to be.
+
+- **The spots**: `levels/mainlevel/roadblocks_spatial_content` and its districts'
+  `roadblocks_d2_`, `_d3_` and `_d4_spatial_content` layers place
+  `SpatialPrefabReferenceObjectData` instances whose `Blueprint` imports a roadblock
+  prefab, each at its `BlueprintTransform` (world space): 111 in the city's layer (99
+  spike strips, 12 smashable), spike strips alone in the others, over 300 in all. Each
+  layer also holds an `OBBData` box near most spots (half extents about 6.6 × 1 × 4.1
+  m); not read.
+- **The prefabs** (`worldassets_hashtag/conversion/roadblocks/`), each a
+  `SpatialPrefabBlueprint` of `ObjectReferenceObjectData` props and
+  `SpatialPrefabReferenceObjectData` sub-prefabs, across the prefab's x with its z along
+  the road: `spikestriproadblock` (barriers `barr_barriers_256_cops`, small and big
+  cones, sawhorses, `prop_metalspikes_01`, `prf_prop_blinkers_02`),
+  `smashableroadblock` (cones, sawhorses, barriers, `prop_bollards`, the armoured truck
+  `car_generic_armouredtruck_2009_static`, blinkers) and `staticroadblock` (four
+  `staticcop_chevrolet_express_2003_roadblock` vans, two square across the road 15 m
+  behind and two angled across it, among barriers, cones, sawhorses and an LED sign);
+  no layer places a static one. `prop_brk_*` names a breakable prop.
+- **Which heat raises which spot**: `levels/mainlevel/roadblocks_schematic` (and the
+  districts') places a `LogicPrefabReferenceObjectData` of `gameplay/cops/
+  roadblockprefab` (a `RoadblockEntityData`, `RoadBlockType` `Roadblock_Spikestrip` by
+  default, set through its interface) per spot, and `TaggedRoadblockProviderEntityData`
+  instances whose `GroupTags` name `gameplay/cops/gamemodes/roadblocks/
+  roadblockgrouptag_heat<n>` (a `RoadblockGroupTag`, a `Name` and `TagHash` alone).
+  Which spots a provider feeds is wired through the layers' connections; not read.
+- **The chances**: each escalation entry (see "Heat") lists `GroupTags`, the heat group
+  tags up to its level (entry *n*: `heat1` to `heat<n>`, entry 9 all ten), and
+  `StaticRoadblockSpawnProbability`, `SmashableRoadblockSpawnProbability`,
+  `SpikestripRoadblockSpawnProbability`. By night: 1 for entry 0 (no pursuit), 0.1 for
+  entries 1 to 4, 0.2 for 5 to 9, the same for the three kinds. By day: 0 throughout.
+
 ## Damage
 
 Worked out 2026-12-05; `frostbite::damage` reads it. A car is worn by blows read off a

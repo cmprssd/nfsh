@@ -47,6 +47,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
   (`wind`) and the scrape along a wall, rendered beside the engine.
+- `roadblock.rs`: `view --drive --cop`: Heat's roadblocks raised ahead (`Roadblocks`: placed up
+  front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
+  hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' cues by `view.rs`.
@@ -122,6 +125,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
   the countdown to GO (`countdown`), every race's name.
+- `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab) and each
+  escalation level's chance per kind by day and night (`Chances`).
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);
