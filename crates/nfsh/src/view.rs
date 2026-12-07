@@ -376,6 +376,44 @@ fn car_start(o: &Options, race: Option<&Race>, scene: &Scene) -> ([f32; 3], f32)
 
 const N: usize = lighting::TIMES.len();
 
+/// The most points a time's local light grid takes (16 bytes each).
+const LOCAL_POINTS: usize = 1 << 19;
+
+/// Zone `zone`'s `variant` GI grid cells' probes as a grid ([`frostbite::giprobes`]):
+/// a point every 19 m (the third level's lattice), or every 57 m where that would
+/// pass [`LOCAL_POINTS`].
+fn local_grid(
+    store: &Store,
+    zone: &str,
+    variant: &str,
+) -> frostbite::Result<frostbite::giprobes::Grid> {
+    let cells = frostbite::giprobes::read(store, zone, variant)?;
+    let probes = frostbite::giprobes::Probes::new(&cells);
+    let size = cells.first().map_or(512.0, |c| c.size);
+    [27.0, 9.0]
+        .into_iter()
+        .find_map(|n| probes.grid(size / n, LOCAL_POINTS))
+        .ok_or_else(|| frostbite::Error(format!("{} cells, too many points", cells.len())))
+}
+
+/// `g`'s points as the shader takes them: each one's light over the default probe
+/// `p`'s constant term, red, green and blue (at most 16 times), and 1; all 0 where no
+/// probe reached it or the default is dark.
+fn over_default<'a>(
+    g: &'a frostbite::giprobes::Grid,
+    p: &frostbite::gigrid::Probe,
+) -> impl Iterator<Item = [f32; 4]> + 'a {
+    let base = p.sh[0];
+    let ok = base.iter().all(|v| v.is_finite() && *v > 0.0);
+    g.light.iter().map(move |l| match l {
+        Some(l) if ok => {
+            let r: [f32; 3] = std::array::from_fn(|k| (l[k] / base[k]).clamp(0.0, 16.0));
+            [r[0], r[1], r[2], 1.0]
+        }
+        _ => [0.0; 4],
+    })
+}
+
 /// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
 /// names, light, sky, grading and fog.
 struct Times {
@@ -393,6 +431,9 @@ struct Times {
     /// Each time's share of the sun's light sent back up by the ground
     /// ([`frostbite::gigrid::bounce`]); 0 where it can't be read.
     bounces: [f32; N],
+    /// Each time's local light, its zone variant's GI grid cells' probes on a grid
+    /// ([`frostbite::giprobes`]); none where they can't be read.
+    locals: [Option<frostbite::giprobes::Grid>; N],
     /// Heat's day, when it sets the look by day.
     day: Option<HeatDay>,
 }
@@ -514,6 +555,32 @@ impl Times {
                 0.0
             })
         });
+        let start = std::time::Instant::now();
+        let locals: [Option<frostbite::giprobes::Grid>; N] = std::array::from_fn(|i| {
+            local_grid(store, zone, frostbite::gigrid::VARIANTS[i])
+                .map_err(|e| eprintln!("  {}'s local light: {e}; the default probe's", names[i]))
+                .ok()
+        });
+        for (i, g) in locals.iter().enumerate() {
+            if let (Some(g), Some(p)) = (g, &probes[i]) {
+                let mut over: Vec<f32> = over_default(g, p)
+                    .filter(|v| v[3] > 0.0)
+                    .map(|v| v[1])
+                    .collect();
+                over.sort_unstable_by(f32::total_cmp);
+                let at = |q: f32| over.get((over.len() as f32 * q) as usize).copied();
+                eprintln!(
+                    "  {}'s local light: {} of {} points, green over the default {:.2} to {:.2}, median {:.2}",
+                    names[i],
+                    over.len(),
+                    g.light.len(),
+                    at(0.05).unwrap_or(0.0),
+                    at(0.95).unwrap_or(0.0),
+                    at(0.5).unwrap_or(0.0),
+                );
+            }
+        }
+        eprintln!("local light read in {:.2} s", start.elapsed().as_secs_f64());
         Self {
             names,
             lightings: read.map(|r| r.1),
@@ -522,6 +589,7 @@ impl Times {
             fogs,
             probes,
             bounces,
+            locals,
             day: heat_day.and_then(|seed| HeatDay::read(store, seed)),
         }
     }
@@ -586,9 +654,18 @@ impl Times {
     }
 
     /// Each time's fog for the shader, coloured by its sky's gradient where it asks
-    /// for that and the time has one, with that gradient.
-    fn fog(&self) -> (Vec<nfsh_render::fog::Fog>, Vec<Option<[u8; 16]>>) {
-        (0..N)
+    /// for that and the time has one, with that gradient; and the times' local light
+    /// grids for the scene ([`nfsh_render::scene::Scene::local_light`]), each point
+    /// its light over the time's default probe's.
+    fn fog(
+        &self,
+    ) -> (
+        Vec<nfsh_render::fog::Fog>,
+        Vec<Option<[u8; 16]>>,
+        Vec<[f32; 4]>,
+    ) {
+        let mut local = Vec::new();
+        let (fogs, gradients) = (0..N)
             .map(|i| {
                 let fog = nfsh_render::fog::Fog::of(&self.fogs[i]);
                 let exposure = self.lightings[i].exposure();
@@ -601,12 +678,19 @@ impl Times {
                     ),
                     None => (fog.with_exposure(exposure), None),
                 };
-                match &self.probes[i] {
-                    Some(p) => (fog.with_probe(p, self.bounces[i]), gradient),
-                    None => (fog, gradient),
+                match (&self.probes[i], &self.locals[i]) {
+                    (Some(p), Some(g)) => {
+                        let first = local.len();
+                        local.extend(over_default(g, p));
+                        let fog = fog.with_probe(p, self.bounces[i]);
+                        (fog.with_local(g.corner, g.step, g.dims, first), gradient)
+                    }
+                    (Some(p), None) => (fog.with_probe(p, self.bounces[i]), gradient),
+                    (None, _) => (fog, gradient),
                 }
             })
-            .unzip()
+            .unzip();
+        (fogs, gradients, local)
     }
 
     /// Which times' skies a viewer at `o`'s clock needs: the one or two it is
@@ -961,7 +1045,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
-    (scene.fogs, scene.fog_gradients) = times.fog();
+    (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
     if o.shot.is_some()
         && let Some(d) = &mut driving
@@ -2654,6 +2738,7 @@ mod tests {
             fogs: [lighting::Fog::NONE; N],
             probes: [None; N],
             bounces: [0.0; N],
+            locals: [const { None }; N],
             day: Some(heat),
         };
         let first = times.day.as_ref().unwrap().at(0.0).0;

@@ -38,6 +38,12 @@ pub struct Fog {
     /// light on the ground sent back up ([`frostbite::gigrid::bounce`]); all 0 where
     /// the time has none, and the zone shader lights it by the sky's colour instead.
     pub probe: [[f32; 4]; 4],
+    /// Where the time's local light grid lies ([`Fog::with_local`]): its least
+    /// corner in metres and its points per metre.
+    pub grid: [f32; 4],
+    /// Its points along x, y and z, and the index of its first in the scene's
+    /// [`crate::scene::Scene::local_light`]; -1 there where the time has none.
+    pub grid_size: [f32; 4],
 }
 
 impl Fog {
@@ -49,6 +55,8 @@ impl Fog {
         height: [0.0; 4],
         sky: [0.0; 4],
         probe: [[0.0; 4]; 4],
+        grid: [0.0; 4],
+        grid_size: [0.0, 0.0, 0.0, -1.0],
     };
 
     /// `f` for the shader; [`Fog::NONE`] when it is off or its numbers aren't finite.
@@ -73,7 +81,7 @@ impl Fog {
                 f.height_follow_camera,
             ],
             sky: [0.0; 4],
-            probe: [[0.0; 4]; 4],
+            ..Self::NONE
         };
         let all = [out.ramp, out.curve, out.height_curve, out.height];
         if all.iter().flatten().all(|v| v.is_finite()) {
@@ -135,6 +143,25 @@ impl Fog {
             for (i, t) in terms.iter().enumerate() {
                 self.probe[i] = [t[0], t[1], t[2], w[i]];
             }
+        }
+        self
+    }
+}
+
+impl Fog {
+    /// `self` with its time's local light, the grid of `dims` points `step` metres
+    /// apart from `corner` whose first point is `first` in the scene's
+    /// [`crate::scene::Scene::local_light`]; unchanged where the numbers aren't
+    /// finite, the step isn't positive or a size is 0.
+    pub fn with_local(mut self, corner: [f32; 3], step: f32, dims: [u32; 3], first: usize) -> Self {
+        let ok = corner.iter().all(|v| v.is_finite())
+            && step.is_finite()
+            && step > 0.0
+            && dims.iter().all(|&d| d > 0 && d < 1 << 16)
+            && first < 1 << 24;
+        if ok {
+            self.grid = [corner[0], corner[1], corner[2], 1.0 / step];
+            self.grid_size = [dims[0] as f32, dims[1] as f32, dims[2] as f32, first as f32];
         }
         self
     }
@@ -242,6 +269,20 @@ mod tests {
             sh: [[f32::INFINITY; 3], [0.0; 3], [0.0; 3], [0.0; 3]],
         };
         assert_eq!(Fog::NONE.with_probe(&broken, 0.1), Fog::NONE);
+    }
+
+    #[test]
+    fn a_local_grid_marks_where_it_lies() {
+        let f = Fog::NONE.with_local([10.0, 46.0, -5.0], 4.0, [3, 2, 5], 30);
+        assert_eq!(f.grid, [10.0, 46.0, -5.0, 0.25]);
+        assert_eq!(f.grid_size, [3.0, 2.0, 5.0, 30.0]);
+        assert_eq!(Fog::NONE.grid_size[3], -1.0);
+        assert_eq!(Fog::NONE.with_local([0.0; 3], 0.0, [1; 3], 0), Fog::NONE);
+        assert_eq!(
+            Fog::NONE.with_local([f32::NAN; 3], 1.0, [1; 3], 0),
+            Fog::NONE
+        );
+        assert_eq!(Fog::NONE.with_local([0.0; 3], 1.0, [0, 1, 1], 0), Fog::NONE);
     }
 
     #[test]

@@ -110,7 +110,9 @@ struct Lamp {
 // exposed light at that time (fog.rs, Fog::with_exposure); and its baked sky light,
 // what its constant, x, y and z terms add to a white surface's luminance (1 in the
 // first's w, the share of the sun's light the ground sends back up in the second's;
-// all 0 for none: fog.rs, Fog::with_probe).
+// all 0 for none: fog.rs, Fog::with_probe); and where its local light grid lies, its
+// least corner and points per metre, then its points along x, y, z and its first in
+// `local_light` (-1: none; fog.rs, Fog::with_local).
 struct Fog {
     ramp: vec4<f32>,
     curve: vec4<f32>,
@@ -118,8 +120,14 @@ struct Fog {
     height: vec4<f32>,
     sky: vec4<f32>,
     probe: array<vec4<f32>, 4>,
+    grid: vec4<f32>,
+    grid_size: vec4<f32>,
 }
 @group(2) @binding(3) var<storage, read> fogs: array<Fog>;
+// The times' local light grids (Heat's GI grid cells' probes over the default one):
+// each point's light over the default's, red, green, blue, and 1 where a probe
+// reached it, else all 0 (scene.rs, Scene::local_light).
+@group(2) @binding(5) var<storage, read> local_light: array<vec4<f32>>;
 // The fogs' sky gradients, a layer each (fog.rs, gradients), as sky.wgsl's.
 @group(2) @binding(4) var fog_gradients: texture_2d_array<f32>;
 
@@ -258,7 +266,7 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
 fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
     let to_eye = push.eye.xyz - world;
     let sun = max(dot(n, push.sun.xyz), 0.0);
-    let ambient = ambient_of(n);
+    let ambient = ambient_of(world, n);
     var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
     // Heat's fog, the clock's two times blended, its colour each time's sky gradient
     // along the view ray (FogGradientEnable; none sets its own colour, FogColorEnable
@@ -283,29 +291,58 @@ fn cubic(c: vec4<f32>, t: f32) -> f32 {
     return saturate(((c.x * t + c.y) * t + c.z) * t + c.w);
 }
 
-// The sky's light on a white surface facing `n`, exposed: each of the clock's two
-// times' baked sky light (Heat's GI grid default probe, first-order spherical
-// harmonics) blended, at the blended exposure, with the sun's light off the ground
-// from below; a time without one takes the sky's colour from above and the ground's
+// The sky's light on a white surface at `world` facing `n`, exposed: each of the
+// clock's two times' baked sky light (Heat's GI grid default probe, first-order
+// spherical harmonics) blended, at the blended exposure, with the sun's light off
+// the ground from below, both darkened or lightened as the time's local probes have
+// it there; a time without one takes the sky's colour from above and the ground's
 // from below.
-fn ambient_of(n: vec3<f32>) -> vec3<f32> {
+fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
     let e = exposure();
-    var a = probe_light(u32(push.eye.w % 4.0), n, e, flat);
+    var a = probe_light(u32(push.eye.w % 4.0), world, n, e, flat);
     if push.sun.w > 0.0 {
-        a = mix(a, probe_light(u32(floor(push.eye.w / 4.0)), n, e, flat), push.sun.w);
+        a = mix(a, probe_light(u32(floor(push.eye.w / 4.0)), world, n, e, flat), push.sun.w);
     }
     return a;
 }
 
-fn probe_light(time: u32, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
-    let p = fogs[min(time, arrayLength(&fogs) - 1u)].probe;
+fn probe_light(time: u32, world: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
+    let f = fogs[min(time, arrayLength(&fogs) - 1u)];
+    let p = f.probe;
     if p[0].w <= 0.5 {
         return flat;
     }
     let l = p[0].rgb + p[1].rgb * n.x + p[2].rgb * n.y + p[3].rgb * n.z;
     let ground = push.sun_light.rgb * max(push.sun.y, 0.0) * p[1].w * (1.0 - n.y) * 0.5;
-    return max(l, vec3(0.0)) * e + ground;
+    return (max(l, vec3(0.0)) * e + ground) * local_of(f, world);
+}
+
+// The time `f`'s local light at `world` over its default probe's, trilinear over its
+// grid's points that a probe reached; 1 where none did, outside the grid, or the
+// time has no grid.
+fn local_of(f: Fog, world: vec3<f32>) -> vec3<f32> {
+    if f.grid_size.w < 0.0 {
+        return vec3(1.0);
+    }
+    let dims = vec3<i32>(f.grid_size.xyz);
+    let g = (world - f.grid.xyz) * f.grid.w;
+    if any(g < vec3(0.0)) || any(g > vec3<f32>(dims - 1)) {
+        return vec3(1.0);
+    }
+    let base = min(vec3<i32>(floor(g)), max(dims - 2, vec3(0)));
+    let t = clamp(g - vec3<f32>(base), vec3(0.0), vec3(1.0));
+    let first = i32(f.grid_size.w);
+    let last = i32(arrayLength(&local_light)) - 1;
+    var sum = vec4(0.0);
+    for (var c = 0; c < 8; c++) {
+        let d = vec3<i32>(c & 1, (c >> 1u) & 1, (c >> 2u) & 1);
+        let at = min(base + d, dims - 1);
+        let w = select(1.0 - t, t, d == vec3(1));
+        let i = first + at.x + dims.x * (at.y + dims.y * at.z);
+        sum += local_light[clamp(i, 0, last)] * (w.x * w.y * w.z);
+    }
+    return mix(vec3(1.0), sum.rgb / max(sum.w, 1e-4), saturate(sum.w));
 }
 
 // The colour of time `time`'s fog seen along the unit ray `ray` from the eye: its sky

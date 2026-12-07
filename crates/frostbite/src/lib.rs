@@ -18,6 +18,7 @@ pub mod engine_shots;
 pub mod font;
 pub mod frames;
 pub mod gigrid;
+pub mod giprobes;
 pub mod heat;
 pub mod install;
 pub mod layers;

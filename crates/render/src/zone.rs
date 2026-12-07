@@ -369,7 +369,7 @@ pub struct ZoneRenderer {
     /// buffers.
     lamp_layout: vk::DescriptorSetLayout,
     lamp_set: vk::DescriptorSet,
-    lamp_buffers: Option<[Buffer; 3]>,
+    lamp_buffers: Option<[Buffer; 4]>,
     sampler: vk::Sampler,
     pool: vk::DescriptorPool,
     /// One per combination of images the draws use ([`ImageSet`]).
@@ -579,7 +579,14 @@ impl ZoneRenderer {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT)
         };
-        let lamp_bindings = [storage(0), storage(1), storage(3), image(2), image(4)];
+        let lamp_bindings = [
+            storage(0),
+            storage(1),
+            storage(3),
+            storage(5),
+            image(2),
+            image(4),
+        ];
         r.lamp_layout = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&lamp_bindings),
@@ -699,7 +706,7 @@ impl ZoneRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
-                descriptor_count: 3,
+                descriptor_count: 4,
             },
         ];
         r.pool = unsafe {
@@ -824,11 +831,18 @@ impl ZoneRenderer {
                 fog.sky[2] = 0.0;
             }
         }
+        // The times' local light grids, one unlit point where there are none.
+        let local: &[[f32; 4]] = if scene.local_light.is_empty() {
+            &[[0.0; 4]]
+        } else {
+            &scene.local_light
+        };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let buffers = [
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&lamps))?,
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&grid))?,
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&fogs))?,
+            Buffer::upload(gpu, usage, bytemuck::cast_slice(local))?,
         ];
         let layouts = [r.lamp_layout];
         r.lamp_set = unsafe {
@@ -838,7 +852,7 @@ impl ZoneRenderer {
                     .set_layouts(&layouts),
             )?[0]
         };
-        for (binding, b) in [0, 1, 3].into_iter().zip(&buffers) {
+        for (binding, b) in [0, 1, 3, 5].into_iter().zip(&buffers) {
             let info = [vk::DescriptorBufferInfo::default()
                 .buffer(b.buffer)
                 .offset(0)
