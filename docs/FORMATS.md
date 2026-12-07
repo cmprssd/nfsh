@@ -1676,9 +1676,62 @@ sky's `LuminanceScale` 88.3, `PanoramicRotation` 0.836, `SunSize` 0.003, `SunSca
 40,000. Overcast (`day_04_overcast`): 1,500 lux, 225°, 18.3° up, EV 4 to 7, sky 60. No
 visual environment names an hour: the clock's hours are nfsh's (`lighting::KEYS`).
 
-Each zone's `worldart_zs_<n>_midday` (and `_tealnight`, …) bundle holds the zone's
-precomputed indirect light for that time (a `LayerReferenceObjectData`, a
-`GiGridAssetSelectorData`, Enlighten data); not read yet.
+Each zone's `worldart_zs_<n>_midday` (and `_tealnight`, `_sunset`, `_overcast`)
+bundle holds the zone's precomputed indirect light for that time ("GI grid" below). The
+time-of-day databases name theirs: `tod_day4` imports the `_midday` radiosity,
+`tod_day8` `_sunset`, `tod_day9` `_overcast`, `tod_night3` `_tealnight`.
+
+### GI grid
+
+Read 2026-12-07; `frostbite::gigrid` reads the default probes. A zone's `_<time>`
+variant (`worldart_zs_494_midday`) is a `SubWorldData` placing:
+
+- a `StaticEnlightenEntityData` whose `EnlightenData` is
+  `worldart_radiosity/zone_static_494_midday`, a `StaticEnlightenData`: a
+  `DatabaseResource` res and three flat textures, the zone's lightmap atlas (216×332
+  in zone 494): `…_staticirradiancetexture` (BC6H, unsigned), `…_staticdirectiontexture`
+  (BC7) and `…_staticskyvisibilitydata` (BC1). Its `DynamicEnlightenData` is
+  `worldart_radiosity/zone_494`. Which mesh lies where in the atlas (the res, a second
+  set of texture coordinates) is not worked out, so these aren't drawn.
+- a `GiGridAssetSelectorData` naming its time's grid by GUID (`SelectionEvents[0]`
+  `AssetGuid`; event `Midday_GiGrid`), and a `GiGridStreamingGroupEntityData` whose
+  `GiGridStreamingGroupAsset` lists the grid cells the zone covers (`CellIndex`,
+  `CellCoverage`) and a `PackedStreamingGroupResource` res with their probes.
+
+The level (`levels/mainlevel/mainlevel`) holds the grids: a `GiGridLevelEntityData`
+whose `Grids` are nine `GiGridState`s, each a `GridGuid`, `WorldOffsetCellSize` (the
+grid's corner x, y, z and its cell size: −256, 46, −256 and 512 m for the times of
+day) and its `Cells` (`Coord` X, Y, Z). Grids 0 to 3 are midday, overcast, sunset and
+tealnight (`aa53c895…`, `b21296bf…`, `808f7cba…`, `76df7a2d…`, the GUIDs the zones'
+selectors name); 4 to 8 have 1 to 42 cells (interiors, not followed). Its
+`CustomData`, a `GiGridProbesLevelCustomData`, gives each grid by the same index a
+`DefaultProbe`: nine `Vec`s, of which the first four are set, the rest 0.
+
+**A probe** is first-order spherical harmonics of the light arriving at a point, x, y,
+z the red, green and blue: the constant term, then the x, y and z terms (Frostbite's
+axes, y up), in the real orthonormal basis, in cd/m², without the sun's direct light.
+The w components (0.876, 0.008, 0.216, 0.008) are the same in all four times and not
+read. What settles the reading: midday's x and z terms lean towards the sun's bearing
+(green 151°, the sun 153°), sunset's warm x term towards its sun's (+x), and the
+illuminance the probe gives a surface facing up (π Y00 c0 + 2π/3 Y1 c·n) is sky-like:
+
+| time | green c0 | facing up (lux) | colour |
+|------|---------:|----------------:|--------|
+| midday | 9,433 | 15,000 | blue-white |
+| sunset | 42.1 | 70 | warm, from +x |
+| overcast | 30.5 | 55 | grey |
+| tealnight | 0.245 | 0.3 | teal (0.11, 0.24, 0.25) |
+
+The time's visual environment's `EnlightenComponentData` sets
+`GiGridProbesIrradianceScale` 1 at all four and `BounceScale` 0.65 at midday, 0.55 at
+the low sun, 0.4 overcast and 1 at night.
+
+**The packed probes** (`PackedStreamingGroupResource`, 509,392 bytes in zone 494's
+midday): a u32 cell count, then per cell its index, chunk count and the offset of its
+chunk table (each chunk a size and an offset, u32 pairs, 16 bytes a row). A chunk
+starts `RTXE` (a 0x40-byte header), then a `PIPC` block whose header holds the cell's
+corner and size as floats (3,840, 46, 1,792 and 512 for cell 44), then what reads as
+a sparse brick tree: 64-bit child masks (4×4×4) with child indices. Not decoded yet.
 
 ### Colour grading
 

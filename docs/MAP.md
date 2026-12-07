@@ -126,6 +126,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
   the countdown to GO (`countdown`), every race's name.
+- `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
@@ -151,7 +152,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, sky and lamp lighting, fog (`fog_of`, its colour `fog_colour`), tonemap, grading.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`) and lamp lighting, fog (`fog_of`, its colour `fog_colour`), tonemap, grading.
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
 - `src/resource.rs`: buffers, images, offscreen target (RAII).
@@ -166,7 +167,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   listing each cell's lights (`grid`).
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
-- `src/fog.rs`: the times' fogs as the shader reads them (`Fog::of`, `with_sky`), beside the lamps; their sky gradients as one texture array (`gradients`).
+- `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.

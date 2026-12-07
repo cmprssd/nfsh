@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.120.0] - 2026-12-07
+
+### Changed
+
+- **Heat's baked sky light**: surfaces are lit by the sky as Heat baked it for each
+  time of day (its GI grid's open-sky probe) instead of a flat sky colour. Shade turns
+  away from the sun is darker by day and lit by the sun's light bounced off the
+  ground; tealnight's sky light is a dim teal (0.3 lux from above). The two looks
+  shown blend as the clock or Heat's day changes.
+
 ## [0.119.0] - 2026-12-07
 
 ### Added
