@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-07
+
+### Fixed
+
+- **Cars are drawn the right way round**: every car was drawn mirrored (a car mesh's +x
+  is its left), so the cops' lettering read backwards and the steering wheel sat on the
+  right. The wheels steer, and the body rolls and settles on its springs, as before.
+
 ## [0.111.0] - 2026-12-06
 
 ### Added
