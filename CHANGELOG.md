@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.122.0] - 2026-12-07
+
+### Changed
+
+- **Fog and the colour grading paid once a pixel**: the scene is drawn into a light
+  buffer first, then one pass over the screen fogs, tonemaps and grades each pixel,
+  instead of every surface drawn doing it (overdraw included). The image is the same
+  within a step of 8 bits, but for road lines and other decals, now blended before the
+  tonemap as Frostbite blends them, which shows them a little lighter over dark asphalt.
+
 ## [0.121.0] - 2026-12-07
 
 ### Changed

@@ -919,6 +919,25 @@ Times in ms.
   moving per-fragment look work to one pass per pixel after the scene is the next task.
 - The load is 0.14 s longer: the cells' probe pages read from the store.
 
+## Fog and grading once a pixel on the speedway path (0.122.0, 2026-12-07)
+
+`bench/baseline.sh` (speedway, headless, midday, `RINGS=0`) on v0.121.0 and on PR #165's
+27c95d6, which moves fog, tonemap and grading out of the scene's shaders into one pass
+after the scene (autopilot job 2026-12-07-025, the PC idle; a warm-up, then three runs
+each; the median of the three). Times in ms.
+
+| Release | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| 0.121.0 | 20.51 (49 FPS) | 20.87 | 25.11 | 25.61 | 27.75 | 10.28 (10.26, 10.31, 10.28) |
+| 0.122.0 | 17.79 (56 FPS) | 18.06 | 21.34 | 22.22 | 26.11 | 10.38 (10.38, 10.39, 10.36) |
+
+- **2.72 ms a frame less** (13%), every run against every run: the fog, tonemap and
+  grading math runs once per pixel instead of for every fragment shaded, overdraw
+  included. Most of 0.121.0's 2.96 ms is back; the probe lookup still runs per fragment.
+- Run 2's max is 32.03 ms against the other runs' 23.83 and 26.11: one frame's stall,
+  not the pass, as its p99 (21.34) matches theirs.
+- The load is 0.10 s longer, within the runs' spread across releases.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

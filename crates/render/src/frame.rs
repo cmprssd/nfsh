@@ -1,6 +1,6 @@
 //! Presenting to a window: up to [`FRAMES_IN_FLIGHT`] frames recorded ahead, each
-//! drawn straight into a swapchain image with a shared depth buffer, and timed on the
-//! GPU.
+//! drawn into shared [`Layers`] (the scene's light and depth), then into a swapchain
+//! image by the pass after, and timed on the GPU.
 
 use std::sync::Arc;
 
@@ -33,16 +33,6 @@ pub fn begin_rendering(
     depth: vk::ImageView,
     extent: vk::Extent2D,
 ) {
-    let colors = [vk::RenderingAttachmentInfo::default()
-        .image_view(color)
-        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .clear_value(vk::ClearValue {
-            color: vk::ClearColorValue {
-                float32: [0.0, 0.0, 0.0, 1.0],
-            },
-        })];
     let depth = vk::RenderingAttachmentInfo::default()
         .image_view(depth)
         .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
@@ -54,6 +44,27 @@ pub fn begin_rendering(
                 stencil: 0,
             },
         });
+    begin(d, cmd, color, depth, extent);
+}
+
+/// Begins rendering into `color`, cleared to black, with `depth` as it says.
+fn begin(
+    d: &ash::Device,
+    cmd: vk::CommandBuffer,
+    color: vk::ImageView,
+    depth: vk::RenderingAttachmentInfo,
+    extent: vk::Extent2D,
+) {
+    let colors = [vk::RenderingAttachmentInfo::default()
+        .image_view(color)
+        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .clear_value(vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: [0.0, 0.0, 0.0, 1.0],
+            },
+        })];
     unsafe {
         d.cmd_begin_rendering(
             cmd,
@@ -66,6 +77,155 @@ pub fn begin_rendering(
                 .color_attachments(&colors)
                 .depth_attachment(&depth),
         );
+    }
+}
+
+/// What the scene is drawn into before the pass after it: its light, before fog,
+/// tonemap and grading ([`crate::resource::LIGHT_FORMAT`]), and its depth.
+pub struct Layers {
+    pub light: Image,
+    pub depth: Image,
+}
+
+/// The views the pass after the scene reads, the light in
+/// `SHADER_READ_ONLY_OPTIMAL` and the depth in `DEPTH_STENCIL_READ_ONLY_OPTIMAL`
+/// (also the depth attachment's layout while it runs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inputs {
+    pub light: vk::ImageView,
+    pub depth: vk::ImageView,
+}
+
+impl Layers {
+    pub fn new(gpu: &Arc<Gpu>, extent: vk::Extent2D) -> Result<Self> {
+        Ok(Self {
+            light: Image::light(gpu, extent)?,
+            depth: Image::depth(gpu, extent)?,
+        })
+    }
+
+    pub fn extent(&self) -> vk::Extent2D {
+        self.light.extent
+    }
+
+    /// Records a frame in two renderings: `scene` into the light and depth (both
+    /// cleared), then `over` into `color` (cleared; already in
+    /// `COLOR_ATTACHMENT_OPTIMAL`), reading them, with the depth still attached, read
+    /// only, so a draw can test against it. The layers may still be in use by the
+    /// frame before, in this queue: their first barrier waits for it.
+    pub fn record(
+        &self,
+        d: &ash::Device,
+        cmd: vk::CommandBuffer,
+        color: vk::ImageView,
+        scene: impl FnOnce(vk::CommandBuffer),
+        over: impl FnOnce(vk::CommandBuffer, Inputs),
+    ) {
+        use vk::AccessFlags2 as A;
+        use vk::ImageLayout as L;
+        use vk::PipelineStageFlags2 as S;
+        let extent = self.extent();
+        let tests = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS;
+        let colour = vk::ImageAspectFlags::COLOR;
+        let depth_aspect = vk::ImageAspectFlags::DEPTH;
+        let to_draw = [
+            barrier(
+                self.light.image,
+                colour,
+                (
+                    L::UNDEFINED,
+                    S::FRAGMENT_SHADER | S::COLOR_ATTACHMENT_OUTPUT,
+                    A::COLOR_ATTACHMENT_WRITE,
+                ),
+                (
+                    L::COLOR_ATTACHMENT_OPTIMAL,
+                    S::COLOR_ATTACHMENT_OUTPUT,
+                    A::COLOR_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_READ,
+                ),
+            ),
+            barrier(
+                self.depth.image,
+                depth_aspect,
+                (
+                    L::UNDEFINED,
+                    tests | S::FRAGMENT_SHADER,
+                    A::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                ),
+                (
+                    L::DEPTH_ATTACHMENT_OPTIMAL,
+                    tests,
+                    A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::DEPTH_STENCIL_ATTACHMENT_READ,
+                ),
+            ),
+        ];
+        let to_read = [
+            barrier(
+                self.light.image,
+                colour,
+                (
+                    L::COLOR_ATTACHMENT_OPTIMAL,
+                    S::COLOR_ATTACHMENT_OUTPUT,
+                    A::COLOR_ATTACHMENT_WRITE,
+                ),
+                (
+                    L::SHADER_READ_ONLY_OPTIMAL,
+                    S::FRAGMENT_SHADER,
+                    A::SHADER_SAMPLED_READ,
+                ),
+            ),
+            barrier(
+                self.depth.image,
+                depth_aspect,
+                (
+                    L::DEPTH_ATTACHMENT_OPTIMAL,
+                    tests,
+                    A::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                ),
+                (
+                    L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    tests | S::FRAGMENT_SHADER,
+                    A::DEPTH_STENCIL_ATTACHMENT_READ | A::SHADER_SAMPLED_READ,
+                ),
+            ),
+        ];
+        unsafe {
+            d.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_draw),
+            );
+            let depth = vk::RenderingAttachmentInfo::default()
+                .image_view(self.depth.view)
+                .image_layout(L::DEPTH_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 0.0,
+                        stencil: 0,
+                    },
+                });
+            begin(d, cmd, self.light.view, depth, extent);
+            scene(cmd);
+            d.cmd_end_rendering(cmd);
+            d.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_read),
+            );
+            let depth = vk::RenderingAttachmentInfo::default()
+                .image_view(self.depth.view)
+                .image_layout(L::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::NONE);
+            begin(d, cmd, color, depth, extent);
+            over(
+                cmd,
+                Inputs {
+                    light: self.light.view,
+                    depth: self.depth.view,
+                },
+            );
+            d.cmd_end_rendering(cmd);
+        }
     }
 }
 
@@ -98,7 +258,7 @@ pub struct FrameLoop {
     queries: Option<vk::QueryPool>,
     /// How many of a timestamp's low bits count (the counter wraps there).
     valid_bits: u32,
-    depth: Option<Image>,
+    layers: Option<Layers>,
 }
 
 impl FrameLoop {
@@ -120,7 +280,7 @@ impl FrameLoop {
             next: 0,
             queries: None,
             valid_bits: 0,
-            depth: None,
+            layers: None,
         };
         let cmds = unsafe {
             d.allocate_command_buffers(
@@ -171,14 +331,16 @@ impl FrameLoop {
         Ok(frames)
     }
 
-    /// Draws one frame with `record` (inside rendering begun at the swapchain's size)
-    /// and presents it; `prepare` records first, before the rendering (buffer updates,
-    /// which can't be made inside it).
+    /// Draws one frame and presents it: `scene` into the layers, then `over` into the
+    /// swapchain's image reading them ([`Layers::record`]), both at the swapchain's
+    /// size; `prepare` records first, before the rendering (buffer updates, which
+    /// can't be made inside it).
     pub fn present(
         &mut self,
         swapchain: &Swapchain,
         prepare: impl FnOnce(vk::CommandBuffer),
-        record: impl FnOnce(vk::CommandBuffer, vk::Extent2D),
+        scene: impl FnOnce(vk::CommandBuffer, vk::Extent2D),
+        over: impl FnOnce(vk::CommandBuffer, vk::Extent2D, Inputs),
     ) -> Result<Presented> {
         let gpu = self.gpu.clone();
         let d = &gpu.device;
@@ -215,11 +377,11 @@ impl FrameLoop {
             Err(e) => return Err(e.into()),
         };
         let extent = swapchain.extent;
-        if self.depth.as_ref().is_none_or(|i| i.extent != extent) {
-            self.depth = None;
-            self.depth = Some(Image::depth(&gpu, extent)?);
+        if self.layers.as_ref().is_none_or(|l| l.extent() != extent) {
+            self.layers = None;
+            self.layers = Some(Layers::new(&gpu, extent)?);
         }
-        let Some(depth) = &self.depth else {
+        let Some(layers) = &self.layers else {
             return Ok(Presented::Resize);
         };
         let i = image as usize;
@@ -249,36 +411,29 @@ impl FrameLoop {
             use vk::AccessFlags2 as A;
             use vk::ImageLayout as L;
             use vk::PipelineStageFlags2 as S;
-            let depth_stages = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS;
-            let depth_access = A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::DEPTH_STENCIL_ATTACHMENT_READ;
-            let to_draw = [
-                // Waits for the acquire semaphore, which is waited at this stage.
-                barrier(
-                    color_image,
-                    vk::ImageAspectFlags::COLOR,
-                    (L::UNDEFINED, S::COLOR_ATTACHMENT_OUTPUT, A::NONE),
-                    (
-                        L::COLOR_ATTACHMENT_OPTIMAL,
-                        S::COLOR_ATTACHMENT_OUTPUT,
-                        A::COLOR_ATTACHMENT_WRITE,
-                    ),
+            // Waits for the acquire semaphore, which is waited at this stage.
+            let to_draw = [barrier(
+                color_image,
+                vk::ImageAspectFlags::COLOR,
+                (L::UNDEFINED, S::COLOR_ATTACHMENT_OUTPUT, A::NONE),
+                (
+                    L::COLOR_ATTACHMENT_OPTIMAL,
+                    S::COLOR_ATTACHMENT_OUTPUT,
+                    A::COLOR_ATTACHMENT_WRITE,
                 ),
-                // The depth buffer is shared: wait for the previous frame's use.
-                barrier(
-                    depth.image,
-                    vk::ImageAspectFlags::DEPTH,
-                    (L::UNDEFINED, depth_stages, depth_access),
-                    (L::DEPTH_ATTACHMENT_OPTIMAL, depth_stages, depth_access),
-                ),
-            ];
+            )];
             prepare(cmd);
             d.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default().image_memory_barriers(&to_draw),
             );
-            begin_rendering(d, cmd, color_view, depth.view, extent);
-            record(cmd, extent);
-            d.cmd_end_rendering(cmd);
+            layers.record(
+                d,
+                cmd,
+                color_view,
+                |cmd| scene(cmd, extent),
+                |cmd, inputs| over(cmd, extent, inputs),
+            );
             let to_present = [barrier(
                 color_image,
                 vk::ImageAspectFlags::COLOR,

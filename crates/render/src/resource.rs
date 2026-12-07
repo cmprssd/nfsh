@@ -388,14 +388,27 @@ impl Image {
         }
     }
 
-    /// A depth buffer for drawing at `extent`.
+    /// A depth buffer for drawing at `extent`, which the pass after the scene reads
+    /// ([`crate::frame::Layers`]).
     pub fn depth(gpu: &Arc<Gpu>, extent: vk::Extent2D) -> Result<Self> {
         Self::new(
             gpu,
             extent,
             DEPTH_FORMAT,
-            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::DEPTH,
+        )
+    }
+
+    /// The scene's light at `extent`, before fog, tonemap and grading, drawn into and
+    /// then read by the pass after ([`crate::frame::Layers`]).
+    pub fn light(gpu: &Arc<Gpu>, extent: vk::Extent2D) -> Result<Self> {
+        Self::new(
+            gpu,
+            extent,
+            LIGHT_FORMAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
         )
     }
 }
@@ -675,6 +688,13 @@ impl Drop for Uploader {
 /// Every frame's depth format: 32-bit float, reversed (1 near, 0 far).
 pub const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
+/// The scene's light before fog, tonemap and grading: linear, never negative, and
+/// above 1 where bright, so a float format; 32 bits a pixel, as the swapchain's, the
+/// least memory traffic one of these has (decided by Claude, pending review: its 6-
+/// and 5-bit mantissas round a channel by under 1.6%, under one step of 8 bits once
+/// tonemapped and graded).
+pub const LIGHT_FORMAT: vk::Format = vk::Format::B10G11R11_UFLOAT_PACK32;
+
 /// The whole of one mip level and layer.
 pub fn subresource(aspect: vk::ImageAspectFlags) -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange {
@@ -710,6 +730,8 @@ pub struct Target {
     gpu: Arc<Gpu>,
     pub color: Image,
     pub depth: Image,
+    /// What [`Self::render_layered`] draws the scene into; made on first use.
+    layers: Option<crate::frame::Layers>,
     readback: Buffer,
 }
 
@@ -729,6 +751,7 @@ impl Target {
                 vk::ImageAspectFlags::COLOR,
             )?,
             depth: Image::depth(gpu, extent)?,
+            layers: None,
             readback: Buffer::new(
                 gpu,
                 vk::BufferUsageFlags::TRANSFER_DST,
@@ -751,36 +774,22 @@ impl Target {
         prepare: impl FnOnce(vk::CommandBuffer),
         draw: impl FnOnce(vk::CommandBuffer),
     ) -> Result<Vec<u8>> {
-        let (gpu, color, depth) = (&self.gpu, &self.color, &self.depth);
-        let d = &gpu.device;
+        let (d, color, depth) = (&self.gpu.device, &self.color, &self.depth);
         let extent = color.extent;
-        gpu.submit_and_wait(|cmd| unsafe {
-            prepare(cmd);
+        self.record_and_read(prepare, |cmd| unsafe {
             use vk::AccessFlags2 as A;
             use vk::ImageLayout as L;
             use vk::PipelineStageFlags2 as S;
-            let to_draw = [
-                barrier(
-                    color.image,
-                    vk::ImageAspectFlags::COLOR,
-                    (L::UNDEFINED, S::NONE, A::NONE),
-                    (
-                        L::COLOR_ATTACHMENT_OPTIMAL,
-                        S::COLOR_ATTACHMENT_OUTPUT,
-                        A::COLOR_ATTACHMENT_WRITE,
-                    ),
+            let to_draw = [barrier(
+                depth.image,
+                vk::ImageAspectFlags::DEPTH,
+                (L::UNDEFINED, S::NONE, A::NONE),
+                (
+                    L::DEPTH_ATTACHMENT_OPTIMAL,
+                    S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS,
+                    A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::DEPTH_STENCIL_ATTACHMENT_READ,
                 ),
-                barrier(
-                    depth.image,
-                    vk::ImageAspectFlags::DEPTH,
-                    (L::UNDEFINED, S::NONE, A::NONE),
-                    (
-                        L::DEPTH_ATTACHMENT_OPTIMAL,
-                        S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS,
-                        A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::DEPTH_STENCIL_ATTACHMENT_READ,
-                    ),
-                ),
-            ];
+            )];
             d.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default().image_memory_barriers(&to_draw),
@@ -788,6 +797,58 @@ impl Target {
             crate::frame::begin_rendering(d, cmd, color.view, depth.view, extent);
             draw(cmd);
             d.cmd_end_rendering(cmd);
+        })
+    }
+
+    /// Records a frame as the window draws one ([`crate::frame::Layers::record`]):
+    /// `scene` into the scene's layers, then `over` into the target reading them;
+    /// `prepare` first. Waits for it and returns the pixels as [`Self::render`] does.
+    pub fn render_layered(
+        &mut self,
+        prepare: impl FnOnce(vk::CommandBuffer),
+        scene: impl FnOnce(vk::CommandBuffer),
+        over: impl FnOnce(vk::CommandBuffer, crate::frame::Inputs),
+    ) -> Result<Vec<u8>> {
+        if self.layers.is_none() {
+            self.layers = Some(crate::frame::Layers::new(&self.gpu, self.color.extent)?);
+        }
+        let (d, color) = (&self.gpu.device, self.color.view);
+        let Some(layers) = &self.layers else {
+            return Err(crate::gpu::Error("no layers".into()));
+        };
+        self.record_and_read(prepare, |cmd| layers.record(d, cmd, color, scene, over))
+    }
+
+    /// Records `prepare`, the colour made an attachment, `draw` (which renders into
+    /// it), then a copy of it into the readback buffer; waits and returns its pixels.
+    fn record_and_read(
+        &self,
+        prepare: impl FnOnce(vk::CommandBuffer),
+        draw: impl FnOnce(vk::CommandBuffer),
+    ) -> Result<Vec<u8>> {
+        let (gpu, color) = (&self.gpu, &self.color);
+        let d = &gpu.device;
+        let extent = color.extent;
+        gpu.submit_and_wait(|cmd| unsafe {
+            prepare(cmd);
+            use vk::AccessFlags2 as A;
+            use vk::ImageLayout as L;
+            use vk::PipelineStageFlags2 as S;
+            let to_draw = [barrier(
+                color.image,
+                vk::ImageAspectFlags::COLOR,
+                (L::UNDEFINED, S::NONE, A::NONE),
+                (
+                    L::COLOR_ATTACHMENT_OPTIMAL,
+                    S::COLOR_ATTACHMENT_OUTPUT,
+                    A::COLOR_ATTACHMENT_WRITE,
+                ),
+            )];
+            d.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_draw),
+            );
+            draw(cmd);
             let to_copy = [barrier(
                 color.image,
                 vk::ImageAspectFlags::COLOR,

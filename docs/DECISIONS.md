@@ -3668,3 +3668,45 @@ packed probes").
   to one pass per pixel, and the probe lookup is a candidate for the same (or a coarser
   per-object fetch) if the frame stays over budget.
 
+
+## 2026-12-07: Fog, tonemap and grading in one pass after the scene (0.122.0)
+
+Decided by Claude, pending review.
+
+- **What moved**: fog (`fog_of`, `fog_colour`, now in `fogged`), the filmic tonemap and
+  the grading's LUTs leave every fragment shader of `zone.wgsl` for one full-screen pass
+  (`fs_post`), run once a pixel after the scene. The scene's draws give their exposed
+  light (sun, sky light with the local probes, lamps, glow) into a light buffer
+  (`frame.rs`, `Layers`); the pass reads it and the depth, and gets each pixel's point
+  back from the depth (relative to the eye, from the camera's rays, so f32 keeps its
+  precision far from the origin). Its triangle sits at depth 0 tested *less* than the
+  scene's, so it runs only where the scene drew; the sky then fills the rest with its
+  own `EQUAL` test against the same depth, attached read-only, and the text goes on top.
+- **The light buffer is `B10G11R11_UFLOAT`**: 32 bits a pixel, as the swapchain's, the
+  least memory traffic for a float target on the HD 630 (light goes above 1 before the
+  tonemap, so 8-bit unorm can't hold it). Its rounding (6- and 5-bit mantissas) moves a
+  channel by at most one step of 8 bits after the tonemap and grading; `RGBA16F` would
+  double the traffic for no visible change.
+- **Decals blend before the tonemap**: road lines and marks are mixed into the scene's
+  light by their alpha, as Frostbite's decals blend into its light buffers, instead of
+  over the already graded colour. Fog is a linear mix, so where it sits doesn't matter;
+  the tonemap's curve does, and paint over asphalt now comes out a little lighter (the
+  half-paint test: 175 where it was 156). Taken as the more faithful of the two.
+- **Intel's driver and unbound sets**: ANV reads every set in a pipeline's layout when
+  it draws, bound or not, and crashed on the pass's draw in a frame where the scene drew
+  nothing (sets 0 and 1 never bound). The pass binds a real image set and the looks'
+  set too, and is skipped when the zone has none (nothing drawn: every pixel is the
+  sky's). A layout of its own with empty sets 0 and 1 drew black on the same driver, so
+  it shares the zone's.
+- **Checked**: render tests (24, on the HD 630) through the two renderings, one
+  expectation loosened by a step for the buffer's rounding and the decal test's threshold
+  for the blend; headless `--shot` of zone 494 at 13:00 and 02:00 against 0.121.0: RMSE
+  1.05 and 0.66 of 255, the differences the road lines and a ±1 grain elsewhere.
+- **Still per fragment**: the baked local light's probe lookup (`local_of`, 2.96 ms on
+  the speedway path at 0.121.0) stays in the scene's shaders, as ambient light needs each
+  surface's normal. It is the next per-fragment cost to cut: fetched per object, on a
+  coarser grid, or with the scene drawn depth-first so each pixel shades once.
+- **Cost**: 2.72 ms a frame less on the speedway path (20.51 to 17.79 ms mean, median
+  20.87 to 18.06, 1% low 25.61 to 22.22; autopilot job 2026-12-07-025, BASELINE.md):
+  fog, tonemap and grading no longer run for overdrawn fragments. Still above 60 FPS's
+  16.7 ms; the probe lookup above is the next cut.

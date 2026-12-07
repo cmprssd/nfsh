@@ -30,6 +30,7 @@ use frostbite::store::Store;
 use frostbite::terrain::{Chunks, Ground, GroundWalk, Tree};
 use frostbite::texture::{Asset, Textures, decode_workers};
 use frostbite::zonegrid::Outline;
+use nfsh_render::frame::Inputs;
 use nfsh_render::resource::staging_ring;
 use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
@@ -723,17 +724,35 @@ struct Drawn {
 }
 
 impl Drawn {
-    /// Records the zone and its sky at `now`, then `labels` over them, inside rendering
-    /// begun at `extent`.
-    fn record(
+    /// Records a frame at `extent` into `target`: the zone at `now`, then the pass
+    /// after it, its sky, and `labels` over them.
+    fn render(
+        &self,
+        target: &mut Target,
+        camera: &Camera,
+        now: &Now,
+        labels: &[Label],
+    ) -> nfsh_render::Result<Vec<u8>> {
+        let extent = target.color.extent;
+        target.render_layered(
+            |_| {},
+            |cmd| self.zone.record(cmd, camera, extent, &now.light),
+            |cmd, inputs| self.over(cmd, camera, extent, now, labels, inputs),
+        )
+    }
+
+    /// What is drawn after the zone, reading its `inputs`: the pass that fogs,
+    /// tonemaps and grades it at `now`, the sky where it drew nothing, then `labels`.
+    fn over(
         &self,
         cmd: vk::CommandBuffer,
         camera: &Camera,
         extent: vk::Extent2D,
         now: &Now,
         labels: &[Label],
+        inputs: Inputs,
     ) {
-        self.zone.record(cmd, camera, extent, &now.light);
+        self.zone.post(cmd, camera, extent, &now.light, inputs);
         if let Some(sky) = &self.sky {
             sky.record_mix(cmd, camera, &now.skies);
         }
@@ -1111,7 +1130,6 @@ fn headless(
     let wanted = Times::wanted(o, false);
     let renderer = renderer(&gpu, store, scene, Target::COLOR_FORMAT, times, wanted)?;
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
-    let extent = target.color.extent;
     let frames = (path.duration() / HEADLESS_STEP).floor() as usize + 1;
     if let Some(dir) = &o.frames {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1123,8 +1141,8 @@ fn headless(
         let camera = Camera::new([x, y, z], yaw, pitch, SIZE.0, SIZE.1);
         let begin = Instant::now();
         let now = times.at(clock_after(o.clock, o.day_minutes, at), at);
-        let pixels = target
-            .render(|cmd| renderer.record(cmd, &camera, extent, &now, &[]))
+        let pixels = renderer
+            .render(&mut target, &camera, &now, &[])
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -1804,8 +1822,8 @@ fn shot(
     let extent = target.color.extent;
     let now = times.at(o.clock, 0.0);
     let labels = hud(driving, garage, extent);
-    let pixels = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &now, &labels))
+    let pixels = renderer
+        .render(&mut target, &camera, &now, &labels)
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -2201,7 +2219,8 @@ impl View {
         match self.frames.present(
             &self.swapchain,
             |cmd| renderer.zone.upload_moves(cmd, &moves),
-            |cmd, extent| renderer.record(cmd, camera, extent, lit, &labels),
+            |cmd, extent| renderer.zone.record(cmd, camera, extent, &lit.light),
+            |cmd, extent, inputs| renderer.over(cmd, camera, extent, lit, &labels, inputs),
         )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);

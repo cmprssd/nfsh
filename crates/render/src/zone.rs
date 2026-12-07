@@ -4,7 +4,7 @@
 //! placements whose box is in view ([`crate::cull`]).
 
 use std::ffi::CStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ash::vk;
@@ -16,8 +16,9 @@ use frostbite::texture::{Kind, Texture, bc1_mean};
 use crate::cull::{self, Bounds, Frustum};
 
 use crate::Camera;
-use crate::gpu::{Error, Gpu, Result};
-use crate::resource::{Buffer, DEPTH_FORMAT, Image, Mip, Uploader};
+use crate::frame::Inputs;
+use crate::gpu::{Error, Gpu, Result, lock};
+use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
 use crate::scene::{Draw, Instance, Lods, Scene, Shading};
 
 const VERT: (&[u8], &CStr) = (
@@ -50,6 +51,15 @@ const DECAL: (&[u8], &CStr) = (
 const ASPHALT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_asphalt.spv")),
     c"fs_asphalt",
+);
+/// The pass after the scene: fog, tonemap and grading, once a pixel.
+const POST_VERT: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_post.spv")),
+    c"vs_post",
+);
+const POST: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_post.spv")),
+    c"fs_post",
 );
 
 /// The pipelines, in the order they draw.
@@ -370,6 +380,12 @@ pub struct ZoneRenderer {
     lamp_layout: vk::DescriptorSetLayout,
     lamp_set: vk::DescriptorSet,
     lamp_buffers: Option<[Buffer; 4]>,
+    /// The pass after the scene ([`ZoneRenderer::post`]): its pipeline, and its set
+    /// (the scene's light and depth), with the views it was last written with.
+    post_pipeline: vk::Pipeline,
+    post_layout: vk::DescriptorSetLayout,
+    post_set: vk::DescriptorSet,
+    post_inputs: Mutex<Option<Inputs>>,
     sampler: vk::Sampler,
     pool: vk::DescriptorPool,
     /// One per combination of images the draws use ([`ImageSet`]).
@@ -439,7 +455,8 @@ impl ZoneRenderer {
     /// partition), and the ground's detail layers' textures `detail` (one per
     /// [`Scene::detail`]) and their far detail maps `far` (one per
     /// [`crate::scene::far_maps`]), and makes the pipelines for drawing into
-    /// `color_format`. The scene's textures load in the order of their indices in
+    /// `color_format` (the scene's draws into [`LIGHT_FORMAT`], the pass after them
+    /// into `color_format`). The scene's textures load in the order of their indices in
     /// `order` (the packs' order, for a disk's sake), then those it leaves out in the
     /// scene's order. A texture that can't be loaded or sampled is drawn grey, a
     /// detail layer's left out, and listed in `missing`.
@@ -465,6 +482,10 @@ impl ZoneRenderer {
             lamp_layout: vk::DescriptorSetLayout::null(),
             lamp_set: vk::DescriptorSet::null(),
             lamp_buffers: None,
+            post_pipeline: vk::Pipeline::null(),
+            post_layout: vk::DescriptorSetLayout::null(),
+            post_set: vk::DescriptorSet::null(),
+            post_inputs: Mutex::new(None),
             sampler: vk::Sampler::null(),
             pool: vk::DescriptorPool::null(),
             sets: Vec::new(),
@@ -593,7 +614,14 @@ impl ZoneRenderer {
                 None,
             )?
         };
-        let set_layouts = [r.set_layout, r.look_layout, r.lamp_layout];
+        let post_bindings = [image(0), image(1)];
+        r.post_layout = unsafe {
+            d.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&post_bindings),
+                None,
+            )?
+        };
+        let set_layouts = [r.set_layout, r.look_layout, r.lamp_layout, r.post_layout];
         r.layout = unsafe {
             d.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -612,8 +640,9 @@ impl ZoneRenderer {
         .into_iter()
         .enumerate()
         {
-            r.pipelines[at] = pipeline(gpu, r.layout, color_format, fragment, pass)?;
+            r.pipelines[at] = pipeline(gpu, r.layout, LIGHT_FORMAT, fragment, pass)?;
         }
+        r.post_pipeline = post_pipeline(gpu, r.layout, color_format)?;
 
         // Grey (0.5, as linear values) for what has no texture.
         let grey = Mip {
@@ -693,8 +722,9 @@ impl ZoneRenderer {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                // Each set's images, the grading's and the fogs' gradients.
-                descriptor_count: count * 12 + 2,
+                // Each set's images, the grading's and the fogs' gradients, and
+                // the scene's light and depth for the pass after.
+                descriptor_count: count * 12 + 4,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
@@ -712,7 +742,7 @@ impl ZoneRenderer {
         r.pool = unsafe {
             d.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(count + 2)
+                    .max_sets(count + 3)
                     .pool_sizes(&sizes),
                 None,
             )?
@@ -844,13 +874,14 @@ impl ZoneRenderer {
             Buffer::upload(gpu, usage, bytemuck::cast_slice(&fogs))?,
             Buffer::upload(gpu, usage, bytemuck::cast_slice(local))?,
         ];
-        let layouts = [r.lamp_layout];
-        r.lamp_set = unsafe {
-            d.allocate_descriptor_sets(
+        let layouts = [r.lamp_layout, r.post_layout];
+        [r.lamp_set, r.post_set] = unsafe {
+            let sets = d.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(r.pool)
                     .set_layouts(&layouts),
-            )?[0]
+            )?;
+            [sets[0], sets[1]]
         };
         for (binding, b) in [0, 1, 3, 5].into_iter().zip(&buffers) {
             let info = [vk::DescriptorBufferInfo::default()
@@ -1149,6 +1180,8 @@ impl ZoneRenderer {
         }
     }
 
+    /// Records the scene's draws, giving their exposed light (fog, tonemap and
+    /// grading come after, in [`Self::post`]).
     pub fn record(
         &self,
         cmd: vk::CommandBuffer,
@@ -1157,42 +1190,9 @@ impl ZoneRenderer {
         light: &Light,
     ) {
         let d = &self.gpu.device;
-        let [s, l, k] = [light.sun, light.sun_light, light.sky];
-        let (first, second, share) = light.grade;
-        let times = (first.min(3) + 4 * second.min(3)) as f32;
-        let share = if share.is_finite() {
-            share.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let push = Push {
-            view_proj: camera.view_proj(),
-            eye: [camera.origin[0], camera.origin[1], camera.origin[2], times],
-            sun: [s[0], s[1], s[2], share],
-            sun_light: [l[0], l[1], l[2], light.ground],
-            sky: [k[0], k[1], k[2], light.lamps],
-        };
+        let push = push(camera.view_proj(), camera, light);
         unsafe {
-            d.cmd_set_viewport(
-                cmd,
-                0,
-                &[vk::Viewport {
-                    x: 0.0,
-                    y: 0.0,
-                    width: extent.width as f32,
-                    height: extent.height as f32,
-                    min_depth: 0.0,
-                    max_depth: 1.0,
-                }],
-            );
-            d.cmd_set_scissor(
-                cmd,
-                0,
-                &[vk::Rect2D {
-                    offset: vk::Offset2D::default(),
-                    extent,
-                }],
-            );
+            whole(d, cmd, extent);
             let Some(
                 [
                     positions,
@@ -1304,6 +1304,135 @@ impl ZoneRenderer {
             }
         }
     }
+    /// The pass after the scene, inside the rendering [`crate::frame::Layers::record`]
+    /// begins after it: each pixel the scene drew, read from `inputs`, fogged,
+    /// tonemapped and graded as `light` has it from `camera`, into the target; where
+    /// it drew nothing is left for the sky.
+    pub fn post(
+        &self,
+        cmd: vk::CommandBuffer,
+        camera: &Camera,
+        extent: vk::Extent2D,
+        light: &Light,
+        inputs: Inputs,
+    ) {
+        // Nothing to draw: every pixel is the sky's. Its sets 0 and 1 are needed too:
+        // it reads none of theirs, but Intel's driver reads every set its layout has
+        // when it draws, and crashes on one never bound.
+        let (Some(&images), false) = (
+            self.sets.first(),
+            self.look_set == vk::DescriptorSet::null(),
+        ) else {
+            return;
+        };
+        let d = &self.gpu.device;
+        let mut written = lock(&self.post_inputs);
+        if *written != Some(inputs) {
+            // A frame still in flight may read the set: rewritten only once none is
+            // (new views come with a new size or target, rarely).
+            if written.is_some() {
+                self.gpu.wait_idle();
+            }
+            let views = [
+                (0, inputs.light, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+                (
+                    1,
+                    inputs.depth,
+                    vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                ),
+            ];
+            for (binding, view, layout) in views {
+                let info = [vk::DescriptorImageInfo::default()
+                    .image_view(view)
+                    .image_layout(layout)];
+                let write = vk::WriteDescriptorSet::default()
+                    .dst_set(self.post_set)
+                    .dst_binding(binding)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&info);
+                unsafe { d.update_descriptor_sets(&[write], &[]) };
+            }
+            *written = Some(inputs);
+        }
+        drop(written);
+        // The rays to the pixels, not the matrix (fs_post): the point comes back
+        // relative to the eye, where f32 keeps its precision far from the origin.
+        let [f, r, u] = camera.axes();
+        let [tx, ty] = camera.tangents();
+        let rays = [
+            [f[0], f[1], f[2], 0.0],
+            [r[0] * tx, r[1] * tx, r[2] * tx, 0.0],
+            [u[0] * ty, u[1] * ty, u[2] * ty, 0.0],
+            [camera.z_near, 0.0, 0.0, 0.0],
+        ];
+        let push = push(rays, camera, light);
+        unsafe {
+            whole(d, cmd, extent);
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.post_pipeline);
+            d.cmd_push_constants(
+                cmd,
+                self.layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytemuck::bytes_of(&push),
+            );
+            d.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.layout,
+                0,
+                &[images, self.look_set, self.lamp_set, self.post_set],
+                &[0],
+            );
+            d.cmd_draw(cmd, 3, 1, 0, 0);
+        }
+    }
+}
+
+/// What the zone's shaders are pushed: `view_proj` (the scene's matrix, or the post
+/// pass's rays), the eye, and `light` with its grading.
+fn push(view_proj: [[f32; 4]; 4], camera: &Camera, light: &Light) -> Push {
+    let [s, l, k] = [light.sun, light.sun_light, light.sky];
+    let (first, second, share) = light.grade;
+    let times = (first.min(3) + 4 * second.min(3)) as f32;
+    let share = if share.is_finite() {
+        share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Push {
+        view_proj,
+        eye: [camera.origin[0], camera.origin[1], camera.origin[2], times],
+        sun: [s[0], s[1], s[2], share],
+        sun_light: [l[0], l[1], l[2], light.ground],
+        sky: [k[0], k[1], k[2], light.lamps],
+    }
+}
+
+/// Sets the viewport and scissor to the whole of `extent`.
+unsafe fn whole(d: &ash::Device, cmd: vk::CommandBuffer, extent: vk::Extent2D) {
+    unsafe {
+        d.cmd_set_viewport(
+            cmd,
+            0,
+            &[vk::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: extent.width as f32,
+                height: extent.height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            }],
+        );
+        d.cmd_set_scissor(
+            cmd,
+            0,
+            &[vk::Rect2D {
+                offset: vk::Offset2D::default(),
+                extent,
+            }],
+        );
+    }
 }
 
 fn hex(guid: &[u8; 16]) -> String {
@@ -1323,6 +1452,9 @@ impl Drop for ZoneRenderer {
             d.destroy_descriptor_set_layout(self.set_layout, None);
             d.destroy_descriptor_set_layout(self.look_layout, None);
             d.destroy_descriptor_set_layout(self.lamp_layout, None);
+            d.destroy_pipeline(self.post_pipeline, None);
+
+            d.destroy_descriptor_set_layout(self.post_layout, None);
             d.destroy_sampler(self.sampler, None);
         }
     }
@@ -1474,6 +1606,78 @@ fn pipeline(
         .src_alpha_blend_factor(vk::BlendFactor::ZERO)
         .dst_alpha_blend_factor(vk::BlendFactor::ONE)
         .alpha_blend_op(vk::BlendOp::ADD)];
+    let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let color_formats = [color_format];
+    let mut rendering = vk::PipelineRenderingCreateInfo::default()
+        .color_attachment_formats(&color_formats)
+        .depth_attachment_format(DEPTH_FORMAT);
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&assembly)
+        .viewport_state(&viewport)
+        .rasterization_state(&raster)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth)
+        .color_blend_state(&blend)
+        .dynamic_state(&dynamic)
+        .layout(layout)
+        .push_next(&mut rendering);
+    let made = unsafe { d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    unsafe {
+        d.destroy_shader_module(vs, None);
+        d.destroy_shader_module(fs, None);
+    }
+    Ok(made.map_err(|(_, e)| Error::from(e))?[0])
+}
+
+/// The pass after the scene: one triangle over the screen, no vertex input, at depth
+/// 0 tested less than the scene's (reversed depth: only where it drew), not written,
+/// into `color_format` unblended.
+fn post_pipeline(
+    gpu: &Gpu,
+    layout: vk::PipelineLayout,
+    color_format: vk::Format,
+) -> Result<vk::Pipeline> {
+    let d = &gpu.device;
+    let vs = shader_module(gpu, POST_VERT.0)?;
+    let fs = match shader_module(gpu, POST.0) {
+        Ok(fs) => fs,
+        Err(e) => {
+            unsafe { d.destroy_shader_module(vs, None) };
+            return Err(e);
+        }
+    };
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(vs)
+            .name(POST_VERT.1),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(fs)
+            .name(POST.1),
+    ];
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let raster = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(false)
+        .depth_compare_op(vk::CompareOp::LESS);
+    let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA)];
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);

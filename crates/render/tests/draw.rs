@@ -112,7 +112,11 @@ fn middle_of(
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     (pixel(&rgba, W / 2, H / 2), renderer.missing.clone())
 }
@@ -157,7 +161,11 @@ fn a_mesh_is_lit_by_its_own_normals() {
     // Turned 60 degrees from it: half the sun, the same sky.
     let s = 60f32.to_radians();
     let (turned, _) = middle(grey_facing([s.sin(), 0.0, -s.cos()]), no_texture);
-    assert_eq!((flat, turned), ([213, 213, 215, 255], [184, 184, 188, 255]));
+    // Within a step of 8 bits: the scene's light is kept in a float format whose
+    // rounding moves a channel by up to one (resource.rs, LIGHT_FORMAT).
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 1);
+    assert!(near(flat, [213, 213, 215, 255]), "{flat:?}");
+    assert!(near(turned, [184, 184, 188, 255]), "{turned:?}");
     // Pointing to the side not seen: turned to the side seen.
     assert_eq!(middle(grey_facing([0.0, 0.0, 1.0]), no_texture).0, flat);
 }
@@ -320,7 +328,11 @@ fn turned_halves(shading: Shading) -> [u8; 4] {
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     pixel(&rgba, W / 2, H / 2)
 }
@@ -377,7 +389,11 @@ fn draws_a_placed_mesh_where_the_camera_sees_it() {
     // Straight at it: the middle is lit grey, a corner is the black background.
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     let middle = pixel(&rgba, W / 2, H / 2);
     assert!(middle[0] > 40 && middle[3] == 255, "middle {middle:?}");
@@ -386,7 +402,11 @@ fn draws_a_placed_mesh_where_the_camera_sees_it() {
     // Turned away: nothing.
     let away = Camera::new([0.0; 3], 180.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &away, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &away, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &away, extent, &LIGHT, inputs),
+        )
         .unwrap();
     assert!(rgba.chunks(4).all(|p| p == [0, 0, 0, 255]));
 }
@@ -423,7 +443,11 @@ fn a_mesh_is_graded_by_the_two_times_luts_blended() {
     let mut at = |grade| {
         let light = Light { grade, ..LIGHT };
         let rgba = target
-            .render(|cmd| renderer.record(cmd, &camera, extent, &light))
+            .render_layered(
+                |_| {},
+                |cmd| renderer.record(cmd, &camera, extent, &light),
+                |cmd, inputs| renderer.post(cmd, &camera, extent, &light, inputs),
+            )
             .unwrap();
         pixel(&rgba, W / 2, H / 2)
     };
@@ -472,9 +496,10 @@ fn a_placed_instance_is_drawn_and_culled_where_it_is_moved() {
         let moves = renderer.take_moves();
         let renderer = &*renderer;
         let rgba = target
-            .render_after(
+            .render_layered(
                 |cmd| renderer.upload_moves(cmd, &moves),
                 |cmd| renderer.record(cmd, camera, extent, &LIGHT),
+                |cmd, inputs| renderer.post(cmd, camera, extent, &LIGHT, inputs),
             )
             .unwrap();
         pixel(&rgba, W / 2, H / 2)[0] > 40
@@ -579,14 +604,15 @@ fn decals_blend_over_what_is_under_them() {
     let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
     // Listed before the road it lies on, a decal is still drawn over it: half blue
     // paint (the texture's alpha, weighted by select, times the opacity) over grey,
-    // blended in linear light (half of 213 in sRGB is 156).
+    // blended in the scene's light before the tonemap (half the red light, 213 down
+    // to 175).
     let (m, missing) = middle_of(
         |g| vec![textured(1, blue_paint(0.5))(g), grey(g)],
         |_| Ok(bc1(0x37, RED)),
     );
     assert_eq!(missing, []);
     assert!(
-        m[2] > m[0] + 40 && m[0] < plain[0] - 40 && m[0] > 20,
+        m[2] > m[0] + 40 && m[0] < plain[0] - 30 && m[0] > 20,
         "middle {m:?}, grey {plain:?}"
     );
     // Opaque paint hides the grey.
@@ -657,7 +683,11 @@ fn an_empty_scene_draws_nothing() {
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     assert!(rgba.chunks(4).all(|p| p == [0, 0, 0, 255]));
 }
@@ -706,7 +736,11 @@ fn ground_row_far(
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     let row = (0..W).map(|x| pixel(&rgba, x, H / 2)).collect();
     (row, renderer.missing.clone())
@@ -981,7 +1015,11 @@ fn asphalt_over_ground(shoulder: [u8; 8], mask: [u8; 8], normal: [u8; 4], framed
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     pixel(&rgba, W / 2, H / 2)
 }
@@ -1075,7 +1113,11 @@ fn lod_middle(z: f32) -> [u8; 4] {
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     pixel(&rgba, W / 2, H / 2)
 }
@@ -1133,7 +1175,11 @@ fn fogged(
     let extent = target.color.extent;
     let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
     let rgba = target
-        .render(|cmd| renderer.record(cmd, &camera, extent, &LIGHT))
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
         .unwrap();
     (pixel(&rgba, W / 2, H / 2), renderer.missing.clone())
 }
