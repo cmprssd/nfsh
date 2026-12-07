@@ -31,6 +31,27 @@ pub const AIR: f32 = 1.225;
 /// review: a road tyre's; the tuning's `RollingResistanceScalarVSpeed` scales a base
 /// not yet found).
 pub const ROLLING: f32 = 0.015;
+/// A burst tyre's wheel on its rim against the asphalt, as Heat's material grid relates
+/// the wheels' rim material and the asphalt ([`frostbite::rim::Rim::read`], FORMATS
+/// "Burst tyres"; a store test checks these against it): its grip along and across, of
+/// a tyre's, and its drag (`MinDrag` 9 to `MaxDrag` 12 from 0 to 15 degrees of slip)
+/// read as hundredths of its load (decided by Claude, pending review: the units
+/// aren't in the data).
+pub const RIM_GRIP: [f32; 2] = [0.2, 0.3];
+pub const RIM_DRAG: [[f32; 2]; 2] = [[9.0, 0.0], [12.0, 15.0]];
+/// How long a burst tyre takes to reinflate, seconds (decided by Claude, pending
+/// review: Heat's tyres reinflate, its reinflatable-tyres items cutting the time by
+/// 0.4 and 0.8, but the base time isn't in the data read).
+pub const REINFLATE: f32 = 15.0;
+
+/// A burst tyre's drag at slip angle `angle` degrees, of its load: [`RIM_DRAG`]'s
+/// straight line, held at its ends.
+pub fn rim_drag(angle: f32) -> f32 {
+    let [[d0, a0], [d1, a1]] = RIM_DRAG;
+    let t = ((angle.abs() - a0) / (a1 - a0)).clamp(0.0, 1.0);
+    (d0 + (d1 - d0) * t) / 100.0
+}
+
 /// Below this speed, in m/s, the car counts as stopped: the brake held then selects
 /// reverse, and the throttle first gear.
 pub const STOPPED: f32 = 0.5;
@@ -1406,6 +1427,9 @@ pub struct Car {
     pub spin: [f32; 4],
     /// Each tyre's slip angle at the last step, degrees, in the same order.
     pub slip: [f32; 4],
+    /// Seconds until each tyre, burst, is whole again (0 whole), in the same order:
+    /// a burst one rolls on its rim ([`RIM_GRIP`], [`rim_drag`]).
+    pub burst: [f32; 4],
     /// The fastest a point of the car closed on a wall and on a car, m/s, and slid
     /// along a wall, since this was last taken ([`Driving::take_blow`]): what a blow
     /// and a scrape sound by.
@@ -1454,8 +1478,35 @@ impl Car {
             rpm: 0.0,
             spin: [0.0; 4],
             slip: [0.0; 4],
+            burst: [0.0; 4],
             blow: Blows::default(),
         }
+    }
+
+    /// Where each wheel of the car `h` meets the ground on the level, x and z, front
+    /// left, front right, rear left, rear right.
+    pub fn wheel_points(&self, h: &Handling) -> [[f32; 2]; 4] {
+        let wheels = Wheels::of(h, self.speed.abs() / MPH);
+        let (f, r) = self.axes();
+        wheels.at.map(|[x, z]| {
+            [
+                self.position[0] + f[0] * z + r[0] * x,
+                self.position[2] + f[2] * z + r[2] * x,
+            ]
+        })
+    }
+
+    /// Bursts tyre `k` (front left, front right, rear left, rear right), to reinflate
+    /// in [`REINFLATE`] seconds; whether it was whole.
+    pub fn burst_tyre(&mut self, k: usize) -> bool {
+        let Some(b) = self.burst.get_mut(k) else {
+            return false;
+        };
+        let whole = *b == 0.0;
+        if whole {
+            *b = REINFLATE;
+        }
+        whole
     }
 
     /// The car's forward and right directions on the level.
@@ -1531,6 +1582,9 @@ impl Car {
         let turn = STEER_RATE * dt;
         self.steer += (wanted - self.steer).clamp(-turn, turn);
 
+        for b in &mut self.burst {
+            *b = (*b - dt).max(0.0);
+        }
         let m = h.mass;
         let mph = u.abs() / MPH;
         let wheels = Wheels::of(h, mph);
@@ -1564,24 +1618,29 @@ impl Car {
                 p.rear_brake.at(mph)
             } * LB_FT;
             let tyre = &p.tyres[axle];
+            // A burst tyre's wheel grips as its rim does and drags.
+            let burst = self.burst[k] > 0.0;
+            let [rim_long, rim_lat] = if burst { RIM_GRIP } else { [1.0, 1.0] };
+            let rim = if burst { rim_drag(angle) * load } else { 0.0 };
             // The anti-lock lets the brake take what the engine's friction and
             // the rolling leave of the tyre's most.
-            let other = friction * drive_share / r + ROLLING * load;
-            let brake = (stop * brake / r).min((tyre.most(angle, true) * load - other).max(0.0));
+            let other = friction * drive_share / r + ROLLING * load + rim;
+            let most = tyre.most(angle, true) * rim_long * load;
+            let brake = (stop * brake / r).min((most - other).max(0.0));
             let resist = brake + other;
             let quarter = m / 4.0;
             let resist = resist.min(quarter * along.abs() / dt);
             let wanted = engine * drive_share / r - sign(along) * resist;
             let braking = along != 0.0 && sign(wanted) == -sign(along);
             let (long, spin) = if load > 0.0 {
-                let slip = tyre.along(wanted / load, angle, braking);
-                (sign(wanted) * slip.grip * load, slip.spin)
+                let slip = tyre.along(wanted / (load * rim_long), angle, braking);
+                (sign(wanted) * slip.grip * rim_long * load, slip.spin)
             } else {
                 (0.0, 0.0)
             };
             self.spin[k] = spin;
             self.slip[k] = angle;
-            let grip = tyre.across(angle, spin, braking) * load;
+            let grip = tyre.across(angle, spin, braking) * rim_lat * load;
             let lateral = -sign(angle) * grip.min(quarter * across.abs() / dt);
             // Back to the car's frame, and its turn about the centre of mass.
             let (ff, fr) = (long * cd - lateral * sd, long * sd + lateral * cd);
@@ -2690,6 +2749,52 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_burst_tyre_rolls_on_its_rim_until_it_reinflates() {
+        // The wheels where the car is: front left at its left front.
+        let h = gtr();
+        let car = Car::new([10.0, 0.0, 20.0], 0.0);
+        let w = car.wheel_points(&h);
+        assert!(w[0][0] < 10.0 && w[1][0] > 10.0 && w[0][1] > 20.0 && w[2][1] < 20.0);
+        // Cornering on four rims: the rims' 0.3 of the tyres' grip across holds it to
+        // well under the whole tyres' g, and it slides.
+        let right = Input {
+            steer: 1.0,
+            ..Input::default()
+        };
+        let (whole_g, _, _) = corner(25.0, right, 2.0);
+        let h = gtr();
+        let mut car = Car::new([0.0; 3], 0.0);
+        (car.speed, car.gear, car.burst) = (25.0, 3, [REINFLATE; 4]);
+        let mut g = 0.0f32;
+        for _ in 0..(2.0 / TICK) as usize {
+            car.step(&h, right, TICK);
+            g = g.max(car.accel[1].abs() / G);
+        }
+        assert!(g < 0.3 * 2.3 && g < whole_g / 2.0, "{g} against {whole_g}");
+        // Braking on them stops it later; coasting, their drag slows it sooner.
+        let stop = |burst: [f32; 4], input: Input, seconds: f32| {
+            let mut car = Car::new([0.0; 3], 0.0);
+            (car.speed, car.gear, car.burst) = (25.0, 3, burst);
+            run(&mut car, input, seconds);
+            car.speed
+        };
+        let brake = held(false, true, false, false);
+        let rims = [REINFLATE; 4];
+        assert!(stop(rims, brake, 1.0) > stop([0.0; 4], brake, 1.0) + 5.0);
+        let coast = Input::default();
+        assert!(stop(rims, coast, 1.0) < stop([0.0; 4], coast, 1.0) - 0.5);
+        assert!((rim_drag(0.0), rim_drag(7.5), rim_drag(40.0)) == (0.09, 0.105, 0.12));
+        // A burst tyre isn't burst again, and is whole after REINFLATE seconds.
+        let mut car = Car::new([0.0; 3], 0.0);
+        assert!(car.burst_tyre(1) && !car.burst_tyre(1) && !car.burst_tyre(4));
+        assert_eq!(car.burst, [0.0, REINFLATE, 0.0, 0.0]);
+        run(&mut car, Input::default(), REINFLATE - 1.0);
+        assert!(car.burst[1] > 0.0);
+        run(&mut car, Input::default(), 1.0 + TICK);
+        assert_eq!(car.burst, [0.0; 4]);
+    }
+
+    #[test]
     fn released_the_car_runs_straight_and_a_slide_dies_away() {
         // Thrown sideways at 20 m/s, the tyres take the slide out and it settles.
         let mut car = Car::new([0.0; 3], 0.0);
@@ -3781,6 +3886,20 @@ pub(crate) mod tests {
             }
             .sends()
         );
+    }
+
+    /// A burst tyre's rim grips and drags as Heat's material grid relates the rim and
+    /// the asphalt, from the store `NFSH_STORE` points at.
+    #[test]
+    fn the_rim_is_heats() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let rim = frostbite::rim::Rim::read(&store).unwrap();
+        assert_eq!((rim.grip, rim.drag), (RIM_GRIP, RIM_DRAG));
+        assert!((rim.rolling - 0.01).abs() < 1e-6, "{}", rim.rolling);
     }
 
     /// Heat's own tables, from the store `NFSH_STORE` points at: by night the chase

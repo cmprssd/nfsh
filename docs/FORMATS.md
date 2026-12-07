@@ -2617,6 +2617,39 @@ spots the level places, not where the player happens to be.
   `SpikestripRoadblockSpawnProbability`. By night: 1 for entry 0 (no pursuit), 0.1 for
   entries 1 to 4, 0.2 for 5 to 9, the same for the three kinds. By day: 0 throughout.
 
+## Burst tyres
+
+Worked out 2026-12-07; `frostbite::rim` reads it. A spike strip bursts a tyre and the
+wheel rolls on its rim until the tyre reinflates.
+
+- **The rim's material**: every car's wheels take `vehicles/tuning/defaulttuning/
+  defaultwheelconfigfront` and `…rear` (`RaceWheelConfigData`, imported by the car's
+  `RaceWheelComponentData`s), whose `RimMaterialPair` packs 0x703488: material 52 with
+  modifier 7 (flag 0x08). Its tyres' `GripWheelMaterialPair`s, one per upgrade level,
+  carry modifiers 101 to 113 (116 offroad).
+- **Its grip**: the material grid (see "Terrain") relates the wheels' modifier rows to
+  the ground's modifier rows in `InteractionGrid`, each item's
+  `PhysicsPropertyProperties` holding a `RaceTirePropertyRelationPhysicsData`:
+  `SurfaceGripLong`, `SurfaceGripLat`, `RollingResistance`, `MinDrag` at
+  `SlipAngleForMinDrag` to `MaxDrag` at `SlipAngleForMaxDrag`, `VelocityDrag`,
+  speed-limiting drag, rumble and camera noise, `IsOffroad`. Against the asphalt's
+  modifier (97): the rim grips 0.2 along and 0.3 across, rolls at 0.01, drags 9 to 12
+  from 0 to 15 degrees (`VelocityDrag` 1.5); a road tyre (modifier 101) grips 1.05 and
+  1.05, rolls at 0.008 and drags 0 to 4 from 7 to 25 degrees. The drags' unit isn't
+  given. (The rim against the asphalt's material, 14, gives 0.85 and 0.65; the tyres
+  have no relation with materials, only with modifiers, so the modifier's is taken.)
+- **Reinflating**: Heat's tyres reinflate (sounds `audio/cars/tires/1_hashtag/flat/
+  wheel_burstandreinflate`, `spikestrip_tirereinflate`); the reinflatable-tyres items
+  (`items/specialitems/passiveitems/tirereinflate/tirereinflate_1`, `_2`,
+  `TireReinflateTimeItemData`) cut the time by `TireReinflateTimeScalarReduction` 0.4
+  and 0.8. The base time wasn't found in any ebx (a search of every one for
+  "inflat").
+- **Elsewhere**: each car's `FxComponentData` names a `TireBurstEffect`
+  (`fx/nfs16/car/collisions/fx_spikestrip_hit`) and
+  `SpeedScalarForFrontWheelTireBurstEffects` (0.8); the chase camera has
+  `race/cameras/subbehaviours/chasecamera_bursttiresshake`; the spike strip prop
+  (`prop_metalspikes_01`) is a static mesh, about 0.97 m wide and 0.28 m high.
+
 ## Damage
 
 Worked out 2026-12-05; `frostbite::damage` reads it. A car is worn by blows read off a

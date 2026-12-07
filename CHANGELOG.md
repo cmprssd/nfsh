@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.117.0] - 2026-12-07
+
+### Added
+
+- **Spike strips**: a raised spike strip roadblock bursts each tyre that rolls over
+  it, and the wheel rolls on its rim, with the grip Heat's material grid gives a rim on
+  asphalt (0.2 along, 0.3 across) and its drag, until the tyre reinflates 15 s later.
+- `nfsh ebx STORE GLOB TEXT` searches every matching ebx for a text.
+
 ## [0.116.0] - 2026-12-07
 
 ### Added

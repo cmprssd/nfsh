@@ -50,6 +50,42 @@ pub fn run(dir: &Path, name: &str) -> Result<String> {
     text(&p, &names)
 }
 
+/// Each ebx matching `glob` whose text holds `needle` (ignoring case): its name, then
+/// each such line with its instance's line above it, to find which assets carry a field.
+pub fn search(dir: &Path, glob: &str, needle: &str) -> Result<String> {
+    let store = Store::open(dir)?;
+    let mut entries = store.entries()?;
+    let needle = needle.to_lowercase();
+    let mut out = String::new();
+    for name in list(&store, glob).lines() {
+        let Some(asset) = store.ebx(name) else {
+            continue;
+        };
+        // A partition that doesn't read or print is skipped: the search goes on.
+        let Ok(data) = entries.read(asset.location) else {
+            continue;
+        };
+        let Ok(p) = Partition::parse(&data) else {
+            continue;
+        };
+        let Ok(body) = text(&p, &[]) else { continue };
+        let mut instance = "";
+        let mut hits = String::new();
+        for line in body.lines() {
+            if line.starts_with("instance ") {
+                instance = line;
+            } else if line.to_lowercase().contains(&needle) {
+                let _ = writeln!(hits, "  {instance}\n  {line}");
+                instance = "";
+            }
+        }
+        if !hits.is_empty() {
+            let _ = write!(out, "{name}\n{hits}");
+        }
+    }
+    Ok(out)
+}
+
 /// Whether `name` matches `glob`, ignoring case: `*` stands for any run of characters.
 fn matches(glob: &str, name: &str) -> bool {
     let (glob, name) = (glob.to_lowercase(), name.to_lowercase());
