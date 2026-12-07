@@ -1,15 +1,20 @@
 //! The player's career: bank, rep and the cars owned, kept in nfsh's own small save
 //! file (`~/.nfsh/career.txt`, or `$NFSH_SAVE`) and earned by Heat's progression
 //! values ([`frostbite::progression`]): a race finished pays its level's bank and rep,
-//! an escape its level's rep, a bust costs the base fine.
+//! an escape its level's rep, a bust costs the base fine. By night the heat carries from
+//! one pursuit to the next and an escape's rep waits unbanked, banked with the heat
+//! level's bonus at a safehouse (`nfsh career STORE bank`) or when the night ends, and
+//! lost to a bust ([`Career::escaped`], [`Career::bank`], [`Career::busted`]).
 //!
 //! The file is text, one `key value` a line (`bank 11000`, `rep 1000`, `car
-//! car_nissan_gtr_2017`, `driven car_nissan_gtr_2017`); written whole to a temporary file and renamed over the old
+//! car_nissan_gtr_2017`, `driven car_nissan_gtr_2017`, and by night `heat 3400` and
+//! `unbanked 1200`); written whole to a temporary file and renamed over the old
 //! one, so a crash mid-write leaves the last save. A file that can't be read starts a
 //! new career, saying so, and is kept beside as `.bad` rather than overwritten.
 
 use std::path::{Path, PathBuf};
 
+use frostbite::heat::Heat;
 use frostbite::progression::{Offer, Payout, Progression};
 
 /// What a career holds.
@@ -21,6 +26,10 @@ pub struct Save {
     pub cars: Vec<String>,
     /// The car last driven, if one was.
     pub driven: Option<String>,
+    /// The heat score the night's pursuits have built, carried into the next one.
+    pub heat: i64,
+    /// The night's rep not yet banked.
+    pub unbanked: i64,
 }
 
 /// The longest save file read: a few hundred cars at most.
@@ -34,6 +43,8 @@ impl Save {
             rep: 0,
             cars: vec![car.to_string()],
             driven: None,
+            heat: 0,
+            unbanked: 0,
         }
     }
 
@@ -124,13 +135,18 @@ impl Save {
         if let Some(d) = &self.driven {
             s += &format!("driven {d}\n");
         }
+        if self.heat > 0 || self.unbanked > 0 {
+            s += &format!("heat {}\nunbanked {}\n", self.heat, self.unbanked);
+        }
         s
     }
 
     /// Parses a save; any line it doesn't understand, a negative or missing bank or
-    /// rep, or no car, is an error.
+    /// rep, a negative heat or unbanked rep, or no car, is an error (no heat or
+    /// unbanked rep is none).
     pub fn parse(text: &str) -> Result<Self, String> {
         let (mut bank, mut rep, mut cars, mut driven) = (None, None, Vec::new(), None);
+        let (mut heat, mut unbanked) = (0, 0);
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -147,6 +163,17 @@ impl Save {
                     }
                     *(if key == "bank" { &mut bank } else { &mut rep }) = Some(v);
                 }
+                "heat" | "unbanked" => {
+                    let v: i64 = value.parse().map_err(|_| bad())?;
+                    if v < 0 {
+                        return Err(bad());
+                    }
+                    *(if key == "heat" {
+                        &mut heat
+                    } else {
+                        &mut unbanked
+                    }) = v;
+                }
                 "car" if is_name(value) => cars.push(value.to_string()),
                 "driven" if is_name(value) => driven = Some(value.to_string()),
                 _ => return Err(bad()),
@@ -158,6 +185,8 @@ impl Save {
                 rep,
                 cars,
                 driven,
+                heat,
+                unbanked,
             }),
             _ => Err("bank, rep or a car missing".into()),
         }
@@ -255,11 +284,13 @@ pub fn grouped(n: i64) -> String {
     s
 }
 
-/// A career being played: the save, where it is kept, and Heat's values.
+/// A career being played: the save, where it is kept, and Heat's values (its heat
+/// values, if read: without them a night's rep banks with no bonus).
 pub struct Career {
     pub save: Save,
     pub path: Option<PathBuf>,
     pub progression: Progression,
+    pub heat: Option<Heat>,
 }
 
 impl Career {
@@ -282,23 +313,79 @@ impl Career {
         self.earn(pay, &what)
     }
 
-    /// A pursuit escaped at heat `heat`: `rep` banked (the escape's and the heat score
-    /// converted, [`crate::pursuit::Pursuit::escape_rep`]), no bank.
-    pub fn escaped(&mut self, rep: i64, heat: u32) -> String {
-        self.earn(Payout { bank: 0, rep }, &format!("escaped at heat {heat}"))
+    /// A pursuit escaped at heat `heat` with its heat score at `score`, earning `rep`
+    /// (the escape's and the heat built converted,
+    /// [`crate::pursuit::Pursuit::escape_rep`]), no bank. By day it is banked now; by
+    /// `night` it waits unbanked and the heat score is carried into the next pursuit,
+    /// both banked at a safehouse or the night's end ([`Career::bank`]).
+    pub fn escaped(&mut self, rep: i64, score: i64, heat: u32, night: bool) -> String {
+        if !night {
+            return self.earn(Payout { bank: 0, rep }, &format!("escaped at heat {heat}"));
+        }
+        self.save.unbanked = self.save.unbanked.saturating_add(rep.max(0));
+        self.save.heat = score.max(0);
+        let mut line = format!(
+            "career: escaped at heat {heat}: rep {:+} unbanked = {}, heat {} carried \
+             (x{} when banked)",
+            rep.max(0),
+            self.save.unbanked,
+            self.save.heat,
+            self.multiplier()
+        );
+        if let Some(e) = self.keep() {
+            line += &format!("; {e}");
+        }
+        line
+    }
+
+    /// The heat level the night's carried heat has reached.
+    pub fn night_level(&self) -> u32 {
+        self.heat.as_ref().map_or(1, |h| h.level(self.save.heat))
+    }
+
+    /// The multiplier the night's rep banks at, as Heat shows it (`1.5`).
+    pub fn multiplier(&self) -> f32 {
+        1.0 + self
+            .heat
+            .as_ref()
+            .map_or(0.0, |h| h.bonus(self.night_level()))
+    }
+
+    /// Banks the night (`why`: at a safehouse, at the night's end): the unbanked rep
+    /// with the carried heat level's bonus ([`Heat::banked`]) into the rep, and the
+    /// heat back to none. None when there is nothing to bank.
+    pub fn bank(&mut self, why: &str) -> Option<String> {
+        if self.save.heat == 0 && self.save.unbanked == 0 {
+            return None;
+        }
+        let (unbanked, level) = (self.save.unbanked, self.night_level());
+        let rep = (self.heat.as_ref()).map_or(unbanked, |h| h.banked(unbanked, level));
+        self.save.heat = 0;
+        self.save.unbanked = 0;
+        Some(self.earn(
+            Payout { bank: 0, rep },
+            &format!("banked {why}, {unbanked} rep at heat {level}"),
+        ))
     }
 
     /// Busted at heat `heat`: the base fine times the heat level
-    /// ([`frostbite::heat::Heat::fine`]), as far as the bank goes; the heat built is lost.
+    /// ([`frostbite::heat::Heat::fine`]), as far as the bank goes; the heat built and the
+    /// night's unbanked rep are lost.
     pub fn busted(&mut self, heat: u32) -> String {
         let fine =
             frostbite::heat::Heat::fine(self.progression.base_fine, heat).min(self.save.bank);
+        let lost = std::mem::take(&mut self.save.unbanked);
+        self.save.heat = 0;
+        let what = match lost {
+            0 => format!("busted at heat {heat}"),
+            n => format!("busted at heat {heat}, {n} unbanked rep lost"),
+        };
         self.earn(
             Payout {
                 bank: -fine,
                 rep: 0,
             },
-            &format!("busted at heat {heat}"),
+            &what,
         )
     }
 
@@ -338,13 +425,17 @@ impl Career {
     }
 }
 
-/// `nfsh career STORE [start CAR | buy CAR | sell CAR]`: the career kept in
+/// `nfsh career STORE [start CAR | buy CAR | sell CAR | bank]`: the career kept in
 /// [`default_path`], with Heat's values from the store: its bank, rep, level and cars,
-/// and what the dealership sells at its level; starting a new one with a starter car,
-/// or buying or selling a car, first, saved.
+/// the night's heat and unbanked rep, and what the dealership sells at its level;
+/// starting a new one with a starter car, buying or selling a car, or banking the
+/// night at a safehouse, first, saved.
 pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
     let store = frostbite::store::Store::open(store).map_err(|e| e.to_string())?;
     let progression = Progression::read(&store).map_err(|e| e.to_string())?;
+    let heat = Heat::read(&store)
+        .inspect_err(|e| eprintln!("career: no heat values, banked with no bonus ({e})"))
+        .ok();
     let path = default_path().ok_or("career: no home folder to keep it in")?;
     let (save, kept, said) = load(&path, || {
         Save::new(&progression, first_starter(&progression))
@@ -354,6 +445,7 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
         save,
         path: Some(path),
         progression,
+        heat,
     };
     let mut out = String::new();
     if let Some((what, car)) = action {
@@ -372,7 +464,10 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
                 .save
                 .sell(&c.progression, &car)
                 .map(|o| format!("sold {} for ${}", o.car, o.sell)),
-            _ => Err(format!("{what}: not start, buy or sell")),
+            "bank" => Ok(c
+                .bank("at the safehouse")
+                .unwrap_or_else(|| "nothing to bank".into())),
+            _ => Err(format!("{what}: not start, buy, sell or bank")),
         }?;
         if let Some(e) = c.keep() {
             return Err(e);
@@ -387,12 +482,17 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
 /// the dealership's offers unlocked at its level, cheapest first.
 pub fn listing(c: &Career) -> String {
     let level = c.level();
-    let mut s = format!(
-        "bank ${}, rep {}, level {level}\n\nowned ({}):\n",
-        c.save.bank,
-        c.save.rep,
-        c.save.cars.len()
-    );
+    let mut s = format!("bank ${}, rep {}, level {level}\n", c.save.bank, c.save.rep);
+    if c.save.heat > 0 || c.save.unbanked > 0 {
+        s += &format!(
+            "tonight: heat {} ({} carried), {} rep unbanked, x{} when banked\n",
+            c.night_level(),
+            c.save.heat,
+            c.save.unbanked,
+            c.multiplier()
+        );
+    }
+    s += &format!("\nowned ({}):\n", c.save.cars.len());
     for car in &c.save.cars {
         let mark = if car == c.save.car() { " (driven)" } else { "" };
         let sell = (c.progression.offer(car))
@@ -478,6 +578,7 @@ mod tests {
             save: Save::new(&progression, "car_nissan_gtr_2017"),
             path,
             progression,
+            heat: Some(crate::pursuit::tests::rules()),
         }
     }
 
@@ -499,7 +600,7 @@ mod tests {
         let mut c = career(None);
         c.busted(1);
         assert_eq!(c.save.bank, 0, "the fine stops at an empty bank");
-        let line = c.escaped(4321, 2);
+        let line = c.escaped(4321, 3400, 2, false);
         assert_eq!((c.save.bank, c.save.rep), (0, 4321));
         assert!(line.contains("escaped at heat 2"), "{line}");
         c.save.bank = 25000;
@@ -512,6 +613,83 @@ mod tests {
         assert!(line.contains("busted at heat 3"), "{line}");
         c.busted(5);
         assert_eq!(c.save.bank, 20_000);
+    }
+
+    #[test]
+    fn a_nights_escapes_carry_heat_and_wait_unbanked() {
+        let mut c = career(None);
+        let line = c.escaped(1200, 3400, 2, true);
+        assert_eq!((c.save.rep, c.save.unbanked, c.save.heat), (0, 1200, 3400));
+        assert!(line.contains("rep +1200 unbanked = 1200"), "{line}");
+        assert!(
+            line.contains("heat 3400 carried (x2 when banked)"),
+            "{line}"
+        );
+        // The next escape adds its rep; the heat is the score it ended at.
+        c.escaped(800, 8000, 3, true);
+        assert_eq!((c.save.unbanked, c.save.heat), (2000, 8000));
+        assert_eq!((c.night_level(), c.multiplier()), (3, 3.0));
+        // By day an escape banks at once and carries nothing.
+        let mut day = career(None);
+        day.escaped(1200, 3400, 2, false);
+        assert_eq!(
+            (day.save.rep, day.save.unbanked, day.save.heat),
+            (1200, 0, 0)
+        );
+    }
+
+    #[test]
+    fn banking_pays_the_night_times_its_heat() {
+        let mut c = career(None);
+        assert_eq!(c.bank("at the safehouse"), None, "nothing to bank");
+        c.escaped(1000, 8000, 3, true);
+        let line = c.bank("at the safehouse").unwrap();
+        // Heat 3: x3.
+        assert_eq!((c.save.rep, c.save.unbanked, c.save.heat), (3000, 0, 0));
+        assert!(
+            line.contains("banked at the safehouse, 1000 rep at heat 3"),
+            "{line}"
+        );
+        assert!(line.contains("rep +3000"), "{line}");
+        assert_eq!(c.bank("at the night's end"), None);
+        // Heat 1: x1.5; without Heat's values, no bonus.
+        c.escaped(100, 50, 1, true);
+        c.bank("at the night's end");
+        assert_eq!(c.save.rep, 3150);
+        c.heat = None;
+        c.escaped(100, 90_000, 5, true);
+        assert_eq!(c.multiplier(), 1.0);
+        c.bank("at the safehouse");
+        assert_eq!(c.save.rep, 3250);
+    }
+
+    #[test]
+    fn a_bust_loses_the_nights_heat_and_rep() {
+        let mut c = career(None);
+        c.save.bank = 50_000;
+        c.escaped(1000, 8000, 3, true);
+        let line = c.busted(3);
+        assert_eq!(
+            (c.save.bank, c.save.rep, c.save.unbanked, c.save.heat),
+            (20_000, 0, 0, 0)
+        );
+        assert!(
+            line.contains("busted at heat 3, 1000 unbanked rep lost"),
+            "{line}"
+        );
+        assert_eq!(c.bank("at the safehouse"), None);
+    }
+
+    #[test]
+    fn the_nights_heat_is_saved() {
+        let mut s = Save::new(&progression(), "car_nissan_gtr_2017");
+        assert!(!s.to_text().contains("heat"), "none, not written");
+        s.heat = 8000;
+        s.unbanked = 1200;
+        assert!(s.to_text().contains("heat 8000\nunbanked 1200\n"));
+        assert_eq!(Save::parse(&s.to_text()), Ok(s.clone()));
+        assert!(Save::parse("bank 0\nrep 0\ncar car_a\nheat -1\n").is_err());
+        assert!(Save::parse("bank 0\nrep 0\ncar car_a\nunbanked x\n").is_err());
     }
 
     #[test]
@@ -688,5 +866,12 @@ mod tests {
         );
         assert!(!text.contains("car_ford_mustang_1965"), "{text}");
         assert!(text.contains("1 more unlock"), "{text}");
+        assert!(!text.contains("tonight"), "{text}");
+        c.escaped(1000, 8000, 3, true);
+        let text = listing(&c);
+        assert!(
+            text.contains("tonight: heat 3 (8000 carried), 1000 rep unbanked, x3 when banked"),
+            "{text}"
+        );
     }
 }

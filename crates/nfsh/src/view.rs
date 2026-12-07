@@ -86,6 +86,18 @@ fn is_night(clock: Clock) -> bool {
     clock.hours >= NIGHT_FROM_TO.0 || clock.hours < NIGHT_FROM_TO.1
 }
 
+/// The clock has gone from `before` to `after`: if that passed from night into day,
+/// the night ends and the driven career banks it ([`crate::career::Career::bank`]).
+fn night_ends(before: Clock, after: Clock, driving: Option<&mut Driving>) {
+    if is_night(before)
+        && !is_night(after)
+        && let Some(c) = driving.and_then(|d| d.career.as_mut())
+        && let Some(line) = c.bank("at the night's end")
+    {
+        eprintln!("{line}");
+    }
+}
+
 pub struct Options {
     pub store: PathBuf,
     pub zone: String,
@@ -266,10 +278,14 @@ fn career(store: &Store) -> Option<(crate::career::Career, bool)> {
             (fresh(), false)
         }
     };
+    let heat = frostbite::heat::Heat::read(store)
+        .inspect_err(|e| eprintln!("career: no heat values, a night banks with no bonus ({e})"))
+        .ok();
     let c = Career {
         save,
         path,
         progression,
+        heat,
     };
     eprintln!(
         "career: ${} bank, {} rep (level {}), {} car(s)",
@@ -819,6 +835,17 @@ pub fn run(o: &Options) -> Result<String, String> {
                 c.save.driven = Some(car.clone());
             } else if let Some(e) = c.drove(&car) {
                 eprintln!("{e}");
+            }
+            // By day the night is over: what it left unbanked banks now. By night a
+            // pursuit starts at the heat it has built.
+            if !is_night(o.clock) {
+                if let Some(line) = c.bank("at the night's end") {
+                    eprintln!("{line}");
+                }
+            } else if let Some(cops) = &mut d.cops
+                && let Some(line) = cops.pursuit.carry(c.save.heat)
+            {
+                eprintln!("{line}");
             }
             d.career = Some(c);
         }
@@ -2092,7 +2119,9 @@ impl ApplicationHandler for App<'_> {
                     KeyCode::KeyN if down => {
                         let day = (6.5..19.5).contains(&self.clock.hours);
                         let (d, n) = DAY_NIGHT;
+                        let before = self.clock;
                         self.clock = Clock::new(if day { n } else { d });
+                        night_ends(before, self.clock, view.driving.as_mut());
                     }
                     KeyCode::KeyW | KeyCode::ArrowUp => k.forward = down,
                     KeyCode::KeyS | KeyCode::ArrowDown => k.back = down,
@@ -2120,7 +2149,9 @@ impl ApplicationHandler for App<'_> {
                     Ok(dt) => dt,
                     Err(e) => return self.fail(event_loop, e),
                 };
+                let before = self.clock;
                 self.clock = clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
+                night_ends(before, self.clock, view.driving.as_mut());
                 self.frames += 1;
                 self.total += dt;
                 if let Some(path) = self.path {
@@ -2395,6 +2426,7 @@ mod tests {
             save,
             path: None,
             progression,
+            heat: None,
         };
         let labels = career_hud(&c, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
@@ -2437,6 +2469,7 @@ mod tests {
             save,
             path: None,
             progression,
+            heat: None,
         };
         let gtr = frostbite::vehicle::DEFAULT_CAR;
         let own = |s: &str| (s.to_string(), s.to_string(), s.to_string());

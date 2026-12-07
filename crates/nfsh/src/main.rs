@@ -135,7 +135,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   (or a gamepad's d-pad) pick a row, Enter makes an owned car the one --drive takes
   next or buys an offer, saved at once. With --shot, the list with its first row
   picked. Not with --drive or --path.
-usage: nfsh career STORE [start CAR | buy CAR | sell CAR]
+usage: nfsh career STORE [start CAR | buy CAR | sell CAR | bank]
   The career kept in ~/.nfsh/career.txt (or $NFSH_SAVE): bank, rep, level, the cars
   owned, and the dealership's cars unlocked at its level with their prices, from
   Heat's values in the store in the folder STORE. start begins a new career owning
@@ -143,7 +143,10 @@ usage: nfsh career STORE [start CAR | buy CAR | sell CAR]
   car_ford_mustang_1965, car_nissan_180sxtypex_1996), if none is kept; one made by
   a race or pursuit starts with the first. buy pays for CAR from the bank, if it is
   unlocked and affordable; sell gives its sell price back (not the last car).
-  Races finished and pursuits ended with --drive earn into it.
+  Races finished and pursuits ended with --drive earn into it. By night a pursuit
+  escaped leaves its rep unbanked and its heat carried into the next; bank (at a
+  safehouse), or the clock passing into day, banks it times the heat's multiplier
+  (x1.5 at heat 1 to x5 at heat 5); a bust loses it.
 usage: nfsh camera scan FILE --near X,Y,Z [--radius M]
        nfsh camera changed FILE | same FILE | show FILE
        nfsh camera record ADDRESS LAYOUT PATH --seconds S
@@ -187,6 +190,7 @@ fn main() -> ExitCode {
             [store, what, car] if ["start", "buy", "sell"].contains(&what.as_str()) => {
                 (store, Some((what.as_str(), car.as_str())))
             }
+            [store, what] if what == "bank" => (store, Some(("bank", ""))),
             _ => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);

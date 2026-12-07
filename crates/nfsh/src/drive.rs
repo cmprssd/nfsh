@@ -1242,7 +1242,8 @@ impl Cops {
                 match p.phase {
                     pursuit::Phase::Busted => eprintln!("{}", c.busted(p.level())),
                     pursuit::Phase::Escaped => {
-                        eprintln!("{}", c.escaped(p.escape_rep(), p.level()));
+                        let line = c.escaped(p.escape_rep(), p.score, p.level(), self.night);
+                        eprintln!("{line}");
                     }
                     _ => {}
                 }

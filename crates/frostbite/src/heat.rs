@@ -1,7 +1,8 @@
 //! Heat's heat: the score a pursuit builds, the heat level it reaches, the rep it
 //! converts to when the player gets away, and the fine by heat level when busted (see
 //! `docs/FORMATS.md`, "Heat"), the heat and rep a collision with a cop scores; and the cops each escalation level sends, by day and by
-//! night ([`Escalation`]), and the waves of more cops each level sends ([`Wave`]).
+//! night ([`Escalation`]), and the waves of more cops each level sends ([`Wave`]); and the
+//! bonus the heat level adds to a night's rep when it is banked ([`Heat::night_bonus`]).
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{elements, field, instance_object};
@@ -34,6 +35,9 @@ pub const TAKEDOWN_HEAT: &str = "gameplay/tweakables/takedowndefaultheatscore";
 pub const TAKEDOWN_HEAT_MULTIPLIER: &str = "gameplay/tweakables/scoring_takedown_heatmultiplier";
 pub const TAKEDOWN_REP: &str = "gameplay/tweakables/takedowndefaultrepscore";
 pub const TAKEDOWN_REP_MULTIPLIER: &str = "gameplay/tweakables/scoring_takedown_repmultiplier";
+/// The night's heat building, whose interface holds the bonus each heat level adds to
+/// the rep banked (`FloatHubEntityData`, selected by the heat level, heat 0 first).
+pub const MULTIPLIER_LOGIC: &str = "gameplay/scoring/secondtosecond/robotoheatbuildinglogic";
 /// Whether the heat converts to rep at a bonus or a penalty.
 pub const CONVERSION_BUFF: &str = "gameplay/tweakables/buff_heatconversion";
 pub const CONVERSION_DEBUFF: &str = "gameplay/tweakables/debuff_heatconversion";
@@ -78,7 +82,13 @@ pub struct Heat {
     pub takedown_heat_multiplier: f32,
     pub takedown_rep: i64,
     pub takedown_rep_multiplier: f32,
+    /// The bonus each heat level adds to the night's rep when it is banked, heat 0
+    /// first: Heat shows it as the multiplier `1 + bonus` (×1.5 at heat 1).
+    pub night_bonus: Vec<f32>,
 }
+
+/// The largest bonus a heat level may add: more is read as a broken table.
+const MOST_BONUS: f32 = 100.0;
 
 impl Heat {
     /// Reads every value from `store`.
@@ -119,7 +129,25 @@ impl Heat {
             takedown_heat_multiplier: num(TAKEDOWN_HEAT_MULTIPLIER)?,
             takedown_rep: num(TAKEDOWN_REP)?.round() as i64,
             takedown_rep_multiplier: num(TAKEDOWN_REP_MULTIPLIER)?,
+            night_bonus: night_bonus(store)?,
         })
+    }
+
+    /// The bonus heat `level` adds to the rep banked at night: the table's entry for
+    /// it, the last for a level past it, none without a table.
+    pub fn bonus(&self, level: u32) -> f32 {
+        let i = (level as usize).min(self.night_bonus.len().saturating_sub(1));
+        self.night_bonus.get(i).copied().unwrap_or(0.0)
+    }
+
+    /// The rep a night's `unbanked` rep banks for at heat `level`: itself and its bonus
+    /// (`sec2sec_scorebanking`: the bonus, `unbanked × bonus` rounded, is the
+    /// `ConvertedHeatReward`).
+    pub fn banked(&self, unbanked: i64, level: u32) -> i64 {
+        let unbanked = unbanked.max(0);
+        let bonus = (unbanked as f64 * f64::from(self.bonus(level))).round();
+        let bonus = if bonus.is_finite() { bonus as i64 } else { 0 };
+        unbanked.saturating_add(bonus.max(0))
     }
 
     /// The heat level `score` has reached: 1 at none, up to [`MAX_LEVEL`].
@@ -184,6 +212,89 @@ impl Heat {
     pub fn fine(base_fine: i64, level: u32) -> i64 {
         base_fine.saturating_mul(i64::from(level.clamp(1, MAX_LEVEL)))
     }
+}
+
+/// The night's bonus by heat level, read from [`MULTIPLIER_LOGIC`]: its
+/// `FloatHubEntityData`'s inputs, in its `HashedInput` order, each fed by an interface
+/// field (a `PropertyConnection` from the `InterfaceDescriptorData`) whose default is a
+/// boxed float.
+fn night_bonus(store: &Store) -> Result<Vec<f32>> {
+    let data = ebx(store, MULTIPLIER_LOGIC)?;
+    let p = Partition::parse(&data)?;
+    let of_type = |name: &str| -> Result<usize> {
+        let found: Vec<usize> = (p.instances.iter().enumerate())
+            .filter(|(_, i)| p.type_name(i.type_index) == name)
+            .map(|(k, _)| k)
+            .collect();
+        match found[..] {
+            [k] => Ok(k),
+            _ => bail!("{}: {} {name}s, not one", p.name, found.len()),
+        }
+    };
+    let int = |v: Option<Value>| -> Option<u32> {
+        match v? {
+            Value::Int(n) => Some(n as u32),
+            Value::UInt(n) => Some(n as u32),
+            _ => None,
+        }
+    };
+    let (hub, face) = (
+        of_type("FloatHubEntityData")?,
+        of_type("InterfaceDescriptorData")?,
+    );
+    let hub_object = instance_object(&p, hub)?;
+    let inputs: Vec<u32> = elements(&p, hub_object, "HashedInput")?
+        .into_iter()
+        .map(|v| int(Some(v)).ok_or_else(|| Error(format!("{}: a hub input is {v:?}", p.name))))
+        .collect::<Result<_>>()?;
+    let count = int(field(&p, hub_object, "InputCount")?).unwrap_or(0) as usize;
+    if count == 0 || count > inputs.len() {
+        bail!("{}: the hub has {count} of {} inputs", p.name, inputs.len());
+    }
+    // The interface's fields: id and default.
+    let mut defaults = Vec::new();
+    for f in elements(&p, instance_object(&p, face)?, "Fields")? {
+        let Value::Struct(f) = f else { continue };
+        let (Some(id), Some(Value::BoxedValue(b))) =
+            (int(field(&p, f, "Id")?), field(&p, f, "BoxedValue")?)
+        else {
+            continue;
+        };
+        defaults.push((id, b));
+    }
+    let connections = elements(&p, instance_object(&p, 0)?, "PropertyConnections")?;
+    let mut out = Vec::with_capacity(count);
+    for &input in &inputs[..count] {
+        let mut fed = None;
+        for c in &connections {
+            let Value::Struct(c) = *c else { continue };
+            let ends = (field(&p, c, "Target")?, field(&p, c, "Source")?);
+            if ends
+                != (
+                    Some(Value::Class(Ref::Internal(hub))),
+                    Some(Value::Class(Ref::Internal(face))),
+                )
+            {
+                continue;
+            }
+            if int(field(&p, c, "TargetFieldId")?) == Some(input) {
+                fed = int(field(&p, c, "SourceFieldId")?);
+            }
+        }
+        let Some(source) = fed else {
+            bail!("{}: no interface field feeds hub input {input}", p.name);
+        };
+        let Some((_, boxed)) = defaults.iter().find(|(id, _)| *id == source) else {
+            bail!("{}: interface field {source} has no default", p.name);
+        };
+        let bonus = match p.boxed(boxed)? {
+            Some(Value::Float32(x)) if (0.0..=MOST_BONUS).contains(&x) => x,
+            None => 0.0,
+            other => bail!("{}: interface field {source} holds {other:?}", p.name),
+        };
+        out.push(bonus);
+    }
+    Ok(out)
 }
 
 /// The heat score each cop escalation level starts at: the heat levels' thresholds
@@ -395,7 +506,28 @@ mod tests {
             takedown_heat_multiplier: 1.0,
             takedown_rep: 100,
             takedown_rep_multiplier: 0.25,
+            night_bonus: vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0],
         }
+    }
+
+    #[test]
+    fn a_nights_rep_banks_with_its_heats_bonus() {
+        let h = sample();
+        assert_eq!(h.bonus(0), 0.0);
+        assert_eq!(h.bonus(1), 0.5);
+        assert_eq!(h.bonus(5), 4.0);
+        assert_eq!(h.bonus(99), 4.0);
+        assert_eq!(h.banked(1000, 1), 1500);
+        assert_eq!(h.banked(1001, 1), 1502); // 500.5 rounds up
+        assert_eq!(h.banked(1000, 3), 3000);
+        assert_eq!(h.banked(1000, 5), 5000);
+        assert_eq!(h.banked(-5, 5), 0);
+        assert_eq!(h.banked(i64::MAX, 5), i64::MAX);
+        let none = Heat {
+            night_bonus: Vec::new(),
+            ..sample()
+        };
+        assert_eq!(none.banked(1000, 3), 1000);
     }
 
     #[test]
@@ -472,7 +604,7 @@ mod tests {
     }
 
     /// Reads the heat values from the store `NFSH_STORE` points at, checked by hand
-    /// against its partitions (2026-12-05).
+    /// against its partitions (2026-12-05; the night bonus 2026-12-07).
     #[test]
     fn reads_heats_heat() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {

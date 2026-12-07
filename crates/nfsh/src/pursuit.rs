@@ -129,7 +129,11 @@ pub struct Pursuit {
     pub rules: Option<Heat>,
     /// The heat score built: each whole second the cop has the player (in range, or
     /// out of it but not yet searching) adds [`Heat::chase`] at the heat level reached.
+    /// Starts at the night's heat carried ([`Pursuit::carry`]).
     pub score: i64,
+    /// The heat score it started at: the night's carried heat, converted to rep by the
+    /// pursuit that built it, not again.
+    pub carried: i64,
     /// The rep the player's hits on cops and takedowns have scored ([`Pursuit::hit`],
     /// [`Pursuit::takedown`]), banked with the escape's.
     pub hit_rep: i64,
@@ -156,6 +160,20 @@ impl Pursuit {
         }
     }
 
+    /// Starts the pursuit at the night's carried heat `score` (none below 0): its level
+    /// and cops from there. The line to say, if there was heat to carry.
+    pub fn carry(&mut self, score: i64) -> Option<String> {
+        let score = score.max(0);
+        self.score = self.score.saturating_add(score - self.carried);
+        self.carried = score;
+        (score > 0).then(|| {
+            format!(
+                "pursuit: the night's heat carried, {score} (heat {})",
+                self.level()
+            )
+        })
+    }
+
     /// The heat level reached: 1 until the score climbs Heat's table.
     pub fn level(&self) -> u32 {
         self.rules.as_ref().map_or(1, |h| h.level(self.score))
@@ -166,12 +184,13 @@ impl Pursuit {
         self.chased as f32 * TICK
     }
 
-    /// The rep an escape banks: the escape's rep for the time chased and the heat score
-    /// converted (none without Heat's values).
+    /// The rep an escape earns: the escape's rep for the time chased and the heat score
+    /// this pursuit built converted (not the heat carried in; none without Heat's
+    /// values).
     pub fn escape_rep(&self) -> i64 {
         self.rules.as_ref().map_or(0, |h| {
             h.escape(self.chased())
-                .saturating_add(h.converted(self.score))
+                .saturating_add(h.converted(self.score.saturating_sub(self.carried)))
                 .saturating_add(self.hit_rep)
         })
     }
@@ -396,6 +415,7 @@ pub(crate) mod tests {
             takedown_heat_multiplier: 1.0,
             takedown_rep: 100,
             takedown_rep_multiplier: 0.25,
+            night_bonus: vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0],
         }
     }
 
@@ -421,6 +441,24 @@ pub(crate) mod tests {
         p.phase = Phase::Busted;
         assert_eq!(p.hit(20.0), None);
         assert_eq!(Pursuit::default().hit(20.0), None);
+    }
+
+    #[test]
+    fn a_pursuit_starts_at_the_nights_heat_and_converts_only_its_own() {
+        let mut p = Pursuit::with(Some(rules()));
+        assert_eq!(
+            p.carry(8000).as_deref(),
+            Some("pursuit: the night's heat carried, 8000 (heat 3)")
+        );
+        assert_eq!((p.score, p.level()), (8000, 3));
+        // A second at heat 3 adds 20 * 3^1.75 = 136.8.
+        run(&mut p, 1.0, 20.0, 30.0);
+        assert_eq!(p.score, 8137);
+        assert_eq!(p.escape_rep(), 137);
+        // Carried again (none, or less than 0): the heat built stays.
+        assert_eq!(p.carry(-5), None);
+        assert_eq!(p.score, 137);
+        assert_eq!(Pursuit::with(Some(rules())).carry(0), None);
     }
 
     #[test]

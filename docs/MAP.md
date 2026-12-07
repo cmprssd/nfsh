@@ -37,7 +37,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
-  escape (`Career`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
+  escape (`Career`), the night's carried heat and unbanked rep (`escaped`, `bank`, `busted`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
   `chosen_car` picks the car driven.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
   `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
@@ -74,7 +74,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `cas.rs`: `cas_NN.cas` entries, chains of blocks with 8-byte BE headers.
 - `oodle.rs`: Oodle decompression through the install's own oo2core DLL (Windows only).
 - `install.rs`: an installed game, `Data/` with `Patch/` over it.
-- `ebx.rs`: ebx partitions, types, instances, fields, arrays, references.
+- `ebx.rs`: ebx partitions, types, instances, fields, arrays, references, boxed values (`Partition::boxed`).
 - `mesh.rs`: RigidMesh/CompositeMesh assets, MeshSetResource, LOD chunks.
 - `texture.rs`: texture res header, block-compressed mips and layers, material references,
   shader presets.
@@ -129,7 +129,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   escalation level's chance per kind by day and night (`Chances`).
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
-  banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`);
+  banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep, the night's bonus by heat when banked (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`, `banked`);
   the cops each escalation level sends by day and night (`Escalation`: `level`, `cars`, `most`), and its waves (`Wave`, `wave`, `wave_cars`).
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
