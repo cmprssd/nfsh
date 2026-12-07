@@ -3661,6 +3661,10 @@ packed probes").
   pages, two probes' exact values, sky-like light 150 m up in cell 51, the grid's
   size). Headless `--shot` of zone 494 at 13:00 and 02:00 from (4150, 110, 2350)
   against 0.120.0: by day RMSE 0.5%, at night 1.6%, the lots by the hangars lit.
-- **Cost**: eight more storage reads a time per lit pixel; a timing against 0.120.0 is
-  on the queue.
+- **Cost**: eight more storage reads a time per lit pixel: 2.96 ms a frame more on the
+  speedway path (17.56 → 20.52 ms mean, 1% low 21.92 → 25.68; autopilot job
+  2026-12-07-022, BASELINE.md "Heat's baked local light on the speedway path"). Paid in
+  `zone.wgsl` per shaded fragment, overdraw included; the next task moves fog and grading
+  to one pass per pixel, and the probe lookup is a candidate for the same (or a coarser
+  per-object fetch) if the frame stays over budget.
 

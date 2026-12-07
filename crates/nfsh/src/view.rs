@@ -414,6 +414,14 @@ fn over_default<'a>(
     })
 }
 
+/// [`Times::fog`]'s result: each time's fog, its sky gradient, and the times' local
+/// light points.
+type FogParts = (
+    Vec<nfsh_render::fog::Fog>,
+    Vec<Option<[u8; 16]>>,
+    Vec<[f32; 4]>,
+);
+
 /// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
 /// names, light, sky, grading and fog.
 struct Times {
@@ -657,13 +665,7 @@ impl Times {
     /// for that and the time has one, with that gradient; and the times' local light
     /// grids for the scene ([`nfsh_render::scene::Scene::local_light`]), each point
     /// its light over the time's default probe's.
-    fn fog(
-        &self,
-    ) -> (
-        Vec<nfsh_render::fog::Fog>,
-        Vec<Option<[u8; 16]>>,
-        Vec<[f32; 4]>,
-    ) {
+    fn fog(&self) -> FogParts {
         let mut local = Vec::new();
         let (fogs, gradients) = (0..N)
             .map(|i| {

@@ -241,7 +241,7 @@ impl Cell {
             let mut k = 0usize;
             let mut c = 0usize;
             for b in 0..27 {
-                let local = [b % 3, (b / 3) % 3, b / 9].map(|v| v as i32);
+                let local: [i32; 3] = [b % 3, (b / 3) % 3, b / 9];
                 let place = std::array::from_fn(|j| at[j] * 3 + local[j]);
                 if probes >> b & 1 == 1 {
                     out.push((level, place, self.light(probe as usize + k)));
@@ -332,7 +332,7 @@ impl Probes {
     /// level whose eight probes around `p` have light for more than a third of their
     /// trilinear weight, those weighted; none where no level has.
     pub fn at(&self, p: [f32; 3]) -> Option<[f32; 3]> {
-        if !(self.size > 0.0) || p.iter().any(|v| !v.is_finite()) {
+        if self.size.is_nan() || self.size <= 0.0 || p.iter().any(|v| !v.is_finite()) {
             return None;
         }
         for level in (0..LEVELS).rev() {
@@ -348,7 +348,7 @@ impl Probes {
             let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
             for corner in 0..8 {
                 let d = [corner & 1, corner >> 1 & 1, corner >> 2 & 1];
-                let key = std::array::from_fn(|j| base[j] + d[j] as i32);
+                let key = std::array::from_fn(|j| base[j] + d[j]);
                 let w: f32 = (0..3)
                     .map(|j| if d[j] == 1 { t[j] } else { 1.0 - t[j] })
                     .product();
@@ -372,7 +372,7 @@ impl Probes {
     /// there are no cells or the grid would pass `most` points.
     pub fn grid(&self, step: f32, most: usize) -> Option<Grid> {
         let (lo, hi) = self.bounds?;
-        if !(step > 0.0) {
+        if step.is_nan() || step <= 0.0 {
             return None;
         }
         let dims: [usize; 3] =

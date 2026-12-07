@@ -62,3 +62,7 @@ nfsh	0.30.0	install_gib	18.89	SIZES.md: In short
 nfsh	0.30.0	install_bare_gib	4.91	SIZES.md: In short
 nfsh	0.107.0	frame_median_ms	16.81	BASELINE.md: The fog gradient on the speedway path (0.107.0, 2026-12-06)
 nfsh	0.107.0	frame_low1_ms	20.61	BASELINE.md: The fog gradient on the speedway path (0.107.0, 2026-12-06)
+nfsh	0.120.0	frame_median_ms	17.94	BASELINE.md: Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
+nfsh	0.120.0	frame_low1_ms	21.92	BASELINE.md: Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
+nfsh	0.121.0	frame_median_ms	20.87	BASELINE.md: Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
+nfsh	0.121.0	frame_low1_ms	25.68	BASELINE.md: Heat's baked local light on the speedway path (0.121.0, 2026-12-07)
