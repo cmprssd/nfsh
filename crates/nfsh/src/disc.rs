@@ -15,6 +15,7 @@ use frostbite::copy::PLACEMENT;
 use frostbite::plan::{BASE, tier};
 use frostbite::store::{INDEX, Store, pack_name};
 
+use crate::disc_root;
 use crate::inventory::size;
 use crate::udf::{self, Layout};
 
@@ -241,8 +242,34 @@ pub fn options(args: &[String]) -> Option<Options> {
 /// The plan as Markdown, and with `image`, the image written and read back; counts a
 /// failure when no disc holds it.
 pub fn run(o: &Options) -> Result<(String, u64)> {
-    let p = plan(files(&o.dir, &o.extra)?)?;
+    // The root's files are staged for the image to read, and gone afterwards.
+    let staged = std::env::temp_dir().join(format!("nfsh-disc-root-{}", std::process::id()));
+    let result = run_staged(o, &staged);
+    let _ = std::fs::remove_dir_all(&staged);
+    result
+}
+
+fn run_staged(o: &Options, staged: &Path) -> Result<(String, u64)> {
+    let mut all = files(&o.dir, &o.extra)?;
+    all.extend(disc_root::stage(staged)?);
+    let p = plan(all)?;
     let mut out = markdown(&p);
+    let missing: Vec<_> = disc_root::PROGRAMS
+        .iter()
+        .filter(|&&name| !p.files.iter().any(|f| f.name == name))
+        .collect();
+    if !missing.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nThe start files run nfsh.exe and nfsh from the disc's root; missing: {} \
+             (give them as EXTRA).",
+            missing
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     if let Some(image) = &o.image {
         if p.disc.is_none() {
             return Err(frostbite::Error(format!(
@@ -259,6 +286,7 @@ pub fn run(o: &Options) -> Result<(String, u64)> {
             p.needs,
             p.files.len()
         );
+        let _ = write!(out, "\n{}", disc_root::BURNING);
     }
     Ok((out, u64::from(p.disc.is_none())))
 }
@@ -271,9 +299,12 @@ pub fn write_image(p: &Plan, out: &Path) -> Result<()> {
     let part = PathBuf::from(part);
     let sources: Vec<&Path> = p.files.iter().map(|f| f.path.as_path()).collect();
     // Every descriptor records the newest file's time, so the same files make the same
-    // image.
-    let unix = sources
+    // image; the root's files are staged anew each time, so theirs doesn't count.
+    let unix = p
+        .files
         .iter()
+        .filter(|f| f.what != disc_root::ROOT)
+        .map(|f| f.path.as_path())
         .filter_map(|s| std::fs::metadata(s).and_then(|m| m.modified()).ok())
         .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
@@ -405,6 +436,41 @@ mod tests {
         let out2 = dir.join("again.iso");
         assert!(write_image(&p, &out2).is_err());
         assert!(!out2.exists() && !dir.join("again.iso.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_image_holds_the_read_me_and_start_files_at_its_root() {
+        let dir = std::env::temp_dir().join(format!("nfsh-disc-root-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files = disc_root::stage(&dir.join("root")).unwrap();
+        let base = dir.join("base.nfsh");
+        std::fs::write(&base, [7u8; 3000]).unwrap();
+        files.push(DiscFile {
+            path: base,
+            ..file("base.nfsh", 3000, order(Some(BASE), tier::WHOLE))
+        });
+        let p = plan(files).unwrap();
+        let out = dir.join("disc.iso");
+        write_image(&p, &out).unwrap();
+        let image = std::fs::read(&out).unwrap();
+        let listed = udf::list(&mut std::io::Cursor::new(&image)).unwrap();
+        let names: Vec<_> = listed.iter().map(|l| l.name.as_str()).collect();
+        // Read at start, so first; then the data.
+        assert_eq!(
+            names,
+            [
+                disc_root::README,
+                disc_root::LINUX,
+                disc_root::WINDOWS,
+                "base.nfsh"
+            ]
+        );
+        for (name, text) in disc_root::files() {
+            let l = listed.iter().find(|l| l.name == name).unwrap();
+            let at = l.extents[0].0 as usize;
+            assert_eq!(&image[at..at + l.size as usize], text.as_bytes(), "{name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

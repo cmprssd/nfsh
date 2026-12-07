@@ -9,6 +9,7 @@
 mod camera;
 mod career;
 mod disc;
+mod disc_root;
 mod drive;
 mod ebx;
 mod effects;
@@ -73,7 +74,10 @@ usage: nfsh disc plan DIR [EXTRA...]
 usage: nfsh disc image DIR OUT [EXTRA...]
   Writes that disc as a UDF 1.02 image to the file OUT, the files in the plan's
   order, and reads it back against the plan; any system's own burning tool writes it
-  to a blank disc. Writes nothing when no disc holds it.
+  to a blank disc. Writes nothing when no disc holds it. Both add the disc's root:
+  README.txt (both ways to play, and burning the image), start-windows.cmd and
+  start-linux.sh, which open nfsh setup on the disc and play the local copy once
+  made; the start files run nfsh.exe and nfsh, given as EXTRA.
 usage: nfsh setup SOURCE [DEST]
   The setup screen of the complete install in the folder SOURCE (the disc's), on the
   terminal: the languages, one Look (Original, Reduced, Minimum) or, in its advanced

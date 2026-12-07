@@ -3840,3 +3840,41 @@ Decided by Claude, pending review. Step 4 of "The disc and installer, in steps":
   "One disc, stripping down" planned them; both are in the later file. Free space on the
   drive isn't shown yet.
 
+
+## 2026-12-08: The disc's root (0.127.0)
+
+Decided by Claude, pending review. Step 7 of "The disc and installer, in steps": the
+disc's root holds a read-me and a start file for each system, and burning is written
+down as the owner's own steps.
+
+- **Added by `nfsh disc plan` and `image`, not given as EXTRA**: `README.txt`,
+  `start-windows.cmd`, `start-linux.sh` (`crates/nfsh/src/disc_root.rs`), staged in a
+  temporary folder and read first on the disc. Why: the plan counts them, so the plan is
+  still the image to the sector, and every disc gets the same, current ones. Their time
+  is left out of the image's, so the same install still makes the same image. Still one
+  root folder: three small files don't need another.
+- **A start file opens `nfsh setup DISC LOCAL`** with the local folder
+  `%LOCALAPPDATA%\nfsh\heat` or `${XDG_DATA_HOME:-~/.local/share}/nfsh/heat`, so the
+  screen offers both ways to play. After a copy it puts nfsh beside it, and from then on
+  plays the copy (`nfsh view LOCAL 494 --drive`, setup's own play command) without the
+  screen; to choose again, the folder is deleted or `nfsh setup` run by hand. Why: the
+  copy is only data, so nfsh must travel with it to play without the disc, and the most
+  common second start is playing, not choosing again.
+- **Linux runs `sh start-linux.sh`**; when the disc is mounted without execute rights,
+  nfsh is copied to `~/.cache/nfsh` and run from there, still reading the disc. Windows'
+  start file has CR LF line ends (cmd.exe misreads labels without them), so has the
+  read-me; the Linux one LF.
+- **The programs are the owner's EXTRA** (`nfsh.exe`, `nfsh`): the plan says which is
+  missing rather than failing, since a plan of the data alone is still useful.
+- **Burning**: the read-me and `nfsh disc image`'s output give the steps: Windows' Disc
+  Image Burner ("Burn disc image", verify ticked), Linux's
+  `growisofs -use-the-force-luke=spare:none -Z /dev/sr0=nfsh.iso` (no defect-management
+  spare area, which would eat the BD-R 25's margin), then `cmp` of the disc against the
+  image. The disc stays the owner's, never published.
+- **How it was checked:** a test writes an image with the root files and reads each back
+  byte for byte; a test reads the start files' commands; `shellcheck` passes the Linux
+  start file, and a run with a stub nfsh showed its three paths (the screen, the copy
+  played, the cache when the disc can't execute). The devbox's complete install plans
+  with them on a BD-R 25. Not checked: the Windows start file under cmd.exe (win-sandbox
+  not run for three lines of batch) and either start file on a burned disc; the owner's
+  first disc is that check.
