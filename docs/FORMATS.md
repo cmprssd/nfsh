@@ -2543,8 +2543,10 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   By night: 2 Crown Vics; 1 + 1; 2 + a Charger; 2 Chargers + a Crown Vic; 3 Chargers +
   a killswitch; 2 Chargers, a Corvette, a killswitch; a Charger, 2 Corvettes, a
   killswitch; 2 killswitches + 3 Corvettes; the helicopter, 4 Corvettes, 2 killswitches.
-  The day table sends the same cars. Each entry also holds `NumberOfWaveCops`,
-  `TimeBetweenWaves`, the roadblock kinds' spawn chances, `PursuitRange` (125 m by
+  The day table sends the same cars. Each entry also holds `NumberOfWaveCops` (an
+  integer) and `TimeBetweenWaves` (seconds): by night 2 every 40 s at level 1, 2 every
+  30, 3 every 25, then 3, 3, 4, 5, 3 and 7 every 30; by day 1 every 50, 2 every 40, then
+  3, 3, 3, 4, 5, 3 and 7 every 30; both 0 in entry 0. No ebx names a wave's cars. Also the roadblock kinds' spawn chances, `PursuitRange` (125 m by
   night, 150 by day), the ram, block, pit, side-slam and grind chances and more.
   No ebx ties a tag to its car: nfsh maps them by name, `cop_dodgecharger_*` to
   `car_dodge_chargersrt8_2013` (item `..._cop`), `cop_corvette_*` to

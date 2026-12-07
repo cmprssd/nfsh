@@ -167,6 +167,11 @@ pub struct Cops {
     pub damage: Option<Graph>,
     /// Seconds before the escalation sends anyone after a takedown.
     pub held_back: f32,
+    /// Seconds of chase since the last wave (or the start).
+    pub wave_clock: f32,
+    /// The cars the last wave added to those the level sends: a wave brings the chase
+    /// back up to the level's cars and its `NumberOfWaveCops` more.
+    pub wave_extra: usize,
     /// Each car's own number, kept through the reordering a takedown does, so its
     /// siren stays its own (`siren_cues`); filled in when first asked for.
     pub ids: Vec<usize>,
@@ -254,6 +259,28 @@ pub const PARKED_DEPTH: f32 = 10_000.0;
 pub const COP_SPACING: f32 = 10.0;
 /// The vehicle tag of the car chasing when Heat's escalation can't be read.
 pub const FIRST_TAG: &str = "cop_crownvic_night_vehicletag";
+
+/// Every police car a pursuit may need, by vehicle tag, in the order the levels bring
+/// them in: each level's cars and its wave's, those past the ones placed for the
+/// levels before; [`FIRST_TAG`] alone without the escalation.
+pub fn pool(escalation: Option<&Escalation>, night: bool) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    if let Some(e) = escalation {
+        for &t in &e.thresholds {
+            let mut cars = e.cars(t, night);
+            cars.extend(e.wave_cars(t, night));
+            for (k, tag) in cars.iter().enumerate() {
+                if k >= tags.len() {
+                    tags.push(tag.to_string());
+                }
+            }
+        }
+    }
+    if tags.is_empty() {
+        tags.push(FIRST_TAG.to_string());
+    }
+    tags
+}
 
 /// The car a cop's vehicle `tag` drives as, its folder and model, by the tag's name
 /// (Heat's ebx don't tie a tag to a car): the Charger for `cop_dodgecharger_*` and the
@@ -398,22 +425,7 @@ impl Driving {
         let damage = Graph::read(store, damage::POLICE_GRAPH)
             .inspect_err(|e| eprintln!("pursuit: no damage, the cops aren't worn ({e})"))
             .ok();
-        // Every tag in the order the levels bring them in: each level's cars, those
-        // past the ones placed for the levels before.
-        let mut tags: Vec<String> = Vec::new();
-        if let Some(e) = &escalation {
-            for &t in &e.thresholds {
-                let cars = e.cars(t, night);
-                for (k, tag) in cars.iter().enumerate() {
-                    if k >= tags.len() {
-                        tags.push(tag.to_string());
-                    }
-                }
-            }
-        }
-        if tags.is_empty() {
-            tags.push(FIRST_TAG.to_string());
-        }
+        let tags = pool(escalation.as_ref(), night);
         let mut models: Vec<(&str, vehicle::Car)> = Vec::new();
         let mut unread: Vec<&str> = Vec::new();
         let mut cars = Vec::new();
@@ -473,6 +485,8 @@ impl Driving {
             wear,
             damage,
             held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
         };
@@ -1027,12 +1041,45 @@ impl Cops {
         (self.escalation.as_ref()).map_or(1, |e| e.level(self.pursuit.score))
     }
 
-    /// How many cars the escalation wants chasing now (at least one, at most those
-    /// placed).
+    /// How many cars the escalation wants chasing now, the level's and the last
+    /// wave's (at least one, at most those placed).
     pub fn wanted(&self) -> usize {
         let n =
             (self.escalation.as_ref()).map_or(1, |e| e.cars(self.pursuit.score, self.night).len());
-        n.clamp(1, self.cars.len().max(1)).min(self.cars.len())
+        (n + self.wave_extra)
+            .clamp(1, self.cars.len().max(1))
+            .min(self.cars.len())
+    }
+
+    /// Runs the wave clock one [`TICK`] of chase: every `TimeBetweenWaves` seconds at
+    /// the level reached, a wave brings the chase back up to the level's cars and
+    /// `NumberOfWaveCops` more, even right after a takedown (decided by Claude,
+    /// pending review: the data names the wave's size and period, not whether waves
+    /// pile up; refilling keeps a long chase hard without an endless swarm). Returns
+    /// the wave's line when one comes.
+    pub fn wave(&mut self) -> Option<String> {
+        if self.pursuit.over() {
+            return None;
+        }
+        let e = self.escalation.as_ref()?;
+        let wave = e.wave(self.pursuit.score, self.night);
+        if !wave.sends() {
+            self.wave_clock = 0.0;
+            return None;
+        }
+        self.wave_clock += TICK;
+        if self.wave_clock < wave.every {
+            return None;
+        }
+        self.wave_clock = 0.0;
+        self.wave_extra = wave.cops as usize;
+        self.held_back = 0.0;
+        Some(format!(
+            "pursuit: heat {}, a wave of {} cops sent after {:.0} s",
+            self.pursuit.level(),
+            wave.cops,
+            wave.every
+        ))
     }
 
     /// Brings in the cars the escalation wants that aren't chasing yet, repaired
@@ -1084,6 +1131,9 @@ impl Cops {
             handling,
         } = player;
         self.held_back = (self.held_back - TICK).max(0.0);
+        if let Some(line) = self.wave() {
+            eprintln!("{line}");
+        }
         self.reinforce(target, false);
         let over = self.pursuit.over();
         self.wear.resize(self.cars.len(), Wear::default());
@@ -3588,6 +3638,8 @@ pub(crate) mod tests {
             thresholds: vec![0, 3000, 5300],
             day: table.clone(),
             night: table,
+            day_waves: Vec::new(),
+            night_waves: Vec::new(),
         };
         let mut cops = Cops {
             cars: (0..3).map(|_| ("t".to_string(), driving())).collect(),
@@ -3598,6 +3650,8 @@ pub(crate) mod tests {
             wear: Vec::new(),
             damage: None,
             held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
         };
@@ -3642,6 +3696,135 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_wave_of_cops_joins_every_time_between_waves() {
+        use frostbite::heat::{Chaser, Wave};
+        let driving = still;
+        let cv = |count| Chaser {
+            tag: "cop_crownvic_night_vehicletag".into(),
+            count,
+        };
+        let table = vec![vec![], vec![cv(1)]];
+        let waves = vec![
+            Wave::default(),
+            Wave {
+                cops: 2,
+                every: 3.0,
+            },
+        ];
+        let escalation = Escalation {
+            thresholds: vec![0, 1_000_000],
+            day: table.clone(),
+            night: table,
+            day_waves: waves.clone(),
+            night_waves: waves,
+        };
+        let mut cops = Cops {
+            cars: (0..4).map(|_| ("t".to_string(), driving())).collect(),
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: Some(escalation),
+            night: true,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            roadblocks: None,
+        };
+        let mut player = driving();
+        let mut tick = |cops: &mut Cops| {
+            let meeting = Meeting {
+                car: &mut player.car,
+                body: &player.body,
+                handling: &player.handling,
+            };
+            cops.tick(meeting, &mut None);
+        };
+        cops.reinforce(&driving().car, true);
+        let ticks = (3.0 / TICK).round() as usize;
+        // Not before the time between waves.
+        for _ in 1..ticks {
+            tick(&mut cops);
+        }
+        assert_eq!(cops.chasing, 1);
+        // Then two more join behind, away from each other.
+        tick(&mut cops);
+        assert_eq!((cops.chasing, cops.wave_extra), (3, 2));
+        let [a, b, c] = [0, 1, 2].map(|k| cops.cars[k].1.car.position);
+        assert!(pursuit::distance(b, c) > 1.0, "{a:?} {b:?} {c:?}");
+        // The next wave refills: one wrecked comes back with it, before its rejoin
+        // time, and the chase doesn't grow past the level's and the wave's.
+        cops.chasing = 2;
+        cops.held_back = REJOIN_TIME;
+        for _ in 0..ticks {
+            tick(&mut cops);
+        }
+        assert_eq!(cops.chasing, 3);
+        for _ in 0..ticks {
+            tick(&mut cops);
+        }
+        assert_eq!(cops.chasing, 3);
+        // None once the pursuit is over.
+        cops.chasing = 1;
+        cops.pursuit.phase = pursuit::Phase::Escaped;
+        for _ in 0..2 * ticks {
+            tick(&mut cops);
+        }
+        assert_eq!(cops.chasing, 1);
+        // A level whose wave sends no one never sends one.
+        assert!(
+            !Wave {
+                cops: 0,
+                every: 3.0
+            }
+            .sends()
+        );
+    }
+
+    /// Heat's own tables, from the store `NFSH_STORE` points at: by night the chase
+    /// starts with two Crown Vics and, after 40 s, a wave brings two more; the pool
+    /// holds the most any level and its wave send (night heat 9: six cars and seven).
+    #[test]
+    fn heats_first_wave_comes_after_40_seconds_by_night() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let escalation = Escalation::read(&store).unwrap();
+        let tags = pool(Some(&escalation), true);
+        assert_eq!(tags.len(), 13);
+        let mut cops = Cops {
+            cars: tags.into_iter().map(|t| (t, still())).collect(),
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: Some(escalation),
+            night: true,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            roadblocks: None,
+        };
+        let player = still().car;
+        assert_eq!(cops.reinforce(&player, true), 2);
+        let mut first = None;
+        for k in 1..=(45.0 / TICK) as usize {
+            if let Some(line) = cops.wave() {
+                eprintln!("{line}");
+                first.get_or_insert(k as f32 * TICK);
+            }
+            cops.reinforce(&player, false);
+        }
+        assert!(first.is_some_and(|t| (t - 40.0).abs() < 0.1), "{first:?}");
+        assert_eq!(cops.chasing, 4);
+        assert!(cops.cars[2].0.starts_with("cop_crownvic_night"));
+    }
+
+    #[test]
     fn a_cop_hit_counts_once_per_contact() {
         let mut cops = Cops {
             cars: vec![("t".to_string(), still())],
@@ -3652,6 +3835,8 @@ pub(crate) mod tests {
             wear: Vec::new(),
             damage: None,
             held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
         };
@@ -3743,6 +3928,8 @@ pub(crate) mod tests {
             roadblocks: None,
             damage: Some(flat_graph(20.0)),
             held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
         };
         cops.cars[0].1.car.position = [0.0, -PARKED_DEPTH, 0.0];
         let mut player = still();
