@@ -33,7 +33,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   lift's pops and backfires by chance each graph update, the ignition.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr;
-  the rivals (`Rival`: driven along the race's path by `Follower`, `Unstick` off walls) and
+  the rivals (`Rival`: driven along the race's path by `Follower` at their tyres' grip,
+  `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls) and
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
@@ -125,6 +126,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
   the countdown to GO (`countdown`), every race's name.
+- `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab) and each
   escalation level's chance per kind by day and night (`Chances`).

@@ -163,6 +163,9 @@ pub struct Driving {
     pub cops: Option<Box<Cops>>,
     /// The race's rivals, on the grid's other slots ([`Driving::add_rivals`]).
     pub rivals: Vec<crate::race::Rival>,
+    /// Heat's pacing of the rivals by how far they are from the player; none without
+    /// rivals, or with no pacing read (they go all out).
+    pub pacer: Option<crate::race::Pacer>,
     /// The career a race finished or a pursuit ended pays into, if one is kept.
     pub career: Option<crate::career::Career>,
 }
@@ -614,6 +617,12 @@ impl Driving {
                 recover: Default::default(),
             });
         }
+        if !self.rivals.is_empty() {
+            match frostbite::pacing::Pacing::read(store) {
+                Ok(pacing) => self.pacer = Some(crate::race::Pacer::new(pacing, &fresh.race)),
+                Err(e) => eprintln!("  race: Heat's pacing unread, rivals go all out ({e})"),
+            }
+        }
         let racers = run.race.racers;
         eprintln!(
             "  race: {} rival{} on the grid ({} slots, {racers} racers by Heat's starting grid)",
@@ -643,6 +652,9 @@ impl Driving {
             .race
             .as_ref()
             .map(|r| crate::race::Standing::of(r, self.car.position));
+        if let (Some(pacer), Some(run)) = (&mut self.pacer, &self.race) {
+            pacer.tick(self.car.position, run.race.laps > 1, &mut self.rivals);
+        }
         for k in 0..self.rivals.len() {
             let r = &mut self.rivals[k];
             let input = r.input();
@@ -854,6 +866,7 @@ impl Driving {
             race: None,
             cops: None,
             rivals: Vec::new(),
+            pacer: None,
             career: None,
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -3060,6 +3073,7 @@ pub(crate) mod tests {
             race: None,
             cops: None,
             rivals: Vec::new(),
+            pacer: None,
             career: None,
         }
     }
@@ -3721,6 +3735,7 @@ pub(crate) mod tests {
             race: None,
             cops: None,
             rivals: Vec::new(),
+            pacer: None,
             career: None,
         };
         d.car.speed = 10.0;

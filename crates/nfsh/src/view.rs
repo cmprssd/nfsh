@@ -2290,13 +2290,20 @@ mod tests {
         let mut t = 0.0;
         let mut unstick = crate::race::Unstick::default();
         let mut follow = crate::race::Follower::new(&d.race.as_ref().unwrap().race);
+        let mut first_laps = vec![None; d.rivals.len()];
         while t < seconds {
             // The player driven as the rivals are.
             let input = follow.input(&d.car, &d.handling, d.race.as_ref().unwrap());
             let input = unstick.input(&d.car, input);
             d.step(input, 1.0 / 60.0);
             t += 1.0 / 60.0;
+            for (lap, r) in first_laps.iter_mut().zip(&d.rivals) {
+                if lap.is_none() && r.run.laps_done >= 1 {
+                    *lap = Some(r.run.time());
+                }
+            }
         }
+        eprintln!("first laps: {first_laps:?}");
         let gates = d.race.as_ref().unwrap().race.gates.len();
         let passed: Vec<usize> = (d.rivals.iter())
             .map(|r| r.run.laps_done as usize * gates + r.run.next)
@@ -2305,12 +2312,16 @@ mod tests {
             "after {seconds} s the rivals passed {passed:?} gates ({gates} a lap); finished {:?}",
             d.rivals.iter().map(|r| r.run.finished).collect::<Vec<_>>()
         );
-        // On 2026-12-05, with the cat's eyes left out of the surface (DECISIONS,
-        // "Rivals round Palm City's corners"): 7 gates each after 60 s, and over
-        // 300 s every rival laps in about 1:41, as the player driven alike does.
+        // On 2026-12-07, planning on their tyres' grip and paced by Heat's medium
+        // racer (DECISIONS, "Rivals race at their tyres' grip"): the 3 laps in 4:11
+        // to 4:24 (first laps 1:25 to 1:39, the player's 1:24); every rival laps in
+        // about 1:41 before.
         assert!(passed.iter().all(|&p| p >= 5), "{passed:?}");
         if seconds >= 300.0 {
-            assert!(d.rivals.iter().all(|r| r.run.laps_done >= 1), "{passed:?}");
+            assert!(
+                d.rivals.iter().all(|r| r.run.finished.is_some()),
+                "{passed:?}"
+            );
         }
         assert!(d.place().is_some_and(|(_, of)| of == 4));
         eprintln!("peak memory: {}", peak_memory());

@@ -3511,3 +3511,37 @@ after 15 s); store tests (the rim's material 0x703488, grip 0.2 and 0.3, drag 9 
 over 0 to 15 degrees, matching `drive::RIM_GRIP` and `RIM_DRAG`). Not looked at: the
 change shows only in driving, and no window is opened unattended.
 
+
+## 2026-12-07: Rivals race at their tyres' grip (decided by Claude, pending review)
+
+Rivals lapped `d7_circuitrace_01` in 1:41, planning every bend on a fixed 7 m/s² of grip
+and braking at 6 m/s². They now plan on their own car's tyres and are paced by Heat's
+racing AI tuning, read from its data (Heat isn't run; `docs/FORMATS.md`, "Racing AI").
+
+- **What Heat's data gives**: the race spawner asks for `DifficultyLevel` 1, read as
+  the medium racer's `PacingTrait` (easy, medium, hard exist; nothing names the link).
+  Its catch-up: by a pace from 0 (well ahead of where it paces against, 15 m ahead of
+  the human) to 1 (well behind), the share of its bend-taking skill (0.8 to 0.95) and of
+  its speed (0.8 to 1.0), times 1.02 behind that point and 0.98 ahead of it. The data
+  has no grip or braking an AI plans on, and no rubber band besides this.
+- **How it is applied**: the pace is 0.5 at 15 m ahead of the player, 0.1 more per metre
+  further behind, 0 to 1 (the trait's `ScaleFactor` 0.1 read as per metre); the gap is
+  measured along the race's path (laps and all). The curves go straight between their
+  keys: their slopes, read as Hermite tangents, overshoot the keys. A rival plans its
+  bends on 0.7 of its weaker axle's peak lateral grip (the GT-R's 2.15 g: 14.8 m/s²) and
+  brakes on 0.7 of its tyres' braking grip (1.8 g: 12.4 m/s²), both times the pace's
+  bend share; its speed then times the pace's speed share. With no pacing read, or with
+  no player tracked, it goes all out.
+- **Why 0.7**: the headless 3-lap race on zone 544 at 0.5, 0.6, 0.7 and 0.8: 0.7 was
+  quickest (the rivals' 3 laps in 4:11 to 4:24, first laps 1:25 to 1:39); at 0.8 they
+  run wide into walls (one put back on its path) and finish later (4:40 to 4:50). Pure
+  pursuit steers late, so the tyres' peak isn't held through a bend.
+- **Par not reached**: a lap is about 1:24 now (player driven alike: 1:24, 1:23,
+  1:23). The handoff's "par near a minute" is about 40 m/s round Palm City's 2.4 km of
+  streets; the limit now is the steering (pure pursuit, late into bends, wide on exits),
+  not the speeds planned. A racing line (`RaceLineSkill` 0.5) is the next step.
+- **Checked**: unit tests (a rival round a 50 m circle at the speed its tyres' grip
+  holds there, all out and held back by medium pacing; the metres it has come round a
+  circuit; the pacing curves and the pace ahead and behind); a store test reads the
+  medium racer's values; the store test `rivals_drive_a_circuit_of_palm_city` with
+  `NFSH_RIVAL_SECONDS=300` now asserts every rival finishes the 3 laps.

@@ -2650,6 +2650,36 @@ wheel rolls on its rim until the tyre reinflates.
   `race/cameras/subbehaviours/chasecamera_bursttiresshake`; the spike strip prop
   (`prop_metalspikes_01`) is a static mesh, about 0.97 m wide and 0.28 m high.
 
+## Racing AI
+
+Worked out 2026-12-07; `frostbite::pacing` reads the pacing. Heat's AI racers' tuning is
+in `gameplay/ai/`:
+
+- **Which**: a race's AI racers spawn from `gameplay/ai/robotoeventaisetup_racer`
+  (`AiSpawnEntityData`, `DifficultyLevel` 1, `ChooseMatchingPerformanceTier` false,
+  cars from `vehicles/vehicletags/racervehicletag`). Three pacing traits exist,
+  `roboto_pacingtraiteasyracer`, `…mediumracer`, `…hardracer`; level 1 is read as medium
+  (nothing names the level-to-trait link). `robotoperformancetier_racer` maps the
+  `perf110` to `perf400` vehicle tags to performance tiers 1.1 to 4.0.
+- **`PacingTrait`** (the catch-up): curves by pace, each a `Vec3` array of two header
+  entries ((0, 0, 1), then (1, max, key count)) and the keys (pace, scale, slope).
+  Medium: `CurveTakingSkillPacingScaleCurve` 0.8 at pace 0 to 0.95 at 1,
+  `TopSpeedPacingScaleCurve` 0.8 to 1.0, `ThrottlePacingScaleCurve`,
+  `NOSStrengthPacingScaleCurve`, `NOSRebuildPacingCurve` and
+  `RailingSpeedPacingScaleCurve` flat at 1. Easy: bends 0.4 to 0.8, top speed 0.7 to 0.9.
+  Hard: all flat at 1, NOS strength and rebuild header max 3. The slopes as written
+  (medium bends ±0.9, easy ±2.42) overshoot the keys in a Hermite reading, so the
+  shape between keys isn't settled. The speed scales by where the AI and its target are
+  against the human (`Ai{Ahead,Behind}OfHumanAndTarget{Ahead,Behind}OfHumanBaseSpeedScaleFactor`:
+  1.02 with the target ahead of the human, 0.98 behind), `…ScaleFactor` 0.1 each,
+  `HumanOffsetToPaceAgainst` 15, `HumanDetectionRange` 200, the `…MinPacing…Factor`s 0
+  (0.75 in the plain `gameplay/ai/pacingtrait`, whose curves are empty).
+- **`RacingTrait`** (`gameplay/ai/racingtrait`): `AbsoluteMaxSpeed` 1000,
+  `RaceLineSkill` 0.5, `UseDriftTurning` true; cops have `copracingtrait` and its
+  medium and hard variants.
+- **Not found**: the grip or braking an AI racer plans bends on, a racing line; a
+  search of `gameplay/*` for "rubber" finds nothing.
+
 ## Damage
 
 Worked out 2026-12-05; `frostbite::damage` reads it. A car is worn by blows read off a

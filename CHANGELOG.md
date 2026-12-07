@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.118.0] - 2026-12-07
+
+### Changed
+
+- **Rivals race harder**: they take bends and brake on their own tyres' grip instead of
+  a cautious fixed 0.7 g, and Heat's medium racer pacing sets how hard they push by how
+  far they are from you: all out behind, holding back well ahead. On
+  `d7_circuitrace_01` a rival laps in about 1:25 (1:41 before).
+
 ## [0.117.0] - 2026-12-07
 
 ### Added
