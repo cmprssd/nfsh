@@ -29,6 +29,7 @@ pub mod powertrain;
 pub mod progression;
 pub mod race;
 pub mod reader;
+pub mod roadblock;
 pub mod sb;
 pub mod scatter;
 pub mod shaderdb;

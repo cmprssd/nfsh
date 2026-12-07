@@ -3357,3 +3357,51 @@ the blue phase the other way round; `--drive --cop --orbit 168 --shot` by day an
 `--night`: the first cop's bar red, the second's blue. Not driven live (no window opened
 unattended).
 
+
+## 2026-12-07: Roadblocks (decided by Claude, pending review)
+
+During a pursuit, Heat's roadblocks rise ahead of the player on the spots its level
+places them (`roadblock::Roadblocks`, `frostbite::roadblock`; FORMATS "Roadblocks").
+Heat isn't run: the spots, kinds, props and chances come from the level's roadblock
+layers, the roadblock prefabs and the escalation tables.
+
+- **Heat's spots, not ones made up.** A roadblock rises only on a spot the level places
+  (over 300; the city's 111 are spike strips and smashable ones), as its prefab lays it
+  out: barriers, cones, sawhorses, spikes, lamps, bollards, the armoured truck. The
+  handoff asked for police cars parked across the road; Heat's world roadblocks hold
+  none (the static kind's vans are placed by no layer), so none are added.
+- **When**: a spot 80 to 300 m from the player, within 45° of its heading, is rolled
+  for once per approach, raised at its kind's chance for the escalation level by night
+  or day (0.1 at heat 1 to 2, 0.2 from heat 3 by night; never by day, the day table's
+  chances being 0). The spot is forgotten, lowered, past 500 m, and rolled for again on
+  the next approach. Distances and the angle are ours: Heat's spawning logic isn't in
+  the data read.
+- **Which heat**: every spot may rise from heat 1. The schematics tie spots to heat
+  group tags through providers whose wiring isn't read; the escalation entries' tag
+  lists all start at `heat1`, so taking every spot from heat 1 errs toward more
+  roadblocks.
+- **Solid or knocked**: barriers, bollards and vehicles stop the car (a prop is a
+  10,000 t body to `collide_cars`, with the thump a wall gives); the breakable props
+  (`prop_brk_*`: cones, sawhorses, signs), spikes and lamps are driven through and
+  vanish, as knocked away. The cops drive through roadblocks (their AI doesn't path
+  round yet).
+- **Hit or avoided**: touching any of a raised roadblock's props is a hit; being within
+  25 m of it and 40 m past it untouched an avoidance; each printed, counted once per
+  approach. Heat's heat and rep for them aren't in the scoring read (the challenge
+  `challenge_avoidxroadblocks` counts avoidances), so neither changes the score.
+- **Placed up front.** The scene is fixed once drawn, so every spot within 1 km of the
+  start is placed when the pursuit starts, its props out of sight until raised, as
+  parked cops are; each prop is its own placement (about 600 props, 20 spots, on zone
+  544), each distinct mesh decoded once.
+- **Not done**: a spike strip's spikes popping tyres; the static kind; the props'
+  physics when hit; the cops' radio lines (`audio/vo/cops/content/broadblock_*`).
+- **`view --roadblock`** (with `--cop`) raises every spot rolled for, to look at them.
+
+Checked: unit tests (a kind by its prefab's name, the chances by level and day or night,
+the roll window, a spot raised by its chance and rolled once per approach, a barrier
+stopping the car and counting a hit, a cone knocked without slowing it, passing beside
+one an avoidance); a store test (over 300 spots of both kinds, the night table's 0.1
+and 0.2, none by day). Headless `view 544 --night --drive --cop --roadblock --camera
+4732.1,74.6,-935.0,0,0 --shot`: a smashable roadblock's barriers and truck across the
+road 85 m ahead (22 spots placed, 586 props, 84 solid). Not driven live (no window
+opened unattended).

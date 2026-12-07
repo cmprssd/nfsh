@@ -23,6 +23,7 @@ mod path;
 mod pursuit;
 mod race;
 mod replay;
+mod roadblock;
 mod shots;
 mod sirens;
 mod sizes;
@@ -88,7 +89,8 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--car CAR] [--orbit DEG] [--cop]] [--race RACE] [--garage]
+                 [--drive [--car CAR] [--orbit DEG] [--cop [--roadblock]]] [--race RACE]
+                 [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
@@ -114,7 +116,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
   it steers toward the car and closes to 8 m behind; the pursuit's start and, every
   5 s, the distance and the heat built are printed, and HEAT n shows at the top left.
-  With --drive only.
+  By night, Heat's roadblocks rise ahead at the heat's chance; one hit or avoided is
+  printed. With --drive only.
+  --roadblock raises every roadblock spot ahead, to look at them. With --cop only.
   --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from

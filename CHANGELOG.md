@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.114.0] - 2026-12-07
+
+### Added
+
+- **Roadblocks**: in a night pursuit, Heat's roadblocks rise ahead on the spots its
+  level places them, at the heat's chance (one in ten at heat 1 and 2, one in five from
+  heat 3): spike strips and smashable ones, laid out as Heat's prefabs. Barriers,
+  bollards and the truck stop the car; cones, sawhorses and spikes are knocked away.
+  A roadblock hit or avoided is printed. `view --roadblock` raises every one ahead.
+
 ## [0.113.0] - 2026-12-07
 
 ### Added
