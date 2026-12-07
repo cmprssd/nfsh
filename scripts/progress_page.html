@@ -548,6 +548,7 @@ function sizes(results, i) {
     ...get("store_gib").map((r) => ({ name: `nfsh store, ${r.release}`, v: r.value, c: "var(--ink2)", note: "every language, no quality lost" })),
     ...get("install_gib").map((r) => ({ name: "nfsh install", v: r.value, c: "var(--ink)", note: `base and English, every tier (${r.release})` })),
     ...get("install_bare_gib").map((r) => ({ name: "… bare minimum", v: r.value, c: "var(--ink)", note: `the owner's lowest settings (${r.release})` })),
+    ...get("disc_gib").map((r) => ({ name: "nfsh disc", v: r.value, c: "var(--ink2)", note: `the complete install, every language and tier, and nfsh (${r.release})` })),
   ];
   const discs = [["DVD", 4.38], ["DVD DL", 7.92], ["BD-25", 23.28], ["BD-50", 46.57]].filter(([, g]) => g < i.gib * 1.45);
   const W = 1000, rowH = 30, T = 46, L = 150, R = 18, H = T + bars.length * rowH + 8;

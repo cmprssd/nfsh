@@ -22,6 +22,10 @@ nfsh sizes-trial D:\nfsh-store (about 5 minutes)
   0.27 GiB with the chunks dropped, before the disc's own file system.
   The owner has settled on one complete disc with the choice made at install, down to a
   bare minimum: [DECISIONS.md](DECISIONS.md) ("One disc, stripping down").
+- **The complete disc fits a BD-25 with 817 MiB to spare.** The complete install (every
+  language and tier, nfsh 0.125.0) is 22.50 GiB; with the `nfsh` binary and UDF's own
+  sectors the disc needs 22.51 GiB, and `nfsh disc plan` picks BD-R 25 GB
+  ([The complete install and the disc](#the-complete-install-and-the-disc)).
 - **The install is built:** base plus English is 18.89 GiB with every tier, and 4.91 GiB at
   the bare minimum ([Installs](#installs)), from nfsh 0.30.0's store with gathered block
   fields. That is 0.49 and 1.06 GiB over the estimates, which counted the movies' other
@@ -154,6 +158,33 @@ of the voices, wherever they are, so 0.29.0 leaves it as it was.
   waves whose chunks something else also names ([DECISIONS.md](DECISIONS.md), "Cutscene
   video, voices and music as install tiers").
 - **Mesh LOD 5's 3.12 MiB** are last LODs, so they are in `base.nfsh`.
+
+### The complete install and the disc
+
+nfsh 0.125.0 on the devbox, 2026-12-07 (autopilot job `install-from-install`): `nfsh
+install` from nfsh 0.30.0's store with no choice, then the English bare minimum copied from
+that complete install, then `nfsh disc plan` of it. Each install opened after its copy.
+
+| | Size | Copy time |
+|---|---:|---:|
+| Complete install, from the store: every language and tier, 29 files | 22.50 GiB (24,157,930,293 bytes) | 93 s |
+| English bare minimum, from the complete install: 5 whole files | 4.91 GiB (5,268,543,049 bytes) | 21 s |
+| **The disc:** the complete install, the `nfsh` binary (9.33 MiB), UDF's 294 sectors | **22.51 GiB** (24,168,347,648 bytes) | |
+| BD-R 25 GB, as the plan counts it | 23.31 GiB, 817 MiB left | |
+
+- **The complete install leaves nothing out:** 0 of the store's 577,839 frames, against
+  the store's 22.34 GiB of packs. It is the store's packs re-split into the tiers' files,
+  plus the 162.39 MiB index and a 0.55 MiB placement.
+- **The bare minimum from the install is the same 4.91 GiB** as from the store
+  ([Installs](#installs)), the same five files, copied whole with no frame read or tiered
+  again, which is why it takes 21 s, not minutes. It leaves out 143,878 frames.
+- **Both copies were on one NVMe drive** on the devbox, so the times are a floor: a disc
+  read at a 6x Blu-ray's 10.3 to 27 MiB/s would take roughly 3 to 8 minutes for the
+  bare minimum.
+- **The disc's order** puts the index, placement and binary first, then each language's
+  files, then `others`, the cutscene video, voices and music, the textures' and meshes'
+  tiers, and `base.nfsh` last ([DECISIONS.md](DECISIONS.md), "The disc and installer, in
+  steps").
 
 ### Against the estimate
 
