@@ -1,7 +1,7 @@
-//! nfsh: a new engine for Need for Speed: Heat. For now it has thirteen commands: an
+//! nfsh: a new engine for Need for Speed: Heat. For now it has fourteen commands: an
 //! inventory of the owner's install, a check that every entry of the install or of a
 //! store decompresses, the import into nfsh's own store, the copy of a store into an
-//! install of the parts and tiers a player keeps, the store's partition GUIDs
+//! install of the parts and tiers a player keeps, its setup screen, the store's partition GUIDs
 //! listed again, an ebx partition printed as text, Palm City's level graph, one
 //! mesh's geometry, one texture, what a store's bytes are, a window to fly through one zone, a reader of the original's camera, and a
 //! replay of a store's reads past the file cache.
@@ -25,6 +25,7 @@ mod pursuit;
 mod race;
 mod replay;
 mod roadblock;
+mod setup;
 mod shots;
 mod sirens;
 mod sizes;
@@ -73,6 +74,13 @@ usage: nfsh disc image DIR OUT [EXTRA...]
   Writes that disc as a UDF 1.02 image to the file OUT, the files in the plan's
   order, and reads it back against the plan; any system's own burning tool writes it
   to a blank disc. Writes nothing when no disc holds it.
+usage: nfsh setup SOURCE [DEST]
+  The setup screen of the complete install in the folder SOURCE (the disc's), on the
+  terminal: the languages, one Look (Original, Reduced, Minimum) or, in its advanced
+  section, each tier, with every file the copy keeps, its exact size and the running
+  total. Typed lines drive it (a row's number, a, g, q). Then it copies the choice
+  into the folder DEST as nfsh install does, or plays from SOURCE with nothing
+  copied (nfsh view SOURCE 494 --drive); without DEST it only plays.
 usage: nfsh reindex STORE
   Lists every ebx's partition GUID in the index of the store in the folder STORE
   (the import does it; this adds them to a store made before nfsh 0.6.0).
@@ -276,6 +284,19 @@ fn main() -> ExitCode {
             "disc plan"
         };
         return finish(cmd, Instant::now(), disc::run(&options));
+    }
+    if let Some(("setup", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        let (source, dest) = match rest {
+            [source] => (source, None),
+            [source, dest] => (source, Some(PathBuf::from(dest))),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        };
+        let start = Instant::now();
+        let result = setup::run(source.as_ref(), dest.as_deref()).map(|text| (text, 0));
+        return finish("setup", start, result);
     }
     if let Some(("install", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = install::options(rest) else {

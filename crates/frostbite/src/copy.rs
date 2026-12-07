@@ -564,6 +564,81 @@ fn parts_kept(store: &Store, choice: &Choice) -> Result<Vec<bool>> {
     Ok(keep_part)
 }
 
+/// Which of `placement`'s files `choice` keeps: those of the parts `keep_part` keeps,
+/// in every tier but the ones cut. A chosen language the install holds no file of is
+/// refused.
+fn files_kept(
+    store: &Store,
+    placement: &Placement,
+    choice: &Choice,
+    keep_part: &[bool],
+) -> Result<Vec<bool>> {
+    for l in choice.languages.iter().flatten() {
+        let has = placement
+            .files
+            .iter()
+            .any(|f| store.parts.get(usize::from(f.part)) == Some(l));
+        if !has {
+            bail!("{}: the install holds no {l:?} files", store.dir.display());
+        }
+    }
+    Ok(placement
+        .files
+        .iter()
+        .map(|f| keep_part.get(usize::from(f.part)) == Some(&true) && !choice.cut.contains(&f.tier))
+        .collect())
+}
+
+/// The bytes of a placement of `files` over `frames` frames, as [`encode`] writes it.
+fn placement_len(files: &[PartFile], frames: usize) -> u64 {
+    let header = MAGIC.len() + 4 + 4 + 4;
+    let table: usize = files.iter().map(|f| 4 + f.name.len() + 1 + 1 + 8).sum();
+    (header + table + frames) as u64
+}
+
+/// What copying an install with a choice writes, before it is written: the setup
+/// screen's sizes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    /// The install's files it keeps, in their order.
+    pub files: Vec<PartFile>,
+    /// The index's bytes and the new placement's.
+    pub index: u64,
+}
+
+impl Planned {
+    /// Every byte the copy writes.
+    pub fn total(&self) -> u64 {
+        self.index + self.files.iter().map(|f| f.size).sum::<u64>()
+    }
+}
+
+/// What [`copy`] of the install `store` with `choice` writes: exactly its files and
+/// bytes, so a size shown before copying is the size copied. A store, not an install,
+/// is refused: its tiers are only known by reading every mesh set and media ebx.
+pub fn planned(store: &Store, choice: &Choice) -> Result<Planned> {
+    let Some(placement) = &store.placement else {
+        bail!(
+            "{}: a store, not an install; give a complete install, such as the disc's",
+            store.dir.display()
+        );
+    };
+    let keep_part = parts_kept(store, choice)?;
+    let keep = files_kept(store, placement, choice, &keep_part)?;
+    let files: Vec<PartFile> = (placement.files.iter().zip(&keep))
+        .filter(|&(_, &k)| k)
+        .map(|(f, _)| f.clone())
+        .collect();
+    let index = store.dir.join(INDEX);
+    let index = std::fs::metadata(&index)
+        .map_err(|e| io_error(&index, e))?
+        .len();
+    Ok(Planned {
+        index: index + placement_len(&files, placement.at.len()),
+        files,
+    })
+}
+
 /// Copies the install `store` into `dest`, keeping its whole files that `choice` keeps:
 /// no frame is read or tiered again, so a complete install (a disc's) gives any smaller
 /// one at the speed of copying files. A chosen language the source has no file of is
@@ -576,22 +651,11 @@ fn copy_files(
     keep_part: &[bool],
     say: &mut dyn FnMut(&str),
 ) -> Result<Copied> {
-    let kept = |f: &PartFile| {
-        keep_part.get(usize::from(f.part)) == Some(&true) && !choice.cut.contains(&f.tier)
-    };
-    for l in choice.languages.iter().flatten() {
-        let has = placement
-            .files
-            .iter()
-            .any(|f| store.parts.get(usize::from(f.part)) == Some(l));
-        if !has {
-            bail!("{}: the install holds no {l:?} files", store.dir.display());
-        }
-    }
+    let keep = files_kept(store, placement, choice, keep_part)?;
     let mut number: Vec<u8> = vec![CUT; placement.files.len()];
     let mut files = Vec::new();
     for (n, f) in placement.files.iter().enumerate() {
-        if kept(f) {
+        if keep[n] {
             number[n] = files.len() as u8;
             files.push(f.clone());
         }
@@ -763,6 +827,16 @@ mod tests {
         assert!(!safe_name(".nfsh"));
         assert!(!safe_name("a/b.nfsh"));
         assert!(!safe_name(""));
+        let files = [PartFile {
+            name: "en.voices.nfsh".into(),
+            part: 1,
+            tier: tier::VOICES,
+            size: 7,
+        }];
+        assert_eq!(
+            placement_len(&files, 5),
+            encode(&files, &[0; 5]).len() as u64
+        );
     }
 
     #[test]

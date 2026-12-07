@@ -13,12 +13,13 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 
 ## Entry points (`crates/nfsh/src`)
 
-- `main.rs`: command dispatch (inventory, verify, import, install, disc, reindex, ebx, level, mesh,
+- `main.rs`: command dispatch (inventory, verify, import, install, setup, disc, reindex, ebx, level, mesh,
   texture, sizes, sizes-trial, view, camera, replay).
 - `inventory.rs`: `nfsh inventory`, counts and bytes per superbundle and resource type.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy a store or a complete install into an install of kept languages and tiers.
+- `setup.rs`: `nfsh setup`, the setup screen of a complete install: languages, Look (`LOOKS`), tiers, exact sizes, copy or play (`Setup`: `line`, `screen`, `interact`).
 - `disc.rs`: `nfsh disc plan`/`image`, a store's or install's files in disc layout order, the smallest disc (`DISCS`).
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
@@ -149,7 +150,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `store.rs`: packs (`pack_NN.nfsh`) and `index.nfsh`; write, check, read.
 - `frames.rs`: entry encoding, zstd frames, per-ebx dictionary, size and checksum.
 - `plan.rs`: what the store keeps; dedup, tier split of texture chunks, part tagging.
-- `copy.rs`: copy store frames into an install by part and tier (`base.nfsh`, `en.nfsh`, ...), or an install's whole files into a smaller one.
+- `copy.rs`: copy store frames into an install by part and tier (`base.nfsh`, `en.nfsh`, ...), or an install's whole files into a smaller one; what that copy writes, before it does (`planned`).
 
 ## Renderer (`crates/render`)
 
