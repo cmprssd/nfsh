@@ -2521,7 +2521,12 @@ mod tests {
         assert_eq!(entries.read_end(texture).unwrap(), (data[2].to_vec(), true));
         assert_eq!(entries.read_end(german).unwrap(), (Vec::new(), true));
         assert!(install.is_cut(german).unwrap() && !install.is_cut(base).unwrap());
-        assert!(copy(&install, &all, &Choice::default(), &mut |_| {}).is_err());
+        // From an install, a language it doesn't hold is refused.
+        let de_only = Choice {
+            languages: Some(vec!["de".into()]),
+            cut: Vec::new(),
+        };
+        assert!(copy(&install, &all, &de_only, &mut |_| {}).is_err());
 
         // German has no table, so its cinematics' lines are in `others`, which is no
         // language of its own.
@@ -2552,11 +2557,32 @@ mod tests {
             ]
         );
         assert_eq!((copied.frames_cut, copied.bytes), (0, pack.len() as u64));
+        let copied_all_files = copied.files.clone();
         let install = Store::open(&all).unwrap();
         let (mut from, mut to) = (store.entries().unwrap(), install.entries().unwrap());
         for l in [base, texture, english, german] {
             assert_eq!(to.read(l).unwrap(), from.read(l).unwrap());
         }
+        // The complete install gives a smaller one by whole files, reading as the
+        // install from the store did.
+        let small = root.join("small");
+        let mut said = Vec::new();
+        let copied = copy(&install, &small, &choice, &mut |s| said.push(s.to_owned())).unwrap();
+        let names: Vec<&str> = copied.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["base.nfsh", "en.nfsh"]);
+        assert_eq!(copied.frames_cut, 3);
+        assert_eq!(copied.bytes, (len(0) + len(2) + len(3)) as u64);
+        assert!(!said.iter().any(|s| s.contains("mesh sets")), "{said:?}");
+        let smaller = Store::open(&small).unwrap();
+        let mut entries = smaller.entries().unwrap();
+        assert_eq!(entries.read(base).unwrap(), data[0]);
+        assert_eq!(entries.read(english).unwrap(), data[3]);
+        assert_eq!(entries.read_end(texture).unwrap(), (data[2].to_vec(), true));
+        assert!(smaller.is_cut(german).unwrap());
+        // And everything from the complete install is the complete install again.
+        let again = copy(&install, &dest, &Choice::default(), &mut |_| {}).unwrap();
+        assert_eq!((again.files, again.frames_cut), (copied_all_files, 0));
+
         // A file of the wrong size stops the install opening.
         std::fs::write(all.join("de.nfsh"), b"x").unwrap();
         assert!(Store::open(&all).is_err());

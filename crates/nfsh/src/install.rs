@@ -1,5 +1,6 @@
-//! `nfsh install`: copies a store into an install with only the languages and tiers
-//! the player keeps (see [`frostbite::copy`]), and reports what it holds.
+//! `nfsh install`: copies a store, or a complete install such as the disc's, into an
+//! install with only the languages and tiers the player keeps (see
+//! [`frostbite::copy`]), and reports what it holds.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use frostbite::store::Store;
 
 use crate::inventory::size;
 
-/// What `nfsh install` was asked: the store, the install's folder and the choice.
+/// What `nfsh install` was asked: the store or install to copy, the install's folder and the choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub store: PathBuf,
@@ -26,7 +27,7 @@ pub const BARE_MINIMUM: [&str; 8] = [
     "mip0", "mip1", "mip2", "lod0", "lod1", "video", "voices", "music",
 ];
 
-/// Reads `STORE DEST [--languages L,…] [--cut TIER,…] [--bare-minimum]`; `None` when
+/// Reads `SOURCE DEST [--languages L,…] [--cut TIER,…] [--bare-minimum]`; `None` when
 /// they aren't that.
 pub fn options(args: &[String]) -> Option<Options> {
     let [store, dest, rest @ ..] = args else {
