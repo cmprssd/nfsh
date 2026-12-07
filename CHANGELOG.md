@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.127.0] - 2026-12-08
+
+### Added
+
+- **The disc's root**: `nfsh disc plan` and `nfsh disc image` add a `README.txt` and a
+  start file for each system, `start-windows.cmd` and `start-linux.sh`. A start file
+  opens `nfsh setup` on the disc, offering both ways to play (copy to the local drive,
+  or play from the disc); once a copy is made it copies nfsh beside it and plays the
+  copy from then on. On Linux, a disc mounted without execute rights runs nfsh from the
+  cache. The plan notes when nfsh.exe or nfsh isn't among the EXTRA files.
+- **Burning written down**: the read-me and `nfsh disc image`'s output give the owner's
+  steps with their own drive (Windows' "Burn disc image", Linux's growisofs, and a check
+  against the image).
+
 ## [0.126.0] - 2026-12-07
 
 ### Added
