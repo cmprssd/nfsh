@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.123.0] - 2026-12-07
+
+### Added
+
+- **`nfsh disc plan`**: what a store or an install takes on a recordable disc, file by
+  file in the order they go on it (what is read at start and the languages near the
+  centre, the city's data on the fast outer tracks), and the smallest disc that holds
+  it, from a CD to a 100 GB Blu-ray. The first step towards the disc and its installer.
+
 ## [0.122.0] - 2026-12-07
 
 ### Changed

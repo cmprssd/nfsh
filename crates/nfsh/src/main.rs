@@ -8,6 +8,7 @@
 
 mod camera;
 mod career;
+mod disc;
 mod drive;
 mod ebx;
 mod effects;
@@ -58,6 +59,12 @@ usage: nfsh install STORE DEST [--languages L,...] [--cut TIER,...] [--bare-mini
   has no Win32/loc table for also keeps the part others: the cinematics' lines in
   the languages without one. --bare-minimum cuts mip0 to mip2, lod0, lod1, video,
   voices and music. Every other command reads an install as it does a store.
+usage: nfsh disc plan DIR [EXTRA...]
+  What the store or install in the folder DIR takes on a recordable disc, with the
+  files EXTRA (nfsh's programs, a read-me) first: each file in the order it goes on
+  the disc, from the centre out, rounded to whole sectors, with an allowance for the
+  file system, and the smallest disc that holds it (CD, DVD, dual-layer DVD, BD-R 25,
+  50 or 100). Fails when no disc holds it.
 usage: nfsh reindex STORE
   Lists every ebx's partition GUID in the index of the store in the folder STORE
   (the import does it; this adds them to a store made before nfsh 0.6.0).
@@ -249,6 +256,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    if let Some(("disc", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        let Some((dir, extra)) = disc::options(rest) else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        };
+        return finish("disc plan", Instant::now(), disc::run(&dir, &extra));
     }
     if let Some(("install", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = install::options(rest) else {

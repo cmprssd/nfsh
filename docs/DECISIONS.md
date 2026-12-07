@@ -3710,3 +3710,51 @@ Decided by Claude, pending review.
   20.87 to 18.06, 1% low 25.61 to 22.22; autopilot job 2026-12-07-025, BASELINE.md):
   fog, tonemap and grading no longer run for overdrawn fragments. Still above 60 FPS's
   16.7 ms; the probe lookup above is the next cut.
+
+## 2026-12-07: The disc and installer, in steps (0.123.0)
+
+Decided by Claude, pending review. The finish line asks for the disc and installer
+(cmprssd's "On a disc"). What is settled already: one complete disc, the choice made when
+copying ("One disc, stripping down", 2026-11-07), `nfsh install` copying a store into one
+file per part and tier (2026-11-09). The steps from there, each a PR:
+
+1. **`nfsh disc plan DIR [EXTRA…]`** (this release): a store's or install's files in the
+   order they go on the disc, each rounded to 2 KiB sectors, an allowance for the file
+   system, and the smallest of CD-R, DVD±R, DVD+R DL, BD-R 25, 50 and 100 that holds it.
+   The devbox's store (0.30.0's, every language and tier, with nfsh itself as the extra
+   file) needs 22.51 GiB: a **BD-R 25**, 816 MiB left.
+2. **The disc image, written by nfsh**: `nfsh disc image DIR OUT.iso`, UDF in the plan's
+   order, with a reader test and its real file system overhead replacing the allowance.
+   Why nfsh's own writer: the import runs on the owner's Windows PC, which has no
+   `mkudffs` or `xorriso`, and Windows burns an image with its own tools; UDF because the
+   install's base file is over ISO 9660's 4 GiB a file.
+3. **The disc holds a complete install, not the store**: the same frames, one file per
+   part and tier, so the player's copy is whole files and the plan can order by part.
+   `nfsh install` then accepts a complete install as its source, copying the chosen
+   files and writing their placement (today it copies from a store only).
+4. **The setup screen**: languages and the Look choice with each file's exact size and
+   the running total, from the placement; copy to the local drive or play from the disc.
+5. **The throttled check** (`nfsh disc check`): a recorded drive's read trace
+   (`NFSH_READ_TRACE`) replayed against the disc's model, each read's rate by where the
+   plan put its file (a 6x BD drive's 10.3 MiB/s at the centre to 25.7 at the edge, 0.2 s
+   a seek), reporting frames over budget. Playing from the disc is offered only once it
+   passes.
+6. **Read-ahead and the local cache for play from the disc**, if step 5 fails without
+   them, and the layout order revised by what it measures.
+7. **The disc's root**: a read-me and a start file for each system, both ways to play;
+   burning is the owner's own act with their own drive, written down as steps.
+
+Choices in step 1:
+
+- **The layout order**: what is read once at start (extra files, index, placement) first,
+  then each language's part, then the base's cutscenes, voices and music, then the rest of
+  the base, its main file last, on the fastest tracks. Why: as "Choosing what gets
+  installed" proposed, voices need little speed and the city a lot. Provisional until the
+  throttled check measures it; a store's packs mix every part, so only an install can be
+  ordered this way.
+- **The file system's allowance is 2 MiB plus two sectors a file**: UDF's anchors and
+  volume structures at both ends, and each file's entry and name. An estimate until step 2
+  writes a real image.
+- **The discs' sizes are the sectors of the media's standards**, times 2048 bytes (a BD-R
+  25 holds 12,219,392 sectors, 23.31 GiB). Free space past the smallest disc that holds it
+  is worth nothing, so the plan never picks a bigger one.
