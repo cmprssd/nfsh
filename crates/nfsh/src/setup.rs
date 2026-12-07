@@ -312,7 +312,8 @@ impl<'a> Setup<'a> {
         row(
             &mut out,
             play_mark,
-            "play from the disc, nothing copied (slow to load: nfsh disc check fails it so far)".into(),
+            "play from the disc, nothing copied (slow to load: nfsh disc check fails it so far)"
+                .into(),
         );
         match &planned {
             Ok(p) => {
