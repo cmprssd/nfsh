@@ -107,13 +107,17 @@ struct Lamp {
 // their cubics, the height fog's altitude, depth, extinction and how it follows the
 // eye, and its sky gradient's scale to exposed light, bearing, 1 in z where the
 // fog takes its colour, and in w what a luminance (cd/m²) is multiplied by to give
-// exposed light at that time (fog.rs, Fog::with_exposure).
+// exposed light at that time (fog.rs, Fog::with_exposure); and its baked sky light,
+// what its constant, x, y and z terms add to a white surface's luminance (1 in the
+// first's w, the share of the sun's light the ground sends back up in the second's;
+// all 0 for none: fog.rs, Fog::with_probe).
 struct Fog {
     ramp: vec4<f32>,
     curve: vec4<f32>,
     height_curve: vec4<f32>,
     height: vec4<f32>,
     sky: vec4<f32>,
+    probe: array<vec4<f32>, 4>,
 }
 @group(2) @binding(3) var<storage, read> fogs: array<Fog>;
 // The fogs' sky gradients, a layer each (fog.rs, gradients), as sky.wgsl's.
@@ -254,7 +258,7 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
 fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
     let to_eye = push.eye.xyz - world;
     let sun = max(dot(n, push.sun.xyz), 0.0);
-    let ambient = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
+    let ambient = ambient_of(n);
     var light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
     // Heat's fog, the clock's two times blended, its colour each time's sky gradient
     // along the view ray (FogGradientEnable; none sets its own colour, FogColorEnable
@@ -277,6 +281,31 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
 // x t³ + y t² + z t + w of `c`, kept in [0, 1].
 fn cubic(c: vec4<f32>, t: f32) -> f32 {
     return saturate(((c.x * t + c.y) * t + c.z) * t + c.w);
+}
+
+// The sky's light on a white surface facing `n`, exposed: each of the clock's two
+// times' baked sky light (Heat's GI grid default probe, first-order spherical
+// harmonics) blended, at the blended exposure, with the sun's light off the ground
+// from below; a time without one takes the sky's colour from above and the ground's
+// from below.
+fn ambient_of(n: vec3<f32>) -> vec3<f32> {
+    let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
+    let e = exposure();
+    var a = probe_light(u32(push.eye.w % 4.0), n, e, flat);
+    if push.sun.w > 0.0 {
+        a = mix(a, probe_light(u32(floor(push.eye.w / 4.0)), n, e, flat), push.sun.w);
+    }
+    return a;
+}
+
+fn probe_light(time: u32, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
+    let p = fogs[min(time, arrayLength(&fogs) - 1u)].probe;
+    if p[0].w <= 0.5 {
+        return flat;
+    }
+    let l = p[0].rgb + p[1].rgb * n.x + p[2].rgb * n.y + p[3].rgb * n.z;
+    let ground = push.sun_light.rgb * max(push.sun.y, 0.0) * p[1].w * (1.0 - n.y) * 0.5;
+    return max(l, vec3(0.0)) * e + ground;
 }
 
 // The colour of time `time`'s fog seen along the unit ray `ray` from the eye: its sky

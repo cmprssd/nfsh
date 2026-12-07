@@ -387,6 +387,12 @@ struct Times {
     grades: [Vec<u32>; N],
     /// Each time's fog, its neutral environment's with its post effects' over it.
     fogs: [lighting::Fog; N],
+    /// Each time's baked sky light (its GI grid's default probe); none where it
+    /// can't be read, and that time is lit by its sky's colour.
+    probes: [Option<frostbite::gigrid::Probe>; N],
+    /// Each time's share of the sun's light sent back up by the ground
+    /// ([`frostbite::gigrid::bounce`]); 0 where it can't be read.
+    bounces: [f32; N],
     /// Heat's day, when it sets the look by day.
     day: Option<HeatDay>,
 }
@@ -441,10 +447,11 @@ struct Now {
 }
 
 impl Times {
-    /// Heat's times of day from `store`; a time whose lighting can't be read is lit
-    /// by [`Lighting::FALLBACK`], one whose sky can't is drawn without one, and each
-    /// says so.
-    fn read(store: &Store, heat_day: Option<u64>) -> Self {
+    /// Heat's times of day from `store`, their baked sky light as the zone bundle
+    /// `zone`'s variants name it; a time whose lighting can't be read is lit by
+    /// [`Lighting::FALLBACK`], one whose sky can't is drawn without one, one whose
+    /// sky light can't by its sky's colour, and each says so.
+    fn read(store: &Store, zone: &str, heat_day: Option<u64>) -> Self {
         let read = |(name, partition): (&'static str, &str)| {
             let l = Lighting::read(store, partition).unwrap_or_else(|e| {
                 eprintln!("  {name}: {e}; lit by a default sun instead");
@@ -486,12 +493,35 @@ impl Times {
                     lighting::Fog::NONE
                 })
         });
+        let probes = match frostbite::gigrid::probes(store, zone) {
+            Ok(p) => {
+                let mut i = 0;
+                p.map(|p| {
+                    let name = names[i];
+                    i += 1;
+                    p.map_err(|e| eprintln!("  {name}'s sky light: {e}; lit by its sky's colour"))
+                        .ok()
+                })
+            }
+            Err(e) => {
+                eprintln!("  no baked sky light: {e}; lit by the sky's colour");
+                [None; N]
+            }
+        };
+        let bounces = std::array::from_fn(|i| {
+            frostbite::gigrid::read_bounce(store, lighting::TIMES[i].1).unwrap_or_else(|e| {
+                eprintln!("  {}'s bounce: {e}; none", names[i]);
+                0.0
+            })
+        });
         Self {
             names,
             lightings: read.map(|r| r.1),
             skies: read.map(|r| r.2),
             grades,
             fogs,
+            probes,
+            bounces,
             day: heat_day.and_then(|seed| HeatDay::read(store, seed)),
         }
     }
@@ -562,13 +592,18 @@ impl Times {
             .map(|i| {
                 let fog = nfsh_render::fog::Fog::of(&self.fogs[i]);
                 let exposure = self.lightings[i].exposure();
-                match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
+                let (fog, gradient) = match self.skies[i].as_ref().filter(|s| s.gradient.is_some())
+                {
                     Some(s) => (
                         fog.with_sky(&self.fogs[i], &sky::Look::new(s, &self.lightings[i]))
                             .with_exposure(exposure),
                         s.gradient,
                     ),
                     None => (fog.with_exposure(exposure), None),
+                };
+                match &self.probes[i] {
+                    Some(p) => (fog.with_probe(p, self.bounces[i]), gradient),
+                    None => (fog, gradient),
                 }
             })
             .unzip()
@@ -924,7 +959,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     } else {
         None
     };
-    let times = Times::read(&store, o.heat_day);
+    let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
     (scene.fogs, scene.fog_gradients) = times.fog();
     // A race's shot shows its countdown's first step: the car held on the grid till then.
@@ -2617,6 +2652,8 @@ mod tests {
             skies: [None, None, None, None],
             grades: std::array::from_fn(|_| Vec::new()),
             fogs: [lighting::Fog::NONE; N],
+            probes: [None; N],
+            bounces: [0.0; N],
             day: Some(heat),
         };
         let first = times.day.as_ref().unwrap().at(0.0).0;

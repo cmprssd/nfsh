@@ -32,6 +32,12 @@ pub struct Fog {
     /// turns, 1 where the fog takes its colour (0: the light in the air), and the
     /// time's exposure ([`Fog::with_exposure`]), which the zone shader's glows take.
     pub sky: [f32; 4],
+    /// The time's baked sky light ([`Fog::with_probe`]): what each of its terms
+    /// (constant, x, y, z of the normal) adds to a white surface's luminance before
+    /// exposure, with 1 in the first's w and in the second's the share of the sun's
+    /// light on the ground sent back up ([`frostbite::gigrid::bounce`]); all 0 where
+    /// the time has none, and the zone shader lights it by the sky's colour instead.
+    pub probe: [[f32; 4]; 4],
 }
 
 impl Fog {
@@ -42,6 +48,7 @@ impl Fog {
         height_curve: [0.0; 4],
         height: [0.0; 4],
         sky: [0.0; 4],
+        probe: [[0.0; 4]; 4],
     };
 
     /// `f` for the shader; [`Fog::NONE`] when it is off or its numbers aren't finite.
@@ -66,6 +73,7 @@ impl Fog {
                 f.height_follow_camera,
             ],
             sky: [0.0; 4],
+            probe: [[0.0; 4]; 4],
         };
         let all = [out.ramp, out.curve, out.height_curve, out.height];
         if all.iter().flatten().all(|v| v.is_finite()) {
@@ -80,7 +88,13 @@ impl Fog {
     /// look's numbers aren't finite.
     pub fn with_sky(self, f: &lighting::Fog, look: &crate::sky::Look) -> Self {
         let ok = look.scale.is_finite() && look.scale >= 0.0 && look.rotation.is_finite();
-        if !f.gradient || !ok || self == Self::NONE {
+        if !f.gradient
+            || !ok
+            || (Self {
+                probe: self.probe,
+                ..Self::NONE
+            }) == self
+        {
             return self;
         }
         Self {
@@ -100,6 +114,28 @@ impl Fog {
         } else {
             0.0
         };
+        self
+    }
+}
+
+impl Fog {
+    /// `self` lit by its time's baked sky light, `probe`'s terms at no exposure
+    /// ([`frostbite::gigrid::Probe::shader_terms`]), and the sun's light off the
+    /// ground at `bounce` ([`frostbite::gigrid::bounce`]); unchanged where a term
+    /// isn't finite, no bounce where it isn't.
+    pub fn with_probe(mut self, probe: &frostbite::gigrid::Probe, bounce: f32) -> Self {
+        let terms = probe.shader_terms(1.0, 1.0);
+        if terms.iter().flatten().all(|v| v.is_finite()) {
+            let bounce = if bounce.is_finite() {
+                bounce.max(0.0)
+            } else {
+                0.0
+            };
+            let w = [1.0, bounce, 0.0, 0.0];
+            for (i, t) in terms.iter().enumerate() {
+                self.probe[i] = [t[0], t[1], t[2], w[i]];
+            }
+        }
         self
     }
 }
@@ -189,6 +225,24 @@ pub fn gradients(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_marks_its_time_lit_by_it() {
+        use frostbite::gigrid::Probe;
+        let p = Probe {
+            sh: [[2.0; 3], [0.0; 3], [1.0, 2.0, 3.0], [0.0; 3]],
+        };
+        let f = Fog::NONE.with_probe(&p, 0.1);
+        assert_eq!(f.probe[0][3], 1.0);
+        assert_eq!(f.probe[1][3], 0.1);
+        assert_eq!(f.probe[2][3], 0.0);
+        assert!(f.probe[2][2] > f.probe[2][0]);
+        assert_eq!(Fog::NONE.with_probe(&p, f32::NAN).probe[1][3], 0.0);
+        let broken = Probe {
+            sh: [[f32::INFINITY; 3], [0.0; 3], [0.0; 3], [0.0; 3]],
+        };
+        assert_eq!(Fog::NONE.with_probe(&broken, 0.1), Fog::NONE);
+    }
 
     #[test]
     fn off_or_broken_is_none() {

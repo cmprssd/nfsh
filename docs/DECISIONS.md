@@ -3583,3 +3583,39 @@ from its ebx.
   grading's LUT and its neutral values, its fog). Headless `--shot` of zone 494 with
   `--heat-day 0` (overcast: grey sky, the city in fog) and `--heat-day 1` (the low sun).
 
+
+## 2026-12-07: Heat's baked sky light (decided by Claude, pending review)
+
+The handoff asked for each zone's precomputed indirect light in place of the flat sky
+ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`,
+"GI grid").
+
+- **What is drawn**: each time of day's GI grid default probe, the open-sky light Heat
+  baked, as first-order spherical harmonics, lights every surface by its normal
+  (`frostbite::gigrid`, zone.wgsl's `ambient_of`), blended between the two looks shown
+  like the grading and fog, at the blended exposure. A time whose probe can't be read
+  keeps the old sky-colour ambient, and says so.
+- **The reading of the probe** (basis, axis order, units) is settled by the data: its
+  lobes point at each time's sun and its light is sky-like in lux (FORMATS' table). The
+  default probe is one per time for the whole city; the zones' own probes (the packed
+  cells) and the Enlighten lightmaps are not decoded, so shade under a bridge or in a
+  tunnel is not darker yet. That is the next task, split off here because the packed
+  format is a sparse brick tree of its own.
+- **Bounce from the ground**: the open-sky probe leaves shade facing away from the
+  sun at about 1% of the sun (1,600 lux on a wall at midday), much darker than the
+  bounce Heat bakes into its lightmaps would leave it. Until those are read, the sun's
+  light on level ground comes back up at an 18% grey ground's albedo (the grey card
+  the exposure meters) times the time's own `BounceScale` (0.65 midday, 1 at night),
+  half on a wall, nothing on a roof. The albedo is a guess.
+- **What changes**: by day, shade is darker and bluer than the old flat ambient (which
+  gave about 58,000 lux from above at midday, against the bake's 15,000); at night the
+  sky light is the bake's dim teal, 0.3 lux, against the old 2 lux of grey, so the moon
+  and the lamps light the night.
+- **Checked**: unit tests (the irradiance of a uniform sky is π, midday's 15,000 lux
+  facing up, never below 0; midday's lobe within 3° of the sun's bearing; the shader's
+  terms add up to the irradiance; bad probes refused; the fog entry's probe and
+  bounce); a store test (zone 494's four variants' grids and their probes, midday's
+  exactly, tealnight teal, sunset warm from +x, overcast; `BounceScale`). Headless
+  `--shot` of zone 494 at 13:00 and 02:00 from the gallery's palms and garage-high
+  cameras: by day the shaded faces of the towers grey-blue and the water side of the
+  breakwater in shade, at night a dark teal city under its lamps.
