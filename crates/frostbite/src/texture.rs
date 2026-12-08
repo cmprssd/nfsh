@@ -130,6 +130,11 @@ pub const FORMATS: [Format; 11] = [
 /// [`FORMATS`], whose formats are block-compressed.
 pub const R10G10B10A2: u32 = 0x1B;
 
+/// Heat's format 0x14: 8-bit red, green, blue and alpha, sRGB-encoded, 4 bytes a pixel
+/// (the car paint's trim swatches, UI logos; see `docs/FORMATS.md`, "Car materials").
+/// Not in [`FORMATS`], whose formats are block-compressed.
+pub const R8G8B8A8_SRGB: u32 = 0x14;
+
 /// The format Heat numbers `code`, if it is worked out.
 pub fn format(code: u32) -> Option<Format> {
     FORMATS.iter().copied().find(|f| f.code == code)

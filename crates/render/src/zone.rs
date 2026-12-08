@@ -131,7 +131,8 @@ struct Look {
     /// …and where the ground map lies: its corner (x, z) and one over its size.
     ground_map: [f32; 4],
     /// A cut-out draw's: the alpha under which a pixel is not drawn, and 1 in `y`
-    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind).
+    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind); in `z`
+    /// [`Shading::Livery`]'s trim swatches (0 for none).
     cut: [f32; 4],
     /// [`Shading::Parallax`]'s height (0 for none), steps face on and edge on, and
     /// neutral blue.
@@ -173,7 +174,10 @@ impl Look {
             Shading::Colour | Shading::Cutout | Shading::Ground => {}
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
-            Shading::Livery { paint } => look.tint = rgb(paint, 3.0),
+            Shading::Livery { paint, swatches } => {
+                look.tint = rgb(paint, 3.0);
+                look.cut[2] = swatches;
+            }
             // The program cuts where alpha (0.76 + 0.24 noise) is under 0.585, the
             // noise a dither; at the noise's middle, alpha under 0.585 / 0.88.
             Shading::Vista => look.cut = [0.585 / 0.88, 1.0, 0.0, 0.0],
@@ -292,11 +296,12 @@ impl Light {
     }
 }
 
-/// The Vulkan format with the same blocks as Heat's format `code`, where it is worked
-/// out. Plain BC1 has no alpha; BC1 with 1-bit alpha keeps it.
+/// The Vulkan format with the same blocks (or pixels) as Heat's format `code`, where
+/// it is worked out. Plain BC1 has no alpha; BC1 with 1-bit alpha keeps it.
 pub fn vk_format(code: u32) -> Option<vk::Format> {
     use vk::Format as F;
     Some(match code {
+        frostbite::texture::R8G8B8A8_SRGB => F::R8G8B8A8_SRGB,
         0x36 => F::BC1_RGB_UNORM_BLOCK,
         0x37 => F::BC1_RGB_SRGB_BLOCK,
         0x38 => F::BC1_RGBA_UNORM_BLOCK,
@@ -1782,6 +1787,7 @@ mod tests {
         assert_eq!(vk_format(0x37), Some(vk::Format::BC1_RGB_SRGB_BLOCK));
         assert_eq!(vk_format(0x39), Some(vk::Format::BC1_RGBA_SRGB_BLOCK));
         assert_eq!(vk_format(0x43), Some(vk::Format::BC7_SRGB_BLOCK));
+        assert_eq!(vk_format(0x14), Some(vk::Format::R8G8B8A8_SRGB));
         assert_eq!(vk_format(0x3A), None);
         // Every format the reader names has a Vulkan one.
         for f in frostbite::texture::FORMATS {

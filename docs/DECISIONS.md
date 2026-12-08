@@ -3995,3 +3995,28 @@ layout the 0.129.0 entry left as what remained.
   read first, reads every entry as the store does, and a smaller copy of it keeps the
   order and the size planned); the disc order's and the drive's file-cache tests; and
   the devbox's traces above with `nfsh disc check`.
+
+## 2026-12-08: The paint's trim
+
+- **The paint program's selector is the vertex colour's red**, found by reading
+  `cs_pbr_carpaint_max`'s pixel program (the branch on its first texture
+  coordinate's x at 0.99) against the GT-R's paint section's vertex elements: only
+  `COLOUR0`'s red is 1.0 on most vertices and a constant just under (1/255) on the
+  rest. The vertex program that would say so isn't in the cars' shader database;
+  the original was not run.
+- **Drawn in the fragment shader as the program does it**, from the interpolated
+  selector: cell ⌊selector × `SwatchNum`⌋ of `trimswatches_da`, read at its centre
+  (mip 0), under the livery as the paint is. The swatch atlas rides in the draw's
+  first asphalt slot, which a car's paint doesn't use, and its count in the look's
+  spare `cut.z`, rather than a new binding. The trim's paint type (its row) is left
+  with the paint types. Decided by Claude, pending review.
+- **Heat's format 0x14 is taken as 8-bit RGBA sRGB** (decided by Claude, pending
+  review): its textures are colour maps (the swatches, UI logos, HUD art, drop
+  shadows) while 0x12, the same size a pixel, holds tables and normals; and the
+  block formats pair UNORM then sRGB codes (0x36/0x37, 0x42/0x43), which 0x12/0x14
+  doesn't settle. A paint without its swatches' atlas stays all paint.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.130.0): the
+  sills, the window surround and the front intake's surround go from orange to
+  black; nothing else changes. The career's own car (a BMW) has no trim vertices in
+  view and draws the same.

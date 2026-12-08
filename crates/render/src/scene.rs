@@ -59,7 +59,11 @@ pub enum Shading {
     Solid { colour: [f32; 3] },
     /// A car's paint, linear RGB, under its livery: the texture's colour over it as
     /// much as its alpha says, read at the third texture coordinates ([`car_look`]).
-    Livery { paint: [f32; 3] },
+    /// Where the vertex colour's red (the program's selector) is under 0.99 the
+    /// paint gives way to a trim swatch: cell ⌊red × `swatches`⌋ of the atlas in
+    /// [`Draw::layers`]' first slot ([`CAR_TRIM_SWATCHES`]), its cells in a square,
+    /// read at its centre; `swatches` 0 for none.
+    Livery { paint: [f32; 3], swatches: f32 },
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
     /// The ground: the vertex colour (sRGB-encoded), with [`Scene::detail`]'s layers
@@ -387,10 +391,14 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
     let by = |param: &str| m.texture(param).map(CarLook::colour);
     if name.contains("carpaint") {
         let paint = vector(&["Ext_Carpaint_Diffuse"])?;
+        let swatches = match (m.texture(CAR_TRIM_SWATCHES), m.vector("SwatchNum")) {
+            (Some(_), Some([n, ..])) if n >= 1.0 => n,
+            _ => 0.0,
+        };
         return Some(match m.texture(frostbite::carshaders::LIVERY) {
             Some(t) => CarLook {
                 texture: Some(t),
-                shading: Shading::Livery { paint },
+                shading: Shading::Livery { paint, swatches },
                 second: false,
             },
             None => CarLook {
@@ -479,6 +487,10 @@ pub fn car_light_bar_glass(shader: &str, m: &Material) -> bool {
 
 /// The trim's swatch atlas, as [`frostbite::carshaders::Shaders::fill`] names it.
 pub const CAR_SWATCHES: &str = "swatches_d";
+
+/// The paint's trim swatch atlas ([`Shading::Livery`]), as
+/// [`frostbite::carshaders::Shaders::fill`] names it.
+pub const CAR_TRIM_SWATCHES: &str = "trimswatches_da";
 
 /// How one of a car's materials is drawn ([`car_look`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -856,7 +868,13 @@ fn add_model(
             // One colour needs no texture, nor does a glow.
             Shading::Solid { .. } | Shading::CopLight(_) => s.shading,
             // Paint without its livery's map or coordinates is the paint alone.
-            Shading::Livery { paint } if texture.is_none() => Shading::Solid { colour: paint },
+            Shading::Livery { paint, .. } if texture.is_none() => Shading::Solid { colour: paint },
+            // The trim's swatches without their atlas: the paint all over.
+            Shading::Livery { paint, swatches } => {
+                layers[0] = s.layers[0].map(&mut index);
+                let swatches = if layers[0].is_some() { swatches } else { 0.0 };
+                Shading::Livery { paint, swatches }
+            }
             // What has no texture is drawn plain grey.
             _ if texture.is_none() => Shading::Colour,
             // The height is in the normal map, which needs the frame.
@@ -1175,6 +1193,12 @@ fn lod_sections(
 
             let (layers, normal_map) = match (look, material) {
                 (Some((_, Shading::Asphalt(_))), Some(m)) => (asphalt_layers(m, noise), None),
+                // The paint's trim swatches beside its livery.
+                (Some((_, Shading::Livery { .. })), Some(m)) => {
+                    let mut layers = [None; 6];
+                    layers[0] = m.texture(CAR_TRIM_SWATCHES);
+                    (layers, None)
+                }
                 (
                     Some((
                         _,
@@ -1352,11 +1376,32 @@ mod tests {
             Some((
                 Some([8; 16]),
                 Shading::Livery {
-                    paint: [0.443, 0.086, 0.01]
+                    paint: [0.443, 0.086, 0.01],
+                    swatches: 0.0
                 },
                 false
             ))
         );
+        // With its trim's swatches, as many as its SwatchNum says.
+        let mut trimmed = liveried.clone();
+        trimmed
+            .vectors
+            .push(("SwatchNum".into(), [256.0, 0.0, 0.0, 0.0]));
+        trimmed.textures.push(TextureParameter {
+            name: CAR_TRIM_SWATCHES.into(),
+            texture: Some([9; 16]),
+        });
+        assert!(matches!(
+            look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &trimmed),
+            Some((
+                _,
+                Shading::Livery {
+                    swatches: 256.0,
+                    ..
+                },
+                _
+            ))
+        ));
         let caliper = m(&[("Ext_Caliper_Diffuse", [0.3, 0.1, 0.0, 1.0])], &[]);
         assert_eq!(
             look("cs_pbr_caliper_high", "", &caliper),

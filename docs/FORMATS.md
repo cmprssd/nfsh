@@ -2117,10 +2117,18 @@ by the game.
 
 - **Paint**: `Ext_Carpaint_Diffuse` (default 0.5 grey), which the game sets from the
   car item's `DefaultPaint` (GT-R: 0.443, 0.086, 0.01); the program takes it as it is
-  (linear, no gamma step), and only where the vertex's selector is 0.99 or more; under
-  that it reads the trim swatches (`trimswatches_da`, cell `SwatchNum` × selector).
-  The item's `Material` (0.19, 0, 0) times `IndexMulitplier` (16) picks the paint type
-  (gloss, metallic, ...) in a switch.
+  (linear, no gamma step), and only where the vertex's selector is 0.99 or more. The
+  selector is the vertex colour's red (`COLOUR0`, 0x1E): on the GT-R's paint 1.0, or
+  1/255 on 1,264 of its 3,890 vertices (the sills, window surround, front intake).
+  Under 0.99 the program reads the trim swatches (`trimswatches_da`, 16 by 16 pixels,
+  one a cell, format 0x14) at cell ⌊selector × `SwatchNum`⌋ (256: cell 1, `1e1e1e`, the
+  black trim), the cells a √`SwatchNum` square laid out row by row, at the cell's
+  centre; its row is then the paint type. The item's `Material` (0.19, 0, 0) times
+  `IndexMulitplier` (16) picks the paint's type (gloss, metallic, ...) in a switch.
+- **Format 0x14**: 8-bit red, green, blue and alpha, 4 bytes a pixel, uncompressed;
+  taken as sRGB (the trim swatches, UI logos and HUD art, a car's drop shadow: colour
+  maps), while 0x12, the same layout, holds data (SMAA's tables, LUTs, the paint's
+  normal array) and is left unread.
 - **Trim** (`CS_PBR_Opaque_Max`, `M_Opaque_ChromeSmooth_Max` and the like): the
   shader's `swatches_d` (16 by 16 cells, 64 px each: greys, chrome, colours), read at
   `(v4.w, v5.w)`, the second texture coordinates (`TEXCOORD1`; the program's detail
