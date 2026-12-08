@@ -4055,3 +4055,31 @@ layout the 0.129.0 entry left as what remained.
   black band at the glass's edge, and the side glass reflects the sky. Nothing else
   changes. Glass without a texture had fallen back to plain grey in the scene's
   packing until it was let through like the other one-colour looks.
+
+## 2026-12-08: The trim's metal
+
+- **The trim reads its metal map as `cs_pbr_opaque_max`'s programs do** (read from
+  the cars' shader database, no original running): `swatches_m`'s red is the
+  metalness and its green the smoothness, at the swatch's coordinates, and the base
+  colour is 0.6 × the swatch's colour. This replaces "metal swatches are drawn as
+  their colour" (2026-12-04). Every car shader whose one colour map is `swatches_d`
+  and which binds `swatches_m` is drawn so (`M_Opaque_ChromeSmooth_Max` and the
+  like); only `cs_pbr_opaque_max`'s programs were read. Decided by Claude, pending
+  review.
+- **Lit the way the windows are**: a metal diffuses nothing, the rest diffuses its
+  base colour; both reflect the sky light nfsh has from the mirrored direction
+  (`ambient_of`) at F0 = mix(0.04, base, metal), rising towards the smoothness
+  edge on (Schlick's term with the smoothness as its top). The sun's highlight and
+  a sharper reflection (Heat's reflection probes) are left out, as on the glass:
+  chrome shows the sky's colour, not the world around it. Decided by Claude, pending
+  review.
+- **The metal map rides in the draw's first asphalt slot**, as the paint's trim
+  swatches do, and the look's tint `w` 4 says so; a trim without the map draws its
+  swatch's colour as before.
+- **Left out**: the wear map, scratches, dirt, dust and rain (all 0 on a clean car,
+  which nfsh draws).
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.132.0): the
+  exhaust tips, the chrome strip under the grille and the badge go from flat white
+  to the sky they reflect, darker and bluish; under 600 pixels of 921,600 change, and
+  nothing else.

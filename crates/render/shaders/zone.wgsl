@@ -73,7 +73,8 @@ struct Look {
 @group(0) @binding(0) var colour: texture_2d<f32>;
 @group(0) @binding(1) var filtered: sampler;
 // Asphalt's other layers (scene.rs, ASPHALT_LAYERS); grey for every other draw but
-// a car's paint, whose trim swatches are in the first (scene.rs, Shading::Livery).
+// a car's paint, whose trim swatches are in the first (scene.rs, Shading::Livery),
+// and a car's trim, whose metal map is (Shading::Swatch).
 @group(0) @binding(2) var damaged_diffuse: texture_2d<f32>;
 @group(0) @binding(3) var damaged_normal: texture_2d<f32>;
 @group(0) @binding(4) var road_mask: texture_2d<f32>;
@@ -540,7 +541,29 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     emission = glow(in.vertex_colour);
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
     let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
-    return shade(in.world, n, albedo(textureSample(colour, filtered, uv), in.vertex_colour), 1.0);
+    let c = textureSample(colour, filtered, uv);
+    if look.tint.w > 3.5 {
+        return swatch(in.world, seen_normal(in.world, n), c.rgb, textureSample(damaged_diffuse, filtered, uv).rg);
+    }
+    return shade(in.world, n, albedo(c, in.vertex_colour), 1.0);
+}
+
+// A car's trim (scene.rs, Shading::Swatch), its swatch's colour `c` and its metal
+// map's metalness and smoothness `m`, as cs_pbr_opaque_max's programs read them (FORMATS
+// "Car materials"): the base colour is 0.6 c; a metal diffuses none of it and
+// reflects it, the rest diffuses it and reflects 4%, rising to the smoothness edge on
+// (Schlick's term). What it reflects is the sky's light from the mirrored direction;
+// the sun's highlight is left out, as on the glass (decided by Claude, pending
+// review).
+fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
+    let base = 0.6 * c;
+    let metal = saturate(m.r);
+    let v = normalize(push.eye.xyz - world);
+    let f0 = mix(vec3(0.04), base, metal);
+    let f = pow(1.0 - saturate(dot(n, v)), 5.0);
+    let reflectance = f0 + (max(vec3(saturate(m.g)), f0) - f0) * f;
+    emission += reflectance * ambient_of(world, reflect(-v, n));
+    return lit(world, n, base * (1.0 - metal), 1.0);
 }
 
 // The colour's coordinates moved as rd_dcl_base_parallax's programs move them

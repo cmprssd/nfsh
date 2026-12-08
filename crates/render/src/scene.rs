@@ -64,6 +64,14 @@ pub enum Shading {
     /// [`Draw::layers`]' first slot ([`CAR_TRIM_SWATCHES`]), its cells in a square,
     /// read at its centre; `swatches` 0 for none.
     Livery { paint: [f32; 3], swatches: f32 },
+    /// A car's trim (`cs_pbr_opaque_max` and the like), as its program reads its
+    /// swatches: the texture's colour ([`CAR_SWATCHES`]) times 0.6 is its base colour,
+    /// and the metal map in [`Draw::layers`]' first slot ([`CAR_SWATCH_METAL`]), read
+    /// at the same coordinates, its metalness (red) and smoothness (green). A metal
+    /// gives back no diffuse light but reflects the sky at its base colour; the rest
+    /// diffuses its base colour and reflects 4% (see `docs/FORMATS.md`, "Car
+    /// materials").
+    Swatch,
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
     /// The ground: the vertex colour (sRGB-encoded), with [`Scene::detail`]'s layers
@@ -373,7 +381,8 @@ pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
 /// licence plates their `Ext_T_LicensePlate_Diffuse`; the rest their `T_Diffuse`,
 /// else the one colour map (`…_d`) their shader binds (the chassis' and the trim's
 /// swatches), else grey. The trim's swatch atlas (`swatches_d`, 16 by 16 cells) is
-/// read at the second texture coordinates ([`CarLook::second`]).
+/// read at the second texture coordinates ([`CarLook::second`]), as a
+/// [`Shading::Swatch`] where its shader binds the metal map too.
 pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
     let shader = shader.to_lowercase();
     let name = shader.strip_prefix("vehicles/shaders/")?;
@@ -474,10 +483,15 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
             .iter()
             .filter(|t| t.name.ends_with("_d") && t.texture.is_some());
         match (maps.next(), maps.next()) {
-            (Some(t), None) => Some(CarLook {
-                second: t.name == CAR_SWATCHES,
-                ..CarLook::colour(t.texture?)
+            (Some(t), None) if t.name == CAR_SWATCHES => Some(CarLook {
+                texture: t.texture,
+                shading: match m.texture(CAR_SWATCH_METAL) {
+                    Some(_) => Shading::Swatch,
+                    None => Shading::Colour,
+                },
+                second: true,
             }),
+            (Some(t), None) => Some(CarLook::colour(t.texture?)),
             _ => None,
         }
     })
@@ -500,6 +514,10 @@ pub fn car_light_bar_glass(shader: &str, m: &Material) -> bool {
 
 /// The trim's swatch atlas, as [`frostbite::carshaders::Shaders::fill`] names it.
 pub const CAR_SWATCHES: &str = "swatches_d";
+
+/// The trim's metal map ([`Shading::Swatch`]): metalness and smoothness by swatch,
+/// as [`frostbite::carshaders::Shaders::fill`] names it.
+pub const CAR_SWATCH_METAL: &str = "swatches_m";
 
 /// The paint's trim swatch atlas ([`Shading::Livery`]), as
 /// [`frostbite::carshaders::Shaders::fill`] names it.
@@ -890,6 +908,14 @@ fn add_model(
             }
             // What has no texture is drawn plain grey.
             _ if texture.is_none() => Shading::Colour,
+            // The trim without its metal map: its swatches' colour as it is.
+            Shading::Swatch => {
+                layers[0] = s.layers[0].map(&mut index);
+                match layers[0] {
+                    Some(_) => Shading::Swatch,
+                    None => Shading::Colour,
+                }
+            }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
             // Asphalt without its layers or its mask's coordinates is its clean
@@ -1212,6 +1238,12 @@ fn lod_sections(
                     layers[0] = m.texture(CAR_TRIM_SWATCHES);
                     (layers, None)
                 }
+                // The trim's metal map beside its swatches.
+                (Some((_, Shading::Swatch)), Some(m)) => {
+                    let mut layers = [None; 6];
+                    layers[0] = m.texture(CAR_SWATCH_METAL);
+                    (layers, None)
+                }
                 (
                     Some((
                         _,
@@ -1466,7 +1498,13 @@ mod tests {
         let trim = m(&[], &[("swatches_d", 6), ("swatches_m", 7)]);
         assert_eq!(
             look("cs_pbr_opaque_max", "", &trim),
-            Some((Some([6; 16]), Shading::Colour, true))
+            Some((Some([6; 16]), Shading::Swatch, true))
+        );
+        let no_metal = m(&[], &[("swatches_d", 6)]);
+        assert_eq!(
+            look("cs_pbr_opaque_max", "", &no_metal),
+            Some((Some([6; 16]), Shading::Colour, true)),
+            "its swatches' colour as it is"
         );
         let two = m(&[], &[("a_d", 6), ("b_d", 7)]);
         assert_eq!(
@@ -2284,9 +2322,11 @@ mod tests {
         let mut count = [0; 5];
         for d in scene.draws.iter().filter(|d| d.lod == 0) {
             count[match d.shading {
-                Shading::Colour | Shading::Ground | Shading::Parallax(_) | Shading::CopLight(_) => {
-                    0
-                }
+                Shading::Colour
+                | Shading::Ground
+                | Shading::Parallax(_)
+                | Shading::CopLight(_)
+                | Shading::Swatch => 0,
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
