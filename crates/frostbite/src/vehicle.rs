@@ -75,6 +75,10 @@ pub struct Car {
     /// Its paint as sold, linear RGB: the item's `DefaultPaint`, which the paint
     /// shaders take as `Ext_Carpaint_Diffuse`; `None` when the item has none.
     pub paint: Option<[f32; 3]>,
+    /// Its paint's type: the item's `Material`, which the paint shaders take as
+    /// `Ext_Carpaint_Material` (x × 16 is the row that picks the paint's metal and
+    /// smoothness: 0, 0.125 or 0.19 on Heat's cars); `None` when the item has none.
+    pub paint_material: Option<[f32; 3]>,
     /// The livery over its paint, its colour map's partition (`…_d`); `None` for
     /// none, as every car is sold ([`police_livery`] gives a cop's).
     pub livery: Option<[u8; 16]>,
@@ -786,6 +790,7 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
     let item = ebx(store, &item_name(store, &folder, &car)).ok();
     let item = item.as_deref().and_then(|d| Partition::parse(d).ok());
     let paint = item.as_ref().and_then(default_paint);
+    let paint_material = item.as_ref().and_then(paint_material);
     let vehicle = player(store, &folder, &car, "").ok();
     let vehicle = vehicle.as_deref().and_then(|d| Partition::parse(d).ok());
     let window_tint = window_tint(item.as_ref(), vehicle.as_ref());
@@ -797,6 +802,7 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
         wheels,
         left_out,
         paint,
+        paint_material,
         livery: None,
         window_tint,
     })
@@ -876,6 +882,14 @@ fn parse_vec3(text: &str) -> Option<[f32; 3]> {
 pub fn default_paint(p: &Partition) -> Option<[f32; 3]> {
     let o = p.object(p.instances.first()?);
     let v = field(p, o, "DefaultPaint").ok()??;
+    vec3(p, Some(v)).ok()
+}
+
+/// The `Material` of the car item in `p` (its first instance), its paint's type, if it
+/// has one.
+pub fn paint_material(p: &Partition) -> Option<[f32; 3]> {
+    let o = p.object(p.instances.first()?);
+    let v = field(p, o, "Material").ok()??;
     vec3(p, Some(v)).ok()
 }
 
@@ -1013,6 +1027,7 @@ mod tests {
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],
             left_out: Vec::new(),
             paint: None,
+            paint_material: None,
             livery: None,
             window_tint: None,
         };

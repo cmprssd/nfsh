@@ -62,8 +62,13 @@ pub enum Shading {
     /// Where the vertex colour's red (the program's selector) is under 0.99 the
     /// paint gives way to a trim swatch: cell ⌊red × `swatches`⌋ of the atlas in
     /// [`Draw::layers`]' first slot ([`CAR_TRIM_SWATCHES`]), its cells in a square,
-    /// read at its centre; `swatches` 0 for none.
-    Livery { paint: [f32; 3], swatches: f32 },
+    /// read at its centre; `swatches` 0 for none. `row` is the paint's type, the
+    /// row that picks how metal its flakes are (FORMATS "Car materials").
+    Livery {
+        paint: [f32; 3],
+        swatches: f32,
+        row: f32,
+    },
     /// A car's trim (`cs_pbr_opaque_max` and the like), as its program reads its
     /// swatches: the texture's colour ([`CAR_SWATCHES`]) times 0.6 is its base colour,
     /// and the metal map in [`Draw::layers`]' first slot ([`CAR_SWATCH_METAL`]), read
@@ -422,10 +427,22 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
             (Some(_), Some([n, ..])) if n >= 1.0 => n,
             _ => 0.0,
         };
+        // The paint's type: ⌊`IndexMulitplier` × `Ext_Carpaint_Material`'s x⌋.
+        let row = match (
+            m.vector("IndexMulitplier"),
+            m.vector("Ext_Carpaint_Material"),
+        ) {
+            (Some([k, ..]), Some([x, ..])) => (k * x).floor().clamp(0.0, 255.0),
+            _ => 0.0,
+        };
         return Some(match m.texture(frostbite::carshaders::LIVERY) {
             Some(t) => CarLook {
                 texture: Some(t),
-                shading: Shading::Livery { paint, swatches },
+                shading: Shading::Livery {
+                    paint,
+                    swatches,
+                    row,
+                },
                 second: false,
             },
             None => CarLook {
@@ -926,10 +943,18 @@ fn add_model(
             // Paint without its livery's map or coordinates is the paint alone.
             Shading::Livery { paint, .. } if texture.is_none() => Shading::Solid { colour: paint },
             // The trim's swatches without their atlas: the paint all over.
-            Shading::Livery { paint, swatches } => {
+            Shading::Livery {
+                paint,
+                swatches,
+                row,
+            } => {
                 layers[0] = s.layers[0].map(&mut index);
                 let swatches = if layers[0].is_some() { swatches } else { 0.0 };
-                Shading::Livery { paint, swatches }
+                Shading::Livery {
+                    paint,
+                    swatches,
+                    row,
+                }
             }
             // A tyre without its metal map is its rubber alone.
             Shading::Tyre { colour } if texture.is_none() => Shading::Solid { colour },
@@ -1449,11 +1474,22 @@ mod tests {
                 Some([8; 16]),
                 Shading::Livery {
                     paint: [0.443, 0.086, 0.01],
-                    swatches: 0.0
+                    swatches: 0.0,
+                    row: 0.0
                 },
                 false
             ))
         );
+        // Its type's row: the GT-R's `Material` x, 0.19, times 16.
+        let mut typed = liveried.clone();
+        typed.vectors.extend([
+            ("IndexMulitplier".into(), [16.0, 0.0, 0.0, 0.0]),
+            ("Ext_Carpaint_Material".into(), [0.19, 0.0, 0.0, 0.0]),
+        ]);
+        assert!(matches!(
+            look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &typed),
+            Some((_, Shading::Livery { row: 3.0, .. }, _))
+        ));
         // With its trim's swatches, as many as its SwatchNum says.
         let mut trimmed = liveried.clone();
         trimmed

@@ -1334,9 +1334,15 @@ fn dressed(
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or("");
             let shader = shader.to_owned();
-            shaders.fill(m, &shader, car.paint, car.livery, car.window_tint, |name| {
-                carshaders::partition(store, name)
-            });
+            shaders.fill(
+                m,
+                &shader,
+                car.paint,
+                car.paint_material,
+                car.livery,
+                car.window_tint,
+                |name| carshaders::partition(store, name),
+            );
         }
     }
     scene::decode(plan, &mut store.entries()?, store, None)

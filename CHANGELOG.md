@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.135.0] - 2026-12-08
+
+### Changed
+
+- **A car's paint has its type**: the item's `Material` (0.19 on the GT-R, 0 or
+  0.125 on others) picks, as `cs_pbr_carpaint_max`'s program reads it, how metal the
+  paint's flakes are; the paint is now its colour diffused, the flakes and a clear
+  coat reflecting the sky (4% face on, all of it edge on). The GT-R's orange goes a
+  little deeper, with a sky sheen on its roof, bonnet and boot lid.
+
 ## [0.134.0] - 2026-12-08
 
 ### Changed

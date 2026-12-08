@@ -53,6 +53,7 @@ impl Shaders {
         m: &mut Material,
         shader: &str,
         paint: Option<[f32; 3]>,
+        material: Option<[f32; 3]>,
         livery: Option<[u8; 16]>,
         window_tint: Option<f32>,
         mut find: impl FnMut(&str) -> Option<[u8; 16]>,
@@ -94,6 +95,10 @@ impl Shaders {
             m.vectors
                 .push(("Ext_Carpaint_Diffuse".into(), [r, g, b, 1.0]));
         }
+        if let Some([x, y, z]) = material {
+            m.vectors.retain(|v| v.0 != PAINT_MATERIAL);
+            m.vectors.push((PAINT_MATERIAL.into(), [x, y, z, 0.0]));
+        }
         if let Some(texture) = livery {
             m.textures.retain(|t| t.name != LIVERY);
             m.textures.push(TextureParameter {
@@ -103,6 +108,10 @@ impl Shaders {
         }
     }
 }
+
+/// The paint's type, as its shader names it: the car item's `Material` (the shader's
+/// default, (0.7, 0.4, 0.3), is never left on a car with an item).
+pub const PAINT_MATERIAL: &str = "Ext_Carpaint_Material";
 
 /// The paint's livery colour map, as its material names it: the livery's colour, its
 /// alpha how much of it covers the paint (`default_black`, transparent, for none).
@@ -186,6 +195,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             none,
         );
         assert_eq!(plain.vector("Ext_Carpaint_Diffuse"), Some([0.5; 4]));
@@ -199,6 +209,7 @@ mod tests {
             &mut m,
             "vehicles/shaders/cs_pbr_carpaint_max",
             Some([0.443, 0.086, 0.01]),
+            Some([0.19, 0.0, 0.0]),
             Some([9; 16]),
             Some(0.9),
             none,
@@ -209,12 +220,15 @@ mod tests {
             Some([0.443, 0.086, 0.01, 1.0])
         );
         assert_eq!(m.texture(LIVERY), Some([9; 16]), "the livery given");
+        assert_eq!(m.vector(PAINT_MATERIAL), Some([0.19, 0.0, 0.0, 0.0]));
+        assert_eq!(plain.vector(PAINT_MATERIAL), None, "none given");
         assert_eq!(plain.texture(LIVERY), None);
         let mut other = Material::default();
         s.fill(
             &mut other,
             "vehicles/shaders/cs_pbr_glass_max",
             Some([1.0; 3]),
+            Some([0.19, 0.0, 0.0]),
             Some([9; 16]),
             None,
             none,
@@ -223,6 +237,7 @@ mod tests {
         s.fill(
             &mut other,
             "vehicles/shaders/cs_pbr_glass_max",
+            None,
             None,
             None,
             Some(0.9),
@@ -245,6 +260,7 @@ mod tests {
         assert_eq!(sizes, (707, 782, 10228));
         let car = crate::vehicle::read(&store, crate::vehicle::DEFAULT_CAR).unwrap();
         assert_eq!(car.paint, Some([0.443, 0.086, 0.01]));
+        assert_eq!(car.paint_material, Some([0.19, 0.0, 0.0]));
         let mut shaders = Shaders::new(db, &store);
         let asset = store.ebx(&car.mesh.name).unwrap();
         let data = store.entries().unwrap().read(asset.location).unwrap();
@@ -255,9 +271,15 @@ mod tests {
                 .partition_name(&m.shader.unwrap())
                 .unwrap()
                 .to_lowercase();
-            shaders.fill(m, &shader, car.paint, None, car.window_tint, |name| {
-                partition(&store, name)
-            });
+            shaders.fill(
+                m,
+                &shader,
+                car.paint,
+                car.paint_material,
+                None,
+                car.window_tint,
+                |name| partition(&store, name),
+            );
             by_shader.insert(shader, m.clone());
         }
         let m = |name: &str| &by_shader[&format!("vehicles/shaders/{name}")];

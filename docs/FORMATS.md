@@ -2123,8 +2123,27 @@ by the game.
   Under 0.99 the program reads the trim swatches (`trimswatches_da`, 16 by 16 pixels,
   one a cell, format 0x14) at cell ⌊selector × `SwatchNum`⌋ (256: cell 1, `1e1e1e`, the
   black trim), the cells a √`SwatchNum` square laid out row by row, at the cell's
-  centre; its row is then the paint type. The item's `Material` (0.19, 0, 0) times
-  `IndexMulitplier` (16) picks the paint's type (gloss, metallic, ...) in a switch.
+  centre; its row (cell ÷ 16) is then the paint type. Elsewhere the type is
+  ⌊`IndexMulitplier` (16) × `Ext_Carpaint_Material`.x⌋, which the game sets from the
+  car item's `Material` (`Ext_` default (0.7, 0.4, 0.3)): on 152 car items x is 0 (72),
+  0.125 to 0.14 (14, row 2) or 0.19 (61, the GT-R, row 3), y always 0 and z 0 to 1.
+  Worked out on 2026-12-08 from the deferred program (548 instructions, five outputs):
+  the row picks the metal mask (o2.y): none on rows 0 and 17; on rows 4 and 15 the
+  paint normal array's alpha; else 1. It also picks the smoothness (o0.z): 0.93 on row 1,
+  0.65 on 4, 6 and 15, 0.45 on 17, 0.55 + 0.45 × that alpha on 7 and 14 (row 7 also
+  takes the colour towards 0.013 as the alpha falls), else 0.6. From row 3 up the
+  normal comes from `paintnormalarray` (format 0x12, 1024², 10 layers: red and green
+  the normal, blue a reflectance factor, alpha the flakes' metal; 1 on all but layers
+  0, 2, 7 and 8; layer 0's alpha averages 0.75) at layer row − 3, read at the fourth
+  coordinates' zw × `TileMultiply` (0.02); under row 3 it is flat. y × 16 picks how the
+  colour moves with the view (a hue shift by n·v; y 0 leaves it as it is) and z × 16
+  picks the wet coat. A clean, dry car's base colour (o1) is 0.6 × the paint (by
+  way of HSV, as the trim); the reflectance (o2.z) is 0.5 × green² × clamp(n.y + 1,
+  0.05, 1) × the array's blue (the vertex colour's green, the mesh normal's height);
+  o2.x is 1 × that factor (the coat's smoothness, 1 dry); o2.w is 0.765 (195, the
+  paint's lighting). A fifth output (o4, packed) holds a second normal (the geometric
+  one, without the flakes) and 0.98 × the paint × clamp(green² × clamp(n.y + 1, 0.01,
+  1) × blue, 0.2, 1), 8 bits a channel, square-rooted.
 - **Format 0x14**: 8-bit red, green, blue and alpha, 4 bytes a pixel, uncompressed;
   taken as sRGB (the trim swatches, UI logos and HUD art, a car's drop shadow: colour
   maps), while 0x12, the same layout, holds data (SMAA's tables, LUTs, the paint's
