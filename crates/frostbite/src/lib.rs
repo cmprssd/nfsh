@@ -3,6 +3,7 @@
 //! returns an [`Error`] on malformed input; none of them panic.
 
 pub mod audio;
+pub mod burst_sound;
 pub mod carshaders;
 pub mod cas;
 pub mod copy;

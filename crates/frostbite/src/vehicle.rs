@@ -118,6 +118,9 @@ pub struct Wheel {
     pub front: bool,
     /// Its rolling radius, the tyre's outside, in metres.
     pub radius: f32,
+    /// Its rim's radius, in metres, where the tyre's inside sits (0 when no rim was
+    /// found).
+    pub rim: f32,
 }
 
 /// The rolling radius taken for a wheel whose tyre isn't found: a road car's.
@@ -395,6 +398,7 @@ pub fn slots(p: &Partition) -> Result<(Vec<Slot>, Vec<Wheel>)> {
                 centre,
                 front: centre[2] > 0.0,
                 radius: DEFAULT_RADIUS,
+                rim: 0.0,
             });
         }
     }
@@ -611,10 +615,11 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
                 }
             };
             let fitted = fitted(item.role, f.turned, &rims);
-            if let (Role::Tyre { .. }, Some(w)) = (item.role, slot.wheel)
+            if let (Role::Tyre { front, .. }, Some(w)) = (item.role, slot.wheel)
                 && let Some(wheel) = wheels.get_mut(w)
             {
                 wheel.radius = fitted.1;
+                wheel.rim = rims.get(&front).map_or(0.0, |d| d / 2.0);
             }
             parts.push(Part {
                 mesh,
@@ -1098,6 +1103,7 @@ mod tests {
             centre: [0.8, y, 1.4],
             front: true,
             radius,
+            rim: 0.0,
         };
         let mut car = Car {
             name: "car".into(),
@@ -1129,7 +1135,8 @@ mod tests {
     }
 
     /// Every car the dealership sells reads from the store `NFSH_STORE` points at, by
-    /// the folder and model its offer names: body, handling and four wheels. The ones that don't
+    /// the folder and model its offer names: body, handling and four wheels, each tyre
+    /// round its rim. The ones that don't
     /// are listed in DECISIONS ("Any dealership car driven").
     #[test]
     fn reads_every_dealership_car_from_the_store() {
@@ -1142,7 +1149,16 @@ mod tests {
         let mut failed = Vec::new();
         for o in &p.cars {
             match read_in(&store, &o.folder, &o.model) {
-                Ok(car) if car.wheels.len() == 4 && car.handling.mass > 0.0 => {}
+                Ok(car) if car.wheels.len() == 4 && car.handling.mass > 0.0 => {
+                    // Each tyre round its rim (a burst wheel sinks to it).
+                    if let Some(w) = car
+                        .wheels
+                        .iter()
+                        .find(|w| !(0.15..w.radius).contains(&w.rim))
+                    {
+                        failed.push(format!("{}: rim {} in a tyre {}", o.car, w.rim, w.radius));
+                    }
+                }
                 Ok(car) => failed.push(format!("{}: {} wheels", o.car, car.wheels.len())),
                 Err(e) => failed.push(format!("{}: {e}", o.car)),
             }

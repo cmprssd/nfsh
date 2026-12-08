@@ -53,7 +53,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
-  (`wind`) and the scrape along a wall, rendered beside the engine.
+  (`wind`), the scrape along a wall and a tyre's deflate and reinflate (`play_drawn`), rendered beside the engine.
 - `roadblock.rs`: `view --drive --cop`: Heat's roadblocks raised ahead (`Roadblocks`: placed up
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
@@ -64,7 +64,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' and helicopter's cues by `view.rs`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
@@ -129,6 +129,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load).
 - `siren.rs`: the cops' siren patch (`SirenPatch::read`: each mode's loop and wind-down, the
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
+- `burst_sound.rs`: a tyre bursting and reinflating heard (`BurstSound::read`: the deflate's
+  variations and the reinflate, each's decibels and random pitch range, `Play`).
 - `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and

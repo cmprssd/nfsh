@@ -449,7 +449,7 @@ pub const WALL_SCRAPE: &str = "audio/collisions/scrapes/impact_scrape_vehiclemet
 pub const MOST_CAR_IMPACTS: usize = 16;
 
 /// A car's sounds beside its engine: its tyres' skid loops, its blows' variations, the
-/// wind past it and its scrape along a wall.
+/// wind past it, its scrape along a wall and a tyre bursting and reinflating.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CarEffects {
     pub lateral: Wave,
@@ -461,10 +461,11 @@ pub struct CarEffects {
     pub wall_fast: Vec<Wave>,
     pub wind: Wave,
     pub wall_scrape: Wave,
+    pub burst: crate::burst_sound::BurstSound,
 }
 
 impl CarEffects {
-    /// Reads them from `store`: Heat's shared tyre and collision sounds.
+    /// Reads them from `store`: Heat's shared tyre, collision and burst sounds.
     pub fn read(store: &Store) -> Result<Self> {
         let mut entries = store.entries()?;
         let chunks = store.whole_chunks();
@@ -486,6 +487,7 @@ impl CarEffects {
             wall_fast: waves(WALL_FAST, usize::MAX)?,
             wind,
             wall_scrape,
+            burst: crate::burst_sound::BurstSound::read(store)?,
         })
     }
 }

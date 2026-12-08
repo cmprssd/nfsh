@@ -4356,3 +4356,48 @@ Heat isn't run; what the data doesn't say is ruled here.
   the same shot from above (`--camera 5440,130,-640,-20,-25`) shows the disc
   see-through over the road, its hub ring and dark streaks, with the blades turning
   in it. Not seen live (no window opened unattended).
+
+
+## 2026-12-08: A burst tyre heard and seen (decided by Claude, pending review)
+
+A tyre burst by a spike strip now plays its deflate, plays the reinflate when it is
+whole again, and its wheel sinks onto its rim (`frostbite::burst_sound`,
+`effects::Effects::strike`, `drive::flats`; FORMATS "Burst tyres"). Heat isn't run:
+all of it is read from the burst-and-reinflate patch and the cars' rims.
+
+- **What the patch says**: the racer's configuration plays the deflate at 0 dB and
+  the reinflate at −3 dB, each once per event, each at a pitch drawn at random from 1
+  to 1.2 on every start; the deflate picks one of its 5 variations at random, never
+  the last one again. nfsh reads those numbers and assets from the store, not
+  constants.
+- **When**: one deflate per tyre burst (the rear meeting the strip after the front
+  is a second one), one reinflate per tyre whole again (15 s later, `REINFLATE`). Only
+  the driven car's own tyres are heard; at most 4 of each start in one buffer.
+- **How loud**: 0 dB is played at a blow's impact at full voice (`BLOW_LEVEL`, 0.8 of
+  full scale): the patch's loudness (80) is the default every patch has, so nothing
+  ranks it against the blows.
+- **The wheel on its rim**: a burst wheel sinks by 0.8 of its sidewall (the tyre's
+  radius less the rim's: `RimsItemData`'s diameter, which every dealership car has;
+  the GT-R's 0.34 − 0.254 m, so 6.9 cm), treated in the suspension as ground that
+  much lower under that corner: the wheel drops the full amount, the body leans onto
+  it on its spring (about two thirds of it at rest). The 0.2 left is the flattened
+  rubber under the rim; the data has no flat tyre's shape. The tyre mesh isn't
+  squashed: its bottom sinks into the road by that much.
+- **Not done**: the burst's effect (`fx_spikestrip_hit`, the rim sparks: nfsh has no
+  particles yet) and the chase camera's shake (`chasecamera_bursttiresshake`, a logic
+  prefab whose wiring isn't read yet), both in the later file; the cops' spike lines
+  and cops bursting their own tyres, as before.
+- **`nfsh view --drive --burst`** starts the car with its left tyres burst; a shot lets
+  it settle 2 s first.
+
+Checked: a store test decodes the 5 deflates and the reinflate (stereo mixed down,
+each a fraction of a second to a few seconds) and reads 0 dB, −3 dB and 1 to 1.2;
+every dealership car's tyres sit round a rim of 0.15 m or more; unit tests (a burst
+plays one deflate per tyre in the patch's pitch range, never the same variation twice
+running in 200 bursts, the reinflate once whole, nothing otherwise; a burst counted
+once and its reinflate once; the GT-R's sag, the burst wheel down by it and the body
+leaning onto that corner, all back once whole). Headless: `view 544 --drive --car
+car_nissan_gtr_2017 --race d7_circuitrace_01 --orbit 120 --burst --shot` against the
+same shot without `--burst`: the car sits lower on its left side, its sill nearer the
+road and its wheels sunk to their rims. Not heard live (no sound device opened
+unattended).

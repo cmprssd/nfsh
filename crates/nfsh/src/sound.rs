@@ -30,6 +30,9 @@ struct Controls {
     car_blow: AtomicU32,
     speed: AtomicU32,
     scrape: AtomicU32,
+    /// Tyres burst and whole again, not yet heard (counts).
+    bursts: AtomicU32,
+    reinflated: AtomicU32,
     /// The sirens' cues, newest last set; none since the sound thread took them.
     cues: Mutex<Option<Vec<SirenCue>>>,
     /// The helicopter's cue, the same way.
@@ -63,6 +66,8 @@ impl Fill {
                 wall: f32::from_bits(c.wall_blow.swap(0, Ordering::Relaxed)),
                 car: f32::from_bits(c.car_blow.swap(0, Ordering::Relaxed)),
                 scrape: f32::from_bits(c.scrape.swap(0, Ordering::Relaxed)),
+                bursts: c.bursts.swap(0, Ordering::Relaxed),
+                reinflated: c.reinflated.swap(0, Ordering::Relaxed),
             });
             let skid = Skid {
                 lateral: load(&c.lateral),
@@ -179,7 +184,7 @@ impl Speaker {
 
     /// The tyres' skid, the car's speed in m/s, and the blows against a wall and a car
     /// and the scrape along a wall, for the sound thread's next buffer: the fastest of
-    /// each since it last took them is played.
+    /// each since it last took them is played; and every tyre burst or whole again.
     pub fn effects(&self, skid: Skid, speed: f32, blows: Blows) {
         let c = &self.controls;
         c.speed.store(speed.to_bits(), Ordering::Relaxed);
@@ -200,5 +205,7 @@ impl Speaker {
                 at.fetch_max(blow.to_bits(), Ordering::Relaxed);
             }
         }
+        c.bursts.fetch_add(blows.bursts, Ordering::Relaxed);
+        c.reinflated.fetch_add(blows.reinflated, Ordering::Relaxed);
     }
 }
