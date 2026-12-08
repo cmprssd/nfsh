@@ -17,6 +17,7 @@ mod effects;
 mod engine;
 mod fly;
 mod garage;
+mod heli;
 mod import;
 mod install;
 mod inventory;

@@ -245,7 +245,7 @@ pub fn options(args: &[String]) -> Option<Options> {
 }
 
 /// The camera `o` asks for, else the overview of `scene`; behind the car when one is
-/// driven.
+/// driven and no camera is given.
 fn start_camera(
     o: &Options,
     scene: &Scene,
@@ -256,7 +256,10 @@ fn start_camera(
         Some([x, y, z, yaw, pitch]) => Camera::new([x, y, z], yaw, pitch, width, height),
         None => scene::overview(scene, width, height),
     };
-    if let Some(d) = driving {
+    // A camera given is kept: a driven shot from elsewhere than the chase camera.
+    if let Some(d) = driving
+        && o.camera.is_none()
+    {
         d.car.chase(&mut camera, d.orbit);
     }
     camera
@@ -1079,6 +1082,12 @@ pub fn run(o: &Options) -> Result<String, String> {
             let dt = left.min(0.25);
             d.step(crate::drive::Input::default(), dt as f32);
             left -= dt;
+        }
+        // Drawn where the countdown left them: the cops and helicopter that joined.
+        for (i, instance, _) in d.instances() {
+            if let Some(at) = scene.instances.get_mut(i) {
+                *at = instance;
+            }
         }
     }
     match (&o.shot, &path) {

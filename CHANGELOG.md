@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.140.0] - 2026-12-08
+
+### Added
+
+- **The police helicopter**: when a pursuit reaches the escalation level that sends it
+  (the last, the second half of heat 5, at 117,550 by Heat's tables), it flies in from
+  180 m behind and keeps 25 m above and 30 m behind the player, turning to face its
+  way, and climbs away once the pursuit is over. It is drawn with its own mesh, its
+  rotor's blurs left out. Its sound and searchlight are later steps.
+
+### Fixed
+
+- **A race's shot shows the cops that joined during its countdown**: the cars moved
+  while the countdown ran were drawn where they were first placed.
+- **A driven shot keeps a camera given with `--camera`**, instead of the chase camera.
+
 ## [0.139.0] - 2026-12-08
 
 ### Changed
