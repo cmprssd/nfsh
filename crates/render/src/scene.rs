@@ -54,7 +54,7 @@ pub enum Shading {
     /// The texture's red channel as a grey, times `tint`: a road's asphalt when its
     /// layers are not all there.
     Grey { tint: [f32; 3] },
-    /// One colour, linear RGB, no texture: a car's paint, calipers, rims, tyres and
+    /// One colour, linear RGB, no texture: a car's paint, calipers, rims and light
     /// glass ([`car_look`]).
     Solid { colour: [f32; 3] },
     /// A car's paint, linear RGB, under its livery: the texture's colour over it as
@@ -72,6 +72,12 @@ pub enum Shading {
     /// diffuses its base colour and reflects 4% (see `docs/FORMATS.md`, "Car
     /// materials").
     Swatch,
+    /// A car's tyres (`cs_pbr_tire_max`), as their program draws a clean tyre:
+    /// `colour` (linear) is the base colour, no metal, and the texture, its metal map
+    /// ([`CAR_TYRE_METAL`], at the second texture coordinates), gives the smoothness
+    /// (green) and the reflectance (red, 0.5 of it as the program writes it: F0 =
+    /// 0.16 × (red / 2)², 4% at 1); see `docs/FORMATS.md`, "Car materials".
+    Tyre { colour: [f32; 3] },
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
     /// The ground: the vertex colour (sRGB-encoded), with [`Scene::detail`]'s layers
@@ -367,8 +373,14 @@ pub fn asphalt_layers(m: &Material, noise: Option<[u8; 16]>) -> [Option<[u8; 16]
     layers
 }
 
-/// A tyre's rubber (linear; decided by Claude, pending review).
-pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
+/// A tyre's rubber, its base colour (linear): `cs_pbr_tire_max`'s programs take
+/// 0.6 × (0.0103, 0.0103, 0.0110), a literal in them, on a clean tyre.
+pub const CAR_RUBBER: [f32; 3] = [0.6 * 0.010_329_8, 0.6 * 0.010_329_8, 0.6 * 0.010_960_1];
+
+/// The tyre's metal map ([`Shading::Tyre`]): the material's `A_Smoothness` (a tyre's
+/// own, which its mesh's shader override sets: `shared_tire_race02_m`, ...), else the
+/// shader's own, as [`frostbite::carshaders::Shaders::fill`] names it.
+pub const CAR_TYRE_METAL: [&str; 2] = ["A_Smoothness", "shared_tire_01_m"];
 
 /// How material `m` of a car's shader (`vehicles/shaders/...`) is drawn, with what it
 /// leaves to its shader filled in ([`frostbite::carshaders::Shaders::fill`]); `None`
@@ -376,7 +388,9 @@ pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
 /// (`Ext_T_Livery_Diffuse`, transparent but on the cops), calipers their
 /// `Ext_Caliper_Diffuse`, grilles their `DiffuseColor` or `Diffuse`, rims their
 /// `Ext_Rim_Main_Diffuse`, lights' glass the clear, red or orange glass colour its
-/// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), tyres [`CAR_RUBBER`], each one colour;
+/// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), each one colour;
+/// tyres [`Shading::Tyre`] in [`CAR_RUBBER`] by their metal map ([`CAR_TYRE_METAL`],
+/// at the second texture coordinates), or [`CAR_RUBBER`] alone without it;
 /// windows [`Shading::Glass`] at their `Ext_WindowTint` (1, clear, when unset);
 /// licence plates their `Ext_T_LicensePlate_Diffuse`; the rest their `T_Diffuse`,
 /// else the one colour map (`…_d`) their shader binds (the chassis' and the trim's
@@ -472,7 +486,18 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
         });
     }
     if name.starts_with("cs_pbr_tire") {
-        return solid(CAR_RUBBER);
+        return Some(match CAR_TYRE_METAL.iter().find_map(|n| m.texture(n)) {
+            Some(t) => CarLook {
+                texture: Some(t),
+                shading: Shading::Tyre { colour: CAR_RUBBER },
+                second: true,
+            },
+            None => CarLook {
+                texture: None,
+                shading: Shading::Solid { colour: CAR_RUBBER },
+                second: false,
+            },
+        });
     }
     if name.starts_with("cs_pbr_licenseplate") {
         return by("Ext_T_LicensePlate_Diffuse");
@@ -906,6 +931,8 @@ fn add_model(
                 let swatches = if layers[0].is_some() { swatches } else { 0.0 };
                 Shading::Livery { paint, swatches }
             }
+            // A tyre without its metal map is its rubber alone.
+            Shading::Tyre { colour } if texture.is_none() => Shading::Solid { colour },
             // What has no texture is drawn plain grey.
             _ if texture.is_none() => Shading::Colour,
             // The trim without its metal map: its swatches' colour as it is.
@@ -1476,7 +1503,18 @@ mod tests {
         );
         let tinted = m(&[("Ext_WindowTint", [0.9; 4])], &[]);
         assert_eq!(look("cs_pbr_glass_max", "", &tinted), window(0.9));
+        // A tyre is its rubber by its metal map, at the second coordinates; the
+        // rubber alone without the map.
         assert_eq!(look("cs_pbr_tire_max", "", &paint), solid(CAR_RUBBER));
+        let tyre = m(
+            &[],
+            &[("shared_tire_01_regular_n", 8), ("shared_tire_01_m", 9)],
+        );
+        let rubber = |t: u8| Some((Some([t; 16]), Shading::Tyre { colour: CAR_RUBBER }, true));
+        assert_eq!(look("cs_pbr_tire_max", "", &tyre), rubber(9));
+        // The tyre's own map first.
+        let own = m(&[], &[("A_Smoothness", 10), ("shared_tire_01_m", 9)]);
+        assert_eq!(look("cs_pbr_tire_max", "", &own), rubber(10));
         // Its own map first, else the one map its shader binds; the trim's swatches
         // at the second coordinates.
         let badge = m(
@@ -2326,7 +2364,8 @@ mod tests {
                 | Shading::Ground
                 | Shading::Parallax(_)
                 | Shading::CopLight(_)
-                | Shading::Swatch => 0,
+                | Shading::Swatch
+                | Shading::Tyre { .. } => 0,
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,

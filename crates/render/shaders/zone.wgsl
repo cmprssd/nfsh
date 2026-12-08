@@ -542,6 +542,9 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
     let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
     let c = textureSample(colour, filtered, uv);
+    if look.tint.w > 4.5 {
+        return tyre(in.world, seen_normal(in.world, n), c.rg);
+    }
     if look.tint.w > 3.5 {
         return swatch(in.world, seen_normal(in.world, n), c.rgb, textureSample(damaged_diffuse, filtered, uv).rg);
     }
@@ -556,12 +559,28 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
 // the sun's highlight is left out, as on the glass (decided by Claude, pending
 // review).
 fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
-    let base = 0.6 * c;
-    let metal = saturate(m.r);
+    return sheen(world, n, 0.6 * c, saturate(m.r), saturate(m.g), 0.04);
+}
+
+// A car's tyre (scene.rs, Shading::Tyre), its metal map's reflectance and smoothness
+// `m`, as cs_pbr_tire_max's deferred program writes a clean tyre (FORMATS "Car
+// materials"): the base colour is the tint, no metal; the reflectance it writes is
+// half the map's red, 0.5 being 4% (F0 = 0.16 × reflectance²).
+fn tyre(world: vec3<f32>, n: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
+    let reflectance = 0.5 * saturate(m.r);
+    return sheen(world, n, look.tint.rgb, 0.0, saturate(m.g), 0.16 * reflectance * reflectance);
+}
+
+// A car's surface of base colour `base`, `metal` and `smoothness`, a dielectric reflecting
+// `f0` face on: a metal diffuses none of its base colour and reflects it, the rest
+// diffuses it and reflects f0, rising to the smoothness edge on (Schlick's term). What
+// it reflects is the sky's light from the mirrored direction; the sun's highlight is
+// left out, as on the glass (decided by Claude, pending review).
+fn sheen(world: vec3<f32>, n: vec3<f32>, base: vec3<f32>, metal: f32, smoothness: f32, f0: f32) -> vec4<f32> {
     let v = normalize(push.eye.xyz - world);
-    let f0 = mix(vec3(0.04), base, metal);
+    let face = mix(vec3(f0), base, metal);
     let f = pow(1.0 - saturate(dot(n, v)), 5.0);
-    let reflectance = f0 + (max(vec3(saturate(m.g)), f0) - f0) * f;
+    let reflectance = face + (max(vec3(smoothness), face) - face) * f;
     emission += reflectance * ambient_of(world, reflect(-v, n));
     return lit(world, n, base * (1.0 - metal), 1.0);
 }

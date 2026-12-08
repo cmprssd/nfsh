@@ -2180,8 +2180,24 @@ by the game.
   share the bulbs' material.
 - **One colour**: calipers `Ext_Caliper_Diffuse` (the material's, 0.314, 0.089,
   0.006), grilles `DiffuseColor` or `Diffuse`, rims `Ext_Rim_Main_Diffuse` (0.527),
-  tyres a texture-less rubber with `shared_tire_01_m`, windows `Ext_WindowTint` (1, so
-  clear) over what is behind them.
+  windows `Ext_WindowTint` (1, so clear) over what is behind them.
+- **Tyres** (`cs_pbr_tire_max`, worked out on 2026-12-08 from its deferred program,
+  163 instructions, four outputs): no colour map. It binds `A_normal` (t1,
+  `shared_tire_01_regular_n`), `Ext_T_Tyrebomb_Material` (t2, `default_black`),
+  `A_Smoothness` (t3, `shared_tire_01_m`), `A_normalBlur` (t4) and `dustmask_detail`
+  (t5), which a tyre mesh's `MeshShaderOverrideAssetData`
+  (`vehicles/sharedcustomizedparts/tires/meshshader/…`) replaces with its own
+  (`shared_tire_race02_m`, ...). All are read at the second texture coordinates
+  (`TEXCOORD1`); the coordinate's whole part picks `Ext_TireBlur`'s x or y (both 0),
+  how much the blurred normal and the blur's smoothness (0.78) take over at speed.
+  The base colour is the literal (0.0103, 0.0103, 0.0110), moved towards
+  `Ext_Tyrebomb_Diffuse` (0.68 grey) by the tyrebomb map's red (lettering; 0 by
+  default), then dirt and dust as on the trim (0 on a clean car), then 0.6 × it (by
+  way of HSV, as the trim). The metal mask goes out 0; the smoothness is the `_m`
+  map's green; the reflectance (0.5 is 4%) is half its red, times the vertex
+  colour's green and 1 − ((`TEXCOORD0`.y + 1) / 2)⁸. `shared_tire_01_m` (BC1, unorm,
+  1024²) is red 0.96 nearly all over, green 0.55 on the sidewall and 0.37 on the
+  tread.
 - **Own textures**: `T_Diffuse` (badges, engine, interior, light buckets, brake discs,
   rim badges), `Ext_T_LicensePlate_Diffuse`.
 

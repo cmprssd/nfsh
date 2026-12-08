@@ -4083,3 +4083,22 @@ layout the 0.129.0 entry left as what remained.
   exhaust tips, the chrome strip under the grille and the badge go from flat white
   to the sky they reflect, darker and bluish; under 600 pixels of 921,600 change, and
   nothing else.
+
+## 2026-12-08: The tyres
+
+- **A tyre is drawn as `cs_pbr_tire_max`'s deferred program draws a clean one**
+  (read from the cars' shader database, no original running): base colour
+  0.6 × (0.0103, 0.0103, 0.0110), no metal, smoothness the metal map's green and
+  reflectance half its red (F0 = 0.16 × reflectance², 4% at 1), lit as the trim is
+  (the sky from the mirrored direction, rising to the smoothness edge on; no sun
+  highlight). The map is the material's `A_Smoothness`, else the shader's
+  `shared_tire_01_m`. This replaces "a tyre's rubber is 0.03 grey" (decided by
+  Claude, pending review). The forward program (552 instructions) was not read.
+- **Left out**: the reflectance's two factors from the vertex (its colour's green
+  and 1 − ((`TEXCOORD0`.y + 1) / 2)⁸), whose meaning on the meshes is not worked
+  out (taken as 1); the normal maps (`A_normal`, the tread and lettering), the blur at
+  speed, the tyrebomb lettering, dirt and dust. Decided by Claude, pending review.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.133.0): the
+  tyres go darker, with a soft sky sheen where they curve away; 2, 1,084 and 732
+  pixels of 921,600 change, all on the tyres.

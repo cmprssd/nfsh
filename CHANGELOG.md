@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.134.0] - 2026-12-08
+
+### Changed
+
+- **A car's tyres are drawn as their program draws them**: `cs_pbr_tire_max`'s
+  deferred program, read for behaviour, gives a clean tyre the base colour
+  0.6 × (0.0103, 0.0103, 0.0110), no metal, and takes its smoothness (green) and
+  reflectance (red, half of it, 4% at full) from the tyre's metal map: the
+  material's `A_Smoothness` (a tyre's own, set by its mesh's shader override), else
+  the shader's `shared_tire_01_m`. The GT-R's tyres are darker, with a soft sky sheen
+  where they curve away; they were one grey (0.03).
+
 ## [0.133.0] - 2026-12-08
 
 ### Changed
