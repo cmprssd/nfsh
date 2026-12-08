@@ -234,6 +234,35 @@ pub(crate) fn of_model(
     Ok(out)
 }
 
+/// A vehicle's searchlight: where its blueprint `p` has a `SearchLightComponentData`,
+/// the spot light its `LightComponentData` names, in the vehicle's own space (the
+/// police helicopter's: 550,000 lm in a 40° cone, reaching 100 m). `None` where it has
+/// no searchlight, or its light gives none.
+pub fn searchlight(p: &Partition) -> Result<Option<Light>> {
+    let objects: Vec<Object> = p.instances.iter().map(|i| p.object(i)).collect();
+    let is = |o: &Object, ty: &str| p.type_name(o.type_index) == ty;
+    if !objects.iter().any(|o| is(o, "SearchLightComponentData")) {
+        return Ok(None);
+    }
+    for c in objects.iter().filter(|o| is(o, "LightComponentData")) {
+        let Ok(Some(Value::Class(crate::ebx::Ref::Internal(i)))) = field(p, *c, "Light") else {
+            continue;
+        };
+        let Some(o) = p.instances.get(i).map(|x| p.object(x)) else {
+            continue;
+        };
+        if p.type_name(o.type_index) != "PbrSpotLightEntityData" {
+            continue;
+        }
+        let at = match field(p, *c, "Transform")? {
+            Some(v) => transform(p, Some(v))?,
+            None => Transform::IDENTITY,
+        };
+        return light(p, o, None, &at);
+    }
+    Ok(None)
+}
+
 impl Light {
     /// This light moved by `t` (given in the space `t` is placed in).
     pub fn then(&self, t: &Transform) -> Self {

@@ -647,6 +647,10 @@ pub struct Scene {
     pub placements_left_out: usize,
     /// The lights the zone places ([`crate::lamps`]).
     pub lights: Vec<frostbite::lights::Light>,
+    /// The lights that move (the police helicopter's searchlight), where they start:
+    /// each lights all it reaches, not listed in the lamps' grid, and is moved with
+    /// [`crate::zone::ZoneRenderer::move_light`] by its index here.
+    pub moving_lights: Vec<frostbite::lights::Light>,
     /// Each time of day's colour grading, baked into a LUT, one after another
     /// ([`crate::grade`]); none: no grading.
     pub grades: Vec<u32>,

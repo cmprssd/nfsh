@@ -1023,6 +1023,16 @@ impl Driving {
         }
         out
     }
+
+    /// The moving lights where they are now, by their index among the scene's: the
+    /// helicopter's searchlight on the car.
+    pub fn lights(&self) -> Vec<(usize, frostbite::lights::Light)> {
+        (self.cops.as_ref())
+            .and_then(|c| c.helicopter.as_ref())
+            .and_then(|h| h.searchlight(&self.car))
+            .into_iter()
+            .collect()
+    }
 }
 
 /// Where a car dropped at `start` stands on `surface`: on the highest surface under its
