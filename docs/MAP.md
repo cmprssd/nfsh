@@ -58,7 +58,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
-  level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car), held by `drive.rs`'s `Cops`.
+  level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car; its rotors turning, `Rotor`), held by `drive.rs`'s `Cops`.
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
@@ -86,7 +86,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `oodle.rs`: Oodle decompression through the install's own oo2core DLL (Windows only).
 - `install.rs`: an installed game, `Data/` with `Patch/` over it.
 - `ebx.rs`: ebx partitions, types, instances, fields, arrays, references, boxed values (`Partition::boxed`).
-- `mesh.rs`: RigidMesh/CompositeMesh assets, MeshSetResource, LOD chunks; tangent frames (four bytes, cars' eight: `Frame`).
+- `mesh.rs`: RigidMesh/CompositeMesh assets, MeshSetResource, LOD chunks; tangent frames (four bytes, cars' eight: `Frame`); a composite mesh's parts (`PART_INDEX`, `Geometry::of_parts`).
 - `texture.rs`: texture res header, block-compressed mips and layers, material references,
   shader presets.
 - `terrain.rs`: terrain quadtree tiles, layer records and their cells, outlines, surface map and its physics materials, heightfields and their edges, height bounds, coarse heights, colour, finer chunks,
@@ -114,7 +114,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
   sub-items matched to the blueprint's slots; a cop's bare body slots their first mesh), paint;
   the cops' liveries (`police_livery`, `template_paint`); the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
-  `read_in` for a variant in its model's folder.
+  `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.

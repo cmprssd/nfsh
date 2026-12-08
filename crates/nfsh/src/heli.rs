@@ -35,6 +35,81 @@ pub const TURN_RATE: f32 = 90.0;
 pub const DEPARTING_CLIMB: f32 = 15.0;
 pub const DEPARTING_TIME: f32 = 12.0;
 
+/// The main rotor's parts (its hub and blades; the mesh's `PartIndex`es) and the tail
+/// rotor's blades, drawn turning apart from the rest.
+pub const MAIN_ROTOR: [u16; 3] = [1, 2, 3];
+pub const TAIL_ROTOR: [u16; 1] = [6];
+/// How fast the main rotor turns, degrees a second, where its blueprint's timeline
+/// can't be read: the timeline's own value ([`vehicle::rotor_spin`]).
+pub const MAIN_SPIN: f32 = 560.0;
+/// How many times as fast as the main rotor the tail rotor turns: Heat's data gives
+/// it no rate of its own (decided by Claude, pending review).
+pub const TAIL_SPIN: f32 = 5.0;
+
+/// A rotor: where its part is placed on the helicopter, its hub and the axis it turns
+/// about in the part's own space, how fast it turns and how far it has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rotor {
+    pub placed: Transform,
+    pub hub: [f32; 3],
+    /// 0, 1 or 2: about its part's x, y or z.
+    pub axis: usize,
+    /// Degrees a second.
+    pub rate: f32,
+    /// Degrees, 0 to 360.
+    pub angle: f32,
+}
+
+impl Rotor {
+    /// The rotor whose vertices lie in `bounds` (its part's space): its hub their
+    /// middle, its axis their thinnest side (a disc of blades turns in its plane).
+    pub fn of(bounds: Bounds, placed: Transform, rate: f32) -> Self {
+        let [min, max] = bounds;
+        let size = [0, 1, 2].map(|k| max[k] - min[k]);
+        let axis = (0..3)
+            .min_by(|&a, &b| size[a].total_cmp(&size[b]))
+            .unwrap_or(1);
+        Self {
+            placed,
+            hub: [0, 1, 2].map(|k| (min[k] + max[k]) / 2.0),
+            axis,
+            rate,
+            angle: 0.0,
+        }
+    }
+
+    /// Turned on for `dt` seconds.
+    pub fn turn(&mut self, dt: f32) {
+        self.angle = (self.angle + self.rate * dt).rem_euclid(360.0);
+    }
+
+    /// Where its part is drawn in the helicopter's space: turned its angle about its
+    /// axis through its hub, then placed.
+    pub fn transform(&self) -> Transform {
+        let (s, c) = self.angle.to_radians().sin_cos();
+        // Right-handed about the axis: the next axis towards the one after it.
+        let (a, b) = ((self.axis + 1) % 3, (self.axis + 2) % 3);
+        let mut columns = [[0.0f32; 3]; 3];
+        columns[self.axis][self.axis] = 1.0;
+        columns[a][a] = c;
+        columns[a][b] = s;
+        columns[b][a] = -s;
+        columns[b][b] = c;
+        let turn = Transform {
+            right: columns[0],
+            up: columns[1],
+            forward: columns[2],
+            trans: [0.0; 3],
+        };
+        let back = turn.rotate(self.hub);
+        let turn = Transform {
+            trans: [0, 1, 2].map(|k| self.hub[k] - back[k]),
+            ..turn
+        };
+        turn.then(&self.placed)
+    }
+}
+
 /// Where the helicopter is in a pursuit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
@@ -56,8 +131,8 @@ pub struct Helicopter {
     pub velocity: [f32; 3],
     /// Where the player was last tick, to follow its velocity.
     last: Option<[f32; 3]>,
-    /// Each piece's instance and its box in its own space.
-    pieces: Vec<(usize, Bounds)>,
+    /// Each piece's instance, its box in its own space, and its rotor if it is one.
+    pieces: Vec<(usize, Bounds, Option<Rotor>)>,
     /// Its searchlight ([`frostbite::lights::searchlight`]): its index among the
     /// scene's moving lights, and the light in the helicopter's own space.
     light: Option<(usize, Light)>,
@@ -85,14 +160,34 @@ impl Helicopter {
         let mut shaders = carshaders::Shaders::read(store)
             .inspect_err(|e| eprintln!("  helicopter shaders: {e}"))
             .ok();
-        let model = crate::drive::dressed(&mut meshes, &car.mesh, shaders.as_mut(), &car)
+        let mut model = crate::drive::dressed(&mut meshes, &car.mesh, shaders.as_mut(), &car)
             .map_err(|e| format!("{}: {e}", car.mesh.name))?;
+        let (placed, spin) = vehicle::parts(store, folder, vehicle::HELICOPTER.1)
+            .inspect_err(|e| eprintln!("  helicopter parts: {e}"))
+            .unwrap_or_default();
+        let main = spin.unwrap_or(MAIN_SPIN);
+        let rotors = [(&MAIN_ROTOR[..], main), (&TAIL_ROTOR[..], main * TAIL_SPIN)]
+            .map(|(parts, rate)| (model.take_parts(|p| parts.contains(&p)), parts, rate));
         let mut h = Self::bare();
         h.position = [at[0], at[1] - PARKED_DEPTH, at[2]];
         let instance = scene::place(scene, &car.mesh.name, model, &h.transform())
             .ok_or_else(|| format!("{}: no triangles", car.mesh.name))?;
         let local = cull::local_bounds(scene, instance).ok_or("no box")?;
-        h.pieces.push((instance, local));
+        h.pieces.push((instance, local, None));
+        for (model, parts, rate) in rotors {
+            let at = (placed.iter())
+                .find(|(p, _)| parts.contains(p))
+                .map_or(Transform::IDENTITY, |&(_, t)| t);
+            let Some(instance) = scene::place(scene, &car.mesh.name, model, &h.transform()) else {
+                eprintln!("  helicopter: no rotor on parts {parts:?}");
+                continue;
+            };
+            let Some(local) = cull::local_bounds(scene, instance) else {
+                continue;
+            };
+            h.pieces
+                .push((instance, local, Some(Rotor::of(local, at, rate))));
+        }
         match vehicle::searchlight(store, folder, vehicle::HELICOPTER.1) {
             Ok(Some(light)) => {
                 h.light = Some((scene.moving_lights.len(), light));
@@ -190,6 +285,11 @@ impl Helicopter {
         }
         self.position = [0, 1, 2].map(|k| self.position[k] + self.velocity[k] * TICK);
         self.last = Some(player.position);
+        if self.state != State::Parked {
+            for rotor in self.pieces.iter_mut().filter_map(|p| p.2.as_mut()) {
+                rotor.turn(TICK);
+            }
+        }
         line
     }
 
@@ -259,11 +359,15 @@ impl Helicopter {
         l
     }
 
-    /// Its instances where it is: [`PARKED_DEPTH`] below when parked.
+    /// Its instances where it is: [`PARKED_DEPTH`] below when parked; its rotors
+    /// turned as far as they have.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
         let t = self.transform();
         (self.pieces.iter())
-            .map(|&(i, local)| (i, scene::instance(&t), local))
+            .map(|&(i, local, rotor)| {
+                let at = rotor.map_or(t, |r| r.transform().then(&t));
+                (i, scene::instance(&at), local)
+            })
             .collect()
     }
 }
@@ -392,6 +496,91 @@ mod tests {
         player.position = l.position;
         let (_, l) = h.searchlight(&player).unwrap();
         assert_eq!(l.candela, 0.0);
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        length([0, 1, 2].map(|k| a[k] - b[k])) < 1e-4
+    }
+
+    #[test]
+    fn a_rotor_turns_about_its_hub_on_its_thinnest_side() {
+        // The main rotor's blades: a flat disc 16 m across at the mast's head.
+        let mut main = Rotor::of(
+            [[-7.95, 2.455, -7.955], [7.95, 4.0, 7.945]],
+            Transform::IDENTITY,
+            MAIN_SPIN,
+        );
+        assert_eq!(main.axis, 1, "about its up");
+        assert!(near(main.hub, [0.0, 3.2275, -0.005]), "{:?}", main.hub);
+        let tip = [7.95, 3.8, -0.005];
+        assert!(near(main.transform().apply(tip), tip), "still at 0°");
+        main.angle = 90.0;
+        let t = main.transform();
+        assert!(near(t.apply(main.hub), main.hub), "the hub stays");
+        // A quarter turn takes the tip from +x to -z, at its height and radius.
+        assert!(near(t.apply(tip), [0.0, 3.8, -7.955]), "{:?}", t.apply(tip));
+        // The tail rotor's blades, modelled at the origin in the plane of y and z,
+        // placed on the tail by their part.
+        let placed = Transform {
+            trans: [0.0, 1.671, -9.285],
+            ..Transform::IDENTITY
+        };
+        let mut tail = Rotor::of(
+            [[-0.008, -0.629, -0.584], [0.008, 0.629, 0.584]],
+            placed,
+            1.0,
+        );
+        assert_eq!(tail.axis, 0, "about its side");
+        assert!(near(tail.transform().apply([0.0; 3]), placed.trans));
+        tail.angle = 90.0;
+        let blade = tail.transform().apply([0.0, 0.6, 0.0]);
+        assert!(near(blade, [0.0, 1.671, -9.285 + 0.6]), "{blade:?}");
+    }
+
+    #[test]
+    fn its_rotors_turn_only_while_it_flies() {
+        let mut h = Helicopter::bare();
+        let rotor = |rate| {
+            Rotor::of(
+                [[-8.0, 3.7, -8.0], [8.0, 4.0, 8.0]],
+                Transform::IDENTITY,
+                rate,
+            )
+        };
+        h.pieces = vec![
+            (0, [[0.0; 3]; 2], None),
+            (1, [[0.0; 3]; 2], Some(rotor(MAIN_SPIN))),
+            (2, [[0.0; 3]; 2], Some(rotor(MAIN_SPIN * TAIL_SPIN))),
+        ];
+        let angles = |h: &Helicopter| {
+            h.pieces
+                .iter()
+                .filter_map(|p| p.2.map(|r| r.angle))
+                .collect::<Vec<_>>()
+        };
+        let player = car([0.0; 3], 0.0);
+        h.tick(&player, false, false);
+        assert_eq!(angles(&h), vec![0.0, 0.0], "parked: still");
+        h.tick(&player, true, false);
+        let n = 30;
+        for _ in 1..n {
+            h.tick(&player, true, false);
+        }
+        let t = n as f32 * TICK;
+        let a = angles(&h);
+        assert!(
+            (a[0] - (MAIN_SPIN * t).rem_euclid(360.0)).abs() < 0.01,
+            "{a:?}"
+        );
+        assert!(
+            (a[1] - (MAIN_SPIN * TAIL_SPIN * t).rem_euclid(360.0)).abs() < 0.05,
+            "{a:?}"
+        );
+        // The body is drawn as the helicopter is; a rotor turned.
+        let drawn = h.instances();
+        assert_eq!(drawn[0].1, scene::instance(&h.transform()));
+        assert_ne!(drawn[1].1, drawn[0].1);
+        assert!(a.iter().all(|&x| (0.0..360.0).contains(&x)));
     }
 
     #[test]

@@ -48,6 +48,9 @@ pub fn run(dir: &Path, name: &str, obj: Option<&Path>) -> Result<String> {
                 elements.join(" "),
                 bounds(&s.bounds)
             );
+            if !s.parts.is_empty() {
+                let _ = writeln!(out, "    parts {:?}", s.parts);
+            }
         }
     }
 
@@ -67,6 +70,28 @@ pub fn run(dir: &Path, name: &str, obj: Option<&Path>) -> Result<String> {
         "\n{} decoded: {vertices} vertices, {triangles} triangles",
         lod.name
     );
+    for (s, g) in lod.sections.iter().zip(&sections) {
+        let Some(parts) = &g.parts else { continue };
+        let mut on: std::collections::BTreeMap<u16, (usize, [f32; 3], [f32; 3])> =
+            std::collections::BTreeMap::new();
+        for (&part, p) in parts.iter().zip(&g.positions) {
+            let e = on.entry(part).or_insert((0, *p, *p));
+            e.0 += 1;
+            for k in 0..3 {
+                e.1[k] = e.1[k].min(p[k]);
+                e.2[k] = e.2[k].max(p[k]);
+            }
+        }
+        for (part, (n, min, max)) in on {
+            let b = frostbite::mesh::Bounds { min, max };
+            let _ = writeln!(
+                out,
+                "  {:?} part {part}: {n} vertices | {}",
+                s.name,
+                bounds(&b)
+            );
+        }
+    }
     if let Some(path) = obj {
         std::fs::write(path, wavefront(&lod.name, &lod.sections, &sections))
             .map_err(|e| frostbite::Error(format!("{}: {e}", path.display())))?;
