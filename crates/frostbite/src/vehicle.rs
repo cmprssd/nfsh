@@ -749,14 +749,13 @@ pub fn searchlight(store: &Store, folder: &str, car: &str) -> Result<Option<Ligh
     crate::lights::searchlight(&Partition::parse(&data)?)
 }
 
+/// A composite mesh's part number and where its blueprint places it.
+pub type PlacedPart = (u16, Transform);
+
 /// The parts of the vehicle `car` in its model's `folder` (the police helicopter's
 /// composite mesh) and how fast its rotor turns: [`placed_parts`] and [`rotor_spin`]
 /// of its blueprint.
-pub fn parts(
-    store: &Store,
-    folder: &str,
-    car: &str,
-) -> Result<(Vec<(u16, Transform)>, Option<f32>)> {
+pub fn parts(store: &Store, folder: &str, car: &str) -> Result<(Vec<PlacedPart>, Option<f32>)> {
     let (folder, car) = (folder.to_lowercase(), car.to_lowercase());
     let data = player(store, &folder, &car, "")?;
     let p = Partition::parse(&data)?;
@@ -766,7 +765,7 @@ pub fn parts(
 /// Where a blueprint places its composite mesh's parts: each `PartComponentData`'s
 /// `Transform`, by the part its health states name (`HealthStateData`'s `PartIndex`,
 /// the part a vertex carries, [`crate::mesh::PART_INDEX`]).
-pub fn placed_parts(p: &Partition) -> Result<Vec<(u16, Transform)>> {
+pub fn placed_parts(p: &Partition) -> Result<Vec<PlacedPart>> {
     let mut out = Vec::new();
     for o in p.instances.iter().map(|i| p.object(i)) {
         if p.type_name(o.type_index) != "PartComponentData" {
