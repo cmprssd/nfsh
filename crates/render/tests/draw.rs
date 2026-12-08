@@ -630,6 +630,41 @@ fn decals_blend_over_what_is_under_them() {
 }
 
 #[test]
+fn a_window_lets_through_what_is_behind_it_by_its_tint() {
+    let glass = |tint, green: u8| {
+        move |g: &Geometry| Section {
+            geometry: Geometry {
+                colours: Some(vec![[255, green, 255, 255]; g.positions.len()]),
+                ..g.clone()
+            },
+            shading: Shading::Glass { tint },
+            ..Section::default()
+        }
+    };
+    let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
+    // Listed first, a window is still drawn over the grey behind it, without a
+    // texture. Clear glass seen face on shows nearly all of it (its reflection adds
+    // a little sky).
+    let (clear, missing) = middle_of(|g| vec![glass(1.0, 255)(g), grey(g)], |_| unreachable!());
+    assert_eq!(missing, []);
+    let near = |a: u8, b: u8| a.abs_diff(b) < 20;
+    assert!(
+        (0..3).all(|c| near(clear[c], plain[c])),
+        "clear {clear:?}, grey {plain:?}"
+    );
+    // Half tinted, darker; fully tinted, or on the band at its edge (the vertex
+    // colour's green 0), the sky it reflects alone.
+    let (half, _) = middle_of(|g| vec![grey(g), glass(0.5, 255)(g)], |_| unreachable!());
+    let (dark, _) = middle_of(|g| vec![grey(g), glass(0.0, 255)(g)], |_| unreachable!());
+    let (band, _) = middle_of(|g| vec![grey(g), glass(1.0, 0)(g)], |_| unreachable!());
+    assert!(
+        half[0] < clear[0] - 15 && dark[0] < half[0] - 15,
+        "clear {clear:?}, half {half:?}, dark {dark:?}"
+    );
+    assert_eq!(band, dark);
+}
+
+#[test]
 fn textures_that_fail_are_drawn_grey_and_listed() {
     for load in [
         Box::new(|_: &[u8; 16]| Err(frostbite::Error("no chunk".into())))

@@ -3,7 +3,7 @@
 // normal map (or, where it has none, from the triangle itself, by its screen-space
 // derivatives), lit by the time of day's sun and sky, exposed; then, once a pixel
 // after the scene (fs_post), fogged, tonemapped and graded.
-// Decals are blended over what is drawn under them. The ground is its tiles' colour
+// Decals are blended over what is drawn under them, then cars' windows over all of it. The ground is its tiles' colour
 // with its layers' diffuse maps over it as detail, its normal (from its heights) bent
 // by their normal maps. Asphalt blends two layers by its road's mask, lays detail
 // colours over them and gives way to the ground at its edges.
@@ -246,6 +246,12 @@ fn graded(c: vec3<f32>) -> vec3<f32> {
 
 // Lit by the mesh's normal `mesh` where its w is 1, else by the triangle's.
 fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
+    return lit(world, seen_normal(world, mesh), albedo, alpha);
+}
+
+// The unit normal at `world` on the side seen: the mesh's `mesh` where its w is 1,
+// else the triangle's.
+fn seen_normal(world: vec3<f32>, mesh: vec4<f32>) -> vec3<f32> {
     var face = normalize(cross(dpdx(world), dpdy(world)));
     // Triangles are drawn from both sides: the side seen faces the eye, and the
     // mesh's normal is turned to that side with it.
@@ -260,7 +266,7 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
             n = -n;
         }
     }
-    return lit(world, n, albedo, alpha);
+    return n;
 }
 
 // Lit by the unit normal `n` as it stands.
@@ -622,6 +628,24 @@ fn fs_decal(in: Out) -> @location(0) vec4<f32> {
     let alpha = saturate(dot(c.ba, look.select.xy)) * look.opacity.x * in.vertex_colour.r;
     let paint = c.r * select(in.vertex_colour.rgb, look.colour.rgb, look.colour.w > 0.5);
     return shade(in.world, mapped(in), paint, alpha);
+}
+
+// A car's window (scene.rs, Shading::Glass), as cs_pbr_glass_max's program draws
+// clean glass (no dust, dirt, rain or damage): it lets through what is behind it by
+// (1 - F) times the vertex colour's green (0 on the dark band at its edge) times the
+// car's tint (look.opacity.y), F = (1 - n·v)^5, as the alpha's complement; and
+// gives back the sky it reflects (its light from the mirrored direction) at glass's
+// reflectance, 0.04 face on rising as F. The sun's highlight is left out (decided
+// by Claude, pending review: the program's lobe isn't read, and a sharp one over a
+// flat window turns all of it white).
+@fragment
+fn fs_glass(in: Out) -> @location(0) vec4<f32> {
+    let n = seen_normal(in.world, in.normal);
+    let v = normalize(push.eye.xyz - in.world);
+    let f = pow(1.0 - saturate(dot(n, v)), 5.0);
+    let through = (1.0 - f) * saturate(in.vertex_colour.g) * look.opacity.y;
+    let sky = ambient_of(in.world, reflect(-v, n));
+    return vec4((0.04 + 0.96 * f) * sky, 1.0 - through);
 }
 
 // How much of a layer shows where its blend's input is `x`: none under the offset

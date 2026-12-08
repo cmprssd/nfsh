@@ -755,7 +755,7 @@ impl Driving {
                        transform: &Transform,
                        part: Option<usize>|
          -> Result<(), String> {
-            let model = dressed(&mut meshes, mesh, shaders.as_mut(), car.paint, car.livery)
+            let model = dressed(&mut meshes, mesh, shaders.as_mut(), &car)
                 .map_err(|e| format!("{name}: {e}"))?;
             // A light bar's bulbs are placed apart, once per phase: the sections
             // whose vertex colours say which colour each bulb takes (not the
@@ -1317,14 +1317,13 @@ impl Cops {
     }
 }
 
-/// The model of `mesh`, its materials filled in from `shaders` (the paint's colour
-/// `paint` and its livery's colour map `livery`) where given.
+/// The model of `mesh`, one of `car`'s, its materials filled in from `shaders` with
+/// the car's paint, livery and window tint where given.
 fn dressed(
     meshes: &mut Meshes,
     mesh: &frostbite::level::Mesh,
     shaders: Option<&mut carshaders::Shaders>,
-    paint: Option<[f32; 3]>,
-    livery: Option<[u8; 16]>,
+    car: &vehicle::Car,
 ) -> frostbite::Result<scene::Model> {
     let mut plan = scene::plan(meshes, mesh)?;
     let store = meshes.store();
@@ -1335,7 +1334,7 @@ fn dressed(
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or("");
             let shader = shader.to_owned();
-            shaders.fill(m, &shader, paint, livery, |name| {
+            shaders.fill(m, &shader, car.paint, car.livery, car.window_tint, |name| {
                 carshaders::partition(store, name)
             });
         }

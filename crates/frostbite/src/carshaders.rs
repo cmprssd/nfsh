@@ -46,13 +46,15 @@ impl Shaders {
     /// asked once per texture. A paint shader's `Ext_Carpaint_Diffuse` is `paint`
     /// when given (the game sets it from the car's paint), and its
     /// [`LIVERY`] the colour map `livery` when given (else its own, `default_black`:
-    /// none).
+    /// none). A window's (`cs_pbr_glass…`) `Ext_WindowTint`, how much light it lets
+    /// through, is `window_tint` when given (the car's, [`crate::vehicle::window_tint`]).
     pub fn fill(
         &mut self,
         m: &mut Material,
         shader: &str,
         paint: Option<[f32; 3]>,
         livery: Option<[u8; 16]>,
+        window_tint: Option<f32>,
         mut find: impl FnMut(&str) -> Option<[u8; 16]>,
     ) {
         if let Some(block) = self.db.fullest_block(name_hash(&shader.to_lowercase())) {
@@ -79,7 +81,12 @@ impl Shaders {
                 });
             }
         }
-        if !shader.to_lowercase().contains("carpaint") {
+        let lower = shader.to_lowercase();
+        if let Some(t) = window_tint.filter(|_| lower.contains("/cs_pbr_glass")) {
+            m.vectors.retain(|v| v.0 != WINDOW_TINT);
+            m.vectors.push((WINDOW_TINT.into(), [t; 4]));
+        }
+        if !lower.contains("carpaint") {
             return;
         }
         if let Some([r, g, b]) = paint {
@@ -100,6 +107,9 @@ impl Shaders {
 /// The paint's livery colour map, as its material names it: the livery's colour, its
 /// alpha how much of it covers the paint (`default_black`, transparent, for none).
 pub const LIVERY: &str = "Ext_T_Livery_Diffuse";
+
+/// How much light a window lets through (its glass shader's constant; 1 by default).
+pub const WINDOW_TINT: &str = "Ext_WindowTint";
 
 /// The partition of the ebx named `name`, if the store holds it.
 pub fn partition(store: &Store, name: &str) -> Option<[u8; 16]> {
@@ -175,6 +185,7 @@ mod tests {
             "Vehicles/Shaders/CS_PBR_Carpaint_Max",
             None,
             None,
+            None,
             none,
         );
         assert_eq!(plain.vector("Ext_Carpaint_Diffuse"), Some([0.5; 4]));
@@ -189,8 +200,10 @@ mod tests {
             "vehicles/shaders/cs_pbr_carpaint_max",
             Some([0.443, 0.086, 0.01]),
             Some([9; 16]),
+            Some(0.9),
             none,
         );
+        assert_eq!(m.vector(WINDOW_TINT), None, "not a window");
         assert_eq!(
             m.vector("Ext_Carpaint_Diffuse"),
             Some([0.443, 0.086, 0.01, 1.0])
@@ -203,9 +216,19 @@ mod tests {
             "vehicles/shaders/cs_pbr_glass_max",
             Some([1.0; 3]),
             Some([9; 16]),
+            None,
             none,
         );
         assert_eq!(other, Material::default(), "no block, no paint");
+        s.fill(
+            &mut other,
+            "vehicles/shaders/cs_pbr_glass_max",
+            None,
+            None,
+            Some(0.9),
+            none,
+        );
+        assert_eq!(other.vector(WINDOW_TINT), Some([0.9; 4]), "the car's tint");
     }
 
     /// The GT-R from the store `NFSH_STORE` points at: the cars' shader database
@@ -232,7 +255,9 @@ mod tests {
                 .partition_name(&m.shader.unwrap())
                 .unwrap()
                 .to_lowercase();
-            shaders.fill(m, &shader, car.paint, None, |name| partition(&store, name));
+            shaders.fill(m, &shader, car.paint, None, car.window_tint, |name| {
+                partition(&store, name)
+            });
             by_shader.insert(shader, m.clone());
         }
         let m = |name: &str| &by_shader[&format!("vehicles/shaders/{name}")];
@@ -253,9 +278,11 @@ mod tests {
                 .is_some()
         );
         assert!(m("cs_pbr_opaque_max").texture("swatches_d").is_some());
+        assert_eq!(car.window_tint, Some(0.9), "its item's");
         assert_eq!(
-            m("cs_pbr_glass_max").vector("Ext_WindowTint"),
-            Some([1.0; 4])
+            m("cs_pbr_glass_max").vector(WINDOW_TINT),
+            Some([0.9; 4]),
+            "the car's, over the shader's 1"
         );
     }
 }
