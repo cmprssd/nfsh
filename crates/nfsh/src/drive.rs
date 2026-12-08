@@ -20,7 +20,8 @@ use nfsh_render::Camera;
 use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
 
-use crate::pursuit::{self, Pursuit};
+use crate::pursuit::{self, Phase, Pursuit};
+use crate::radio::{self, Call};
 use crate::sirens::SirenCue;
 
 /// Gravity, m/s².
@@ -222,6 +223,9 @@ pub struct Cops {
     pub roadblocks: Option<Box<crate::roadblock::Roadblocks>>,
     /// The helicopter, placed when a level sends it ([`crate::heli`]).
     pub helicopter: Option<Box<crate::heli::Helicopter>>,
+    /// The pursuit's moments called in on the radio and not yet taken
+    /// ([`Cops::take_calls`]).
+    pub calls: Vec<Call>,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -533,6 +537,7 @@ impl Driving {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
         };
@@ -1068,6 +1073,38 @@ fn grounded(surface: &Surface, [x, y, z]: [f32; 3]) -> [f32; 3] {
 }
 
 impl Cops {
+    /// The pursuit's calls since the last take, then the roadblocks', oldest first.
+    pub fn take_calls(&mut self) -> Vec<Call> {
+        let mut out = std::mem::take(&mut self.calls);
+        if let Some(r) = &mut self.roadblocks {
+            out.extend(r.take_calls());
+        }
+        out
+    }
+
+    /// Calls in `event` in the voice of the cop numbered `id`.
+    fn call(&mut self, event: &'static str, id: usize) {
+        let call = Call {
+            event,
+            patrol_car: radio::voice(id),
+            night: self.night,
+        };
+        radio::queue(&mut self.calls, call);
+    }
+
+    /// Each car's own number, kept through reordering, filled in when first needed.
+    fn number(&mut self) {
+        if self.ids.len() != self.cars.len() {
+            self.ids = (0..self.cars.len()).collect();
+        }
+    }
+
+    /// The number of the lead unit, the first car (it speaks for the pursuit).
+    fn lead(&mut self) -> usize {
+        self.number();
+        self.ids.first().copied().unwrap_or(0)
+    }
+
     /// What each police car's siren does, heard from `player`: on while it chases in
     /// a pursuit not yet over; wrecked once its health is gone; with its distance,
     /// the speed between them and how fast it closes.
@@ -1196,7 +1233,8 @@ impl Cops {
         self.chasing
     }
 
-    /// One [`TICK`]: cars join as the heat climbs, each chasing one drives (or pulls
+    /// One [`TICK`]: its moments called in on the radio ([`Cops::take_calls`]); cars
+    /// join as the heat climbs, each chasing one drives (or pulls
     /// up once the pursuit is over: in reverse the throttle brakes) and meets the
     /// player and the others, and the pursuit runs on the nearest's distance; its end
     /// is paid into `career`.
@@ -1207,17 +1245,41 @@ impl Cops {
             handling,
         } = player;
         self.held_back = (self.held_back - TICK).max(0.0);
+        self.number();
+        let lead = self.lead();
+        // Its first tick: the lead unit calls the pursuit in.
+        if self.pursuit.ticks == 0 && !self.pursuit.over() {
+            self.call(radio::PURSUIT_START, lead);
+        }
         if let Some(line) = self.wave() {
             eprintln!("{line}");
         }
+        // Cars joining together are called in once, by the last of them.
+        let before = self.chasing;
         self.reinforce(target, false);
+        if self.chasing > before {
+            self.call(radio::ARRIVED, self.ids[self.chasing - 1]);
+        }
         let over = self.pursuit.over();
         let wanted = (self.escalation.as_ref())
             .is_some_and(|e| e.helicopter(self.pursuit.score, self.night));
-        if let Some(h) = &mut self.helicopter
-            && let Some(line) = h.tick(target, wanted, over)
-        {
-            eprintln!("{line}");
+        if let Some(h) = &mut self.helicopter {
+            let (state, arrived) = (h.state, h.arrived);
+            if let Some(line) = h.tick(target, wanted, over) {
+                eprintln!("{line}");
+            }
+            use crate::heli::State;
+            let event = match (state, h.state) {
+                (State::Parked, State::Following) => Some(radio::HELI_SENT),
+                (State::Following, State::Departing(_)) => Some(radio::HELI_LEAVES),
+                (State::Following, State::Following) if h.arrived && !arrived => {
+                    Some(radio::HELI_ARRIVES)
+                }
+                _ => None,
+            };
+            if let Some(e) = event {
+                self.call(e, lead);
+            }
         }
         self.wear.resize(self.cars.len(), Wear::default());
         let mut wrecked = Vec::new();
@@ -1303,6 +1365,7 @@ impl Cops {
             if let Some(line) = self.pursuit.takedown() {
                 eprintln!("{line}");
             }
+            self.call(radio::DISABLED, self.ids[k]);
             self.chasing -= 1;
             self.cars[k].1.lights = None;
             self.cars.swap(k, self.chasing);
@@ -1318,7 +1381,20 @@ impl Cops {
             );
         }
         let gap = self.gap(target);
-        if let Some(line) = self.pursuit.tick(gap, target.speed) {
+        let phase = self.pursuit.phase;
+        let line = self.pursuit.tick(gap, target.speed);
+        let event = match (phase, self.pursuit.phase) {
+            (Phase::Busted, _) | (Phase::Escaped, _) => None,
+            (_, Phase::Busted) => Some(radio::BUSTED),
+            (_, Phase::Escaped) => Some(radio::ESCAPED),
+            (Phase::Search(_), Phase::Chase) => Some(radio::FOUND),
+            (Phase::Chase | Phase::OutOfRange(_), Phase::Search(_)) => Some(radio::SEARCH),
+            _ => None,
+        };
+        if let Some(e) = event {
+            self.call(e, lead);
+        }
+        if let Some(line) = line {
             eprintln!("{line}");
             if let Some(c) = career {
                 let p = &self.pursuit;
@@ -3897,6 +3973,7 @@ pub(crate) mod tests {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
         };
@@ -3913,9 +3990,24 @@ pub(crate) mod tests {
         assert!((cops.gap(&driving().car) - COP_BEHIND).abs() < 0.5);
         tick(&mut cops);
         assert_eq!(cops.chasing, 1);
+        let calls: Vec<_> = cops.take_calls().iter().map(|c| c.event).collect();
+        assert_eq!(
+            calls,
+            [radio::PURSUIT_START],
+            "the first isn't called in as joining"
+        );
         cops.pursuit.score = 3000;
         tick(&mut cops);
         assert_eq!(cops.chasing, 2);
+        // The one joining calls in its arrival, once, in its own voice.
+        let calls = cops.take_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            (calls[0].event, calls[0].patrol_car),
+            (radio::ARRIVED, radio::voice(1))
+        );
+        tick(&mut cops);
+        assert!(cops.take_calls().is_empty());
         // The one joining starts behind the player, away from the first.
         let [a, b] = [0, 1].map(|k| cops.cars[k].1.car.position);
         assert!(pursuit::distance(a, b) > 1.0, "{a:?} {b:?}");
@@ -3975,6 +4067,7 @@ pub(crate) mod tests {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: Some(Box::new(Helicopter::bare())),
         };
@@ -3995,12 +4088,18 @@ pub(crate) mod tests {
         tick(&mut cops, &mut player);
         assert!(!flying(&cops), "not at heat 1");
         assert!(!heard(&cops, &player.car).flying, "silent parked");
+        let events =
+            |cops: &mut Cops| -> Vec<&str> { cops.take_calls().iter().map(|c| c.event).collect() };
+        assert_eq!(events(&mut cops), [radio::PURSUIT_START]);
         cops.pursuit.score = 117_550;
         tick(&mut cops, &mut player);
         assert!(flying(&cops), "sent at its level");
+        // Called in once as it is sent, once as it arrives over the player.
+        assert_eq!(events(&mut cops), [radio::HELI_SENT]);
         for _ in 0..(15.0 / TICK) as usize {
             tick(&mut cops, &mut player);
         }
+        assert_eq!(events(&mut cops), [radio::HELI_ARRIVES]);
         let h = cops.helicopter.as_ref().unwrap();
         let to = Helicopter::place_by(&player.car);
         assert!(
@@ -4028,6 +4127,79 @@ pub(crate) mod tests {
             heli::State::Departing(heli::DEPARTING_TIME)
         );
         assert!(heard(&cops, &player.car).flying, "heard leaving");
+        // Its leaving is called in once, by night, in the lead unit's voice.
+        for _ in 0..(20.0 / TICK) as usize {
+            tick(&mut cops, &mut player);
+        }
+        let calls = cops.take_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].event, radio::HELI_LEAVES);
+        assert!(calls[0].night && calls[0].patrol_car == radio::voice(0));
+    }
+
+    /// Each moment of the pursuit is called in once, when it comes: it starts, the
+    /// cops start searching, find the player again, search again, and lose the player; and
+    /// another pursuit ends busted.
+    #[test]
+    fn the_pursuits_moments_are_each_called_in_once() {
+        let cops = || Cops {
+            cars: vec![("t".to_string(), still())],
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: None,
+            night: false,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            calls: Vec::new(),
+            roadblocks: None,
+            helicopter: None,
+        };
+        // The player held `at` (x, metres from the cop's start) for `seconds`.
+        let run = |cops: &mut Cops, at: f32, seconds: f32| -> Vec<&'static str> {
+            let mut player = still();
+            for _ in 0..(seconds / TICK) as usize {
+                player.car = Car::new([at, 0.0, 0.0], 0.0);
+                let c = &mut cops.cars[0].1.car;
+                *c = Car::new([0.0, 0.0, 0.0], 0.0);
+                cops.tick(
+                    Meeting {
+                        car: &mut player.car,
+                        body: &player.body,
+                        handling: &player.handling,
+                    },
+                    &mut None,
+                );
+            }
+            cops.take_calls().iter().map(|c| c.event).collect()
+        };
+        let mut c = cops();
+        c.reinforce(&still().car, true);
+        // Out of range past the out-of-range time: searching, once.
+        let far = pursuit::RANGE * 2.0;
+        let lost = pursuit::OUT_OF_RANGE_TIME + 2.0;
+        assert_eq!(
+            run(&mut c, far, lost),
+            [radio::PURSUIT_START, radio::SEARCH]
+        );
+        // Back in range (not close enough to bust): found, once.
+        let near = pursuit::RANGE * 0.5;
+        assert_eq!(run(&mut c, near, 3.0), [radio::FOUND]);
+        // Lost again for good: searching, then escaped, then nothing more.
+        let gone = lost + pursuit::SEARCH_TIME + 2.0;
+        assert_eq!(run(&mut c, far, gone), [radio::SEARCH, radio::ESCAPED]);
+        assert!(run(&mut c, far, 5.0).is_empty());
+        // Held still beside the cop: busted, once, by day.
+        let mut c = cops();
+        c.reinforce(&still().car, true);
+        assert_eq!(
+            run(&mut c, 3.0, pursuit::BUSTING_TIME + 2.0),
+            [radio::PURSUIT_START, radio::BUSTED]
+        );
+        assert!(run(&mut c, 3.0, 2.0).is_empty());
     }
 
     #[test]
@@ -4065,6 +4237,7 @@ pub(crate) mod tests {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
         };
@@ -4157,6 +4330,7 @@ pub(crate) mod tests {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
         };
@@ -4189,6 +4363,7 @@ pub(crate) mod tests {
             wave_clock: 0.0,
             wave_extra: 0,
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
         };
@@ -4277,6 +4452,7 @@ pub(crate) mod tests {
             night: true,
             wear: vec![Wear::full(35.0), Wear::full(40.0)],
             ids: Vec::new(),
+            calls: Vec::new(),
             roadblocks: None,
             helicopter: None,
             damage: Some(flat_graph(20.0)),
@@ -4327,7 +4503,15 @@ pub(crate) mod tests {
             tick(&mut cops, false);
         }
         let (score, rep) = (cops.pursuit.score, cops.pursuit.hit_rep);
+        cops.take_calls();
         tick(&mut cops, true);
+        // Wrecked: called in once, in its own voice.
+        let calls = cops.take_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            (calls[0].event, calls[0].patrol_car),
+            (radio::DISABLED, radio::voice(0))
+        );
         // Wrecked: the hit's heat and rep and the takedown's, out of the chase.
         assert_eq!(cops.pursuit.takedowns, 1);
         assert_eq!(cops.pursuit.score, score + 120 + 600);
@@ -4348,6 +4532,9 @@ pub(crate) mod tests {
         }
         assert_eq!(cops.chasing, 1);
         assert_eq!(cops.wear[0].health, 35.0);
+        let calls = cops.take_calls();
+        let arrived = calls.iter().filter(|c| c.event == radio::ARRIVED).count();
+        assert_eq!(arrived, 1, "{calls:?}");
         // Without the damage graph, cops aren't worn.
         cops.damage = None;
         let full = cops.wear[0].health;

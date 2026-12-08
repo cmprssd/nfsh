@@ -23,6 +23,9 @@ pub const ABOVE: f32 = 25.0;
 pub const BEHIND: f32 = 30.0;
 /// How much further behind than its place it joins, metres: it flies in.
 pub const ARRIVES_FROM: f32 = 150.0;
+/// Within this many metres of its place it has arrived over the player, and says so on
+/// the radio (decided by Claude, pending review: a fifth of the way it flies in).
+pub const ARRIVED_WITHIN: f32 = 30.0;
 /// How quickly it closes on its place, per second: a gap of so many metres closes at
 /// that many metres a second, on top of the player's own speed.
 pub const CLOSING: f32 = 0.8;
@@ -131,6 +134,8 @@ pub struct Helicopter {
     pub heading: f32,
     /// Its velocity, m/s.
     pub velocity: [f32; 3],
+    /// Whether it has come within [`ARRIVED_WITHIN`] of its place since it joined.
+    pub arrived: bool,
     /// Where the player was last tick, to follow its velocity.
     last: Option<[f32; 3]>,
     /// Each piece's instance, its box in its own space, and its rotor if it is one.
@@ -148,6 +153,7 @@ impl Helicopter {
             position: [0.0, -PARKED_DEPTH, 0.0],
             heading: 0.0,
             velocity: [0.0; 3],
+            arrived: false,
             last: None,
             pieces: Vec::new(),
             light: None,
@@ -229,6 +235,7 @@ impl Helicopter {
         ];
         self.heading = player.heading;
         self.velocity = [0.0; 3];
+        self.arrived = false;
         self.last = None;
         self.state = State::Following;
     }
@@ -259,6 +266,7 @@ impl Helicopter {
                     .map_or([0.0; 3], |l| [0, 1, 2].map(|k| (p[k] - l[k]) / TICK));
                 let to = Self::place_by(player);
                 let gap = [0, 1, 2].map(|k| to[k] - self.position[k]);
+                self.arrived |= length(gap) < ARRIVED_WITHIN;
                 let mut v = [0, 1, 2].map(|k| moved[k] + gap[k] * CLOSING);
                 let speed = length(v);
                 if speed > TOP_SPEED {

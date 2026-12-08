@@ -23,6 +23,7 @@ use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene};
 
 use crate::drive::{Body, Car, Meeting, PARKED_DEPTH, collide_cars};
+use crate::radio::{Call, PATROL_CARS};
 
 /// Within this many metres of the player ahead, a spot is rolled for.
 pub const ROLL_FAR: f32 = 300.0;
@@ -40,24 +41,11 @@ pub const PASSED: f32 = 40.0;
 pub const PLACED_WITHIN: f32 = crate::drive::REACH;
 /// A solid prop's mass, kilograms: it doesn't give.
 const SOLID_MASS: f32 = 1.0e7;
-/// The patrol cars whose voices the radio has (`patrol_car_ID`'s values, 1 to 4).
-pub const PATROL_CARS: u32 = 4;
 /// How long after touching a smashable roadblock, seconds, it is called in as having
 /// slowed the car or not, and below what part of its speed when it touched the car
 /// has slowed (decided by Claude, pending review).
 pub const HIT_VERDICT: f32 = 1.0;
 pub const SLOWED: f32 = 0.5;
-/// The most calls kept untaken.
-const MOST_CALLS: usize = 16;
-
-/// A roadblock called in on the cops' radio: the sentence event, the patrol car
-/// saying it, and whether by night.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Call {
-    pub event: &'static str,
-    pub patrol_car: u32,
-    pub night: bool,
-}
 
 /// What happened at a roadblock, to call in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,15 +411,12 @@ impl Roadblocks {
 
     /// Calls in `kind` at `moment` by `patrol_car`.
     fn call(&mut self, (kind, moment, patrol_car): (Kind, Moment, u32), night: bool) {
-        // Nobody taking them (a headless run), the oldest give way.
-        if self.calls.len() >= MOST_CALLS {
-            self.calls.remove(0);
-        }
-        self.calls.push(Call {
+        let call = Call {
             event: event(kind, moment),
             patrol_car,
             night,
-        });
+        };
+        crate::radio::queue(&mut self.calls, call);
     }
 
     /// Each prop's instance: a raised spot's where it stands (a knocked one out of

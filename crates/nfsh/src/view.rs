@@ -2020,15 +2020,14 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         })
         .flatten();
     let rotors = heli.as_ref().map_or(0, |h| h.waves.len());
-    // The cops' radio only when roadblocks may be called in.
+    // The cops' radio only in a pursuit; the roadblocks' lines only with roadblocks.
     let lines = (d.cops.as_ref())
-        .is_some_and(|c| c.roadblocks.is_some())
-        .then(|| {
-            frostbite::cop_radio::Radio::read(store, &crate::roadblock::events())
+        .map(|c| crate::radio::events(c.roadblocks.is_some()))
+        .and_then(|events| {
+            frostbite::cop_radio::Radio::read(store, &events)
                 .inspect_err(|e| eprintln!("  cops' radio: {e}"))
                 .ok()
-        })
-        .flatten();
+        });
     let radio_lines: usize = lines
         .as_ref()
         .map_or(0, |l| l.banks.values().map(|b| b.len()).sum());
@@ -2246,8 +2245,7 @@ impl View {
                     let blow = d.take_blow();
                     // Taken every frame, heard or not.
                     let calls = (d.cops.as_mut())
-                        .and_then(|c| c.roadblocks.as_mut())
-                        .map(|r| r.take_calls())
+                        .map(|c| c.take_calls())
                         .unwrap_or_default();
                     if let Some(s) = &self.speaker {
                         for call in calls {
