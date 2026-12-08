@@ -52,7 +52,7 @@ usage: nfsh import [INSTALL] STORE
   STORE (created if missing; an earlier store there is replaced): identical content
   once, chunks nothing names left out, every frame tagged with its part and tier.
   Checks the copy and prints its size. Windows only, like verifying an install.
-usage: nfsh install SOURCE DEST [--languages L,...] [--cut TIER,...] [--bare-minimum]
+usage: nfsh install SOURCE DEST [--languages L,...] [--cut TIER,...] [--bare-minimum] [--order TRACE]
   Copies the store or install in the folder SOURCE into an install in the folder DEST (created
   if missing; an earlier store or install there is replaced), one file per part and
   tier: the base, the languages L (en, de, es, fr, it, jp, pl, ru; default: every
@@ -64,8 +64,11 @@ usage: nfsh install SOURCE DEST [--languages L,...] [--cut TIER,...] [--bare-min
   the languages without one. --bare-minimum cuts mip0 to mip2, lod0, lod1, video,
   voices and music. With no choice the install is complete: every language and
   tier, the disc's install. From an install the copy is its whole files, with no
-  frame read again; a language it doesn't hold is refused. Every other command
-  reads an install as it does a store.
+  frame read again; a language it doesn't hold is refused. --order TRACE, a read
+  trace of a load from the install SOURCE ($NFSH_READ_TRACE), writes each file again
+  with the frames the load read first, in the order read, so the load is one pass
+  through each file (the disc's install). Every other command reads an install as
+  it does a store.
 usage: nfsh disc plan DIR [EXTRA...]
   What the store or install in the folder DIR takes on a recordable disc, with the
   files EXTRA (nfsh's programs, a read-me) first: each file in the order it goes on

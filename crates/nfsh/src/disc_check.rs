@@ -8,7 +8,9 @@
 //! `outer` at its end. A read that does not follow on from the last one, or lies more
 //! than [`READ_THROUGH`] past it, costs a seek. The reads before the trace's first
 //! frame are the load; each frame after it waits for the reads it asked for, as nfsh's
-//! frame loop would with no read-ahead.
+//! frame loop would with no read-ahead. A read of bytes the trace already read costs
+//! nothing: the system's file cache keeps them (a load reads under 1 GiB; the
+//! target has 8).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -75,16 +77,27 @@ impl Drive {
     }
 }
 
-/// The drive's head: where the last read ended, and how many seeks it made.
-#[derive(Debug, Clone, Copy, Default)]
+/// The file cache's page: a read is served from memory when all its pages were read.
+const PAGE: u64 = 4096;
+
+/// The drive's head: where the last read ended, how many seeks it made, and the pages
+/// it has read, which the file cache holds.
+#[derive(Debug, Clone, Default)]
 struct Head {
     at: Option<u64>,
     seeks: usize,
+    cached: std::collections::HashSet<u64>,
 }
 
 impl Head {
-    /// Seconds to read `size` bytes at disc byte `at`, from where the head is.
+    /// Seconds to read `size` bytes at disc byte `at`, from where the head is; none
+    /// when the file cache holds them.
     fn read(&mut self, drive: &Drive, capacity: u64, at: u64, size: u64) -> f64 {
+        let pages = at / PAGE..(at + size).div_ceil(PAGE);
+        if size > 0 && pages.clone().all(|p| self.cached.contains(&p)) {
+            return 0.0;
+        }
+        self.cached.extend(pages);
         let mib = |b: u64| b as f64 / f64::from(1 << 20);
         let mut seconds = match self.at {
             Some(end) if at >= end && at - end <= READ_THROUGH => {
@@ -372,9 +385,15 @@ mod tests {
         // A small gap is read through.
         let at = head.at.unwrap();
         assert!(head.read(&bd, cap, at + MIB / 2, 4096) < 0.06);
-        // A jump back or far ahead seeks.
-        assert!(head.read(&bd, cap, 0, 4096) >= 0.2);
+        // A jump far ahead or back seeks.
         assert!(head.read(&bd, cap, 10 * GIB, 4096) >= 0.2);
+        assert!(head.read(&bd, cap, 5 * GIB, 4096) >= 0.2);
+        // Bytes already read come from the file cache: no seek, no time, the head stays.
+        let (seeks, at) = (head.seeks, head.at);
+        assert_eq!(head.read(&bd, cap, 4096, 8192), 0.0);
+        assert_eq!((head.seeks, head.at), (seeks, at));
+        // Partly read is read again.
+        assert!(head.read(&bd, cap, 10 * GIB, 8192) >= 0.2);
     }
 
     /// A synthetic trace: two reads in the load, frames 10 ms apart, one frame asking

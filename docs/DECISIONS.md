@@ -3955,3 +3955,43 @@ asked ("An install's files are read as asked", 2026-11-12), so this revises that
   entries in order and each once, leaves one left out in part to be read as asked, reads
   behind on a thread; a texture in two tiers' files streams back whole and in order), and
   the devbox's traces above with `nfsh disc check`.
+
+## 2026-12-08: An install in its load's order; play from the disc passes (0.130.0)
+
+Decided by Claude, pending review. Step 6b of "The disc and installer, in steps": the
+layout the 0.129.0 entry left as what remained.
+
+- **An install's files hold a recorded load's frames first** (`nfsh install SOURCE DEST
+  --order TRACE`, placement version 2): the frames wholly inside the trace's reads, in
+  the order first read, then each file's other frames in the store's order. Only frames
+  move within their own file, so a tier is still one whole file and a smaller copy is
+  still a copy of whole files, which keeps the order. Version 1 placements still open.
+  Why: the smallest change that makes the load one pass through each file, with no new
+  file kind and nothing to tune. The order comes from one recorded load (the speedway
+  path, zone 495, rings 0, headless); another zone's load reads its frames in the
+  store's order after it, unchecked.
+- **The disc puts the files the load reads last** (`disc::load_order`), the one it reads
+  most outermost: on the complete install `base.mip0.nfsh` (387 MiB of the load) goes
+  last, then `base.mip1`, `base.nfsh`, `base.mip2` and the mesh LOD files; this revises
+  "base's main file last" for an install in its load's order, and an install without one
+  is laid out as before. Why: the drive reads the edge 2.5 times as fast as the centre.
+- **`nfsh disc check` counts the file cache**: a read whose 4 KiB pages the trace already
+  read costs nothing. Why: the load reads the same small entries again (up to four
+  times each, and runs of neighbours within the same pages), and the system serves those from memory; a
+  load reads under 1 GiB and the target has 8. Without it the check charged 54 seeks for
+  bytes already in memory.
+- **The result**, a new trace of the reordered complete install: **292 reads, 51 seeks,
+  54.9 s of reads on a 6x BD, under the 60 s budget**, and no frame in play waits on the
+  disc: the check passes, and setup's play-from-disc row says so for an install in its
+  load's order. The same model on the old layout: 2,291 reads, 1,186 seeks, 297 s.
+  Writing the reordered install from the complete one took 91 s.
+- **What is left**: 5 s of margin. The next lever is the index (162 MiB read whole at
+  start, on the innermost tracks, about 15 s): on the outer tracks it would take about 7.
+  From the local drive the load went from 11.0 s to 11.5 s to the first frame, one run
+  each, not a timing; a queued timing compares the two installs warm
+  (`warm-load-ordered-install`).
+- **How it was checked:** the placement's round trip and a version 1 placement read
+  back; the store test (an install copied in a load's order holds the frames the load
+  read first, reads every entry as the store does, and a smaller copy of it keeps the
+  order and the size planned); the disc order's and the drive's file-cache tests; and
+  the devbox's traces above with `nfsh disc check`.

@@ -2953,12 +2953,17 @@ whole.
 
 | field | |
 |-------|--|
-| magic, version | `NFSHINST`, u32 1 |
+| magic, version | `NFSHINST`, u32 2 (1 before 0.130.0: no load order) |
 | files | list (fewer than 255): name (letters, digits, `.`, `-` and `_` only, not starting with `.`), part (u8), tier (u8, 0 for the part's own file), size (u64) |
 | frames | byte run, one byte per frame of the index in its order: the file holding it, or 255 for a frame left out |
+| load order | list (u32 count, then u32 each, version 2 only): frames of the index, each once and none left out, that go first in their files, in this order |
 
-On open every file must be there at its size, and its frames must add up to it, or the
-install doesn't open. The placement is written last, under a temporary name renamed at
+Within each file, the frames of the load order come first, in its order, and the file's
+other frames follow in the index's order; each frame's offset is the sum of the sizes
+before it. `nfsh install --order TRACE` writes the load order from a read trace of a load
+(each frame wholly inside one of its reads, in the order first read), so that load reads
+each file in one pass. On open every file must be there at its size, and its frames must
+add up to it, or the install doesn't open. The placement is written last, under a temporary name renamed at
 the end, so a copy cut short leaves a folder that doesn't open.
 
 Reading an entry, the frames of its location in the store are looked up in the
