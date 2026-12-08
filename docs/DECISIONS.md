@@ -3918,3 +3918,40 @@ read trace against a model of the disc's drive.
   Not checked: a real drive's speeds and seeks, and the windowed loop's marks (only the
   headless trace was recorded; one windowed run started by mistake without
   `--headless` opened a window briefly on the devbox's desktop).
+
+## 2026-12-08: An install's load reads sorted and merged (0.129.0)
+
+Decided by Claude, pending review. Step 6 of "The disc and installer, in steps", its
+first half: the reads `nfsh disc check` failed on (0.128.0) were an install's, read as
+asked ("An install's files are read as asked", 2026-11-12), so this revises that entry.
+
+- **An install reads ahead as a store does** (`frostbite::copy::Placed::each_whole`,
+  used by `Entries::prefetch`, `Entries::stream` and `Store::read_behind`): the pieces
+  of every entry asked for, sorted by file and offset, neighbours up to 64 KiB apart
+  (`SPAN_GAP`) merged into one read; an entry whose frames are in several files (a
+  texture's mip tiers) is held until its last piece is read, then handed on whole. Why:
+  the same rule a store's reads already follow, measured on a hard disk; nothing new to
+  tune.
+- **An entry left out in part is still read as asked** (a texture without its top
+  mips). Why: what the read-ahead hands on is taken as the whole entry by every reader;
+  carrying "left out" through it would touch them all for installs that are smaller,
+  and the disc's install is the complete one.
+- **The result** on the devbox's complete install, the speedway path headless (zone
+  495, rings 0, a trace each before and after): **14,373 reads to 2,291, 10,208 seeks
+  to 1,272, 2,108 s of reads on a 6x BD to 315 s**: still over the check's 60 s, so
+  play from the disc stays off. From the local drive the load went from 12.6 s to 11.0 s
+  to the first frame (one run each, warm, not a queued timing); the textures stage from
+  3.4 s to 1.5 s, now read on their own thread as a store's are. A store's reads are
+  unchanged, so BASELINE's warm loads (all of a store) cannot regress.
+- **What is left is the layout**: the load reads 777 MiB scattered over 22 GB, because an
+  install's files keep the store's frame order (Heat's own bundle order). Of the 1,272
+  seeks, 565 are within `base.nfsh`, 396 within the three mip files and 262 within the
+  mesh LOD files; about half are jumps of 1 to 4 MiB. Merging across 4 MiB gaps was
+  weighed and not taken: on the 6x BD reading a 2.5 MiB gap costs about as much as the
+  0.2 s seek it saves, and it would read more from the local drive too. Next (step 6b):
+  an install whose frames are in the order the load reads them, so the load is one pass
+  through each file.
+- **How it was checked:** the store tests (an install streams and prefetches its whole
+  entries in order and each once, leaves one left out in part to be read as asked, reads
+  behind on a thread; a texture in two tiers' files streams back whole and in order), and
+  the devbox's traces above with `nfsh disc check`.

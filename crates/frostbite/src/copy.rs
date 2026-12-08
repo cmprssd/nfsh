@@ -179,6 +179,35 @@ impl Placement {
         }
         Ok((out, cut))
     }
+
+    /// The pieces of files holding the whole entry at `location`, in its order (a
+    /// texture's tiers are in files of their own); `None` when any of it is left out.
+    fn whole(&self, location: Location) -> Option<Vec<Piece>> {
+        match self.pieces(location).ok()? {
+            (pieces, false) if !pieces.is_empty() => Some(pieces),
+            _ => None,
+        }
+    }
+}
+
+/// The reads that cover `pieces`: sorted by file and offset, each merged with the next
+/// when at most `gap` bytes lie between them; each read with the pieces it covers (by
+/// index in `pieces`), as [`crate::cas::spans`] does for a store's packs.
+fn piece_spans(pieces: &[Piece], gap: u64) -> Vec<(Piece, Vec<usize>)> {
+    let mut order: Vec<usize> = (0..pieces.len()).collect();
+    order.sort_by_key(|&i| pieces[i]);
+    let mut out: Vec<(Piece, Vec<usize>)> = Vec::new();
+    for i in order {
+        let (file, offset, len) = pieces[i];
+        match out.last_mut() {
+            Some(((f, o, l), members)) if *f == file && offset <= *o + *l + gap => {
+                *l = (*l).max(offset + len - *o);
+                members.push(i);
+            }
+            _ => out.push((pieces[i], vec![i])),
+        }
+    }
+    out
 }
 
 /// An install's files, open for reading; one per thread.
@@ -200,30 +229,104 @@ impl<'a> Placed<'a> {
     pub fn stored(&mut self, location: Location) -> Result<(Vec<u8>, bool)> {
         let (pieces, cut) = self.placement.pieces(location)?;
         let mut out = Vec::new();
-        for (file, offset, len) in pieces {
-            let path = self
-                .placement
-                .dir
-                .join(&self.placement.files[usize::from(file)].name);
-            let slot = &mut self.open[usize::from(file)];
-            if slot.is_none() {
-                *slot = Some(File::open(&path).map_err(|e| io_error(&path, e))?);
-            }
-            let Some(handle) = slot.as_ref() else {
-                bail!("{}: not open", path.display());
-            };
+        for piece in pieces {
             let from = out.len();
-            out.resize(from + len as usize, 0);
-            crate::cas::read_at(handle, u16::from(file), &mut out[from..], offset).map_err(
-                |e| {
-                    crate::Error(format!(
-                        "{}: {len} bytes at {offset:#x}: {e}",
-                        path.display()
-                    ))
-                },
-            )?;
+            out.resize(from + piece.2 as usize, 0);
+            self.read_piece(piece, &mut out[from..])?;
         }
         Ok((out, cut))
+    }
+
+    /// Calls `f` on the stored frames of each entry at `locations` the install keeps
+    /// whole, once its last piece is read: the pieces of them all read in the files'
+    /// order, neighbours up to `gap` bytes apart merged into one read, each entry once.
+    /// Stops when `f` returns false. An entry left out in part, or with a read that
+    /// failed, is skipped, to be read (or fail) as asked: many small reads in the order
+    /// a reader asks for them cost a disc a seek each. An entry in several pieces is
+    /// held until its last one is read.
+    pub fn each_whole(
+        &mut self,
+        locations: impl IntoIterator<Item = Location>,
+        gap: u64,
+        mut f: impl FnMut(Location, &[u8]) -> bool,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        let wanted: Vec<(Location, Vec<Piece>)> = locations
+            .into_iter()
+            .filter(|&l| seen.insert(l))
+            .filter_map(|l| Some((l, self.placement.whole(l)?)))
+            .collect();
+        // Each piece, with its entry and where in the entry it goes.
+        let mut pieces = Vec::new();
+        let mut of = Vec::new();
+        for (n, (_, parts)) in wanted.iter().enumerate() {
+            let mut at = 0;
+            for &p in parts {
+                pieces.push(p);
+                of.push((n, at));
+                at += p.2 as usize;
+            }
+        }
+        // Entries in several pieces, as far as read: the bytes and the pieces left.
+        let mut held: HashMap<usize, (Vec<u8>, usize)> = HashMap::new();
+        for (span, members) in piece_spans(&pieces, gap) {
+            let mut bytes = vec![0; span.2 as usize];
+            if self.read_piece(span, &mut bytes).is_err() {
+                for i in members {
+                    held.insert(of[i].0, (Vec::new(), usize::MAX));
+                }
+                continue;
+            }
+            for i in members {
+                let (n, at) = of[i];
+                let (l, parts) = &wanted[n];
+                let (_, offset, len) = pieces[i];
+                let from = (offset - span.1) as usize;
+                let piece = &bytes[from..from + len as usize];
+                if parts.len() == 1 {
+                    if !f(*l, piece) {
+                        return;
+                    }
+                    continue;
+                }
+                let size = parts.iter().map(|p| p.2 as usize).sum();
+                let (entry, left) = held
+                    .entry(n)
+                    .or_insert_with(|| (vec![0; size], parts.len()));
+                if *left == usize::MAX {
+                    continue;
+                }
+                entry[at..at + piece.len()].copy_from_slice(piece);
+                *left -= 1;
+                if *left == 0 {
+                    let (entry, _) = held.remove(&n).unwrap_or_default();
+                    if !f(*l, &entry) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads `piece` of a file into `out`, which is its length.
+    fn read_piece(&mut self, (file, offset, len): Piece, out: &mut [u8]) -> Result<()> {
+        let path = self
+            .placement
+            .dir
+            .join(&self.placement.files[usize::from(file)].name);
+        let slot = &mut self.open[usize::from(file)];
+        if slot.is_none() {
+            *slot = Some(File::open(&path).map_err(|e| io_error(&path, e))?);
+        }
+        let Some(handle) = slot.as_ref() else {
+            bail!("{}: not open", path.display());
+        };
+        crate::cas::read_at(handle, u16::from(file), out, offset).map_err(|e| {
+            crate::Error(format!(
+                "{}: {len} bytes at {offset:#x}: {e}",
+                path.display()
+            ))
+        })
     }
 }
 
