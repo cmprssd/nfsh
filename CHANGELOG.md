@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.148.0] - 2026-12-08
+
+### Added
+
+- **The cops' radio through the pursuit**: the cops now call in the whole chase in
+  Heat's own words: the pursuit starting, more units joining, a unit wrecked, the
+  helicopter sent, arriving and leaving, losing the player and starting the search,
+  finding them again, the bust over the loudhailer and calling it off after an escape.
+  Each cop keeps its own voice.
+
+### Fixed
+
+- The cops' radio spoke some lines in German on an English install: every line is now
+  the language's own.
+
 ## [0.147.0] - 2026-12-08
 
 ### Changed

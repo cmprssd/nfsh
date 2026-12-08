@@ -1,8 +1,8 @@
-//! The cops' radio heard: roadblocks called in ([`crate::roadblock::Call`]) said as
-//! Heat's sentences ([`frostbite::cop_radio`]), one at a time. A thread of its own picks
+//! The cops' radio heard: roadblocks and the pursuit's moments called in ([`Call`])
+//! said as Heat's sentences ([`frostbite::cop_radio`]), one at a time. A thread of its own picks
 //! and decodes each sentence, so neither the frame loop nor the sound thread waits on
 //! it; the sound thread plays the sentences it is handed in turn ([`Voice`]). See
-//! DECISIONS "The cops' radio on roadblocks".
+//! DECISIONS "The cops' radio on roadblocks" and "The cops' radio in the pursuit".
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
@@ -11,7 +11,70 @@ use std::time::{Duration, Instant};
 use frostbite::audio::Wave;
 use frostbite::cop_radio::{self, Radio as Lines};
 
-use crate::roadblock::Call;
+/// The patrol cars whose voices the radio has (`patrol_car_ID`'s values, 1 to 4).
+pub const PATROL_CARS: u32 = 4;
+/// The most calls kept untaken.
+const MOST_CALLS: usize = 16;
+
+/// Something called in on the cops' radio: the sentence event, the patrol car saying
+/// it (the lead unit, for the helicopter's), and whether by night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Call {
+    pub event: &'static str,
+    pub patrol_car: u32,
+    pub night: bool,
+}
+
+/// Adds `call` to `calls`; nobody taking them (a headless run), the oldest give way.
+pub fn queue(calls: &mut Vec<Call>, call: Call) {
+    if calls.len() >= MOST_CALLS {
+        calls.remove(0);
+    }
+    calls.push(call);
+}
+
+/// The pursuit's moments on the radio (the sentence database's event names): it
+/// starts, a cop finds the player again after searching, the cops start searching,
+/// busted, escaped, a patrol car joins or is wrecked, and the helicopter is sent,
+/// arrives over the player and leaves.
+pub const PURSUIT_START: &str = "PURSUIT_START_GENERIC";
+pub const FOUND: &str = "PURSUIT_START_AFTER_SEARCH";
+pub const SEARCH: &str = "SEARCH_STARTED";
+pub const BUSTED: &str = "BUSTED_GENERIC";
+pub const ESCAPED: &str = "ESCAPED_GENERIC";
+pub const ARRIVED: &str = "PATROL_CAR_ARRIVED";
+pub const DISABLED: &str = "PATROL_CAR_DISABLED";
+pub const HELI_SENT: &str = "HELICOPTER_DISPATCHED";
+pub const HELI_ARRIVES: &str = "HELICOPTER_ARRIVES";
+pub const HELI_LEAVES: &str = "HELICOPTER_DEPARTS";
+pub const PURSUIT_EVENTS: [&str; 10] = [
+    PURSUIT_START,
+    FOUND,
+    SEARCH,
+    BUSTED,
+    ESCAPED,
+    ARRIVED,
+    DISABLED,
+    HELI_SENT,
+    HELI_ARRIVES,
+    HELI_LEAVES,
+];
+
+/// Every event the radio may be asked to say: the pursuit's, and the roadblocks' when
+/// there are any.
+pub fn events(roadblocks: bool) -> Vec<&'static str> {
+    let mut out = PURSUIT_EVENTS.to_vec();
+    if roadblocks {
+        out.extend(crate::roadblock::events());
+    }
+    out
+}
+
+/// The voice of the cop numbered `id` (its own number, kept through reordering):
+/// 1 to [`PATROL_CARS`] in turn.
+pub fn voice(id: usize) -> u32 {
+    (id % PATROL_CARS as usize) as u32 + 1
+}
 
 /// How loud the radio plays, of full scale (decided by Claude, pending review: under
 /// the blows' 0.8, over the engine at cruise).

@@ -2982,6 +2982,27 @@ The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
   0, 10, 19, 32, 42, 53, 62, 65, 77, car 1's 10 night lines then its 9 day ones. A
   dispatch line's keys: that one, `city` (1 the city, 2 the highway patrol: each
   setup wave asset holds one) and `day_or_night`.
+- **Keys through a table**: a key record whose count has its top byte set (`0x0400000F`)
+  takes the low 24 bits' number of values through a lookup the res holds (its extra
+  words point at it; not followed): `direction_of_travel`, `location_ID`, `road_ID`,
+  `district_ID`, `vehicle_ID`, the pursuit's place and car lines. Such a level's groups
+  may outnumber its rows (4 cars × 15 locations over 37 rows), the empty ones repeating
+  a bound. The unnamed key's one value is 0 in English's banks, 2 in some other
+  languages'.
+- **One partition for every language**: a line's `LocalizedWaveAsset`s in each language
+  share their partition GUID, so the GUID a phrase imports names any language's copy
+  (`content/de/bbusted` from `en/cops_en`); the language's own is found by path.
+- **The pursuit's events** (worked out 2026-12-08): `PURSUIT_START_GENERIC` (19
+  sentences: the unit's throw, dispatch's response and the unit's call, then dispatch's
+  day line, or the night's shorter sentence with `bcontrol_pursuit_start_generic_night`;
+  the others add the direction and location, street or district, or the car's make),
+  `PURSUIT_START_AFTER_SEARCH` (`bfound_generic`, dispatch's reply or a heading),
+  `SEARCH_STARTED` (`bsearch_started_generic`, or where the player was lost),
+  `BUSTED_GENERIC` (the loudhailer: `bloudhailer_open`, `bbusted`, `bloudhailer_close`,
+  the clicks at 44.1 kHz), `ESCAPED_GENERIC` (dispatch calling it off, a unit's reply;
+  day and night lines), `PATROL_CAR_ARRIVED`, `PATROL_CAR_DISABLED` (a dispatch
+  confirmation half the time), `HELICOPTER_DISPATCHED` (keyed by `lead_unit_ID`, 4
+  values), `HELICOPTER_ARRIVES` and `HELICOPTER_DEPARTS` (one voice).
 
 ## Day and night
 

@@ -21,6 +21,11 @@ pub const LINES: &str = "audio/vo/cops/ctxtfiles/{l}/cops_{l}";
 pub const PATROL_CAR: &str = "patrol_car_ID";
 pub const DAY_OR_NIGHT: &str = "day_or_night";
 pub const CITY: &str = "city";
+/// The helicopter's lines are keyed by the lead unit, as a unit's by its patrol car.
+pub const LEAD_UNIT: &str = "lead_unit_ID";
+/// The key every bank's levels start with, which no parameter names: one value per
+/// bank (0 in English's, 2 in German's pursuit lines), which it always takes.
+pub const UNNAMED: u32 = 0xE6CE_A7B7;
 /// `day_or_night`'s values, as its parameter description's enum names them.
 pub const NIGHT: u32 = 1;
 pub const DAY: u32 = 2;
@@ -31,6 +36,20 @@ pub struct Key {
     pub hash: u32,
     pub count: u32,
     pub min: u32,
+}
+
+impl Key {
+    /// How many values it takes: the low 24 bits of the record's count.
+    pub fn values(&self) -> u32 {
+        self.count & 0xFF_FFFF
+    }
+
+    /// Whether its values go through a table (the count's top byte set, as the
+    /// pursuit's direction and location keys do): nfsh doesn't follow it, and a
+    /// level keyed by it is passed over.
+    pub fn mapped(&self) -> bool {
+        self.count >> 24 != 0
+    }
 }
 
 /// One level of a bank's selection: its keys (the last one varying fastest) and where
@@ -61,6 +80,8 @@ const LEVEL: usize = 32;
 const MOST_ROWS: usize = 4096;
 const MOST_LEVELS: usize = 8;
 const MOST_KEYS: usize = 8;
+/// The most groups a level's keys make: far above any (60).
+const MOST_GROUPS: usize = 65_536;
 
 fn u16_at(d: &[u8], at: usize) -> Result<u32> {
     match d.get(at..at + 2) {
@@ -141,11 +162,15 @@ impl Bank {
         'levels: for (k, level) in self.levels.iter().enumerate() {
             let mut group = 0usize;
             for key in &level.keys {
-                let v = value(key.hash).wrapping_sub(key.min);
-                if v >= key.count {
+                let v = if key.hash == UNNAMED && key.values() == 1 {
+                    0
+                } else {
+                    value(key.hash).wrapping_sub(key.min)
+                };
+                if key.mapped() || v >= key.values() {
                     continue 'levels;
                 }
-                group = group * key.count as usize + v as usize;
+                group = group * key.values() as usize + v as usize;
             }
             let (a, b) = (
                 level.bounds[group] as usize,
@@ -234,8 +259,10 @@ fn selection(d: &[u8]) -> Result<(Vec<u32>, Vec<Level>)> {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let groups = (keys.iter()).try_fold(1usize, |n, k| n.checked_mul(k.count as usize));
-            let Some(groups) = groups.filter(|&g| (1..=rows.max(1)).contains(&g)) else {
+            let groups = (keys.iter()).try_fold(1usize, |n, k| n.checked_mul(k.values() as usize));
+            // More groups than rows is fine: a sparse key (a location of 15) leaves
+            // some groups empty.
+            let Some(groups) = groups.filter(|&g| (1..=MOST_GROUPS).contains(&g)) else {
                 bail!("radio res: a level's keys make no groups over {rows} rows");
             };
             let bounds: Vec<u32> = if bounds_at == 0 {
@@ -346,7 +373,7 @@ impl Radio {
                     };
                     let wave = (p.imports.get(w)).and_then(|i| store.partition_name(&i.partition));
                     match wave {
-                        Some(w) => waves.push(w.to_owned()),
+                        Some(w) => waves.push(localized(store, w, language)),
                         None => bail!("{name}: a phrase's wave isn't in the store"),
                     }
                 }
@@ -356,7 +383,26 @@ impl Radio {
             }
             sentences.insert(event.clone(), list);
         }
-        if let Some(e) = events.iter().find(|e| !sentences.contains_key(**e)) {
+        // Each wave's res, read before its lines: a sentence naming a wave keyed first
+        // by a table nfsh doesn't follow (a direction, location, street, district or
+        // vehicle: `Key::mapped`) is left out, and its lines aren't read.
+        let mut reses: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+        for wave in sentences.values().flatten().flatten() {
+            if reses.contains_key(wave) {
+                continue;
+            }
+            let Some(res) = store.res(wave) else {
+                bail!("{wave}: no res");
+            };
+            let res = entries.read(res.location)?;
+            let (_, levels) = selection(&res).map_err(|e| crate::Error(format!("{wave}: {e}")))?;
+            let followed = !levels[0].keys.iter().any(Key::mapped);
+            reses.insert(wave.clone(), followed.then_some(res));
+        }
+        for list in sentences.values_mut() {
+            list.retain(|s| s.iter().all(|w| matches!(reses.get(w), Some(Some(_)))));
+        }
+        if let Some(e) = (events.iter()).find(|e| sentences.get(**e).is_none_or(Vec::is_empty)) {
             bail!("{name}: no sentences for {e}");
         }
         let chunks = store.whole_chunks();
@@ -365,15 +411,13 @@ impl Radio {
             if banks.contains_key(wave) {
                 continue;
             }
+            let Some(Some(res)) = reses.get(wave) else {
+                bail!("{wave}: no res");
+            };
             let chunk = crate::audio::variations(store, &mut entries, &chunks, wave, 1)
                 .map_err(|e| crate::Error(format!("{wave}: {e}")))?
                 .swap_remove(0);
-            let Some(res) = store.res(wave) else {
-                bail!("{wave}: no res");
-            };
-            let res = entries.read(res.location)?;
-            let bank =
-                Bank::parse(chunk, &res).map_err(|e| crate::Error(format!("{wave}: {e}")))?;
+            let bank = Bank::parse(chunk, res).map_err(|e| crate::Error(format!("{wave}: {e}")))?;
             banks.insert(wave.clone(), bank);
         }
         Ok(Self {
@@ -443,15 +487,41 @@ impl Radio {
     }
 }
 
-/// The values of the selection keys nfsh gives, by name hash, others 0.
+/// The wave asset `wave` in `language`: every language's copy of a line has the same
+/// partition, so the name the store finds for it may be another language's
+/// (`content/de/bbusted` for `content/bbusted`). English is in `content/` itself, the
+/// others in `content/<l>/`; a copy the store lacks keeps the name found.
+fn localized(store: &Store, wave: &str, language: &str) -> String {
+    let Some((folder, file)) = wave.rsplit_once('/') else {
+        return wave.to_owned();
+    };
+    let base = match folder.rsplit_once('/') {
+        Some((up, l)) if crate::plan::LANGUAGES.contains(&l) => up,
+        _ => folder,
+    };
+    let want = if language == "en" {
+        format!("{base}/{file}")
+    } else {
+        format!("{base}/{language}/{file}")
+    };
+    if store.ebx(&want).is_some() {
+        want
+    } else {
+        wave.to_owned()
+    }
+}
+
+/// The values of the selection keys nfsh gives, by name hash, others 0: the patrol
+/// car (the lead unit too, for the helicopter's lines), day or night, the city.
 pub fn values(patrol_car: u32, night: bool) -> impl Fn(u32) -> u32 {
-    let (patrol, dn, city) = (
+    let (patrol, lead, dn, city) = (
         name_hash(PATROL_CAR),
+        name_hash(LEAD_UNIT),
         name_hash(DAY_OR_NIGHT),
         name_hash(CITY),
     );
     move |h| {
-        if h == patrol {
+        if h == patrol || h == lead {
             patrol_car
         } else if h == dn {
             if night { NIGHT } else { DAY }
@@ -556,7 +626,7 @@ mod tests {
         let chunk: Vec<u8> = (0..6).flat_map(|k| stream(&[k as i16 * 100; 8])).collect();
         let keys = [
             Key {
-                hash: 0xE6CE_A7B7,
+                hash: UNNAMED,
                 count: 1,
                 min: 0,
             },
@@ -602,6 +672,39 @@ mod tests {
             Some((1, vec![3, 0, 5, 1, 2, 4]))
         );
         assert_eq!(b.lines(&values(3, true)).map(|l| l.0), Some(1));
+    }
+
+    #[test]
+    fn a_key_through_a_table_is_passed_over_and_the_unnamed_key_takes_its_one_value() {
+        // Rows by (unnamed, its one value 2; a direction through a table, 2 values):
+        // the direction's level is never chosen, the catch-all is.
+        let chunk: Vec<u8> = (0..3).flat_map(|k| stream(&[k as i16; 8])).collect();
+        let keys = [
+            Key {
+                hash: UNNAMED,
+                count: 1,
+                min: 2,
+            },
+            Key {
+                hash: name_hash("direction_of_travel"),
+                count: 0x0100_0002,
+                min: 0,
+            },
+        ];
+        assert!(keys[1].mapped() && keys[1].values() == 2 && !keys[0].mapped());
+        let b = Bank::parse(chunk.clone(), &res(&[0, 1, 2], &keys, &[0, 1, 3])).unwrap();
+        assert_eq!(b.lines(&values(1, true)), Some((1, vec![0, 1, 2])));
+        // Unmapped, the direction (0, as nfsh gives) picks its group under the
+        // unnamed key's value 2, which nfsh never gives.
+        let plain = [
+            keys[0],
+            Key {
+                count: 2,
+                ..keys[1]
+            },
+        ];
+        let b = Bank::parse(chunk, &res(&[0, 1, 2], &plain, &[0, 1, 3])).unwrap();
+        assert_eq!(b.lines(&values(1, true)), Some((0, vec![0])));
     }
 
     #[test]
@@ -668,6 +771,12 @@ mod tests {
         ];
         let radio = Radio::read(&store, &events).unwrap();
         assert_eq!(radio.language, "en");
+        // English's own lines, not another language's copy of the same partition.
+        assert!(
+            (radio.banks.keys()).all(|w| w.rsplit_once('/').unwrap().0 == "audio/vo/cops/content"),
+            "{:?}",
+            radio.banks.keys()
+        );
         let hit = &radio.events["ROADBLOCK_SPIKE_STRIPS_HIT"];
         assert_eq!(hit.len(), 2);
         assert_eq!(
@@ -711,5 +820,90 @@ mod tests {
             b.lines(&values(1, true)).map(|(l, s)| (l, s.len())),
             Some((0, 10))
         );
+    }
+
+    /// The pursuit's events: their sentences read, those naming a table nfsh doesn't
+    /// follow left out, every line decoded, each sayable by every car by night and day.
+    #[test]
+    fn reads_and_decodes_the_pursuit_lines_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let events = [
+            "PURSUIT_START_GENERIC",
+            "PURSUIT_START_AFTER_SEARCH",
+            "SEARCH_STARTED",
+            "BUSTED_GENERIC",
+            "ESCAPED_GENERIC",
+            "PATROL_CAR_ARRIVED",
+            "PATROL_CAR_DISABLED",
+            "HELICOPTER_DISPATCHED",
+            "HELICOPTER_ARRIVES",
+            "HELICOPTER_DEPARTS",
+        ];
+        let radio = Radio::read(&store, &events).unwrap();
+        // Of the 19 pursuit start sentences, those naming a direction, street,
+        // district, location or vehicle are left out, and their lines not read.
+        assert_eq!(radio.events["PURSUIT_START_GENERIC"].len(), 2);
+        assert_eq!(radio.events["SEARCH_STARTED"].len(), 1);
+        // Every line is English's own, in `content/` itself.
+        assert!(
+            (radio.banks.keys()).all(|w| w.rsplit_once('/').unwrap().0 == "audio/vo/cops/content"),
+            "{:?}",
+            radio.banks.keys()
+        );
+        assert!(
+            !radio
+                .banks
+                .keys()
+                .any(|w| w.contains("direction") || w.contains("vehicle")),
+            "{:?}",
+            radio.banks.keys()
+        );
+        for (name, bank) in &radio.banks {
+            for k in 0..bank.len() as u32 {
+                let w = bank.decode(k).unwrap_or_else(|e| panic!("{name} {k}: {e}"));
+                let seconds = w.samples.len() as f32 / w.rate as f32;
+                // The loudhailer's clicks are the shortest, about a tenth of a
+                // second, and recorded at 44.1 kHz.
+                assert!(
+                    [44_100, 48_000].contains(&w.rate) && (0.05..12.0).contains(&seconds),
+                    "{name} {k}: {seconds} s at {} Hz",
+                    w.rate
+                );
+            }
+        }
+        for car in 1..=4 {
+            for night in [true, false] {
+                for e in events {
+                    let s = radio.sayable(e, &values(car, night));
+                    assert!(!s.is_empty(), "{e} car {car} night {night}");
+                    let mut last = HashMap::new();
+                    let mut x = 0.3f32;
+                    let mut roll = || {
+                        x = (x + 0.37).fract();
+                        x
+                    };
+                    assert!(
+                        radio
+                            .say(e, &values(car, night), &mut roll, &mut last)
+                            .is_ok()
+                    );
+                }
+            }
+        }
+        // The night's start is dispatch's night line; the day's, the day line.
+        let night = radio.sayable("PURSUIT_START_GENERIC", &values(1, true));
+        assert!(night.iter().all(|s| s.last().unwrap().ends_with("_night")));
+        let day = radio.sayable("PURSUIT_START_GENERIC", &values(1, false));
+        assert!(day.iter().all(|s| !s.last().unwrap().ends_with("_night")));
+        let bytes: usize = radio.banks.values().map(|b| b.chunk.len()).sum();
+        // About 21 MiB of compressed lines kept, the tables' left unread.
+        assert!(bytes < 32 << 20, "{bytes}");
+        // Car 1's night lines are found at the first level.
+        let b = &radio.banks["audio/vo/cops/content/bbusted"];
+        assert_eq!(b.lines(&values(1, true)).map(|(l, _)| l), Some(0));
     }
 }

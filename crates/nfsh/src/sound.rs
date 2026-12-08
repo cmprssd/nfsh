@@ -14,8 +14,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
-use crate::radio::{Radio, Voice};
-use crate::roadblock::Call;
+use crate::radio::{Call, Radio, Voice};
 use crate::rotor::{Rotor, RotorCue};
 use crate::sirens::{SirenCue, Sirens};
 
@@ -194,7 +193,7 @@ impl Speaker {
         }
     }
 
-    /// A roadblock called in, for the radio to say when its turn comes.
+    /// A call on the cops' radio, for it to say when its turn comes.
     pub fn radio(&self, call: Call) {
         if let Some(c) = &self.calls {
             // The radio's thread gone (it can't be), the call is dropped.

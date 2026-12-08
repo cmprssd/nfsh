@@ -4483,3 +4483,41 @@ to its own); unit tests (a group raised only at the levels listing it, by night 
 not past the table, an unwired spot at any level; a heat 5 spot certain by its chance
 left down at levels 1 and 4, raised at 5 and 6). Not driven live (no window opened
 unattended; a pursuit reaching heat 5 headless isn't scripted).
+
+## 2026-12-08: The cops' radio in the pursuit (decided by Claude, pending review)
+
+The pursuit's moments are now called in on the cops' radio as Heat's own sentences, as
+roadblocks were in 0.146.0 (`radio.rs`'s events, `drive.rs`'s `Cops::take_calls`;
+FORMATS "The cops' radio"). Heat isn't run: which event fits which moment is read from
+the events' names and their lines; when Heat sends each is nfsh's call.
+
+- **When**: the pursuit's first tick says `PURSUIT_START_GENERIC`; the cops starting to
+  search (the pursuit's search phase) `SEARCH_STARTED`; a cop back in range while
+  searching `PURSUIT_START_AFTER_SEARCH`; busted `BUSTED_GENERIC`; escaped
+  `ESCAPED_GENERIC`; cars joining in one tick `PATROL_CAR_ARRIVED` once, in the last
+  one's voice (not the pursuit's first cars); a cop wrecked `PATROL_CAR_DISABLED` in its
+  voice; the helicopter sent `HELICOPTER_DISPATCHED`, within 30 m of its place over the
+  player `HELICOPTER_ARRIVES` (`heli::ARRIVED_WITHIN`, a fifth of the 150 m it flies
+  in), leaving `HELICOPTER_DEPARTS`. Each once at its moment.
+- **Who**: each cop speaks with one of the four patrol car voices by its own number
+  (`radio::voice`: 1 to 4 in turn); the pursuit's own calls and the helicopter's are the
+  lead unit's, the first car's. `lead_unit_ID` takes the same value as `patrol_car_ID`.
+- **Not said**: the place and car lines. The sentences naming a direction, location,
+  street, district or vehicle are keyed by tables nfsh doesn't follow (FORMATS "Keys
+  through a table"), and nfsh has no district or street names for the player's place;
+  they are left out before their lines are read (about 60 MiB), so every event keeps
+  only its generic sentences. Nor `LOST_PC`, `BUSTING`, `ESCALATION`, the ram and
+  collision events, which need moments nfsh doesn't have yet (later file).
+- **Fixed on the way**: the radio read German lines for the roadblocks' and pursuit's
+  shared waves (one partition for every language): each wave is now its language's own
+  by path, and the store tests check every bank is English's. Levels with more groups
+  than rows (sparse keys) are read.
+- **Loaded**: the radio is read whenever there are cops, the roadblocks' events added
+  when there are roadblocks: about 21 MiB of compressed lines for the pursuit.
+
+Checked: a store test reads the ten events' sentences in English, decodes every line,
+says each for every car by night and day, the night's start with the night line;
+unit tests (a key through a table passed over, more groups than rows; each moment
+called in once: start, search, found, search, escaped, then silence; busted; a car
+joining in its voice; a wreck; the helicopter sent, arriving and leaving). Not heard
+live (no sound device opened unattended).
