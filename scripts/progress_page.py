@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+LIMIT = 800e6  # the page's size cap, under GitHub Pages' 1 GB with room to grow
 FIRST = (0, 10, 0)  # the first release with --camera, so the first history.sh renders
 
 
@@ -92,6 +93,12 @@ def media(work, out):
         return None
     tag = tags[-1]
     src = work / "media" / tag
+    # The page shows this release's media alone: earlier releases' copies, left in the
+    # reused <out>, would only grow the published site (GitHub Pages' limit is 1 GB).
+    for kept in (out / "video", out / "img/g"):
+        for old in kept.glob("*"):
+            if old.is_dir() and old.name != tag:
+                shutil.rmtree(old)
     gallery = []
     for g in listed("bench/gallery.txt", ["name", "zone", "camera", "time", "what"]):
         png = src / f"{g['name']}.png"
@@ -161,6 +168,9 @@ def main():
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"{out}: {len(releases)} releases, {sum(1 for _ in out.rglob('*.webp'))} images, "
           f"{sum(1 for _ in out.rglob('*.mp4'))} videos, {size / 1e6:.1f} MB")
+    if size > LIMIT:
+        sys.exit(f"{out}: {size / 1e6:.0f} MB is over the {LIMIT / 1e6:.0f} MB the page may take "
+                 "(GitHub Pages' limit is 1 GB): not published")
 
 
 main()

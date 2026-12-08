@@ -4175,3 +4175,14 @@ layout the 0.129.0 entry left as what remained.
   the box-mapped coordinates reaching the paint. The flakes will show once the
   paint has the sun's highlight, which is still left out.
 
+## 2026-12-08: The progress page's size
+
+- **The page keeps only the newest release's gallery and fly-throughs**, the ones it
+  shows, rather than re-encoding the videos smaller: the 1.54 GB site was 1.3 GB of
+  earlier releases' videos and 63 MB of their gallery that `progress_page.py` left in
+  its reused output folder and no page linked. Dropping them builds 135 MB (the
+  history views, 96 MB, grow about 1 MB a release), so the films keep their
+  quality. Decided by Claude, pending review.
+- **A page over 800 MB isn't published**: `progress_page.py` exits with an error
+  above it, leaving room under Pages' 1 GB limit, so a publish fails here before an
+  upload instead of timing out at GitHub. Decided by Claude, pending review.

@@ -8,7 +8,7 @@ checked against the original game's files, and how the work itself is run.
 charts, are on the [progress page](#progress-page).
 
 <!-- progress:asof -->
-Numbers in the generated parts below are as of 2026-12-08 (178 merged PRs), counted by
+Numbers in the generated parts below are as of 2026-12-08 (179 merged PRs), counted by
 `scripts/progress.py`.
 <!-- /progress -->
 The hand-written parts give their own dates.
@@ -118,7 +118,7 @@ Rules that shape it:
   result, with a recommendation. Choices that come up mid-build are made by Claude,
   marked *decided by Claude, pending review* in DECISIONS.md, and listed in the PR.
   <!-- progress:process -->
-  So far: 144 decision entries, 11 chosen by the owner, 75 made by Claude for review.
+  So far: 145 decision entries, 11 chosen by the owner, 75 made by Claude for review.
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
@@ -136,8 +136,8 @@ Rules that shape it:
 ### History
 
 <!-- progress:history -->
-179 commits, 178 merged PRs from 2026-10-30 to 2026-12-08, on 25 working days: 133 feat,
-21 docs, 12 fix, 7 perf, 2 ci, 2 chore, 1 The. About 89,073 lines added and 6,643
+180 commits, 179 merged PRs from 2026-10-30 to 2026-12-08, on 25 working days: 134 feat,
+21 docs, 12 fix, 7 perf, 2 ci, 2 chore, 1 The. About 89,108 lines added and 6,647
 removed; 132 tracked files.
 
 ```mermaid
@@ -145,7 +145,7 @@ xychart-beta
     title "PRs merged per working day"
     x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8"]
     y-axis "PRs" 0 --> 25
-    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 13]
+    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 14]
 ```
 <!-- /progress -->
 

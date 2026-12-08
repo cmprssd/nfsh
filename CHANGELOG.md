@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.138.0] - 2026-12-08
+
+### Fixed
+
+- **The progress page fits GitHub Pages again**: it shows only the newest release's
+  gallery and fly-throughs, but the reused build folder kept every earlier release's
+  copies (1.3 GB of videos), so the site reached 1.54 GB and its last publish failed.
+  The build now drops them (135 MB built, about 1 MB more a release) and refuses to
+  publish a page over 800 MB.
+
 ## [0.137.0] - 2026-12-08
 
 ### Changed
