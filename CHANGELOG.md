@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.130.0] - 2026-12-08
+
+### Added
+
+- **`nfsh install SOURCE DEST --order TRACE`**: from an install and a read trace of a
+  load from it, writes each file with the frames the load read first, in the order it
+  read them, so the load is one pass through each file. Installs made before still
+  open; a smaller copy of an ordered install keeps its order.
+
+### Changed
+
+- **The disc puts what the load reads on its fastest tracks**: the files an ordered
+  install's load reads go last on the disc, the one it reads most outermost.
+- **`nfsh disc check` counts the file cache**: a read of bytes the trace already read
+  costs nothing.
+- **Playing from the disc passes its check**: on the devbox's complete install in the
+  speedway load's order, the load takes 292 reads and 51 seeks, 54.9 s of reads on a 6x
+  BD (was 2,291 reads, 1,186 seeks and 297 s), under the 60 s budget, and no frame
+  waits on the disc. Setup's play-from-disc row says it is checked for an ordered
+  install, and slow to load for one that isn't.
+
 ## [0.129.0] - 2026-12-08
 
 ### Changed

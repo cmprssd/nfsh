@@ -7,6 +7,10 @@
 //! file holds it and where, or that it was left out. A texture's chunk can lose its
 //! leading frames (the top mips) and a mesh's chunk can be missing altogether (a LOD
 //! cut); readers fall back to what is there. See `docs/FORMATS.md`, "Installs".
+//!
+//! Within each file, the frames a recorded load read ([`Placement::lead_of`]) come
+//! first, in the order it read them, and the rest follow in the store's order, so a
+//! load from a disc is one pass through each file.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -24,7 +28,8 @@ use crate::{Location, Result, bail};
 /// Where an install's frames are.
 pub const PLACEMENT: &str = "install.nfsh";
 const MAGIC: &[u8; 8] = b"NFSHINST";
-const VERSION: u32 = 1;
+/// Version 2 adds the frames a recorded load reads, first in their files.
+const VERSION: u32 = 2;
 /// A frame the install left out.
 const CUT: u8 = u8::MAX;
 /// How much of each file the copy holds in memory before writing it.
@@ -60,7 +65,7 @@ fn safe_name(name: &str) -> bool {
 }
 
 /// A run of frames in one of an install's files: (file, offset, length).
-type Piece = (u8, u64, u64);
+pub type Piece = (u8, u64, u64);
 
 /// Where each frame of an install is: the file and the offset in it, or `None` when the
 /// install left it out.
@@ -72,6 +77,8 @@ pub struct Placement {
     sizes: Vec<u32>,
     /// Where each frame started in the store, as (pack, offset).
     starts: Vec<(u8, u32)>,
+    /// The frames first in their files, in their order; the rest follow in the store's.
+    lead: Vec<u32>,
 }
 
 impl Placement {
@@ -84,7 +91,7 @@ impl Placement {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(io_error(&path, e)),
         };
-        let (files, of) =
+        let (files, of, lead) =
             decode(&bytes).map_err(|e| crate::Error(format!("{}: {e}", path.display())))?;
         if of.len() != store.frames.len() {
             bail!(
@@ -95,10 +102,18 @@ impl Placement {
             );
         }
         let mut ends = vec![0u64; files.len()];
-        let mut at = Vec::with_capacity(of.len());
-        for (&file, frame) in of.iter().zip(&store.frames) {
+        let mut at = vec![None; of.len()];
+        let mut first = vec![false; of.len()];
+        for &n in &lead {
+            match first.get_mut(n as usize) {
+                Some(f) if !*f && of[n as usize] != CUT => *f = true,
+                _ => bail!("{}: frame {n} can't lead its file", path.display()),
+            }
+        }
+        let rest = (0..of.len() as u32).filter(|&n| !first[n as usize]);
+        for n in lead.iter().copied().chain(rest) {
+            let (file, frame) = (of[n as usize], store.frames[n as usize]);
             if file == CUT {
-                at.push(None);
                 continue;
             }
             let Some(end) = ends.get_mut(usize::from(file)) else {
@@ -113,7 +128,7 @@ impl Placement {
             {
                 bail!("{}: a frame in another part's file", path.display());
             }
-            at.push(Some((file, *end)));
+            at[n as usize] = Some((file, *end));
             *end += u64::from(frame.size);
         }
         for (f, &end) in files.iter().zip(&ends) {
@@ -135,7 +150,55 @@ impl Placement {
             at,
             sizes: store.frames.iter().map(|f| f.size).collect(),
             starts: store.frame_starts(),
+            lead,
         }))
+    }
+
+    /// Whether its files hold a recorded load's frames first (`nfsh install --order`),
+    /// the layout `nfsh disc check` passes playing from the disc with.
+    pub fn in_load_order(&self) -> bool {
+        !self.lead.is_empty()
+    }
+
+    /// By file, the bytes of its frames a recorded load read (those first in it).
+    pub fn lead_bytes(&self) -> Vec<u64> {
+        let mut bytes = vec![0; self.files.len()];
+        for &n in &self.lead {
+            if let Some((file, _)) = self.at[n as usize] {
+                bytes[usize::from(file)] += u64::from(self.sizes[n as usize]);
+            }
+        }
+        bytes
+    }
+
+    /// The frames that `reads` (file, offset, length) of this install's files read, in
+    /// the order first read: each frame wholly inside a read, so a gap a read merged
+    /// over brings its frames too, and a frame a read only touches is left.
+    pub fn lead_of(&self, reads: &[Piece]) -> Vec<u32> {
+        let mut by_file: Vec<Vec<(u64, u32)>> = vec![Vec::new(); self.files.len()];
+        for (n, at) in self.at.iter().enumerate() {
+            if let Some((file, offset)) = *at {
+                by_file[usize::from(file)].push((offset, n as u32));
+            }
+        }
+        by_file.iter_mut().for_each(|f| f.sort_unstable());
+        let mut seen = vec![false; self.at.len()];
+        let mut lead = Vec::new();
+        for &(file, offset, len) in reads {
+            let Some(frames) = by_file.get(usize::from(file)) else {
+                continue;
+            };
+            let from = frames.partition_point(|&(o, _)| o < offset);
+            for &(o, n) in &frames[from..] {
+                if o + u64::from(self.sizes[n as usize]) > offset + len {
+                    break;
+                }
+                if !std::mem::replace(&mut seen[n as usize], true) {
+                    lead.push(n);
+                }
+            }
+        }
+        lead
     }
 
     /// Whether any frame of the entry at `location` is left out.
@@ -330,7 +393,7 @@ impl<'a> Placed<'a> {
     }
 }
 
-fn encode(files: &[PartFile], of: &[u8]) -> Vec<u8> {
+fn encode(files: &[PartFile], of: &[u8], lead: &[u32]) -> Vec<u8> {
     let mut w = MAGIC.to_vec();
     w.extend(VERSION.to_be_bytes());
     w.extend((files.len() as u32).to_be_bytes());
@@ -343,17 +406,23 @@ fn encode(files: &[PartFile], of: &[u8]) -> Vec<u8> {
     }
     w.extend((of.len() as u32).to_be_bytes());
     w.extend(of);
+    w.extend((lead.len() as u32).to_be_bytes());
+    for n in lead {
+        w.extend(n.to_be_bytes());
+    }
     w
 }
 
-fn decode(bytes: &[u8]) -> Result<(Vec<PartFile>, Vec<u8>)> {
+/// The files, each frame's file, and the frames first in their files; a version 1
+/// placement (before 0.130.0) has none first.
+fn decode(bytes: &[u8]) -> Result<(Vec<PartFile>, Vec<u8>, Vec<u32>)> {
     let mut r = crate::reader::Reader::new(bytes);
     if r.bytes(8)? != MAGIC {
         bail!("not an nfsh install's placement");
     }
     let version = r.u32_be()?;
-    if version != VERSION {
-        bail!("placement version {version}; this nfsh reads {VERSION}");
+    if !(1..=VERSION).contains(&version) {
+        bail!("placement version {version}; this nfsh reads up to {VERSION}");
     }
     let count = r.u32_be()? as usize;
     if count >= usize::from(CUT) {
@@ -378,10 +447,21 @@ fn decode(bytes: &[u8]) -> Result<(Vec<PartFile>, Vec<u8>)> {
     }
     let frames = r.u32_be()? as usize;
     let of = r.bytes(frames)?.to_vec();
+    let mut lead = Vec::new();
+    if version >= 2 {
+        let count = r.u32_be()? as usize;
+        if count > frames {
+            bail!("{count} frames first, of {frames}");
+        }
+        lead.reserve(count);
+        for _ in 0..count {
+            lead.push(r.u32_be()?);
+        }
+    }
     if r.pos() != bytes.len() {
         bail!("{} bytes after the frames", bytes.len() - r.pos());
     }
-    Ok((files, of))
+    Ok((files, of, lead))
 }
 
 /// What a player keeps: the base always, these languages (`None` for every one the
@@ -692,11 +772,22 @@ fn files_kept(
         .collect())
 }
 
-/// The bytes of a placement of `files` over `frames` frames, as [`encode`] writes it.
-fn placement_len(files: &[PartFile], frames: usize) -> u64 {
-    let header = MAGIC.len() + 4 + 4 + 4;
+/// The bytes of a placement of `files` over `frames` frames with `lead` frames first,
+/// as [`encode`] writes it.
+fn placement_len(files: &[PartFile], frames: usize, lead: usize) -> u64 {
+    let header = MAGIC.len() + 4 + 4 + 4 + 4;
     let table: usize = files.iter().map(|f| 4 + f.name.len() + 1 + 1 + 8).sum();
-    (header + table + frames) as u64
+    (header + table + frames + 4 * lead) as u64
+}
+
+/// The frames of `lead` that stay in kept files (`number[file]` not [`CUT`]).
+fn lead_kept(placement: &Placement, lead: &[u32], number: &[u8]) -> Vec<u32> {
+    lead.iter()
+        .copied()
+        .filter(|&n| {
+            placement.at[n as usize].is_some_and(|(file, _)| number[usize::from(file)] != CUT)
+        })
+        .collect()
 }
 
 /// What copying an install with a choice writes, before it is written: the setup
@@ -728,33 +819,21 @@ pub fn planned(store: &Store, choice: &Choice) -> Result<Planned> {
     };
     let keep_part = parts_kept(store, choice)?;
     let keep = files_kept(store, placement, choice, &keep_part)?;
-    let files: Vec<PartFile> = (placement.files.iter().zip(&keep))
-        .filter(|&(_, &k)| k)
-        .map(|(f, _)| f.clone())
-        .collect();
+    let (number, files) = numbered(placement, &keep);
+    let lead = lead_kept(placement, &placement.lead, &number).len();
     let index = store.dir.join(INDEX);
     let index = std::fs::metadata(&index)
         .map_err(|e| io_error(&index, e))?
         .len();
     Ok(Planned {
-        index: index + placement_len(&files, placement.at.len()),
+        index: index + placement_len(&files, placement.at.len(), lead),
         files,
     })
 }
 
-/// Copies the install `store` into `dest`, keeping its whole files that `choice` keeps:
-/// no frame is read or tiered again, so a complete install (a disc's) gives any smaller
-/// one at the speed of copying files. A chosen language the source has no file of is
-/// refused; a tier it lacks stays left out.
-fn copy_files(
-    store: &Store,
-    placement: &Placement,
-    dest: &Path,
-    choice: &Choice,
-    keep_part: &[bool],
-    say: &mut dyn FnMut(&str),
-) -> Result<Copied> {
-    let keep = files_kept(store, placement, choice, keep_part)?;
+/// The new number of each of `placement`'s files `keep` keeps ([`CUT`] for the rest),
+/// and the files kept, in their order.
+fn numbered(placement: &Placement, keep: &[bool]) -> (Vec<u8>, Vec<PartFile>) {
     let mut number: Vec<u8> = vec![CUT; placement.files.len()];
     let mut files = Vec::new();
     for (n, f) in placement.files.iter().enumerate() {
@@ -763,6 +842,31 @@ fn copy_files(
             files.push(f.clone());
         }
     }
+    (number, files)
+}
+
+/// Copies the install `store` into `dest`, keeping its whole files that `choice` keeps:
+/// no frame is read or tiered again, so a complete install (a disc's) gives any smaller
+/// one at the speed of copying files. A chosen language the source has no file of is
+/// refused; a tier it lacks stays left out. With `load`, the reads a recorded load made
+/// of `store`'s files, each file is written again with the frames they read first
+/// ([`write_in_order`]); without, the files and the order they hold are kept.
+fn copy_files(
+    store: &Store,
+    placement: &Placement,
+    dest: &Path,
+    choice: &Choice,
+    keep_part: &[bool],
+    load: &[Piece],
+    say: &mut dyn FnMut(&str),
+) -> Result<Copied> {
+    let keep = files_kept(store, placement, choice, keep_part)?;
+    let (number, files) = numbered(placement, &keep);
+    let lead = if load.is_empty() {
+        lead_kept(placement, &placement.lead, &number)
+    } else {
+        lead_kept(placement, &placement.lead_of(load), &number)
+    };
     let of: Vec<u8> = placement
         .at
         .iter()
@@ -781,7 +885,15 @@ fn copy_files(
             files.len()
         ));
         let (from, to) = (store.dir.join(&f.name), dest.join(&f.name));
-        let len = std::fs::copy(&from, &to).map_err(|e| io_error(&from, e))?;
+        let len = if load.is_empty() {
+            std::fs::copy(&from, &to).map_err(|e| io_error(&from, e))?
+        } else {
+            let file = number
+                .iter()
+                .position(|&m| usize::from(m) == n)
+                .unwrap_or(0) as u8;
+            write_in_order(placement, file, &lead, &to)?
+        };
         if len != f.size {
             bail!(
                 "{}: {len} bytes copied, the install says {}",
@@ -793,7 +905,50 @@ fn copy_files(
             .and_then(|file| file.sync_all())
             .map_err(|e| io_error(&to, e))?;
     }
-    place(store, dest, files, &of, frames_cut, say)
+    place(store, dest, files, &of, &lead, frames_cut, say)
+}
+
+/// Writes `placement`'s file `file` to `to` with the frames of `lead` in it first, in
+/// their order, then its others in the store's order, as [`Placement::open`] places
+/// them; frames that follow on in the source are read as one. Returns the bytes written.
+fn write_in_order(placement: &Placement, file: u8, lead: &[u32], to: &Path) -> Result<u64> {
+    let mut first = vec![false; placement.at.len()];
+    for &n in lead {
+        first[n as usize] = true;
+    }
+    let rest = (0..placement.at.len() as u32).filter(|&n| !first[n as usize]);
+    let mut runs: Vec<Piece> = Vec::new();
+    for n in lead.iter().copied().chain(rest) {
+        let Some((f, offset)) = placement.at[n as usize] else {
+            continue;
+        };
+        if f != file {
+            continue;
+        }
+        let size = u64::from(placement.sizes[n as usize]);
+        match runs.last_mut() {
+            Some((_, o, len)) if *o + *len == offset => *len += size,
+            _ => runs.push((file, offset, size)),
+        }
+    }
+    let out = File::create(to).map_err(|e| io_error(to, e))?;
+    let mut w = BufWriter::with_capacity(WRITE_BUFFER, out);
+    let mut placed = Placed::new(placement);
+    let mut buf = Vec::new();
+    let mut written = 0;
+    for (_, offset, len) in runs {
+        let mut at = 0;
+        while at < len {
+            let n = (len - at).min(WRITE_BUFFER as u64 * 8);
+            buf.resize(n as usize, 0);
+            placed.read_piece((file, offset + at, n), &mut buf)?;
+            w.write_all(&buf).map_err(|e| io_error(to, e))?;
+            at += n;
+        }
+        written += len;
+    }
+    finish(to, w)?;
+    Ok(written)
 }
 
 /// Writes the install's placement in `dest` last, checks the install opens with
@@ -803,11 +958,12 @@ fn place(
     dest: &Path,
     files: Vec<PartFile>,
     of: &[u8],
+    lead: &[u32],
     frames_cut: u64,
     say: &mut dyn FnMut(&str),
 ) -> Result<Copied> {
     let tmp = dest.join(format!("{PLACEMENT}.tmp"));
-    let placement = encode(&files, of);
+    let placement = encode(&files, of, lead);
     std::fs::write(&tmp, &placement).map_err(|e| io_error(&tmp, e))?;
     let path = dest.join(PLACEMENT);
     std::fs::rename(&tmp, &path).map_err(|e| io_error(&path, e))?;
@@ -839,6 +995,25 @@ pub fn copy(
     choice: &Choice,
     say: &mut dyn FnMut(&str),
 ) -> Result<Copied> {
+    copy_in_order(store, dest, choice, &[], say)
+}
+
+/// [`copy`], with the frames that `load` (the reads a recorded load made of the install
+/// `store`'s files, as a read trace has them) read first in each file, in the order
+/// read. Only from an install: a trace's reads are of an install's files.
+pub fn copy_in_order(
+    store: &Store,
+    dest: &Path,
+    choice: &Choice,
+    load: &[Piece],
+    say: &mut dyn FnMut(&str),
+) -> Result<Copied> {
+    if !load.is_empty() && store.placement.is_none() {
+        bail!(
+            "{}: a store, not an install; a load's order is of an install's files",
+            store.dir.display()
+        );
+    }
     if store.frames.is_empty() {
         bail!(
             "{}: a store made before parts can't be installed; import it again",
@@ -854,7 +1029,7 @@ pub fn copy(
     }
     let keep_part = parts_kept(store, choice)?;
     if let Some(placement) = &store.placement {
-        return copy_files(store, placement, dest, choice, &keep_part, say);
+        return copy_files(store, placement, dest, choice, &keep_part, load, say);
     }
     say("reading the mesh sets for their last LODs, and the ebx for the media they name");
     let tiers = install_tiers(store)?;
@@ -913,7 +1088,7 @@ pub fn copy(
     for (path, w) in writers {
         finish(&path, w)?;
     }
-    place(store, dest, files, &of, frames_cut, say)
+    place(store, dest, files, &of, &[], frames_cut, say)
 }
 
 #[cfg(test)]
@@ -937,8 +1112,8 @@ mod tests {
             size: 7,
         }];
         assert_eq!(
-            placement_len(&files, 5),
-            encode(&files, &[0; 5]).len() as u64
+            placement_len(&files, 5, 2),
+            encode(&files, &[0; 5], &[4, 1]).len() as u64
         );
     }
 
@@ -1057,8 +1232,15 @@ mod tests {
             tier: tier::WHOLE,
             size: 7,
         }];
-        let bytes = encode(&files, &[0, CUT, 0]);
-        assert_eq!(decode(&bytes).unwrap(), (files, vec![0, CUT, 0]));
+        let bytes = encode(&files, &[0, CUT, 0], &[2]);
+        assert_eq!(
+            decode(&bytes).unwrap(),
+            (files.clone(), vec![0, CUT, 0], vec![2])
+        );
+        // A version 1 placement has no frames first.
+        let mut v1 = bytes[..bytes.len() - 8].to_vec();
+        v1[8..12].copy_from_slice(&1u32.to_be_bytes());
+        assert_eq!(decode(&v1).unwrap(), (files, vec![0, CUT, 0], vec![]));
         assert!(decode(&bytes[..bytes.len() - 1]).is_err());
         let mut bad = bytes.clone();
         bad[0] = b'X';
@@ -1070,6 +1252,7 @@ mod tests {
                 tier: 0,
                 size: 0,
             }],
+            &[],
             &[],
         );
         assert!(decode(&unsafe_name).is_err());

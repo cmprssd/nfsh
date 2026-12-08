@@ -5,7 +5,8 @@
 //!
 //! A disc is written from its centre outwards, and a drive reads its outer tracks about
 //! two and a half times as fast as its inner ones, so the order is the layout: what is
-//! read once at start and the languages' voices go first, the city's data last.
+//! read once at start and the languages' voices go first, the city's data last, and
+//! last of all the files an install's recorded load reads ([`load_order`]).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -57,6 +58,23 @@ pub fn order(part: Option<u8>, file_tier: u8) -> (u8, u8, u8) {
         Some(_) if file_tier == tier::WHOLE => (4, 0, 0),
         Some(_) => (3, 0, file_tier),
     }
+}
+
+/// Where the files a recorded load reads go, given the bytes it read of each: after
+/// every other file, the one it read most last, on the fastest tracks (an install's
+/// load reads the frames first in each file, so the load lies on the outer tracks).
+/// `None` for a file it didn't read, which keeps its [`order`].
+pub fn load_order(read: &[u64]) -> Vec<Option<(u8, u8, u8)>> {
+    let mut ranked: Vec<(u64, usize)> = (read.iter().copied().enumerate())
+        .filter(|&(_, b)| b > 0)
+        .map(|(n, b)| (b, n))
+        .collect();
+    ranked.sort_unstable();
+    let mut out = vec![None; read.len()];
+    for (rank, (_, n)) in ranked.into_iter().enumerate() {
+        out[n] = Some((5, rank.min(255) as u8, 0));
+    }
+    out
 }
 
 /// The disc's files in layout order and what they take.
@@ -131,7 +149,8 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
                 order(None, 0),
                 "placement".into(),
             );
-            for f in &placement.files {
+            let last = load_order(&placement.lead_bytes());
+            for (f, last) in placement.files.iter().zip(last) {
                 let part = store
                     .parts
                     .get(usize::from(f.part))
@@ -140,7 +159,7 @@ pub fn files(dir: &Path, extra: &[PathBuf]) -> Result<Vec<DiscFile>> {
                     f.name.clone(),
                     f.size,
                     dir.join(&f.name),
-                    order(Some(f.part), f.tier),
+                    last.unwrap_or_else(|| order(Some(f.part), f.tier)),
                     format!("{part}, {}", tier::name(f.tier)),
                 );
             }
@@ -375,6 +394,19 @@ mod tests {
         assert_eq!(
             all,
             [start, en, en_voices, de, video, music, top, lod0, base]
+        );
+    }
+
+    #[test]
+    fn what_the_load_reads_goes_last_the_most_read_outermost() {
+        let last = load_order(&[68, 387, 0, 102]);
+        assert_eq!(last[2], None);
+        let base = order(Some(BASE), tier::WHOLE);
+        let mut all = [last[1].unwrap(), base, last[0].unwrap(), last[3].unwrap()];
+        all.sort();
+        assert_eq!(
+            all,
+            [base, last[0].unwrap(), last[3].unwrap(), last[1].unwrap()]
         );
     }
 

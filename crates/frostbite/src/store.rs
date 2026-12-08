@@ -2623,6 +2623,51 @@ mod tests {
         let again = copy(&install, &dest, &Choice::default(), &mut |_| {}).unwrap();
         assert_eq!((again.files, again.frames_cut), (copied_all_files, 0));
 
+        // In a load's order: a load that read the texture's other mips (in base.nfsh,
+        // after the base's ebx) gets them first in the file; everything reads the same.
+        let ordered = root.join("ordered");
+        let load = [(0, len(0) as u64, len(2) as u64)];
+        assert!(crate::copy::copy_in_order(&store, &ordered, &choice, &load, &mut |_| {}).is_err());
+        let copied =
+            crate::copy::copy_in_order(&install, &ordered, &Choice::default(), &load, &mut |_| {})
+                .unwrap();
+        assert_eq!(copied.bytes, pack.len() as u64);
+        let base_file = std::fs::read(ordered.join("base.nfsh")).unwrap();
+        assert_eq!(
+            base_file,
+            [
+                &pack[len(0) + len(1)..len(0) + len(1) + len(2)],
+                &pack[..len(0)]
+            ]
+            .concat()
+        );
+        let reordered = Store::open(&ordered).unwrap();
+        let mut entries = reordered.entries().unwrap();
+        for l in [base, texture, english, german] {
+            assert_eq!(entries.read(l).unwrap(), from.read(l).unwrap());
+        }
+        // A smaller copy of it keeps the order, and its planned size is what it writes.
+        let before = crate::copy::planned(&reordered, &choice).unwrap();
+        let copied = copy(&reordered, &small, &choice, &mut |_| {}).unwrap();
+        assert_eq!(before.total(), copied.bytes + copied.index);
+        assert_eq!(
+            std::fs::read(small.join("base.nfsh")).unwrap(),
+            [
+                &pack[len(0) + len(1)..len(0) + len(1) + len(2)],
+                &pack[..len(0)]
+            ]
+            .concat()
+        );
+        assert_eq!(
+            Store::open(&small)
+                .unwrap()
+                .entries()
+                .unwrap()
+                .read(base)
+                .unwrap(),
+            data[0]
+        );
+
         // A file of the wrong size stops the install opening.
         std::fs::write(all.join("de.nfsh"), b"x").unwrap();
         assert!(Store::open(&all).is_err());
