@@ -1090,6 +1090,11 @@ pub fn run(o: &Options) -> Result<String, String> {
                 *at = instance;
             }
         }
+        for (i, light) in d.lights() {
+            if let Some(at) = scene.moving_lights.get_mut(i) {
+                *at = light;
+            }
+        }
     }
     match (&o.shot, &path) {
         (Some(png), _) => shot(
@@ -2228,6 +2233,9 @@ impl View {
                     // loses its moves.
                     for (i, instance, local) in d.instances() {
                         self.renderer.zone.move_instance(i, instance, &local);
+                    }
+                    for (i, light) in d.lights() {
+                        self.renderer.zone.move_light(i, &light);
                     }
                     d.car.chase(&mut self.camera, d.orbit);
                 }

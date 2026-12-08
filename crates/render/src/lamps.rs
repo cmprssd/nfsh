@@ -24,7 +24,23 @@ pub struct Lamp {
 }
 
 impl Lamp {
+    /// `l` as the shader takes it; dark where any of its values isn't finite, so a
+    /// moving light gone wrong lights nothing rather than everything.
     pub fn of(l: &Light) -> Self {
+        let finite = [l.position, l.direction, l.colour]
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+            && [l.candela, l.radius, l.cos_inner, l.cos_outer]
+                .iter()
+                .all(|x| x.is_finite());
+        if !finite {
+            return Self::of_valid(&DARK);
+        }
+        Self::of_valid(l)
+    }
+
+    fn of_valid(l: &Light) -> Self {
         let [x, y, z] = l.position;
         let [dx, dy, dz] = l.direction;
         let c = l.colour.map(|c| c.max(0.0) * l.candela);
@@ -36,8 +52,22 @@ impl Lamp {
     }
 }
 
-/// The header's words.
+/// The header's words. Words 5 and 6 are where the moving lights start in the lights
+/// and how many there are ([`with_moving`]).
 pub const HEADER: usize = 8;
+
+/// The most moving lights (zone.wgsl's `lamplight` caps them too).
+pub const MOST_MOVING: usize = 4;
+
+/// `moving` added after the lights `grid` kept, every pixel summing them all where
+/// they reach (not listed in any cell), and the grid's header saying where they are.
+/// The shader sums no more than [`MOST_MOVING`]; the rest are left out.
+pub fn with_moving(lamps: &mut Vec<Lamp>, grid: &mut [u32], moving: &[Light]) {
+    let moving = &moving[..moving.len().min(MOST_MOVING)];
+    grid[5] = lamps.len() as u32;
+    grid[6] = moving.len() as u32;
+    lamps.extend(moving.iter().map(Lamp::of));
+}
 
 /// A cell's side, in metres, unless the grid would have more than [`MOST_CELLS`] a side.
 pub const CELL: f32 = 32.0;
@@ -158,6 +188,24 @@ mod tests {
         let cell = HEADER + 2 * (r * cols + c) as usize;
         let (start, count) = (g[cell] as usize, g[cell + 1] as usize);
         g[start..start + count].to_vec()
+    }
+
+    #[test]
+    fn moving_lights_follow_the_kept_ones_and_the_header_says_where() {
+        let (mut lamps, mut g) = grid(&[at(0.0, 0.0, 10.0), at(5.0, 5.0, 10.0)]);
+        let mut wrong = at(1.0, 1.0, 50.0);
+        wrong.position[1] = f32::NAN;
+        with_moving(&mut lamps, &mut g, &[at(100.0, 100.0, 50.0), wrong]);
+        assert_eq!((g[5], g[6]), (2, 2));
+        assert_eq!(lamps.len(), 4);
+        assert_eq!(lamps[2].position, [100.0, 10.0, 100.0, 50.0]);
+        // Not finite: dark.
+        assert_eq!(lamps[3], Lamp::of(&DARK));
+        assert_eq!(lamps[3].colour[..3], [0.0; 3]);
+        // No zone lights: after the one dark light.
+        let (mut lamps, mut g) = grid(&[]);
+        with_moving(&mut lamps, &mut g, &[at(0.0, 0.0, 10.0)]);
+        assert_eq!((g[5], g[6], lamps.len()), (1, 1, 2));
     }
 
     #[test]

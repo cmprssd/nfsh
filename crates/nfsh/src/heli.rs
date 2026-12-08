@@ -7,6 +7,7 @@
 
 use frostbite::carshaders;
 use frostbite::level::Transform;
+use frostbite::lights::Light;
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
 use frostbite::vehicle;
@@ -57,6 +58,9 @@ pub struct Helicopter {
     last: Option<[f32; 3]>,
     /// Each piece's instance and its box in its own space.
     pieces: Vec<(usize, Bounds)>,
+    /// Its searchlight ([`frostbite::lights::searchlight`]): its index among the
+    /// scene's moving lights, and the light in the helicopter's own space.
+    light: Option<(usize, Light)>,
 }
 
 impl Helicopter {
@@ -69,6 +73,7 @@ impl Helicopter {
             velocity: [0.0; 3],
             last: None,
             pieces: Vec::new(),
+            light: None,
         }
     }
 
@@ -88,6 +93,14 @@ impl Helicopter {
             .ok_or_else(|| format!("{}: no triangles", car.mesh.name))?;
         let local = cull::local_bounds(scene, instance).ok_or("no box")?;
         h.pieces.push((instance, local));
+        match vehicle::searchlight(store, folder, vehicle::HELICOPTER.1) {
+            Ok(Some(light)) => {
+                h.light = Some((scene.moving_lights.len(), light));
+                scene.moving_lights.push(h.searchlight_at(light, None));
+            }
+            Ok(None) => eprintln!("  helicopter: no searchlight"),
+            Err(e) => eprintln!("  helicopter searchlight: {e}"),
+        }
         for (i, instance, _) in h.instances() {
             if let Some(at) = scene.instances.get_mut(i) {
                 *at = instance;
@@ -223,6 +236,29 @@ impl Helicopter {
         }
     }
 
+    /// Its searchlight where it is now, aimed at `player`'s car, with its index among
+    /// the scene's moving lights; `None` without one.
+    pub fn searchlight(&self, player: &Car) -> Option<(usize, Light)> {
+        let (slot, light) = self.light?;
+        Some((slot, self.searchlight_at(light, Some(player.position))))
+    }
+
+    /// `light` (in its own space) where it is now, its beam on `target`; dark when
+    /// parked or with nothing to aim at. Heat's `SearchLightComponentData` holds no
+    /// aim; the beam simply follows the player's car (decided by Claude, pending
+    /// review).
+    fn searchlight_at(&self, light: Light, target: Option<[f32; 3]>) -> Light {
+        let mut l = light.then(&self.transform());
+        let to = target.map(|t| [0, 1, 2].map(|k| t[k] - l.position[k]));
+        match to.map(|v| (v, length(v))) {
+            Some((v, d)) if self.state != State::Parked && d > 1e-3 && d.is_finite() => {
+                l.direction = v.map(|c| c / d);
+            }
+            _ => l.candela = 0.0,
+        }
+        l
+    }
+
     /// Its instances where it is: [`PARKED_DEPTH`] below when parked.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
         let t = self.transform();
@@ -309,6 +345,53 @@ mod tests {
         }
         assert_eq!(h.state, State::Parked);
         assert!(h.position[1] < -1000.0);
+    }
+
+    #[test]
+    fn its_searchlight_is_dark_parked_and_on_the_car_while_it_flies() {
+        let beam = Light {
+            position: [0.0, -1.0, 2.0],
+            direction: [0.0, 0.0, -1.0],
+            colour: [1.0; 3],
+            candela: 175_000.0,
+            radius: 100.0,
+            cos_inner: 1.0,
+            cos_outer: 20f32.to_radians().cos(),
+        };
+        let mut h = Helicopter::bare();
+        let mut player = car([0.0, 0.0, 0.0], 0.0);
+        assert_eq!(h.searchlight(&player), None, "none read");
+        h.light = Some((3, beam));
+        let (slot, l) = h.searchlight(&player).unwrap();
+        assert_eq!((slot, l.candela), (3, 0.0), "dark parked");
+        h.tick(&player, true, false);
+        for _ in 0..(20.0 / TICK) as usize {
+            player.position[2] += 40.0 * TICK;
+            h.tick(&player, true, false);
+        }
+        let (_, l) = h.searchlight(&player).unwrap();
+        assert_eq!(l.candela, beam.candela);
+        // Where it is on the helicopter: 1 m under it, 2 m ahead (its +z).
+        let at = [h.position[0], h.position[1] - 1.0, h.position[2] + 2.0];
+        let off = [0, 1, 2].map(|k| l.position[k] - at[k]);
+        assert!(length(off) < 1e-3, "{:?} vs {at:?}", l.position);
+        // Its beam is on the car: the line to it, unit length, down and forward.
+        let to = [0, 1, 2].map(|k| player.position[k] - l.position[k]);
+        let d = length(to);
+        let cos = (0..3).map(|k| l.direction[k] * to[k] / d).sum::<f32>();
+        assert!((cos - 1.0).abs() < 1e-5, "{:?}", l.direction);
+        assert!((length(l.direction) - 1.0).abs() < 1e-5);
+        assert!(
+            l.direction[1] < -0.5 && l.direction[2] > 0.5,
+            "{:?}",
+            l.direction
+        );
+        // Within its reach, as it follows (about 39 m off).
+        assert!(d < l.radius * 0.5, "{d}");
+        // The car right under it: no direction to aim, dark rather than nonsense.
+        player.position = l.position;
+        let (_, l) = h.searchlight(&player).unwrap();
+        assert_eq!(l.candela, 0.0);
     }
 
     #[test]

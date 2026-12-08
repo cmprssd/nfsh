@@ -435,38 +435,47 @@ fn fog_of(time: u32, d: f32, y: f32) -> f32 {
 // The light the lamps near `world` give a surface facing `n`, exposed: each as
 // Frostbite's lights fall off, the inverse square of the distance windowed to nothing
 // at its reach, (1 - (d/r)^4)^2, times its cone's smooth edge between its inner and
-// outer angles, squared.
+// outer angles, squared. The grid's cell lists the zone's lamps that reach it; the
+// moving lights (lamps.rs with_moving: header words 5 and 6) are summed everywhere.
 fn lamplight(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     if push.sky.w <= 0.0 {
         return vec3(0.0);
     }
+    var sum = vec3(0.0);
     let corner = vec2(bitcast<f32>(lamp_grid[0]), bitcast<f32>(lamp_grid[1]));
     let cell = floor((world.xz - corner) * bitcast<f32>(lamp_grid[2]));
     let cols = lamp_grid[3];
-    if cell.x < 0.0 || cell.y < 0.0 || cell.x >= f32(cols) || cell.y >= f32(lamp_grid[4]) {
-        return vec3(0.0);
-    }
-    let at = 8u + 2u * (u32(cell.y) * cols + u32(cell.x));
-    let start = lamp_grid[at];
-    let count = lamp_grid[at + 1u];
-    var sum = vec3(0.0);
-    for (var i = 0u; i < count; i++) {
-        let l = lamps[lamp_grid[start + i]];
-        let to = l.position.xyz - world;
-        let d2 = max(dot(to, to), 1e-4);
-        let towards = to * inverseSqrt(d2);
-        let facing = dot(n, towards);
-        let r2 = l.position.w * l.position.w;
-        if facing <= 0.0 || d2 >= r2 {
-            continue;
+    if cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(cols) && cell.y < f32(lamp_grid[4]) {
+        let at = 8u + 2u * (u32(cell.y) * cols + u32(cell.x));
+        let start = lamp_grid[at];
+        let count = lamp_grid[at + 1u];
+        for (var i = 0u; i < count; i++) {
+            sum += lamp_of(lamps[lamp_grid[start + i]], world, n);
         }
-        let ratio = d2 / r2;
-        let window = saturate(1.0 - ratio * ratio);
-        let scale = 1.0 / max(l.colour.w - l.direction.w, 1e-3);
-        let cone = saturate((dot(-towards, l.direction.xyz) - l.direction.w) * scale);
-        sum += l.colour.rgb * (facing * window * window * cone * cone / d2);
+    }
+    let first = lamp_grid[5];
+    let moving = min(lamp_grid[6], 4u);
+    for (var i = 0u; i < moving; i++) {
+        sum += lamp_of(lamps[first + i], world, n);
     }
     return sum * push.sky.w;
+}
+
+// One lamp's light at `world` on a surface facing `n`, as lamplight sums it.
+fn lamp_of(l: Lamp, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let to = l.position.xyz - world;
+    let d2 = max(dot(to, to), 1e-4);
+    let towards = to * inverseSqrt(d2);
+    let facing = dot(n, towards);
+    let r2 = l.position.w * l.position.w;
+    if facing <= 0.0 || d2 >= r2 {
+        return vec3(0.0);
+    }
+    let ratio = d2 / r2;
+    let window = saturate(1.0 - ratio * ratio);
+    let scale = 1.0 / max(l.colour.w - l.direction.w, 1e-3);
+    let cone = saturate((dot(-towards, l.direction.xyz) - l.direction.w) * scale);
+    return l.colour.rgb * (facing * window * window * cone * cone / d2);
 }
 
 // An sRGB-encoded value, linear: the ground's tile colours (the road textures' greys

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.142.0] - 2026-12-08
+
+### Added
+
+- **The police helicopter's searchlight**: while it flies, its spot light (550,000 lm
+  in a 40° cone, reaching 100 m, from its own data) follows the player's car, lighting
+  it and the road around it by night.
+- **Moving lights**: the renderer takes lights that move each frame (up to four),
+  summed wherever they reach, beside the zone's lamps.
+
 ## [0.141.0] - 2026-12-08
 
 ### Added

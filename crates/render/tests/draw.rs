@@ -516,6 +516,86 @@ fn a_placed_instance_is_drawn_and_culled_where_it_is_moved() {
 }
 
 #[test]
+fn a_moving_light_lights_what_its_beam_reaches_where_it_is_moved() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    // A spot light 1 m ahead of the camera, its 40 degree beam on the square.
+    let beam = frostbite::lights::Light {
+        position: [0.0, 0.0, 1.0],
+        direction: [0.0, 0.0, 1.0],
+        colour: [1.0; 3],
+        candela: 400.0,
+        radius: 20.0,
+        cos_inner: 1.0,
+        cos_outer: 20f32.to_radians().cos(),
+    };
+    scene.moving_lights = vec![beam];
+    let mut renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    // Night: no sun or sky, the lamps on.
+    let night = Light {
+        sun_light: [0.0; 3],
+        sky: [0.0; 3],
+        ground: 0.0,
+        lamps: 1.0,
+        ..LIGHT
+    };
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut draw = |renderer: &mut ZoneRenderer| {
+        let moves = renderer.take_moves();
+        let renderer = &*renderer;
+        let rgba = target
+            .render_layered(
+                |cmd| renderer.upload_moves(cmd, &moves),
+                |cmd| renderer.record(cmd, &camera, extent, &night),
+                |cmd, inputs| renderer.post(cmd, &camera, extent, &night, inputs),
+            )
+            .unwrap();
+        pixel(&rgba, W / 2, H / 2)[0]
+    };
+    let lit = draw(&mut renderer);
+    assert!(lit > 40, "lit {lit}");
+    // Turned away: the square is dark.
+    renderer.move_light(
+        0,
+        &frostbite::lights::Light {
+            direction: [0.0, 0.0, -1.0],
+            ..beam
+        },
+    );
+    let away = draw(&mut renderer);
+    assert!(away < 5, "turned away {away}");
+    // A light the scene doesn't have, and one gone wrong, light nothing.
+    renderer.move_light(1, &beam);
+    renderer.move_light(
+        0,
+        &frostbite::lights::Light {
+            position: [f32::NAN; 3],
+            ..beam
+        },
+    );
+    assert!(draw(&mut renderer) < 5);
+    // Back on it.
+    renderer.move_light(0, &beam);
+    assert_eq!(draw(&mut renderer), lit);
+}
+
+#[test]
 fn a_texture_colours_what_it_is_on() {
     let (m, missing) = middle(textured(1, Shading::Colour), |_| Ok(bc1(0x37, RED)));
     assert_eq!(missing, []);

@@ -58,7 +58,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
-  level that sends it, flies above and behind the player, `place_by`, leaves after), held by `drive.rs`'s `Cops`.
+  level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car), held by `drive.rs`'s `Cops`.
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
@@ -104,7 +104,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake; each
   time's fog (`Fog`: read over its layers, `amount`).
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
-  blueprint's interface sets its controller (`of_model`), in candela, reach and cone.
+  blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
   with the layer objects only the zone's connections name (`connected`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
@@ -177,7 +177,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   `place` adds one more model (the car); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row and its flakes, `CAR_PAINT_FLAKES`; zone.wgsl `car_paint`, `flakes`).
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`); the pass after it (`post`).
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
-  listing each cell's lights (`grid`).
+  listing each cell's lights (`grid`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).

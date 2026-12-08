@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform, vec3};
+use crate::lights::Light;
 use crate::powertrain::{MPH, Powertrain, Tuning};
 use crate::store::Store;
 use crate::suspension::Suspension;
@@ -740,6 +741,14 @@ fn tuning(store: &Store, folder: &str, car: &str) -> Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+/// The searchlight of the vehicle `car` in its model's `folder` (the police
+/// helicopter's), in its own space: [`crate::lights::searchlight`] of its blueprint.
+pub fn searchlight(store: &Store, folder: &str, car: &str) -> Result<Option<Light>> {
+    let (folder, car) = (folder.to_lowercase(), car.to_lowercase());
+    let data = player(store, &folder, &car, "")?;
+    crate::lights::searchlight(&Partition::parse(&data)?)
+}
+
 /// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`, a model of its own.
 pub fn read(store: &Store, car: &str) -> Result<Car> {
     read_in(store, car, car)
@@ -1134,6 +1143,21 @@ mod tests {
             car.mesh.name,
             "vehicles/player/ai_helicopter/ai_helicopter_mesh"
         );
+        // Its searchlight: 550,000 lm over pi in a 40 degree cone, reaching 100 m.
+        let l = searchlight(&store, folder, model)
+            .unwrap()
+            .expect("a searchlight");
+        assert!(
+            (l.candela - 550_000.0 / std::f32::consts::PI).abs() < 1.0,
+            "{l:?}"
+        );
+        assert_eq!(l.radius, 100.0);
+        assert!((l.cos_outer - 20f32.to_radians().cos()).abs() < 1e-5);
+        assert_eq!(l.cos_inner, 1.0);
+        assert_eq!(l.colour, [1.0; 3]);
+        // A car has none.
+        let (f, c) = (DEFAULT_CAR, DEFAULT_CAR);
+        assert_eq!(searchlight(&store, f, c).unwrap(), None);
     }
 
     #[test]

@@ -1882,6 +1882,15 @@ spheres of 50 lm. Not read: the IES profiles (each a mask over the cone), shadow
 volumetrics, the radiosity scale, the lens flares, and the zone's interface values
 routed to the lamps at run time.
 
+A vehicle's searchlight (2026-12-08; `frostbite::lights::searchlight`): the police
+helicopter's blueprint (`vehicles/player/ai_helicopter/ai_helicopter`) has a
+`SearchLightComponentData` (identity `Transform`, no components, `LightStayOnTime` 0)
+connected to a `LightComponentData` whose `Light` is a `PbrSpotLightEntityData`:
+white, 550,000 lm (`LuminousPower`), inner angle 0 and outer 40°, reaching 100 m,
+`Dimmer` 1, identity `Transform`, shadows and volumetrics off. Nothing in the data
+says where it aims; another entity's property connection drives the light's
+`Enabled`-like field (2662400) at run time, not read.
+
 ### Sky
 
 The `SkyComponentData` names three textures (references to other partitions), each a

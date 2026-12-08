@@ -4266,3 +4266,32 @@ Heat isn't run; what the data doesn't say is ruled here.
   parked, on at its place 39 m off and 40° off its heading, on while leaving), and the
   store tests read the patch and play Heat's helicopter at 40 and 400 m. Not heard live
   (no window or sound device opened unattended).
+
+## 2026-12-08: The helicopter's searchlight (decided by Claude, pending review)
+
+- **What lights**: the helicopter's own spot light, read from its blueprint
+  (`SearchLightComponentData` → `LightComponentData` → `PbrSpotLightEntityData`,
+  FORMATS "Lights"): white, 550,000 lm over π candela, a 40° cone with no inner cone,
+  reaching 100 m, at the helicopter's origin (its transforms are the identity).
+- **Simple rules where the data is silent**: the beam points at the player's car
+  (its origin) from wherever the helicopter is; it is dark while the helicopter is
+  parked, and on while it follows and while it climbs away. Like the lamps it shows
+  by night only (lit by the same switch, `lamps_on`), with no shadows, volumetric
+  cone or lens flare, as the data turns those off or nfsh doesn't draw them yet.
+- **Moving lights in the renderer**: a scene's `moving_lights` (at most four) follow
+  the zone's lamps in the same buffer and are summed at every pixel within their
+  reach rather than listed in the lamps' grid, so moving one costs a 48-byte buffer
+  update a frame (`ZoneRenderer::move_light`, recorded beside the moved instances).
+  A light with a value that isn't finite is uploaded dark.
+- **The rotors turning** are split off as the next task: they need the blades as
+  pieces of their own, which this change doesn't touch.
+- **Checked**: unit tests of the aim (dark parked, on the car while flying, from its
+  place on the helicopter, within its reach, dark with nothing to aim at; `heli.rs`),
+  of the moving lights' place in the buffer and a light gone wrong (`lamps.rs`), a
+  real-device draw of a moving light lighting a square, turned away, gone wrong and
+  back (`tests/draw.rs`), and the store test reads Heat's searchlight (and none on a
+  car). A headless `--drive --car car_nissan_gtr_2017 --race d7_circuitrace_01 --cop
+  --night --orbit 100` shot with a save carrying 120,000 heat, against the same shot
+  with the beam off, shows the car and road lit from behind (up to 57 of 255 brighter)
+  by the helicopter flying in 80 m off at the countdown's end. Not seen live (no
+  window opened unattended).

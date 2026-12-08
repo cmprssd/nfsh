@@ -18,6 +18,7 @@ use crate::cull::{self, Bounds, Frustum};
 use crate::Camera;
 use crate::frame::Inputs;
 use crate::gpu::{Error, Gpu, Result, lock};
+use crate::lamps::Lamp;
 use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
 use crate::scene::{Draw, Instance, Lods, Scene, Shading};
 
@@ -235,6 +236,14 @@ impl Look {
     }
 }
 
+/// What moved since the last frame ([`ZoneRenderer::take_moves`]): instances by
+/// index, and moving lights by their index among [`Scene::moving_lights`].
+#[derive(Debug, Default)]
+pub struct Moves {
+    pub instances: Vec<(usize, Instance)>,
+    pub lights: Vec<(usize, Lamp)>,
+}
+
 /// The shader's push constants (128 bytes, the most Vulkan 1.3 guarantees).
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -434,6 +443,10 @@ pub struct ZoneRenderer {
     looks: Option<Buffer>,
     /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
     moved: Vec<(usize, Instance)>,
+    /// Where the moving lights start in the lamps buffer, how many there are, and
+    /// those moved since the last upload, by their index among them.
+    moving: (usize, usize),
+    moved_lights: Vec<(usize, Lamp)>,
     /// Textures drawn grey, with why.
     pub missing: Vec<(String, String)>,
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
@@ -527,6 +540,8 @@ impl ZoneRenderer {
             buffers: None,
             looks: None,
             moved: Vec::new(),
+            moving: (0, 0),
+            moved_lights: Vec::new(),
             missing: Vec::new(),
             texture_bytes: 0,
             texture_upload: Duration::ZERO,
@@ -866,7 +881,10 @@ impl ZoneRenderer {
 
         // The lamps: always a set, with one dark light where the zone has none; and
         // the times' fogs beside them, with no fog where there are none.
-        let (lamps, grid) = crate::lamps::grid(&scene.lights);
+        let (mut lamps, mut grid) = crate::lamps::grid(&scene.lights);
+        crate::lamps::with_moving(&mut lamps, &mut grid, &scene.moving_lights);
+        let n = scene.moving_lights.len().min(crate::lamps::MOST_MOVING);
+        r.moving = (lamps.len() - n, n);
         let mut fogs = if scene.fogs.is_empty() {
             vec![crate::fog::Fog::NONE]
         } else {
@@ -1160,15 +1178,30 @@ impl ZoneRenderer {
         self.moved.push((i, instance));
     }
 
-    /// The instances moved since the last call, for [`Self::upload_moves`].
-    pub fn take_moves(&mut self) -> Vec<(usize, Instance)> {
-        std::mem::take(&mut self.moved)
+    /// Moves the scene's moving light `i` ([`Scene::moving_lights`]) to `light`; one
+    /// it doesn't have is ignored.
+    pub fn move_light(&mut self, i: usize, light: &frostbite::lights::Light) {
+        if i >= self.moving.1 {
+            return;
+        }
+        self.moved_lights.retain(|&(at, _)| at != i);
+        self.moved_lights.push((i, Lamp::of(light)));
+    }
+
+    /// The instances and lights moved since the last call, for [`Self::upload_moves`].
+    pub fn take_moves(&mut self) -> Moves {
+        Moves {
+            instances: std::mem::take(&mut self.moved),
+            lights: std::mem::take(&mut self.moved_lights),
+        }
     }
 
     /// Records `moves` into the instance buffer, in the command stream's order: frames
     /// still in flight draw the instances where they were, the frames after where
     /// they are. Outside rendering (a buffer update can't be made inside it).
-    pub fn upload_moves(&self, cmd: vk::CommandBuffer, moves: &[(usize, Instance)]) {
+    pub fn upload_moves(&self, cmd: vk::CommandBuffer, moves: &Moves) {
+        self.upload_lights(cmd, &moves.lights);
+        let moves = &moves.instances;
         let Some([_, instances, ..]) = &self.buffers else {
             return;
         };
@@ -1211,6 +1244,47 @@ impl ZoneRenderer {
             }
             // ...and this frame reads the new one.
             let after = barrier(transfer, vertex);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
+        }
+    }
+
+    /// Records the moved lights into the lamps buffer, as [`Self::upload_moves`] does
+    /// the instances: the frames before read them where they were.
+    fn upload_lights(&self, cmd: vk::CommandBuffer, moved: &[(usize, Lamp)]) {
+        let Some([lamps, ..]) = &self.lamp_buffers else {
+            return;
+        };
+        if moved.is_empty() {
+            return;
+        }
+        let d = &self.gpu.device;
+        let barrier = |src: (vk::PipelineStageFlags2, vk::AccessFlags2),
+                       dst: (vk::PipelineStageFlags2, vk::AccessFlags2)| {
+            [vk::MemoryBarrier2::default()
+                .src_stage_mask(src.0)
+                .src_access_mask(src.1)
+                .dst_stage_mask(dst.0)
+                .dst_access_mask(dst.1)]
+        };
+        let read = (
+            vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_READ,
+        );
+        let transfer = (
+            vk::PipelineStageFlags2::ALL_TRANSFER,
+            vk::AccessFlags2::TRANSFER_WRITE,
+        );
+        let size = std::mem::size_of::<Lamp>() as u64;
+        unsafe {
+            let before = barrier(read, transfer);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
+            for (i, lamp) in moved {
+                let offset = (self.moving.0 + i) as u64 * size;
+                if *i < self.moving.1 && offset + size <= lamps.size {
+                    d.cmd_update_buffer(cmd, lamps.buffer, offset, bytemuck::bytes_of(lamp));
+                }
+            }
+            let after = barrier(transfer, read);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
         }
     }
