@@ -3889,9 +3889,11 @@ pub(crate) mod tests {
         let flying = |cops: &Cops| {
             (cops.helicopter.as_ref()).is_some_and(|h| h.state != heli::State::Parked)
         };
+        let heard = |cops: &Cops, player: &Car| cops.helicopter.as_ref().unwrap().sound_cue(player);
         cops.reinforce(&player.car, true);
         tick(&mut cops, &mut player);
         assert!(!flying(&cops), "not at heat 1");
+        assert!(!heard(&cops, &player.car).flying, "silent parked");
         cops.pursuit.score = 117_550;
         tick(&mut cops, &mut player);
         assert!(flying(&cops), "sent at its level");
@@ -3906,6 +3908,17 @@ pub(crate) mod tests {
             h.position
         );
         assert!(h.position[1] > player.car.position[1] + heli::ABOVE - 1.0);
+        // Heard flying at its place: 25 m up and 30 m back, facing the player's way
+        // (40 degrees off the line to the player).
+        let cue = heard(&cops, &player.car);
+        assert!(cue.flying);
+        let place = heli::ABOVE.hypot(heli::BEHIND);
+        assert!((cue.distance - place).abs() < 2.0, "{cue:?}");
+        let off = (heli::ABOVE / place).asin().to_degrees() / 180.0;
+        assert!(
+            (cue.away - off).abs() < 0.05 && cue.closing.abs() < 2.0,
+            "{cue:?}"
+        );
         // It leaves with the pursuit over.
         cops.pursuit.phase = pursuit::Phase::Busted;
         tick(&mut cops, &mut player);
@@ -3913,6 +3926,7 @@ pub(crate) mod tests {
             cops.helicopter.as_ref().unwrap().state,
             heli::State::Departing(heli::DEPARTING_TIME)
         );
+        assert!(heard(&cops, &player.car).flying, "heard leaving");
     }
 
     #[test]

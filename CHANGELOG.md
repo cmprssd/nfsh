@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.141.0] - 2026-12-08
+
+### Added
+
+- **The police helicopter is heard**: while it flies, its rotor chops, turbine, engine,
+  tail rotor and downwash play from its own sound patch, louder nearer and fading with
+  distance behind a closing low-pass, the chops pulsing; it fades in as it arrives and
+  out once it is gone, and settles a little quieter after flying a while.
+- **Stereo EA-XAS recordings are read** (mixed down to one channel), as the
+  helicopter's engine, downwash and tweet are.
+
 ## [0.140.0] - 2026-12-08
 
 ### Added

@@ -14,6 +14,7 @@ use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene};
 
 use crate::drive::{Car, PARKED_DEPTH, TICK};
+use crate::rotor::RotorCue;
 
 /// How far above the player's car it flies, metres.
 pub const ABOVE: f32 = 25.0;
@@ -194,6 +195,31 @@ impl Helicopter {
             up: [0.0, 1.0, 0.0],
             forward,
             trans: self.position,
+        }
+    }
+
+    /// What its sound does, heard from `player`: on while it flies, with its distance,
+    /// how fast it closes, its speed, and how far it faces away (0 towards the player).
+    pub fn sound_cue(&self, player: &Car) -> RotorCue {
+        let to = [0, 1, 2].map(|i| player.position[i] - self.position[i]);
+        let distance = length(to);
+        let (f, r) = player.axes();
+        let v = [0, 1, 2].map(|k| f[k] * player.speed + r[k] * player.slide);
+        let rel = [0, 1, 2].map(|k| self.velocity[k] - v[k]);
+        let (forward, _) = self.axes();
+        let along = |a: [f32; 3]| (a[0] * to[0] + a[1] * to[1] + a[2] * to[2]) / distance;
+        let (closing, away) = if distance > 1e-3 {
+            let cos = along(forward).clamp(-1.0, 1.0);
+            (along(rel), cos.acos().to_degrees() / 180.0)
+        } else {
+            (0.0, 0.0)
+        };
+        RotorCue {
+            flying: self.state != State::Parked,
+            distance,
+            closing,
+            speed: length(self.velocity),
+            away,
         }
     }
 

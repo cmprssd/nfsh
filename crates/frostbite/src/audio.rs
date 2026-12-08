@@ -65,8 +65,9 @@ const LAYER3: u32 = 6;
 /// stream starts: the scrapes' run 752 bytes.
 const MOST_PREFIX: usize = 4096;
 
-/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3, one
-/// channel (PCM may have more, interleaved, and is mixed down to one): a header block (`0x48`) giving the codec, channels, rate and sample count,
+/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3,
+/// mixed down to one channel (EA-XAS's frames come a channel at a time, PCM's samples
+/// interleaved): a header block (`0x48`) giving the codec, channels, rate and sample count,
 /// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
 /// starts with a prefix (a first byte `0x01`), skipped to the first header block.
 pub fn decode_sps(data: &[u8]) -> Result<Wave> {
@@ -93,11 +94,8 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         ((format >> 18) & 0x3F) + 1,
         format & 0x3_FFFF,
     );
-    if ![XAS, PCM16BE, LAYER3].contains(&codec) || (channels != 1 && codec == XAS) {
-        bail!(
-            "SPS stream: codec {codec} with {channels} channels; only EA-XAS v1 (4) mono, \
-             EA layer 3 (6) and PCM (2) are read"
-        );
+    if ![XAS, PCM16BE, LAYER3].contains(&codec) {
+        bail!("SPS stream: codec {codec}; only EA-XAS v1 (4), EA layer 3 (6) and PCM (2) are read");
     }
     let channels = channels as usize;
     if rate == 0 {
@@ -130,16 +128,25 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
                 let mut b = Reader::new(body);
                 let n = b.u32_be()? as usize;
                 let frames = n.div_ceil(FRAME_SAMPLES);
-                let bytes = b.bytes(frames * FRAME_BYTES)?;
-                let start = samples.len();
-                for frame in bytes.as_chunks::<FRAME_BYTES>().0 {
+                let bytes = b.bytes(frames * FRAME_BYTES * channels)?;
+                // Each frame's channels one after another, decoded apart.
+                let (frames, _) = bytes.as_chunks::<FRAME_BYTES>();
+                let mut decoded = vec![Vec::with_capacity(n + FRAME_SAMPLES); channels];
+                for (k, frame) in frames.iter().enumerate() {
+                    let out = &mut decoded[k % channels];
                     for g in 0..4 {
                         let header = [0, 1, 2, 3].map(|k| frame[4 * g + k]);
                         let nibbles: Vec<u8> = (0..15).map(|i| frame[16 + 4 * i + g]).collect();
-                        decode_group(header, &nibbles, &mut samples)?;
+                        decode_group(header, &nibbles, out)?;
                     }
                 }
-                samples.truncate(start + n);
+                if channels == 1 {
+                    samples.extend_from_slice(&decoded[0][..n.min(decoded[0].len())]);
+                } else {
+                    let streams: Vec<(Vec<i16>, usize)> =
+                        decoded.into_iter().map(|c| (c, 1)).collect();
+                    samples.extend(mix_down(&streams, channels, n)?);
+                }
             }
             0x45 => break,
             _ => bail!("SPS stream: unknown block {kind:#04x}"),

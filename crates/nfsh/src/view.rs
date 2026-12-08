@@ -53,6 +53,7 @@ use crate::engine::Engine;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
+use crate::rotor::Rotor;
 use crate::sirens::Sirens;
 use crate::sound::Speaker;
 
@@ -1991,20 +1992,31 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         })
         .flatten();
     let sirens = siren.as_ref().map_or(0, |s| s.patch.modes);
+    // The helicopter's sound only when a pursuit may send it.
+    let heli = (d.cops.as_ref())
+        .is_some_and(|c| c.helicopter.is_some())
+        .then(|| {
+            frostbite::heli_sound::HeliSound::read(store)
+                .inspect_err(|e| eprintln!("  helicopter sound: {e}"))
+                .ok()
+        })
+        .flatten();
+    let rotors = heli.as_ref().map_or(0, |h| h.waves.len());
     let read = reading.elapsed().as_secs_f64();
     let (idle_rpm, max_rpm) = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
     let s = Speaker::open(move |rate| {
         let effects = effects.map(|e| Effects::new(e, rate));
         let sirens = siren.map(|s| Sirens::new(s, rate));
+        let rotor = heli.map(|h| Rotor::new(h, rate));
         let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
         engine.start();
-        (engine, effects, sirens)
+        (engine, effects, sirens, rotor)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;
     eprintln!(
         "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, \
-         {sirens} siren modes, read in {read:.2} s"
+         {sirens} siren modes, {rotors} helicopter loops, read in {read:.2} s"
     );
     Some(s)
 }
@@ -2207,6 +2219,9 @@ impl View {
                         s.effects(Skid::of(&d.car, &d.handling, braking), speed, blow);
                         if let Some(cops) = &mut d.cops {
                             s.sirens(cops.siren_cues(&d.car));
+                            if let Some(h) = &cops.helicopter {
+                                s.rotor(h.sound_cue(&d.car));
+                            }
                         }
                     }
                     // Moved every frame, still or not: a frame that isn't presented

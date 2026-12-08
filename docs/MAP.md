@@ -61,7 +61,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   level that sends it, flies above and behind the player, `place_by`, leaves after), held by `drive.rs`'s `Cops`.
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
-- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' cues by `view.rs`.
+- `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
+  facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
+- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' and helicopter's cues by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera,
   the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
@@ -120,13 +122,15 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   where a tyre settles under a torque (`Tyre::along`).
 - `ealayer3.rs`: EA's layer 3 (SPS codec 6): EA granules rebuilt as MPEG frames and decoded
   (`decode`; more channels as streams taking turns, `decode_streams`), the PCM prefetch in place of the first granules.
-- `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`), Octane engine assets and their grains,
+- `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`, any channels mixed down), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings),
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load).
 - `siren.rs`: the cops' siren patch (`SirenPatch::read`: each mode's loop and wind-down, the
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
+- `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
+  distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and
   recording by rpm and overrun level; the click, the ignition).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order

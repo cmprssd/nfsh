@@ -2527,6 +2527,47 @@ the events `Start`, `Stop` and a third (hash 4217097839) to it, and a
 nfsh reads a `FloatCurve` segment as a cubic Bézier from one point through the
 handles at its out tangent and the next point's in tangent, x kept rising.
 
+### The helicopter
+
+Worked out 2026-12-08 from the patch's own data (Heat isn't run); `frostbite::heli_sound`
+reads it. The police helicopter's sound is the configuration
+`audio/gameplay/helicopter/nfs20_helicopter_config` over the graph `nfs20_helicopter_patch`
+(`Loudness` 82; the configuration's 78 is not marked configured), read through the
+graph's `ValueIndex` slots as for the engine. Its start event (hash 230748069) triggers
+eight looping samplers, each on an asset parameter the configuration names under
+`newwav/`; its stop event (2089401213) releases them. With `d` the distance scaled from
+a parameter's 30 m (hash 1243328099) to another's 1,000 m (1026337149) onto 0..1, `f`
+the `OrientationNodeData`'s `TowardsListenerAngle` over 180° (0 facing the listener; a
+min-max holds it at 0 or more), `n` the distance 10..80 m onto 0..0.3, front `A = lerp(1, n, f)`
+and back `B = lerp(n, 1, f)`, each sampler's amplitude is:
+
+| recording | trims (dB, configured) | by distance | facing | pulse | pitch |
+|-----------|------------------------|-------------|--------|-------|-------|
+| tweet_st | 0 + -100 | (1-d)^6 | A onto 0.7..1 | LFO 2.5 Hz 0..1 | 1 |
+| tail_rotor | 0 | | B | | 1 |
+| turbine_high | -6 + -10 | curve of d over 0..0.2 | A onto 1..0.5 | | speed 0..50 m/s onto 0.8..1 |
+| engine_close_st | -6 | (1-d)^0.3 | A | | 1 |
+| low_chops | 0 + 0 | | A onto 0.7..1 | LFO 3.5 Hz 0..1 | 0.8 |
+| howl_tonal | -8 + 0 | curve of d over 0..0.3 | B | | speed 0..50 m/s onto 0.8..1.1 |
+| med_chops | 0 + 0 | curve of d over 0..1 | A onto 0.7..1 | LFO 3 Hz 0..1 | 1 |
+| wash_st | a parameter's dB (0) as the curve's top | curve of d over 0..0.3 (configured: 0.19 rising to 1) | | LFO 10 Hz 0.5..1.2 | LFO 1 Hz 0.9..1.5 |
+
+and, for all, an ADSR on the start and stop events (attack 1.5 s, sustain 1, release
+1.5 s) and a settle: a 10 s single-shot timer started with the sound ticks a 30 s one
+whose progress takes 0 to -8 dB. The speed is the `PhysicsNodeData`'s `Velocity`. The
+wash is also scaled by a game input (hash 3587014963, default 0) onto 1..0, which the
+low-pass reads too: a first-order Butterworth whose cutoff is the square root of the
+larger of `d` and that input, onto 24,000..100 Hz. Both outputs ("Helicopter Wash", a
+`DirectOutputNodeData`, and an `ObjectOutputNodeData`, `MinDistance` 1) take the
+`attenuationcurves` curve `0fd673d0…`: 0 dB at 0 easing to -14.8 dB at 591 m, held to
+its `MaxX` 600. The `LfoNodeData` names no waveform; nfsh plays a sine. Not read: two
+race curves on no sampler's path (`db640fad…`, configured, and `e2eee007…`), the four
+route sends' amplitudes (parameters defaulting to 1) and the mixer send.
+
+The recordings are EA-XAS v1 at 48,000 Hz, the `_st` ones in two channels: each data
+block's 76-byte frames come one channel at a time (left frame 0, right frame 0, left
+frame 1, ...), each channel decoded on its own; nfsh mixes them to one.
+
 ## Races
 
 Worked out 2026-12-04 on `d7_sprintrace_16` and `d7_circuitrace_01`, then read on every

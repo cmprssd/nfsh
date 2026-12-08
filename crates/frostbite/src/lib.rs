@@ -20,6 +20,7 @@ pub mod frames;
 pub mod gigrid;
 pub mod giprobes;
 pub mod heat;
+pub mod heli_sound;
 pub mod install;
 pub mod layers;
 pub mod level;
