@@ -705,6 +705,31 @@ fn a_trim_swatch_takes_its_metal_maps_metalness() {
 }
 
 #[test]
+fn a_tyre_reflects_as_its_metal_maps_red_says() {
+    // Red the reflectance (4% at full), green the smoothness (none).
+    let none = solid(0, 0, 0);
+    let full = solid(31, 0, 0);
+    let tyre = || textured(1, Shading::Tyre { colour: [0.0; 3] });
+    let (plain, _) = middle(
+        |g: &Geometry| Section {
+            texture: None,
+            ..textured(1, Shading::Solid { colour: [0.0; 3] })(g)
+        },
+        |_| unreachable!(),
+    );
+    let (dull, missing) = middle(tyre(), |_| Ok(bc1(0x36, none)));
+    assert_eq!(missing, []);
+    let (shiny, _) = middle(tyre(), |_| Ok(bc1(0x36, full)));
+    // Black rubber: its base colour diffused, as one colour is, and the sky it
+    // reflects on top as much as the red says.
+    assert_eq!(dull, plain);
+    assert!(
+        (0..3).any(|c| shiny[c] > dull[c]) && (0..3).all(|c| shiny[c] >= dull[c]),
+        "plain {plain:?}, dull {dull:?}, shiny {shiny:?}"
+    );
+}
+
+#[test]
 fn textures_that_fail_are_drawn_grey_and_listed() {
     for load in [
         Box::new(|_: &[u8; 16]| Err(frostbite::Error("no chunk".into())))

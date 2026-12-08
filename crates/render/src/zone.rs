@@ -85,6 +85,7 @@ impl Pass {
             | Shading::Solid { .. }
             | Shading::Livery { .. }
             | Shading::Swatch
+            | Shading::Tyre { .. }
             | Shading::Parallax(_)
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
@@ -102,7 +103,8 @@ impl Pass {
 struct Look {
     /// Multiplies the colour; `w` is 1 when the colour is the texture's red as grey,
     /// 2 when it is this alone, 3 when it is under the texture by its alpha, 4 when
-    /// the texture is a car's trim swatches ([`Shading::Swatch`]).
+    /// the texture is a car's trim swatches ([`Shading::Swatch`]), 5 when it is a
+    /// tyre's metal map and this its base colour ([`Shading::Tyre`]).
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
     select: [f32; 4],
@@ -183,6 +185,7 @@ impl Look {
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],
+            Shading::Tyre { colour } => look.tint = rgb(colour, 5.0),
             Shading::Livery { paint, swatches } => {
                 look.tint = rgb(paint, 3.0);
                 look.cut[2] = swatches;
