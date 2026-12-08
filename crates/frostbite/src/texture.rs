@@ -677,8 +677,8 @@ impl<'s> Textures<'s> {
     /// Reads the chunks `chunks` on a thread of `scope` and decodes them on others
     /// ([`decode_workers`]) while [`Textures::pixels`] uses them, in this order
     /// ([`Store::read_behind`], [`READ_AHEAD`] stored bytes a batch), into slots of
-    /// `ring` where it has room; each is dropped once used. An install's are read as
-    /// asked.
+    /// `ring` where it has room; each is dropped once used. An install's left out in
+    /// part are read as asked.
     pub fn read_ahead<'scope>(
         &mut self,
         scope: &'scope Scope<'scope, '_>,
@@ -692,14 +692,11 @@ impl<'s> Textures<'s> {
         self.queued = queue.iter().enumerate().map(|(i, &l)| (l, i)).collect();
         self.received = 0;
         self.ready.clear();
+        let read = self.store.read_behind(scope, queue, READ_AHEAD);
         self.behind = self
             .store
-            .read_behind(scope, queue, READ_AHEAD)
-            .and_then(|read| {
-                self.store
-                    .decode_behind(scope, read, decode_workers(), ring)
-                    .ok()
-            });
+            .decode_behind(scope, read, decode_workers(), ring)
+            .ok();
     }
 
     /// Waits for the batches up to the one with the queued chunk `location`; nothing

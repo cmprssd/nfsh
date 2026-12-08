@@ -393,31 +393,29 @@ impl Store {
     /// the packs' order ([`crate::cas::spans`]). Each batch comes with how many of
     /// `locations` have been read so far (what failed to read is left out, to fail
     /// again when asked for). One batch is read while one waits, so the reader holds
-    /// three at most with the one it is using. `None` for an install: its files are
-    /// read as asked.
+    /// three at most with the one it is using. An install's entries left out in part
+    /// are left out here, to be read as asked.
     pub fn read_behind<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         locations: Vec<Location>,
         batch_bytes: u64,
-    ) -> Option<Receiver<(usize, Frames)>> {
-        if self.placement.is_some() {
-            return None;
-        }
+    ) -> Receiver<(usize, Frames)> {
         let (tx, rx) = sync_channel(1);
         scope.spawn(move || {
             let mut archives = self.archives();
+            let mut placed = self.placement.as_ref().map(crate::copy::Placed::new);
             let mut from = 0;
             while from < locations.len() {
                 let batch = &locations[from..from + batch_len(&locations[from..], batch_bytes)];
-                let frames = read_spans(&mut archives, batch.iter().copied());
+                let frames = read_spans(&mut archives, placed.as_mut(), batch.iter().copied());
                 from += batch.len();
                 if tx.send((from, frames)).is_err() {
                     return;
                 }
             }
         });
-        Some(rx)
+        rx
     }
 
     /// Decodes the batches `read` brings ([`Store::read_behind`]) on `workers` threads
@@ -527,10 +525,15 @@ fn batch_len(locations: &[Location], limit: u64) -> usize {
 }
 
 /// The stored frames at `locations`, read in the packs' order with neighbours merged
-/// into one read ([`crate::cas::spans`]); those whose read failed are left out.
-fn read_spans(archives: &mut Archives, locations: impl IntoIterator<Item = Location>) -> Frames {
+/// into one read ([`crate::cas::spans`]), or in an install's files' order when `placed`
+/// ([`crate::copy::Placed::each_whole`]); those whose read failed are left out.
+fn read_spans(
+    archives: &mut Archives,
+    placed: Option<&mut crate::copy::Placed>,
+    locations: impl IntoIterator<Item = Location>,
+) -> Frames {
     let mut frames = Vec::new();
-    each_frame(archives, locations, |l, frame| {
+    each_frame(archives, placed, locations, |l, frame| {
         frames.push((l, frame.to_vec()));
         true
     });
@@ -542,9 +545,14 @@ fn read_spans(archives: &mut Archives, locations: impl IntoIterator<Item = Locat
 /// returns false.
 fn each_frame(
     archives: &mut Archives,
+    placed: Option<&mut crate::copy::Placed>,
     locations: impl IntoIterator<Item = Location>,
     mut f: impl FnMut(Location, &[u8]) -> bool,
 ) {
+    if let Some(placed) = placed {
+        placed.each_whole(locations, u64::from(crate::cas::SPAN_GAP), f);
+        return;
+    }
     for (span, members) in crate::cas::spans(locations, crate::cas::SPAN_GAP) {
         let Ok(bytes) = archives.span(span) else {
             continue;
@@ -574,33 +582,27 @@ impl Entries<'_> {
     /// Reads the entries at `locations` ahead, in the packs' order, merging neighbours
     /// into one read ([`crate::cas::spans`]): many small reads in the order a reader
     /// asks for them cost a hard disk a seek each. Later reads of them come from
-    /// memory. A read that fails is left to fail again when its entry is asked for; an
-    /// install reads its own files as asked.
+    /// memory. A read that fails is left to fail again when its entry is asked for, as
+    /// is an install's entry left out in part.
     pub fn prefetch(&mut self, locations: impl IntoIterator<Item = Location>) {
-        if self.placed.is_some() {
-            return;
-        }
         let wanted: Vec<Location> = locations
             .into_iter()
             .filter(|l| !self.ahead.contains_key(l))
             .collect();
-        let frames = read_spans(&mut self.archives, wanted);
+        let frames = read_spans(&mut self.archives, self.placed.as_mut(), wanted);
         self.ahead.extend(frames);
     }
 
     /// Reads the entries at `locations` as [`Entries::prefetch`] does, but hands each
     /// one's stored frames to `f` as its read ends, for [`Entries::read_stored`] on
     /// another thread, rather than keeping them; stops when `f` returns false. A read
-    /// that fails leaves its entries out; an install reads nothing here.
+    /// that fails leaves its entries out, as does an install's entry left out in part.
     pub fn stream(
         &mut self,
         locations: impl IntoIterator<Item = Location>,
         f: impl FnMut(Location, &[u8]) -> bool,
     ) {
-        if self.placed.is_some() {
-            return;
-        }
-        each_frame(&mut self.archives, locations, f);
+        each_frame(&mut self.archives, self.placed.as_mut(), locations, f);
     }
 
     /// Whether the entry at `location` has been read ahead and not forgotten.
@@ -2140,11 +2142,7 @@ mod tests {
         // is past the pack is left out), each batch with how many have been read.
         let batches: Vec<(usize, Frames)> = std::thread::scope(|scope| {
             let wanted = vec![at(0, e, c), at(1, 0, 4), at(0, 0, e)];
-            store
-                .read_behind(scope, wanted, 1)
-                .unwrap()
-                .iter()
-                .collect()
+            store.read_behind(scope, wanted, 1).iter().collect()
         });
         let stored = std::fs::read(dir.join(pack_name(0))).unwrap();
         let (first, second) = (stored[..e as usize].to_vec(), stored[e as usize..].to_vec());
@@ -2521,6 +2519,30 @@ mod tests {
         assert_eq!(entries.read_end(texture).unwrap(), (data[2].to_vec(), true));
         assert_eq!(entries.read_end(german).unwrap(), (Vec::new(), true));
         assert!(install.is_cut(german).unwrap() && !install.is_cut(base).unwrap());
+        // Read ahead in the files' order, each whole entry once; one left out in part
+        // is left to be read as asked.
+        let mut streamed = Vec::new();
+        entries.stream([english, texture, base, english, german], |l, frame| {
+            streamed.push((l, frame.len()));
+            true
+        });
+        assert_eq!(streamed, [(base, len(0)), (english, len(3))]);
+        entries.prefetch([english, texture, base]);
+        assert!(entries.is_ahead(base) && entries.is_ahead(english));
+        assert!(!entries.is_ahead(texture));
+        assert_eq!(entries.read(english).unwrap(), data[3]);
+        assert_eq!(entries.read_end(texture).unwrap(), (data[2].to_vec(), true));
+        let behind: Vec<(usize, Frames)> = std::thread::scope(|scope| {
+            install
+                .read_behind(scope, vec![texture, english, base], 1 << 20)
+                .iter()
+                .collect()
+        });
+        let got: Vec<Location> = behind[0].1.iter().map(|&(l, _)| l).collect();
+        assert_eq!(
+            (behind.len(), behind[0].0, got),
+            (1, 3, vec![base, english])
+        );
         // From an install, a language it doesn't hold is refused.
         let de_only = Choice {
             languages: Some(vec!["de".into()]),
@@ -2563,6 +2585,18 @@ mod tests {
         for l in [base, texture, english, german] {
             assert_eq!(to.read(l).unwrap(), from.read(l).unwrap());
         }
+        // A texture in two tiers' files reads ahead whole, put back in its order.
+        let mut streamed = Vec::new();
+        to.stream([texture, base], |l, frame| {
+            streamed.push((l, frame.to_vec()));
+            true
+        });
+        let texture_stored = pack[len(0)..len(0) + len(1) + len(2)].to_vec();
+        assert!(
+            streamed.contains(&(texture, texture_stored)),
+            "{streamed:?}"
+        );
+        assert_eq!(streamed.len(), 2);
         // The complete install gives a smaller one by whole files, reading as the
         // install from the store did.
         let small = root.join("small");

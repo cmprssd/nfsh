@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.129.0] - 2026-12-08
+
+### Changed
+
+- **An install's load reads are sorted and merged**, as a store's are: what the view
+  reads ahead (meshes, terrain, textures on their own thread) is read in the install
+  files' order, neighbours up to 64 KiB apart in one read, a texture's tiers put back
+  together from their files. An entry left out in part is still read as asked. On the
+  devbox's complete install, the speedway path's load went from 14,373 reads to 2,291,
+  from 10,208 seeks to 1,272 on a 6x BD (2,108 s of reads to 315 s, still over the
+  check's 60 s), and from 12.6 s to 11.0 s to the first frame from the local drive.
+
 ## [0.128.0] - 2026-12-08
 
 ### Added
