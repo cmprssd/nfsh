@@ -147,8 +147,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
-- `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab) and each
-  escalation level's chance per kind by day and night (`Chances`).
+- `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab), each
+  spot's heat group from the providers' wiring (`groups`, `Group`), and each escalation
+  level's chance per kind and the groups it raises, by day and night (`Chances`, `raises`).
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep, the night's bonus by heat when banked (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`, `banked`);

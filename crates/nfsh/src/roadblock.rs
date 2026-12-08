@@ -2,19 +2,21 @@
 //! places its roadblocks on fixed spots ([`frostbite::roadblock::spots`]), each of one
 //! kind; when the player comes within [`ROLL_FAR`] metres of a spot ahead during a
 //! pursuit, the spot is raised at its kind's chance for the escalation level, by night
-//! or by day ([`frostbite::roadblock::Chances`]), once per approach. A raised roadblock's
+//! or by day ([`frostbite::roadblock::Chances`]), once per approach, if that level
+//! raises its heat group (heat 5's spots from level 5, and so on). A raised roadblock's
 //! barriers, bollards and vehicles are solid; its cones, sawhorses, signs and lamps are
 //! knocked out of the way; its spike strips stay and burst each tyre that rolls over
 //! them ([`crate::drive::Car::burst_tyre`]). Driving into it counts a hit, past it
 //! untouched an avoidance. Each raised spot's patrol car calls it in on the radio once
 //! when it is set up, once when hit and once when avoided ([`Call`]). See DECISIONS
-//! "2026-12-07: Roadblocks", "Spike strips" and "The cops' radio on roadblocks".
+//! "2026-12-07: Roadblocks", "Spike strips", "The cops' radio on roadblocks" and
+//! "Roadblocks by heat group".
 
 use std::collections::HashMap;
 
 use frostbite::level::{Level, Transform};
 use frostbite::mesh::Meshes;
-use frostbite::roadblock::{Chances, Kind, Spot};
+use frostbite::roadblock::{Chances, Group, Kind, Spot};
 use frostbite::store::Store;
 use frostbite::vehicle::Handling;
 use nfsh_render::cull::{self, Bounds};
@@ -154,6 +156,8 @@ pub struct Prop {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub kind: Kind,
+    /// Its heat group: rolled for only at the levels raising it.
+    pub group: Option<Group>,
     pub at: [f32; 3],
     pub state: State,
     pub props: Vec<Prop>,
@@ -253,6 +257,7 @@ impl Roadblocks {
             }
             spots.push(Placed {
                 kind: s.kind,
+                group: s.group,
                 at: s.transform.trans,
                 state: State::Waiting,
                 props,
@@ -330,8 +335,12 @@ impl Roadblocks {
             match self.spots[k].state {
                 State::Waiting => {
                     if chasing && in_window(to, forward) {
-                        let kind = self.spots[k].kind;
-                        let chance = self.chances.of(level, night, kind);
+                        let (kind, group) = (self.spots[k].kind, self.spots[k].group);
+                        let chance = if self.chances.raises(level, night, group) {
+                            self.chances.of(level, night, kind)
+                        } else {
+                            0.0
+                        };
                         let u = self.roll();
                         if self.always || u < chance {
                             let patrol_car = 1 + (self.roll() * PATROL_CARS as f32) as u32;
@@ -569,6 +578,7 @@ mod tests {
         Roadblocks {
             spots: vec![Placed {
                 kind,
+                group: None,
                 at,
                 state: State::Waiting,
                 props,
@@ -581,6 +591,8 @@ mod tests {
             chances: Chances {
                 day: vec![[0.0; 3]; 3],
                 night: vec![[1.0; 3], [1.0, 1.0, 0.0], [0.0; 3]],
+                day_groups: Vec::new(),
+                night_groups: Vec::new(),
             },
             always: false,
             seed: 1,
@@ -626,6 +638,23 @@ mod tests {
             let want = if raised { State::Raised } else { State::Down };
             assert_eq!(r.spots[0].state, want, "{kind:?} {level} {night}");
             assert_eq!(lines.len(), usize::from(raised));
+        }
+    }
+
+    #[test]
+    fn a_spot_is_rolled_for_only_at_the_levels_raising_its_group() {
+        // Heat 5's spot, certain at any level by its chance: down at level 4, whose
+        // entry lists heat 1 to 4; raised at level 5, which lists heat 5 too.
+        let tags = |n: u8| (1..=n).map(|h| [h; 16]).collect::<Vec<Group>>();
+        for (level, raised) in [(1, false), (4, false), (5, true), (6, true)] {
+            let mut r = one(Kind::Smashable, [0.0, 0.0, 200.0], Vec::new());
+            r.spots[0].group = Some([5; 16]);
+            r.chances.night = vec![[1.0; 3]; 7];
+            r.chances.night_groups = (0..7).map(tags).collect();
+            let mut car = Car::new([0.0; 3], 0.0);
+            tick(&mut r, &mut car, level, true);
+            let want = if raised { State::Raised } else { State::Down };
+            assert_eq!(r.spots[0].state, want, "level {level}");
         }
     }
 
