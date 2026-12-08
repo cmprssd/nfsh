@@ -124,10 +124,12 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `ealayer3.rs`: EA's layer 3 (SPS codec 6): EA granules rebuilt as MPEG frames and decoded
   (`decode`; more channels as streams taking turns, `decode_streams`), the PCM prefetch in place of the first granules.
 - `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`, any channels mixed down), Octane engine assets and their grains,
-  a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings),
+  a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings, the noise
+  tiers it plays; `read_octane`),
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
-  (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load).
+  (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load;
+  the exhaust noise's tiers, `NoiseTiers::weights`).
 - `siren.rs`: the cops' siren patch (`SirenPatch::read`: each mode's loop and wind-down, the
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
 - `burst_sound.rs`: a tyre bursting and reinflating heard (`BurstSound::read`: the deflate's

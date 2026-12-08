@@ -4521,3 +4521,36 @@ unit tests (a key through a table passed over, more groups than rows; each momen
 called in once: start, search, found, search, escaped, then silence; busted; a car
 joining in its voice; a wreck; the helicopter sent, arriving and leaving). Not heard
 live (no sound device opened unattended).
+
+## 2026-12-08: The exhaust noise tiers (decided by Claude, pending review)
+
+The engine's exhaust noise now follows the patch's tier switch
+(`crates/frostbite/src/engine_patch.rs`'s `NoiseTiers`, `audio.rs`, `crates/nfsh/src/engine.rs`;
+FORMATS "The noise tiers"). Heat isn't run: the switch was traced from the shared graph
+with the same throwaway tracer over `nfsh ebx` as the one-shots, and the recordings, the
+control's parameters and the crossfader's groups are the GT-R's configuration over it.
+
+- **The stock car plays its own noise**: the control is the tier parameter plus a fifth
+  of another, and neither the GT-R nor its ancestors set either, so it is 0, the first
+  group: the car's own `accel/decel_exh_noise` at full weight, as nfsh already played.
+  What sets them in Heat (an exhaust part, likely) is game code; nfsh plays 0 until the
+  garage's customisation offers one (the later file).
+- **The crossfade, a reading**: Heat's `MultiCrossfaderGroup` semantics aren't in the
+  data. nfsh takes a group as full at its `FadeBegin`, crossfading linearly with the
+  next one to its `FadeEnd` (the GT-R's groups meet: 0, 0.5, 1) and holding the last
+  above its begin, rather than fading the race tier out to silence by 2. The graph's two
+  voices (the two loudest tiers, kept on their tier by `SimilarOrder`) are played as
+  every tier at its weight: with neighbouring groups at most two weigh anything, so it is
+  the same sound.
+- **Read only when played**: a tier at weight 0 isn't read; the stock GT-R loads no ramp
+  (four Octane assets of about a third of a megabyte each, kept off the load). `read_octane` reads
+  one by name for when the tier changes.
+- **Octane 2.0**: the ramps are `Gnsu20` assets, the 2.1 layout with flags 0; the parser
+  takes both.
+
+Checked: a store test reads the GT-R's tiers (control 0, weights 1, 0, 0; its own two
+recordings and the four ramps by name; the groups 0..0.5, 0.5..1, 1..2), finds the ramps
+unread in its engine sound and decodes each (over 300 grains at 48 kHz, 1,000 to 6,000
+rpm and more); unit tests of the weights (between neighbours, held at the ends, NaN, no
+groups, a recording's weight) and of the engine playing two tiers three to one a quarter
+of the way across. Not heard live (no sound device opened unattended).
