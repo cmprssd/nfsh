@@ -2306,9 +2306,10 @@ confirmed.
 
 The rpm: `IN_RPM_Normalised` is 0 at the patch's idle and 1 at its top (two unnamed
 parameters, the GT-R's 1,100 and 6,400 rpm; the Octane players' rpm is rebuilt from it).
-The load: `IN_EngineLoad` (-1 to 1) plus half the car's speed over 60 to the fourth
-power, clamped, then slewed (`ParameterFilterLinearNode`: up 15, down 50 a second in the
-base). Each Octane player's `Gain` is a product of, for its layer:
+The load: `IN_EngineLoad` (-1 to 1) plus half the car's speed over 60 m/s (held at 1)
+to the fourth power, clamped, then slewed (`ParameterFilterLinearNode`: up 15, down 50 a second in the
+base). The speed is a `PhysicsNodeData`'s `Velocity`, the port the wind patch turns
+into mph with a ×2.23694 node, so m/s; this graph has no such node. Each Octane player's `Gain` is a product of, for its layer:
 
 | layer | decibels | by normalised rpm (dB) | by load |
 |-------|----------|------------------------|---------|

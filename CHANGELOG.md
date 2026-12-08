@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.139.0] - 2026-12-08
+
+### Changed
+
+- **The engine's overrun is softer at speed**: the engine load takes the car's speed as
+  Heat's engine patch adds it, half of (speed / 60 m/s)^4, so with the throttle shut the
+  decelerating layers ease off from -1 toward -0.5 as the car nears 60 m/s (134 mph),
+  and the accelerating ones come in under them.
+
 ## [0.138.0] - 2026-12-08
 
 ### Fixed

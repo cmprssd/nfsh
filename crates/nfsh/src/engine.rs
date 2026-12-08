@@ -23,6 +23,22 @@ const LEVEL: f32 = 0.5;
 const CONTROL: usize = 32;
 /// How fast the intake follows the throttle, as the patch's low-pass (Hz).
 const INTAKE_HZ: f32 = 10.0;
+/// The car's speed (m/s) at which the patch's speed term is full, and that term at full:
+/// half of (speed / 60) to the fourth power is added to the engine load.
+const LOAD_SPEED: f32 = 60.0;
+const LOAD_BY_SPEED: f32 = 0.5;
+
+/// The engine load the patch is given, -1 to 1, before it is slewed: the throttle when
+/// it is open, overrun (-1) when it is shut (decided by Claude, pending review: Heat's
+/// game code sets it), plus half of the car's speed `speed` (m/s, either way) over 60,
+/// held at 1, to the fourth power, as the patch adds it, so the overrun is softer at
+/// speed.
+fn load_target(throttle: f32, speed: f32) -> f32 {
+    let pedal = if throttle > 0.0 { throttle } else { -1.0 };
+    let by_speed = (speed.abs() / LOAD_SPEED).clamp(0.0, 1.0);
+    let by_speed = if by_speed.is_nan() { 0.0 } else { by_speed };
+    (pedal + LOAD_BY_SPEED * by_speed.powi(4)).clamp(-1.0, 1.0)
+}
 
 /// A read position in a recording, with the crossfade that follows a jump.
 #[derive(Debug, Clone, Copy, Default)]
@@ -180,6 +196,8 @@ pub struct Engine {
     load: f32,
     intake: f32,
     countdown: usize,
+    /// The car's speed, m/s, as last set.
+    speed: f32,
 }
 
 impl Engine {
@@ -239,12 +257,18 @@ impl Engine {
             load: -1.0,
             intake: 0.0,
             countdown: 0,
+            speed: 0.0,
         }
     }
 
     /// Starts the engine: the ignition plays.
     pub fn start(&mut self) {
         self.shots.ignite();
+    }
+
+    /// Sets the car's speed, m/s, which the engine load takes from the next render on.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed;
     }
 
     /// Sets Heat's exhaust customisation, 0 (stock, no pops) to 1: how often the car
@@ -300,9 +324,7 @@ impl Engine {
         } else {
             0.0
         };
-        // The engine load: the throttle when it is open, overrun (-1) when it is shut
-        // (decided by Claude, pending review: Heat's game code sets it).
-        let target = if throttle > 0.0 { throttle } else { -1.0 };
+        let target = load_target(throttle, self.speed);
         let dt = 1.0 / self.out_rate;
         let follow = 1.0 - (-dt / SMOOTHING).exp();
         let intake_follow = 1.0 - (-dt * std::f32::consts::TAU * INTAKE_HZ).exp();
@@ -499,6 +521,24 @@ mod tests {
         // Shut: overrun, load -1, the decelerating layer alone.
         let (a, d) = levels(&listen_at(&mut e, rpm, 0.0));
         assert!(d > 0.05 && a < d * 0.02, "{a} {d}");
+        // Shut at 60 m/s: load -0.5, a quarter against three quarters.
+        e.set_speed(60.0);
+        let (a, d) = levels(&listen_at(&mut e, rpm, 0.0));
+        assert!((d / a - 3.0).abs() < 0.3, "{a} {d}");
+    }
+
+    /// The patch's speed term: half of (speed / 60 m/s)^4, held at 60, added to the
+    /// pedal's load and clamped; nothing for a speed that isn't a number.
+    #[test]
+    fn the_load_takes_the_cars_speed() {
+        assert_eq!(load_target(0.0, 0.0), -1.0);
+        assert_eq!(load_target(0.0, 60.0), -0.5);
+        assert_eq!(load_target(0.0, -90.0), -0.5);
+        assert!((load_target(0.0, 30.0) - (-1.0 + 0.5 / 16.0)).abs() < 1e-6);
+        assert_eq!(load_target(0.5, 60.0), 1.0);
+        assert_eq!(load_target(1.0, 60.0), 1.0);
+        assert_eq!(load_target(0.0, f32::NAN), -1.0);
+        assert_eq!(load_target(0.0, f32::INFINITY), -0.5);
     }
 
     /// The GT-R's engine from the store `NFSH_STORE` points at: its mix's cycle (two
