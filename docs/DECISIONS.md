@@ -4451,3 +4451,35 @@ slowed the car, a spike strip once for two bursts; sentences played whole one af
 another with stale ones dropped, a line resampled to the output). Not heard live (no
 sound device opened unattended). Which spots each heat raises (the
 `TaggedRoadblockProviderEntityData` wiring) stays in the later file.
+
+## 2026-12-08: Roadblocks by heat group (decided by Claude, pending review)
+
+Which roadblock spots each heat raises now comes from Heat's wiring, not every spot
+from heat 1 (as "Roadblocks" had it). Heat isn't run: it is read from the level's
+roadblock schematics, the sub world `levels/mainlevel/roadblocks`' links and the
+escalation tables (FORMATS "Roadblocks").
+
+- **The data**: each of the 379 spots is fed by one `TaggedRoadblockProviderEntityData`
+  whose one `GroupTags` entry is `roadblockgrouptag_heat5` (154 spots), `_heat7` (81),
+  `_heat8` (27) or `_heat9` (117). Escalation entry *n* lists `heat1` to `heat<n>`, by
+  day and by night. So a heat 5 spot is rolled for from level 5, a heat 9 one at level 9
+  alone; below heat 5 no roadblock rises. The kind's chance is unchanged (night 0.1 or
+  0.2, day 0).
+- **The rule**: a spot is rolled for at a level whose entry lists its provider's tag.
+  That the entry's list gates its providers is our reading of the names (the escalation
+  logic isn't in the data read); the tags line up with the entries one to one, so it is
+  the simplest reading that uses them.
+- **Unwired**: a spot no provider feeds, or every spot when the wiring can't be read
+  (said on stderr), may rise at any level, as before; Heat's data has none. A provider
+  with several tags would take its first; none has more than one.
+- **The untagged provider** that links to the 13 tagged ones (fed from the sub world's
+  interface) is left out: it feeds no spot itself.
+- **`view --roadblock`** still raises every spot rolled for, at any heat, to look at
+  them.
+
+Checked: a store test (every spot wired; 154, 81, 27 and 117 spots in heat 5, 7, 8 and 9's
+groups, none below; each night and day level from 1 to 9 raising exactly the groups up
+to its own); unit tests (a group raised only at the levels listing it, by night or day,
+not past the table, an unwired spot at any level; a heat 5 spot certain by its chance
+left down at levels 1 and 4, raised at 5 and 6). Not driven live (no window opened
+unattended; a pursuit reaching heat 5 headless isn't scripted).

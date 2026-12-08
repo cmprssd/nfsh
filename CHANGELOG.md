@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.147.0] - 2026-12-08
+
+### Changed
+
+- **Roadblocks by heat, as Heat wires them**: each roadblock spot now rises only from
+  the heat its level wiring gives it: heat 5 for 154 of Palm City's 379 spots, heat 7
+  for 81, heat 8 for 27, heat 9 for 117. Below heat 5 the cops set up no roadblocks;
+  each heat from 5 on adds its own spots to those below.
+
 ## [0.146.0] - 2026-12-08
 
 ### Added

@@ -2867,9 +2867,19 @@ spots the level places, not where the player happens to be.
   default, set through its interface) per spot, and `TaggedRoadblockProviderEntityData`
   instances whose `GroupTags` name `gameplay/cops/gamemodes/roadblocks/
   roadblockgrouptag_heat<n>` (a `RoadblockGroupTag`, a `Name` and `TagHash` alone).
-  Which spots a provider feeds is wired through the layers' connections; not read.
+  The wiring is `levels/mainlevel/roadblocks`' (the `SubWorldData` placing every
+  roadblock layer) `LinkConnections`, ends by import instance GUID: each spot's logic
+  prefab links to its spatial prefab (the spot) and to its `OBBData`, the spot links to
+  the `OBBData` too, and one provider links to each logic prefab; read 2026-12-08
+  (`roadblock::groups`). Every spot has exactly one provider, each feeding provider one
+  tag: 154 spots `heat5`, 81 `heat7`, 27 `heat8`, 117 `heat9` (each layer's
+  schematic has providers for `heat5` and `heat9`, the city's, d2's and d3's one for
+  `heat7`, d4's one for `heat8`). An untagged provider in
+  the city's schematic links to the 13 tagged ones and is linked from the sub world's
+  interface; it feeds no spot itself.
 - **The chances**: each escalation entry (see "Heat") lists `GroupTags`, the heat group
-  tags up to its level (entry *n*: `heat1` to `heat<n>`, entry 9 all ten), and
+  tags up to its level (entry *n*: `heat1` to `heat<n>`, entry 9 all ten, by day as by
+  night; a spot rises at a level whose entry lists its provider's tag), and
   `StaticRoadblockSpawnProbability`, `SmashableRoadblockSpawnProbability`,
   `SpikestripRoadblockSpawnProbability`. By night: 1 for entry 0 (no pursuit), 0.1 for
   entries 1 to 4, 0.2 for 5 to 9, the same for the three kinds. By day: 0 throughout.
