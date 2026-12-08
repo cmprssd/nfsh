@@ -548,6 +548,9 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     if look.tint.w > 3.5 {
         return swatch(in.world, seen_normal(in.world, n), c.rgb, textureSample(damaged_diffuse, filtered, uv).rg);
     }
+    if look.tint.w > 2.5 {
+        return car_paint(in.world, seen_normal(in.world, n), c, in.vertex_colour, in.normal.y);
+    }
     return shade(in.world, n, albedo(c, in.vertex_colour), 1.0);
 }
 
@@ -560,6 +563,46 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
 // review).
 fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
     return sheen(world, n, 0.6 * c, saturate(m.r), saturate(m.g), 0.04);
+}
+
+// A car's paint (scene.rs, Shading::Livery) under its livery `c`, its vertex colour `v`
+// and its mesh normal's height `up`, as cs_pbr_carpaint_max's deferred program writes a
+// clean, dry car (FORMATS "Car materials"): three layers. Under them the colour, 0.98 ×
+// as much as clamp(green² × clamp(up + 1, 0.01, 1), 0.2, 1), diffused (its fifth
+// output); over it the flakes, a metal of base colour 0.6 × the colour, as much as the
+// paint's row (paint_metal) says, the livery taking that towards none as much as it
+// covers; on top the clear coat, a dielectric reflecting 4% × (green² ×
+// clamp(up + 1, 0.05, 1))² face on, all of it edge on (its smoothness 1). What the
+// flakes and the coat reflect is the sky's light from the mirrored direction; the
+// sun's highlight is left out, as on the glass. How Heat's lighting pass lights the
+// paint's layers isn't read (decided by Claude, pending review).
+fn car_paint(world: vec3<f32>, n: vec3<f32>, c: vec4<f32>, v: vec4<f32>, up: f32) -> vec4<f32> {
+    let colour = albedo(c, v);
+    let metal = mix(paint_metal(paint_row(v.r)), 0.0, c.a);
+    let k = v.g * v.g * clamp(up + 1.0, 0.05, 1.0);
+    let f0 = 0.04 * k * k;
+    let e = normalize(push.eye.xyz - world);
+    let coat = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(n, e)), 5.0);
+    emission += (metal * 0.6 * colour * (1.0 - coat) + coat) * ambient_of(world, reflect(-e, n));
+    let body = clamp(v.g * v.g * clamp(up + 1.0, 0.01, 1.0), 0.2, 1.0);
+    return lit(world, n, 0.98 * body * colour, 1.0);
+}
+
+// The row of the paint's type: the item's (look.cut.w) where the selector `s` is 0.99
+// or more, else the trim cell's (paint), the cells 16 a row as the program counts them.
+fn paint_row(s: f32) -> f32 {
+    let count = look.cut.z;
+    if s >= 0.99 || count < 1.0 {
+        return look.cut.w;
+    }
+    return floor(floor(s * count) / 16.0);
+}
+
+// How metal cs_pbr_carpaint_max makes a row's flakes: not at all on rows 0 and 17, else
+// fully (rows 4 and 15 take the paint normal array's alpha, 1 on the layers they read).
+fn paint_metal(row: f32) -> f32 {
+    let r = i32(row);
+    return select(1.0, 0.0, r == 0 || r == 17);
 }
 
 // A car's tyre (scene.rs, Shading::Tyre), its metal map's reflectance and smoothness

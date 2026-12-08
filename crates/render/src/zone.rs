@@ -142,7 +142,7 @@ struct Look {
     ground_map: [f32; 4],
     /// A cut-out draw's: the alpha under which a pixel is not drawn, and 1 in `y`
     /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind); in `z`
-    /// [`Shading::Livery`]'s trim swatches (0 for none).
+    /// [`Shading::Livery`]'s trim swatches (0 for none), and in `w` its paint's row.
     cut: [f32; 4],
     /// [`Shading::Parallax`]'s height (0 for none), steps face on and edge on, and
     /// neutral blue.
@@ -186,9 +186,14 @@ impl Look {
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],
             Shading::Tyre { colour } => look.tint = rgb(colour, 5.0),
-            Shading::Livery { paint, swatches } => {
+            Shading::Livery {
+                paint,
+                swatches,
+                row,
+            } => {
                 look.tint = rgb(paint, 3.0);
                 look.cut[2] = swatches;
+                look.cut[3] = row;
             }
             // The program cuts where alpha (0.76 + 0.24 noise) is under 0.585, the
             // noise a dither; at the noise's middle, alpha under 0.585 / 0.88.

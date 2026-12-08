@@ -1328,15 +1328,19 @@ fn dressed(
     let mut plan = scene::plan(meshes, mesh)?;
     let store = meshes.store();
     if let Some(shaders) = shaders {
+        let look = carshaders::Look {
+            paint: car.paint,
+            material: car.paint_material,
+            livery: car.livery,
+            window_tint: car.window_tint,
+        };
         for m in &mut plan.materials {
             let shader = m
                 .shader
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or("");
             let shader = shader.to_owned();
-            shaders.fill(m, &shader, car.paint, car.livery, car.window_tint, |name| {
-                carshaders::partition(store, name)
-            });
+            shaders.fill(m, &shader, &look, |name| carshaders::partition(store, name));
         }
     }
     scene::decode(plan, &mut store.entries()?, store, None)

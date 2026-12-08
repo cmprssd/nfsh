@@ -4102,3 +4102,28 @@ layout the 0.129.0 entry left as what remained.
   `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.133.0): the
   tyres go darker, with a soft sky sheen where they curve away; 2, 1,084 and 732
   pixels of 921,600 change, all on the tyres.
+
+## 2026-12-08: The paint's type
+
+- **The paint is drawn from `cs_pbr_carpaint_max`'s deferred program** (read from the
+  cars' shader database for behaviour, no original running): the paint's row
+  (⌊16 × the item's `Material`.x⌋, now read into `Ext_Carpaint_Material`; a trim
+  cell's row where the selector says trim) picks how metal its flakes are (none on
+  rows 0 and 17, else full; the GT-R's row 3 is full). Read literally (base colour
+  0.6 × the paint, metal 1, nothing diffused) the GT-R goes near black, so the
+  program's fifth output, 0.98 × the paint with the geometric normal, is taken as the
+  paint's diffuse colour under the flakes and a clear coat: diffused 0.98 × the paint
+  (× clamp(green² × …, 0.2, 1)), plus the flakes reflecting the sky at metal ×
+  0.6 × the paint, plus the coat reflecting 4% face on, all of it edge on
+  (Schlick's term, its smoothness 1). How Heat's lighting pass lights the paint (its
+  material 195) isn't read. Decided by Claude, pending review.
+- **Left out**: the flakes' normal map (`paintnormalarray`, each pixel's normal and
+  metal; layer 0's metal averages 0.75, taken as the row's 1), the smoothness the row
+  picks (0.6 on the GT-R; nfsh's sky reflection has no blur to take it), the view's
+  hue shift (y 0 on every car item: none), the wet coat, dirt, dust, damage and the
+  sun's highlight.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.134.0): the
+  GT-R's orange goes a little deeper, with the sky's sheen on its roof, bonnet and
+  boot lid and a lighter shaded flank; 625, 1,239 and 885 pixels of 921,600 change
+  by over 1%, all on the paint.
