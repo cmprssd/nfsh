@@ -1338,7 +1338,7 @@ A section (0xE0 bytes):
 | 0x18, 0x1C | triangle count, first index (in indices, from the start of the index buffer) |
 | 0x20, 0x24 | vertex offset (bytes from the start of the chunk), vertex count |
 | 0x28 | vertex stride (u8, the streams' strides added up), primitive type (u8, always 3: triangle lists), then two bytes not worked out |
-| 0x2C, 0x30 | a part count and a pointer, used by composite meshes |
+| 0x2C, 0x30 | on a composite mesh, the parts its vertices are on: a count (u32) and a pointer to that many u16 part indices (below) |
 | 0x40 | vertex elements: 16 slots of 4 bytes (usage, format, offset in its stream, stream); an empty slot is `00 00 FF 00` |
 | 0x80 | each stream's bytes per vertex, 16 × u16 |
 | 0xC0, 0xD0 | the section's bounds, as the header's |
@@ -1363,7 +1363,8 @@ Vertex elements seen (usage/format, bytes):
 | 0x1E | 0x0D (4 bytes) | a vertex colour, RGBA, a byte each: road lines are white (219 to 255) or yellow (255, 146, 19); on cracks and tyre marks only red varies, 0 to 255 (taken as their fade) |
 | 0x34 | 0x0D (4 bytes), 0x19 (8, on cars) | the tangent frame: the normal and tangent, packed (below) |
 | 0x06 | 0x08 (4 halves, 8) | a normal without a tangent, on sections without 0x34: x, y, z, then always 1 (below) |
-| 0x02-0x05, 0x07, 0x08, 0x1F, 0x2A, 0x33, 0xBC, 0xD0 | 0x0C, 0x0D (4 bytes), 0x13 (4), 0x17, 0x19 (8), 0x03, 0x08 | not worked out: a second set of lightmap coordinates is likely among them; 0x1F is a second four-byte colour on roads; 0x2A (3 floats, the third 0) runs 0 to 1 across a road piece |
+| 0x02 | 0x17 (4 bytes) | on a composite mesh, the part the vertex is on: the first byte is the part's index in the mesh, one its section lists; the rest 0 |
+| 0x03-0x05, 0x07, 0x08, 0x1F, 0x2A, 0x33, 0xBC, 0xD0 | 0x0C, 0x0D (4 bytes), 0x13 (4), 0x17, 0x19 (8), 0x03, 0x08 | not worked out: a second set of lightmap coordinates is likely among them; 0x1F is a second four-byte colour on roads; 0x2A (3 floats, the third 0) runs 0 to 1 across a road piece |
 
 **The tangent frame** (0x34; worked out on 2026-11-01 from the meshes' faces and the
 vertex programs that read it) is four bytes. The fourth is flags: bit 0, the sign of
@@ -2576,6 +2577,19 @@ route sends' amplitudes (parameters defaulting to 1) and the mixer send.
 The recordings are EA-XAS v1 at 48,000 Hz, the `_st` ones in two channels: each data
 block's 76-byte frames come one channel at a time (left frame 0, right frame 0, left
 frame 1, ...), each channel decoded on its own; nfsh mixes them to one.
+
+**Its parts** (worked out 2026-12-08 from the mesh and its blueprint): its mesh is
+composite (kind 2), each vertex on one of seven parts (element 0x02): 0 the body, 1 and
+3 the main rotor's hub (identical; the blurred disc is on 1, the slow-motion blades on
+3), 2 its blades, 4 a small piece at the origin, 5 the tail rotor's blur and 6 its
+blades, the last two modelled at the origin in the plane of y and z. The blueprint's
+`PartComponentData`s place them: each has a `Transform` and a `HealthStates` entry
+whose `HealthStateData.PartIndex` is the mesh part (its `ServerIndex` less one; its
+`ClientIndex` differs); parts 5 and 6 are moved to the tail's end, (0, 1.685, -9.285)
+and (0, 1.671, -9.285), the rest stay where modelled. A looping one-second
+`TimelineEntityData` (`EndRule_Loop`, `AutoPlay`) holds a `KeyedTransformLayerData`
+turning about y (`TransformComponents_RotationY`, local additive) by a `CurveData` from
+0 at 0 s to 560 at 1 s, with flat tangents: taken as the main rotor's 560° a second.
 
 ## Races
 

@@ -675,6 +675,32 @@ pub struct Model {
 }
 
 impl Model {
+    /// Takes out of this model the triangles on the composite mesh parts `keep` takes
+    /// ([`frostbite::mesh::Geometry::of_parts`]), as a model of their own with the same
+    /// switches, to be placed apart (a helicopter's rotors); sections left empty go.
+    pub fn take_parts(&mut self, keep: impl Fn(u16) -> bool) -> Model {
+        let mut taken = Vec::new();
+        for s in &mut self.sections {
+            let part = s.geometry.of_parts(&keep);
+            if !part.indices.is_empty() {
+                s.geometry = s.geometry.of_parts(|p| !keep(p));
+                taken.push(Section {
+                    lod: s.lod,
+                    geometry: part,
+                    texture: s.texture,
+                    layers: s.layers,
+                    normal_map: s.normal_map,
+                    shading: s.shading,
+                });
+            }
+        }
+        self.sections.retain(|s| !s.geometry.indices.is_empty());
+        Model {
+            sections: taken,
+            switches: self.switches,
+        }
+    }
+
     /// Sections drawn at any distance, however small: one LOD, no switches.
     pub fn whole(sections: Vec<Section>) -> Self {
         Self {
@@ -1277,9 +1303,9 @@ pub fn decode(
 /// blurs, which nfsh doesn't draw: the main rotor's blurred disc (`RotorBlurred_*`), a
 /// square whose colour map's alpha makes it a see-through disc, drawn opaque by nfsh's
 /// car shading (a dark square over the helicopter); the tail rotor's
-/// (`TailRotorBlurred_*`), modelled at the mesh's origin for a bone to carry to the
-/// tail, which isn't read; and the slow-motion blades (`RotorSlowmotionBlur_*`). The
-/// blades modelled in its parts are drawn, still (decided by Claude, pending review).
+/// (`TailRotorBlurred_*`), likewise; and the slow-motion blades
+/// (`RotorSlowmotionBlur_*`). The blades modelled in its parts are drawn, turning
+/// (`heli.rs`; decided by Claude, pending review).
 pub fn rotor_blur(section: &str) -> bool {
     let s = section.to_ascii_lowercase();
     ["rotorblurred", "tailrotorblurred", "rotorslowmotionblur"]
@@ -1414,6 +1440,30 @@ mod tests {
         let mut transform = Transform::IDENTITY;
         transform.trans = [x, 0.0, 0.0];
         Placement { mesh, transform }
+    }
+
+    #[test]
+    fn a_models_parts_are_taken_out_to_be_placed_apart() {
+        let two = Section {
+            geometry: Geometry {
+                positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [9.0; 3]],
+                indices: vec![0, 1, 2, 3, 1, 2],
+                parts: Some(vec![0, 0, 0, 6]),
+                ..Geometry::default()
+            },
+            lod: 1,
+            ..Section::default()
+        };
+        let mut model = Model::whole(vec![two, triangle()]);
+        let tail = model.take_parts(|p| p == 6);
+        assert_eq!(tail.sections.len(), 1);
+        assert_eq!(tail.sections[0].lod, 1);
+        assert_eq!(tail.sections[0].geometry.positions[0], [9.0; 3]);
+        assert_eq!(model.sections.len(), 2);
+        assert_eq!(model.sections[0].geometry.indices, vec![0, 1, 2]);
+        // Nothing on a part: nothing taken, nothing lost.
+        assert!(model.take_parts(|p| p == 3).sections.is_empty());
+        assert_eq!(model.sections.len(), 2);
     }
 
     fn triangle() -> Section {

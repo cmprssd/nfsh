@@ -49,6 +49,9 @@ pub const TANGENT_FRAME: u8 = 0x34;
 /// A normal alone, as four halves (the fourth always 1), on meshes without a
 /// [`TANGENT_FRAME`]: cables and vegetation (see `docs/FORMATS.md`).
 pub const NORMAL: u8 = 0x06;
+/// On a composite mesh, the part each vertex is on: the first of four bytes, the
+/// part's index in the mesh (one of its section's [`Section::parts`]).
+pub const PART_INDEX: u8 = 0x02;
 
 /// Vertex element formats read so far, with their sizes.
 pub const FLOAT2: u8 = 0x02;
@@ -103,6 +106,8 @@ pub struct Section {
     /// The low byte of the word after the vertex count: the strides' sum.
     pub stride: u8,
     pub bounds: Bounds,
+    /// On a composite mesh, the parts the section's vertices are on ([`PART_INDEX`]).
+    pub parts: Vec<u16>,
 }
 
 impl Section {
@@ -158,6 +163,48 @@ pub struct Geometry {
     pub normals: Option<Vec<[f32; 3]>>,
     /// Three a triangle, counting from the section's first vertex.
     pub indices: Vec<u32>,
+    /// On a composite mesh, the part each vertex is on ([`PART_INDEX`]).
+    pub parts: Option<Vec<u16>>,
+}
+
+impl Geometry {
+    /// The triangles on the parts `keep` takes (by their first vertex's part), with
+    /// only the vertices they use; a geometry without parts is all on part 0.
+    pub fn of_parts(&self, keep: impl Fn(u16) -> bool) -> Geometry {
+        let part =
+            |v: u32| (self.parts.as_ref()).map_or(0, |p| p.get(v as usize).copied().unwrap_or(0));
+        let mut new = vec![u32::MAX; self.positions.len()];
+        let mut used = Vec::new();
+        let mut indices = Vec::new();
+        for t in self.indices.as_chunks::<3>().0 {
+            if !keep(part(t[0])) || t.iter().any(|&v| v as usize >= new.len()) {
+                continue;
+            }
+            for &v in t {
+                if new[v as usize] == u32::MAX {
+                    new[v as usize] = used.len() as u32;
+                    used.push(v as usize);
+                }
+                indices.push(new[v as usize]);
+            }
+        }
+        fn pick<T: Clone>(all: &Option<Vec<T>>, used: &[usize]) -> Option<Vec<T>> {
+            let all = all.as_ref()?;
+            used.iter().map(|&v| all.get(v).cloned()).collect()
+        }
+        Geometry {
+            positions: used.iter().map(|&v| self.positions[v]).collect(),
+            uvs: pick(&self.uvs, &used),
+            colours: pick(&self.colours, &used),
+            uvs2: pick(&self.uvs2, &used),
+            colours2: pick(&self.colours2, &used),
+            uvs3: pick(&self.uvs3, &used),
+            frames: pick(&self.frames, &used),
+            normals: pick(&self.normals, &used),
+            indices,
+            parts: pick(&self.parts, &used),
+        }
+    }
 }
 
 /// A vertex's tangent frame, in the mesh's space.
@@ -306,6 +353,12 @@ impl Lod {
             _ => None,
         };
         let (uvs, colours) = (uvs(TEXCOORD0)?, colours(COLOUR0)?);
+        let parts = match section.element(PART_INDEX) {
+            Some(p) if !section.parts.is_empty() => {
+                Some(self.attribute(section, p, data, |v| v.first().map(|&b| u16::from(b)))?)
+            }
+            _ => None,
+        };
 
         let width = usize::from(self.index_width);
         let count = u64::from(section.triangles) * 3;
@@ -352,6 +405,7 @@ impl Lod {
             frames,
             normals,
             indices,
+            parts,
         })
     }
 
@@ -624,6 +678,17 @@ fn read_section(data: &[u8], pos: u64) -> Result<Section> {
     let vertex_offset = r.u32_le()?;
     let vertices = r.u32_le()?;
     let stride = r.u8()?;
+    let mut r = Reader::at(record, 0x2C)?;
+    let part_count = r.u32_le()?;
+    let parts_at = r.u64_le()?;
+    let parts = match (part_count, usize::try_from(parts_at)) {
+        (0, _) => Vec::new(),
+        (n, Ok(at)) if n <= 256 => {
+            let mut r = Reader::at(data, at)?;
+            (0..n).map(|_| r.u16_le()).collect::<Result<_>>()?
+        }
+        _ => bail!("section {name}: {part_count} parts at {parts_at:#x}"),
+    };
     let mut r = Reader::at(record, 0x40)?;
     let mut elements = Vec::new();
     for _ in 0..ELEMENTS {
@@ -657,6 +722,7 @@ fn read_section(data: &[u8], pos: u64) -> Result<Section> {
         strides,
         stride,
         bounds,
+        parts,
     })
 }
 
@@ -871,6 +937,34 @@ impl StoredChunk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_composite_geometry_splits_by_part() {
+        // Two triangles on part 0 and 2, sharing vertex 2; the second triangle's
+        // part is its first vertex's.
+        let g = Geometry {
+            positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [5.0, 5.0, 5.0]],
+            uvs: Some(vec![[0.0; 2], [0.1; 2], [0.2; 2], [0.3; 2]]),
+            indices: vec![0, 1, 2, 3, 2, 1],
+            parts: Some(vec![0, 0, 0, 2]),
+            ..Geometry::default()
+        };
+        let blades = g.of_parts(|p| p == 2);
+        assert_eq!(blades.indices, vec![0, 1, 2]);
+        assert_eq!(
+            blades.positions,
+            vec![[5.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
+        );
+        assert_eq!(blades.uvs, Some(vec![[0.3; 2], [0.2; 2], [0.1; 2]]));
+        assert_eq!(blades.parts, Some(vec![2, 0, 0]));
+        assert_eq!(blades.frames, None);
+        let body = g.of_parts(|p| p != 2);
+        assert_eq!((body.indices, body.positions.len()), (vec![0, 1, 2], 3));
+        // Without parts it is all part 0.
+        let plain = Geometry { parts: None, ..g };
+        assert!(plain.of_parts(|p| p == 2).indices.is_empty());
+        assert_eq!(plain.of_parts(|p| p == 0).indices.len(), 6);
+    }
     use std::collections::{BTreeMap, HashSet};
     use std::path::Path;
 

@@ -4295,3 +4295,29 @@ Heat isn't run; what the data doesn't say is ruled here.
   with the beam off, shows the car and road lit from behind (up to 57 of 255 brighter)
   by the helicopter flying in 80 m off at the countdown's end. Not seen live (no
   window opened unattended).
+
+## 2026-12-08: The helicopter's rotors turn (decided by Claude, pending review)
+
+- **Which parts**: its mesh is composite, each vertex on a part (FORMATS "The
+  helicopter", "Its parts"). The main rotor's hub and blades (parts 1 to 3) and the tail
+  rotor's blades (6) are taken out of the model and drawn as two pieces of their own;
+  the body and the rest stay one. Each piece goes where the blueprint's
+  `PartComponentData` places its part: the tail rotor, modelled at the origin, now sits
+  at the tail's end instead of inside the cabin.
+- **About what**: no bone or pivot is read; each rotor turns about the middle of its
+  own vertices' box, on the box's thinnest side (the main rotor about its up, through
+  the mast; the tail rotor about its side).
+- **How fast**: the main rotor at 560° a second, the rise of the blueprint's looping
+  one-second `RotationY` curve (its flat tangents and the 200° jump at each loop are
+  not copied: it turns steadily); the tail rotor five times as fast (Heat's data gives
+  it no rate; a real tail rotor turns about five times as fast as the main one). Both
+  turn while the helicopter flies, and stand still when it is parked.
+- **Still left out**: the blurred discs and slow-motion blades (shading their alpha is a
+  later task), and the livery.
+- **Checked**: unit tests of the split by part (`mesh.rs`), of a rotor's axis and hub
+  and its turning about them, and of the rotors turning only while it flies
+  (`heli.rs`); `nfsh mesh` lists the helicopter's parts as above. Two headless
+  `--drive --car car_nissan_gtr_2017 --race d7_circuitrace_01 --cop --night` shots on
+  zone 544 (a save at 120,000 heat, `--camera 5440,80,-640,-20,6`), one built with the
+  rotors held still, show the same body with its blades at another angle, and the tail
+  rotor on the tail. Not seen live (no window opened unattended).

@@ -749,6 +749,84 @@ pub fn searchlight(store: &Store, folder: &str, car: &str) -> Result<Option<Ligh
     crate::lights::searchlight(&Partition::parse(&data)?)
 }
 
+/// A composite mesh's part number and where its blueprint places it.
+pub type PlacedPart = (u16, Transform);
+
+/// The parts of the vehicle `car` in its model's `folder` (the police helicopter's
+/// composite mesh) and how fast its rotor turns: [`placed_parts`] and [`rotor_spin`]
+/// of its blueprint.
+pub fn parts(store: &Store, folder: &str, car: &str) -> Result<(Vec<PlacedPart>, Option<f32>)> {
+    let (folder, car) = (folder.to_lowercase(), car.to_lowercase());
+    let data = player(store, &folder, &car, "")?;
+    let p = Partition::parse(&data)?;
+    Ok((placed_parts(&p)?, rotor_spin(&p)?))
+}
+
+/// Where a blueprint places its composite mesh's parts: each `PartComponentData`'s
+/// `Transform`, by the part its health states name (`HealthStateData`'s `PartIndex`,
+/// the part a vertex carries, [`crate::mesh::PART_INDEX`]).
+pub fn placed_parts(p: &Partition) -> Result<Vec<PlacedPart>> {
+    let mut out = Vec::new();
+    for o in p.instances.iter().map(|i| p.object(i)) {
+        if p.type_name(o.type_index) != "PartComponentData" {
+            continue;
+        }
+        let at = transform(p, field(p, o, "Transform")?)?;
+        for state in elements(p, o, "HealthStates")? {
+            let Value::Class(Ref::Internal(k)) = state else {
+                continue;
+            };
+            let Some(h) = p.instances.get(k).map(|x| p.object(x)) else {
+                continue;
+            };
+            let part = match field(p, h, "PartIndex")? {
+                Some(Value::Int(n)) => u16::try_from(n).ok(),
+                Some(Value::UInt(n)) => u16::try_from(n).ok(),
+                _ => None,
+            };
+            out.extend(part.map(|n| (n, at)));
+        }
+    }
+    Ok(out)
+}
+
+/// How fast a blueprint's rotor turns, degrees a second: the rise over its time of
+/// the first `RotationY` curve of a `KeyedTransformLayerData` that rises (the police
+/// helicopter's, 0 to 560 in its looping timeline's one second); `None` without one.
+pub fn rotor_spin(p: &Partition) -> Result<Option<f32>> {
+    let internal = |o, name| match field(p, o, name) {
+        Ok(Some(Value::Class(Ref::Internal(k)))) => p.instances.get(k).map(|x| p.object(x)),
+        _ => None,
+    };
+    let floats = |o, name| -> Vec<f32> {
+        (elements(p, o, name).unwrap_or_default().into_iter())
+            .filter_map(|v| match v {
+                Value::Float32(x) => Some(x),
+                _ => None,
+            })
+            .collect()
+    };
+    for o in p.instances.iter().map(|i| p.object(i)) {
+        if p.type_name(o.type_index) != "KeyedTransformLayerData" {
+            continue;
+        }
+        let Some(curve) = internal(o, "RotationY").and_then(|t| internal(t, "CurveData")) else {
+            continue;
+        };
+        let (time, value) = (floats(curve, "Time"), floats(curve, "Value"));
+        let (Some(t0), Some(t1), Some(v0), Some(v1)) =
+            (time.first(), time.last(), value.first(), value.last())
+        else {
+            continue;
+        };
+        let rate = (v1 - v0) / (t1 - t0);
+        if time.len() == value.len() && t1 > t0 && rate.is_finite() && rate != 0.0 {
+            return Ok(Some(rate));
+        }
+    }
+    Ok(None)
+}
+
 /// Reads the car `car` (e.g. [`DEFAULT_CAR`]) from `store`, a model of its own.
 pub fn read(store: &Store, car: &str) -> Result<Car> {
     read_in(store, car, car)
@@ -1158,6 +1236,19 @@ mod tests {
         // A car has none.
         let (f, c) = (DEFAULT_CAR, DEFAULT_CAR);
         assert_eq!(searchlight(&store, f, c).unwrap(), None);
+        // Its seven parts, the tail rotor's moved to the tail's end; its rotor's rate.
+        let (placed, spin) = parts(&store, folder, model).unwrap();
+        let mut indices: Vec<u16> = placed.iter().map(|p| p.0).collect();
+        indices.sort();
+        assert_eq!(indices, (0..7).collect::<Vec<u16>>());
+        let tail = placed.iter().find(|p| p.0 == 6).unwrap().1.trans;
+        assert!(
+            (tail[1] - 1.671).abs() < 1e-3 && (tail[2] + 9.285).abs() < 1e-3,
+            "{tail:?}"
+        );
+        let body = placed.iter().find(|p| p.0 == 0).unwrap().1;
+        assert_eq!(body.trans, [0.0; 3]);
+        assert_eq!(spin, Some(560.0));
     }
 
     #[test]

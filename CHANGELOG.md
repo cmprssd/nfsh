@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.143.0] - 2026-12-08
+
+### Added
+
+- **The police helicopter's rotors turn**: while it flies, its main rotor turns at
+  560° a second (its own timeline's rate) and its tail rotor five times as fast.
+- **Composite mesh parts**: each vertex's part is read (`nfsh mesh` lists them), so a
+  mesh's parts can be drawn apart.
+
+### Fixed
+
+- The helicopter's tail rotor is drawn on its tail, where its blueprint places it,
+  not inside the cabin.
+
 ## [0.142.0] - 2026-12-08
 
 ### Added
