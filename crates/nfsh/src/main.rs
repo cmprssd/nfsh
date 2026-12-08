@@ -28,6 +28,7 @@ mod pursuit;
 mod race;
 mod replay;
 mod roadblock;
+mod rotor;
 mod setup;
 mod shots;
 mod sirens;

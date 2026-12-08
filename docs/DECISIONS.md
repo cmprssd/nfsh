@@ -4241,3 +4241,28 @@ Heat isn't run; what the data doesn't say is ruled here.
   zone 544 with a save carrying 120,000 heat (`NFSH_SAVE`) and `--camera
   5440,80,-640,-20,6` shows it flying in behind the player, its blades drawn. Not
   driven live (no window opened unattended).
+
+## 2026-12-08: The helicopter's sound (decided by Claude, pending review)
+
+- **What plays**: the helicopter's own patch, read as the sirens' is (FORMATS "The
+  helicopter"): its eight loops at their trims, distance curves, facing weights, pulses
+  and pitches, the 1.5 s fades, the -8 dB settle after 10 s, the output's attenuation
+  curve and the low-pass by distance, with the configuration's values over the graph's.
+  It sounds while the helicopter flies (following, and climbing away after the pursuit)
+  and fades out once it is parked.
+- **Simple rules where the data is unread**: the LFOs, which name no waveform, are sines;
+  the game input that quietens the wash and closes the low-pass (hash 3587014963, not
+  traced to its source) stays at its default 0; `TowardsListenerAngle` is the angle
+  between the helicopter's flat heading and the line to the player; the speed its
+  pitches follow is its own; the Doppler shift is the sirens' (the configuration's
+  `DopplerFactor` 1); the level sits under the engine's by the graph's `Loudness` (82
+  against 88), as the sirens' does. Heard mono, as the rest of nfsh's sound, with no
+  panning, and the tweet, trimmed to -100 dB, is not decoded.
+- **Stereo EA-XAS**: the `_st` recordings are two-channel; their frames were read as
+  coming one channel at a time, and the store test checks each decodes to sound, not
+  noise (its sample-to-sample step against its level).
+- **Checked**: unit tests of the renderer (silent parked, the fade in and out, quieter
+  far, the settle, nonsense cues finite), of the helicopter's cue (`drive.rs`: off
+  parked, on at its place 39 m off and 40° off its heading, on while leaving), and the
+  store tests read the patch and play Heat's helicopter at 40 and 400 m. Not heard live
+  (no window or sound device opened unattended).

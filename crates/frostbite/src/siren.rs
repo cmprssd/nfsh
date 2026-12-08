@@ -119,7 +119,7 @@ impl SirenPatch {
         let patch = Patch::read(store, GRAPH, &config)?;
         let graph = part(GRAPH, &mut entries)?;
         let graph = Partition::parse(&graph)?;
-        let attenuation = attenuation(store, &mut entries, &graph)?;
+        let attenuation = attenuation(store, &mut entries, &graph, GRAPH, &["ConeOutputNodeData"])?;
         let loudness = match graph.instances.first() {
             Some(root) => number(field(&graph, graph.object(root), "Loudness")?),
             None => None,
@@ -153,33 +153,35 @@ impl SirenPatch {
     }
 }
 
-/// The attenuation curve of `graph`'s output (its `ConeOutputNodeData`), read from the
-/// curve collection it imports.
-fn attenuation(
+/// The attenuation curve of `graph`'s (named `name`) first output of one of the
+/// `types`, read from the curve collection it imports.
+pub(crate) fn attenuation(
     store: &Store,
     entries: &mut crate::store::Entries,
     graph: &Partition,
+    name: &str,
+    types: &[&str],
 ) -> Result<FloatCurve> {
     let output = graph
         .instances
         .iter()
-        .find(|i| graph.type_name(i.type_index) == "ConeOutputNodeData");
+        .find(|i| types.contains(&graph.type_name(i.type_index).as_str()));
     let Some(output) = output else {
-        bail!("{GRAPH}: no output node");
+        bail!("{name}: no output node");
     };
     let Some(Value::Class(Ref::Import(i))) =
         field(graph, graph.object(output), "AttenuationCurve")?
     else {
-        bail!("{GRAPH}: the output has no attenuation curve");
+        bail!("{name}: the output has no attenuation curve");
     };
     let Some(&imp) = graph.imports.get(i) else {
-        bail!("{GRAPH}: attenuation curve import {i} missing");
+        bail!("{name}: attenuation curve import {i} missing");
     };
     let Some(at) = store.partitions(&imp.partition)?.next() else {
-        bail!("{GRAPH}: the attenuation curves' partition is not in the store");
+        bail!("{name}: the attenuation curves' partition is not in the store");
     };
     let Some((_, asset)) = store.ebx_at(at) else {
-        bail!("{GRAPH}: the attenuation curves' partition is not in the store");
+        bail!("{name}: the attenuation curves' partition is not in the store");
     };
     let data = entries.read(asset.location)?;
     let q = Partition::parse(&data)?;

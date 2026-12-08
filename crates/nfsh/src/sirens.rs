@@ -33,10 +33,10 @@ pub struct SirenCue {
 /// The engine's graph's loudness, which the engine's level is set at: a patch this
 /// many decibels quieter plays that much under it (the siren's graph is 82, the
 /// engine's `nfs20_engineexhaust` 88).
-const ENGINE_LOUDNESS: f32 = 88.0;
+pub(crate) const ENGINE_LOUDNESS: f32 = 88.0;
 /// The engine's level before its limiter (`engine::LEVEL`): a recording at full
 /// scale and 0 dB.
-const ENGINE_LEVEL: f32 = 0.5;
+pub(crate) const ENGINE_LEVEL: f32 = 0.5;
 /// The low-pass by distance, from the cops' `VehicleAudioDistancing`: open (24 kHz)
 /// up to the first distance, closed to the far cutoff (between its far minimum and
 /// maximum, 800 and 1,200 Hz) at its `DspMaxDistance`, falling evenly in octaves
@@ -50,7 +50,7 @@ const SOUND: f32 = 343.0;
 const SPEED_HZ: f32 = 1.0;
 /// Seconds a siren's gain and pitch take to move two thirds of the way to a new value:
 /// the frame loop's cues come a frame apart.
-const SMOOTHING: f32 = 0.05;
+pub(crate) const SMOOTHING: f32 = 0.05;
 /// A cue not heard of for this many seconds is forgotten.
 const FORGET: f32 = 1.0;
 
@@ -73,7 +73,7 @@ pub fn doppler(closing: f32) -> f32 {
 
 /// Sample `pos` of the loop `w`, between two samples linearly, its last sample
 /// running into its first.
-fn looped_at(w: &[i16], pos: f64) -> f32 {
+pub(crate) fn looped_at(w: &[i16], pos: f64) -> f32 {
     let i = pos as usize;
     if pos.is_nan() || pos < 0.0 || i >= w.len() {
         return 0.0;

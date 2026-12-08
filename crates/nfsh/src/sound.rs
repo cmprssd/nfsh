@@ -1,8 +1,8 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
-//! blows, wind and scrape ([`Effects`]) and the chasing cops' sirens ([`Sirens`]) where
-//! they could be read, on the system's default output. The frame loop only sets atomics
+//! blows, wind and scrape ([`Effects`]), the chasing cops' sirens ([`Sirens`]) and the
+//! police helicopter ([`Rotor`]) where they could be read, on the system's default output. The frame loop only sets atomics
 //! (rpm, throttle, the skid, the speed, the strongest blow and scrape since the last
-//! buffer) and the sirens' latest cues, which the sound thread takes without waiting;
+//! buffer) and the sirens' and helicopter's latest cues, which the sound thread takes without waiting;
 //! the device's own thread renders. With no device the car drives in silence.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,6 +13,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
+use crate::rotor::{Rotor, RotorCue};
 use crate::sirens::{SirenCue, Sirens};
 
 /// What the frame loop tells the sound thread, as f32 bits: the rpm and throttle, the
@@ -31,6 +32,8 @@ struct Controls {
     scrape: AtomicU32,
     /// The sirens' cues, newest last set; none since the sound thread took them.
     cues: Mutex<Option<Vec<SirenCue>>>,
+    /// The helicopter's cue, the same way.
+    rotor: Mutex<Option<RotorCue>>,
 }
 
 fn load(a: &AtomicU32) -> f32 {
@@ -43,6 +46,7 @@ struct Fill {
     engine: Engine,
     effects: Option<Effects>,
     sirens: Option<Sirens>,
+    rotor: Option<Rotor>,
     controls: Arc<Controls>,
     mono: Vec<f32>,
 }
@@ -76,12 +80,23 @@ impl Fill {
             }
             s.render(&mut self.mono);
         }
+        if let Some(r) = &mut self.rotor {
+            if let Ok(mut cue) = c.rotor.try_lock()
+                && let Some(cue) = cue.take()
+            {
+                r.cue(cue);
+            }
+            r.render(&mut self.mono);
+        }
         for s in &mut self.mono {
             *s = s.clamp(-1.0, 1.0);
         }
         &self.mono
     }
 }
+
+/// What a speaker plays: the engine, and the effects, sirens and helicopter if read.
+pub type Voices = (Engine, Option<Effects>, Option<Sirens>, Option<Rotor>);
 
 /// The engine playing on the default output. Dropping it stops the sound.
 pub struct Speaker {
@@ -90,21 +105,20 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// Opens the default output and plays the engine, and the effects and sirens if
-    /// any, that `make` builds for its rate.
-    pub fn open(
-        make: impl FnOnce(u32) -> (Engine, Option<Effects>, Option<Sirens>),
-    ) -> Result<Self, String> {
+    /// Opens the default output and plays the engine, and the effects, sirens and
+    /// helicopter if any, that `make` builds for its rate.
+    pub fn open(make: impl FnOnce(u32) -> Voices) -> Result<Self, String> {
         let device = (cpal::default_host().default_output_device()).ok_or("no sound output")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
-        let (engine, effects, sirens) = make(config.sample_rate);
+        let (engine, effects, sirens, rotor) = make(config.sample_rate);
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
             effects,
             sirens,
+            rotor,
             controls: Arc::clone(&controls),
             mono: Vec::new(),
         };
@@ -153,6 +167,13 @@ impl Speaker {
     pub fn sirens(&self, cues: Vec<SirenCue>) {
         if let Ok(mut at) = self.controls.cues.lock() {
             *at = Some(cues);
+        }
+    }
+
+    /// The helicopter as the frame loop sees it now, for the sound thread's next buffer.
+    pub fn rotor(&self, cue: RotorCue) {
+        if let Ok(mut at) = self.controls.rotor.lock() {
+            *at = Some(cue);
         }
     }
 
