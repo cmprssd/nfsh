@@ -201,6 +201,8 @@ pub struct Cops {
     pub ids: Vec<usize>,
     /// The roadblocks raised ahead of the player ([`Driving::add_roadblocks`]).
     pub roadblocks: Option<Box<crate::roadblock::Roadblocks>>,
+    /// The helicopter, placed when a level sends it ([`crate::heli`]).
+    pub helicopter: Option<Box<crate::heli::Helicopter>>,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -513,7 +515,14 @@ impl Driving {
             wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
         };
+        if (cops.escalation.as_ref()).is_some_and(|e| e.sends_helicopter(night)) {
+            match crate::heli::Helicopter::place(store, scene, self.car.position) {
+                Ok(h) => cops.helicopter = Some(Box::new(h)),
+                Err(e) => eprintln!("pursuit: no helicopter ({e})"),
+            }
+        }
         let joined = cops.reinforce(&self.car, true);
         // Parked where the scene first draws them, out of sight.
         for (i, instance, _) in cops.instances() {
@@ -1170,6 +1179,13 @@ impl Cops {
         }
         self.reinforce(target, false);
         let over = self.pursuit.over();
+        let wanted = (self.escalation.as_ref())
+            .is_some_and(|e| e.helicopter(self.pursuit.score, self.night));
+        if let Some(h) = &mut self.helicopter
+            && let Some(line) = h.tick(target, wanted, over)
+        {
+            eprintln!("{line}");
+        }
         self.wear.resize(self.cars.len(), Wear::default());
         let mut wrecked = Vec::new();
         let chasing = &mut self.cars[..self.chasing];
@@ -1313,13 +1329,16 @@ impl Cops {
         if let Some(r) = &self.roadblocks {
             out.extend(r.instances());
         }
+        if let Some(h) = &self.helicopter {
+            out.extend(h.instances());
+        }
         out
     }
 }
 
 /// The model of `mesh`, one of `car`'s, its materials filled in from `shaders` with
 /// the car's paint, livery and window tint where given.
-fn dressed(
+pub(crate) fn dressed(
     meshes: &mut Meshes,
     mesh: &frostbite::level::Mesh,
     shaders: Option<&mut carshaders::Shaders>,
@@ -3778,6 +3797,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -3819,6 +3839,82 @@ pub(crate) mod tests {
         assert_eq!(alone.reinforce(&driving().car, true), 1);
     }
 
+    /// The helicopter joins when the level that sends it is reached, follows above
+    /// and behind the player, and leaves once the pursuit is over.
+    #[test]
+    fn the_helicopter_joins_at_its_level_and_follows() {
+        use crate::heli::{self, Helicopter};
+        use frostbite::heat::Chaser;
+        let chaser = |tag: &str| Chaser {
+            tag: tag.into(),
+            count: 1,
+        };
+        let cv = chaser("cop_crownvic_night_vehicletag");
+        let table = vec![
+            vec![],
+            vec![cv.clone()],
+            vec![chaser("helicoptervehicletag"), cv],
+        ];
+        let escalation = Escalation {
+            thresholds: vec![0, 117_550],
+            day: table.clone(),
+            night: table,
+            day_waves: Vec::new(),
+            night_waves: Vec::new(),
+        };
+        let mut cops = Cops {
+            cars: vec![("t".to_string(), still())],
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: Some(escalation),
+            night: true,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            roadblocks: None,
+            helicopter: Some(Box::new(Helicopter::bare())),
+        };
+        let mut player = still();
+        let tick = |cops: &mut Cops, player: &mut Driving| {
+            let meeting = Meeting {
+                car: &mut player.car,
+                body: &player.body,
+                handling: &player.handling,
+            };
+            cops.tick(meeting, &mut None);
+        };
+        let flying = |cops: &Cops| {
+            (cops.helicopter.as_ref()).is_some_and(|h| h.state != heli::State::Parked)
+        };
+        cops.reinforce(&player.car, true);
+        tick(&mut cops, &mut player);
+        assert!(!flying(&cops), "not at heat 1");
+        cops.pursuit.score = 117_550;
+        tick(&mut cops, &mut player);
+        assert!(flying(&cops), "sent at its level");
+        for _ in 0..(15.0 / TICK) as usize {
+            tick(&mut cops, &mut player);
+        }
+        let h = cops.helicopter.as_ref().unwrap();
+        let to = Helicopter::place_by(&player.car);
+        assert!(
+            pursuit::distance(h.position, to) < 2.0,
+            "{:?} to {to:?}",
+            h.position
+        );
+        assert!(h.position[1] > player.car.position[1] + heli::ABOVE - 1.0);
+        // It leaves with the pursuit over.
+        cops.pursuit.phase = pursuit::Phase::Busted;
+        tick(&mut cops, &mut player);
+        assert_eq!(
+            cops.helicopter.as_ref().unwrap().state,
+            heli::State::Departing(heli::DEPARTING_TIME)
+        );
+    }
+
     #[test]
     fn a_wave_of_cops_joins_every_time_between_waves() {
         use frostbite::heat::{Chaser, Wave};
@@ -3855,6 +3951,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
         };
         let mut player = driving();
         let mut tick = |cops: &mut Cops| {
@@ -3946,6 +4043,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
         };
         let player = still().car;
         assert_eq!(cops.reinforce(&player, true), 2);
@@ -3977,6 +4075,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
         };
         let mut player = still();
         let mut tick = |cops: &mut Cops, touching: bool| {
@@ -4064,6 +4163,7 @@ pub(crate) mod tests {
             wear: vec![Wear::full(35.0), Wear::full(40.0)],
             ids: Vec::new(),
             roadblocks: None,
+            helicopter: None,
             damage: Some(flat_graph(20.0)),
             held_back: 0.0,
             wave_clock: 0.0,

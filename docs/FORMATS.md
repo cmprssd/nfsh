@@ -2747,7 +2747,15 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   No ebx ties a tag to its car: nfsh maps them by name, `cop_dodgecharger_*` to
   `car_dodge_chargersrt8_2013` (item `..._cop`), `cop_corvette_*` to
   `car_chevrolet_corvettegscop_2017` (in `car_chevrolet_corvettegs_2017`'s folders),
-  both laid out as player cars; `killswitchvehicletag_*` names a trait, not a car.
+  both laid out as player cars; `killswitchvehicletag_*` names a trait, not a car. `helicoptervehicletag` is the helicopter,
+  `vehicles/player/ai_helicopter/ai_helicopter`, laid out as a player car (its item
+  `items/helicopter/ai_helicopter_cop`, its tuning the default car's through its
+  `RaceVehicleConfig`): a `RaceVehicleBlueprint` whose `HelicopterComponentData`
+  (`VehiclePhysicsType` `VehicleType_Helicopter`) holds no flight values, nor does
+  `gameplay/ai/helitrait` (`IgnoreNoFlyZones` alone). Its one mesh holds the body
+  (`M_Paint_*`, `M_Parts_*`, the still blades among the parts) and rotor blurs:
+  `RotorBlurred_*` (a 16 m square at the rotor's height), `TailRotorBlurred_*` (at the
+  origin) and `RotorSlowmotionBlur_*`.
 - **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
   property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
   property is read as the heat level.

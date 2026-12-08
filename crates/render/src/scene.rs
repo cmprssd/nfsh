@@ -1269,6 +1269,20 @@ pub fn decode(
     })
 }
 
+/// Whether the section named `section` is one of the police helicopter's rotor
+/// blurs, which nfsh doesn't draw: the main rotor's blurred disc (`RotorBlurred_*`), a
+/// square whose colour map's alpha makes it a see-through disc, drawn opaque by nfsh's
+/// car shading (a dark square over the helicopter); the tail rotor's
+/// (`TailRotorBlurred_*`), modelled at the mesh's origin for a bone to carry to the
+/// tail, which isn't read; and the slow-motion blades (`RotorSlowmotionBlur_*`). The
+/// blades modelled in its parts are drawn, still (decided by Claude, pending review).
+pub fn rotor_blur(section: &str) -> bool {
+    let s = section.to_ascii_lowercase();
+    ["rotorblurred", "tailrotorblurred", "rotorslowmotionblur"]
+        .iter()
+        .any(|r| s.starts_with(r))
+}
+
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
 /// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`])
 /// and cat's eyes ([`frostbite::texture::cat_eyes`]).
@@ -1293,6 +1307,7 @@ fn lod_sections(
             if frostbite::texture::shadow_only(shader)
                 || frostbite::texture::cat_eyes(shader)
                 || material.is_some_and(|m| car_light_bar_glass(shader, m))
+                || rotor_blur(&s.name)
             {
                 return None;
             }
@@ -1415,6 +1430,15 @@ mod tests {
         s.texture = Some([texture; 16]);
         s.shading = shading;
         s
+    }
+
+    #[test]
+    fn the_helicopters_rotor_blurs_are_left_out() {
+        assert!(rotor_blur("TailRotorBlurred_Max"));
+        assert!(rotor_blur("RotorSlowmotionBlur_Low"));
+        assert!(rotor_blur("RotorBlurred_Max"));
+        assert!(!rotor_blur("M_Parts_Max"));
+        assert!(!rotor_blur(""));
     }
 
     /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)

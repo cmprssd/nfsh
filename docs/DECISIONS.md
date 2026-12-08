@@ -4206,3 +4206,38 @@ layout the 0.129.0 entry left as what remained.
   1/32 at 30 m/s, the open throttle held at 1, NaN taken as rest) and a mix test (shut
   at 60 m/s, the accelerating and decelerating layers a quarter against three
   quarters). Not heard: the devbox has no listener.
+
+## 2026-12-08: The police helicopter (decided by Claude, pending review)
+
+The escalation tables' `helicoptervehicletag` now sends the helicopter (`heli.rs`).
+Heat isn't run; what the data doesn't say is ruled here.
+
+- **When**: while the escalation level reached has a non-car chaser (the last entry by
+  either table, from 117,550, the second half of heat 5); none joins once the pursuit
+  is over. Its car is `vehicles/player/ai_helicopter` (a `RaceVehicleBlueprint` with a
+  `HelicopterComponentData`), read as a car is, its mesh alone drawn.
+- **How it flies**: its `HelicopterComponentData` and `gameplay/ai/helitrait` hold no
+  flight values, so: it joins 150 m further back than its place, which is 25 m above
+  and 30 m behind the player along its heading; it moves at the player's own velocity
+  plus 0.8 times the gap per second, at most 110 m/s (faster than any car, so it keeps
+  up), and turns at most 90° a second toward where it goes, the player's heading once
+  close. It flies level, through whatever is in the way (no collision). Once the
+  pursuit is over it climbs away for 12 s and is parked again.
+- **Its rotors**: the mesh's main rotor blur (`RotorBlurred_*`) is a square whose colour
+  map's alpha makes it a disc; nfsh's car shading draws it opaque, a dark square over
+  the helicopter, so it is left out with the tail rotor's (modelled at the origin, for
+  a bone not read) and the slow-motion blades: the blades modelled in its parts are
+  drawn, still. Its paint is the car paint shading with no `DefaultPaint` (its item's
+  is 0, 0, 0): dark. Its livery, sound (`audio/gameplay/helicopter/nfs20_helicopter_patch`),
+  searchlight (`SearchLightComponentData`, a 40° `PbrSpotLightEntityData`) and the
+  rotors turning are later steps.
+- **Shots**: a race's shot now moves the cars to where its countdown left them, and a
+  driven shot keeps a `--camera` given.
+- **Checked**: unit tests of its joining, flying in, keeping its place as the player
+  drives and turns round, its speed limit and leaving (`heli.rs`), of `Cops` sending
+  it at its level (`drive.rs`), of the tables' helicopter level (`heat.rs`) and of the
+  rotor blurs left out; the store test reads it as a car; a headless
+  `--drive --car car_nissan_gtr_2017 --race d7_circuitrace_01 --cop --night` shot on
+  zone 544 with a save carrying 120,000 heat (`NFSH_SAVE`) and `--camera
+  5440,80,-640,-20,6` shows it flying in behind the player, its blades drawn. Not
+  driven live (no window opened unattended).

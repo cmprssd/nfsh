@@ -57,6 +57,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `roadblock.rs`: `view --drive --cop`: Heat's roadblocks raised ahead (`Roadblocks`: placed up
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
+- `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
+  level that sends it, flies above and behind the player, `place_by`, leaves after), held by `drive.rs`'s `Cops`.
 - `sirens.rs`: the chasing cops' sirens (`Sirens`: a mode picked per cop, its loop, the wind-down
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape and the sirens' cues by `view.rs`.

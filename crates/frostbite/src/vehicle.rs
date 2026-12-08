@@ -33,6 +33,11 @@ pub const COP_CAR: &str = "car_ford_crownvictoriapoliceinterceptor_2008";
 pub const COP_CHARGER: (&str, &str) = ("car_dodge_chargersrt8_2013", "car_dodge_chargersrt8_2013");
 /// The Corvette the police chase in from heat 3 (`vehicletags/cop_corvette_*`), as its
 /// folder and model: a model of its own in the Corvette Grand Sport's (2017) folder.
+/// The police helicopter (`vehicletags/helicoptervehicletag`), which joins a pursuit
+/// in the second half of heat 5: `vehicles/player/ai_helicopter/`, laid out as a player
+/// car (its blueprint a `RaceVehicleBlueprint` with a `HelicopterComponentData`), its
+/// item `items/helicopter/ai_helicopter_cop`.
+pub const HELICOPTER: (&str, &str) = ("ai_helicopter", "ai_helicopter");
 pub const COP_CORVETTE: (&str, &str) = (
     "car_chevrolet_corvettegs_2017",
     "car_chevrolet_corvettegscop_2017",
@@ -1099,6 +1104,36 @@ mod tests {
             car.parts
         );
         assert!(car.parts.len() > 20, "{}", car.parts.len());
+    }
+
+    /// The police helicopter as the store `NFSH_STORE` points at holds it: it reads as
+    /// a car does, its one body mesh (rotors, blurred discs, in it) and its tuning the
+    /// default car's through its `RaceVehicleConfig`.
+    #[test]
+    fn reads_the_helicopter_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let (folder, model) = HELICOPTER;
+        let car = read_in(&store, folder, model).unwrap();
+        eprintln!(
+            "{}: mesh {}, {} parts, {} wheels, paint {:?}, left out {:?}",
+            car.name,
+            car.mesh.name,
+            car.parts.len(),
+            car.wheels.len(),
+            car.paint,
+            car.left_out
+        );
+        for p in &car.parts {
+            eprintln!("  part {} at {:?}", p.mesh.name, p.transform.trans);
+        }
+        assert_eq!(
+            car.mesh.name,
+            "vehicles/player/ai_helicopter/ai_helicopter_mesh"
+        );
     }
 
     #[test]

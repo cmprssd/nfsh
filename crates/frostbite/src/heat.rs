@@ -412,6 +412,18 @@ impl Escalation {
             .collect()
     }
 
+    /// Whether the level `score` has reached sends the helicopter, by day or by night.
+    pub fn helicopter(&self, score: i64, night: bool) -> bool {
+        let table = if night { &self.night } else { &self.day };
+        (table.get(self.level(score))).is_some_and(|e| e.iter().any(|c| !c.is_car() && c.count > 0))
+    }
+
+    /// Whether any level sends the helicopter, by day or by night.
+    pub fn sends_helicopter(&self, night: bool) -> bool {
+        let table = if night { &self.night } else { &self.day };
+        (table.iter()).any(|e| e.iter().any(|c| !c.is_car() && c.count > 0))
+    }
+
     /// The most cars any level sends, by day or by night.
     pub fn most(&self, night: bool) -> usize {
         let table = if night { &self.night } else { &self.day };
@@ -686,6 +698,13 @@ mod tests {
         // The helicopter isn't a car.
         assert_eq!(e.cars(200_000, true).len(), 6);
         assert_eq!(e.most(true), 6);
+        // It comes in the last entry alone (here the sixth, from 15,650; the store's
+        // tenth, at 117,550: the second half of heat 5).
+        assert!(e.sends_helicopter(true));
+        assert!(!e.helicopter(15_649, true));
+        assert!(e.helicopter(15_650, true));
+        assert!(e.helicopter(1_000_000, true));
+        assert!(!e.helicopter(0, true));
     }
 
     #[test]
