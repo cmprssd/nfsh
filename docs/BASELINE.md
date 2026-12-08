@@ -938,6 +938,27 @@ each; the median of the three). Times in ms.
   not the pass, as its p99 (21.34) matches theirs.
 - The load is 0.10 s longer, within the runs' spread across releases.
 
+## The complete install in its load's order (0.130.0, 2026-12-08)
+
+The v0.130.0 build loading zone 495 and flying the speedway path (headless, midday,
+`--rings 0`) from the devbox's complete install as 0.125.0 wrote it (`nfsh-complete`) and
+the same install rewritten in its load's order (`nfsh-ordered`), alternating, three rounds
+each (autopilot job 2026-12-08-005, the PC idle; round 1 also warms the file cache; the
+median of the three). Times in ms.
+
+| Install | Mean | Median | p99 | 1% low | Max | Load, warm (s) |
+|---|---|---|---|---|---|---|
+| complete | 17.81 (56 FPS) | 18.10 | 21.42 | 22.18 | 24.01 | 11.10 (11.50, 11.10, 11.06) |
+| ordered | 17.78 (56 FPS) | 18.07 | 21.34 | 21.95 | 23.68 | 11.09 (11.36, 11.09, 11.06) |
+
+- **The order costs nothing from the local drive**: the warm loads agree within 0.01 s
+  once the cache is warm, and the frames within the runs' spread. The 11.0 against 11.5 s
+  of #173's single runs was the first, cold-ish read. So the ordered install replaces the
+  complete one on the devbox (`~/nfsh-data/nfsh-complete` now holds the ordered copy).
+- Complete's round 1 max of 32.49 ms is one frame's stall: its p99 matches the others'.
+- These loads read an install, not the store, so they aren't comparable with the earlier
+  sections' loads.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
