@@ -4186,3 +4186,23 @@ layout the 0.129.0 entry left as what remained.
 - **A page over 800 MB isn't published**: `progress_page.py` exits with an error
   above it, leaving room under Pages' 1 GB limit, so a publish fails here before an
   upload instead of timing out at GitHub. Decided by Claude, pending review.
+
+## 2026-12-08: The engine load takes the car's speed (decided by Claude, pending review)
+
+- **The speed is in m/s**: the shared engine graph's `PhysicsNodeData` `Velocity` goes
+  straight into a `ScaleClamp` of 0 to 60 onto 0 to 1, to the fourth power, times 0.5,
+  added to `IN_EngineLoad` and clamped to -1..1 before the load's slew (FORMATS "The
+  mix"). The wind patch reads the same port and turns it into mph with a ×2.23694 node,
+  so the port is m/s; with 60 read as mph the term would be full at 27 m/s, against
+  60 m/s (134 mph) here. Settled from the graph, as Heat isn't run. Decided by Claude,
+  pending review.
+- **The speed is the car's over the ground**, its forward speed and slide together,
+  the one the wind takes, and either way: the port is a speed the graph never signs.
+  Decided by Claude, pending review.
+- **Not taken**: the graph's other use of the same velocity, a `ScaleClamp` of 0 to
+  10 m/s onto a received value down to 0, feeding a product elsewhere in the graph, is
+  left for the layer it belongs to.
+- **Checked**: a unit test of the term (none at rest, -0.5 shut at 60 m/s and above,
+  1/32 at 30 m/s, the open throttle held at 1, NaN taken as rest) and a mix test (shut
+  at 60 m/s, the accelerating and decelerating layers a quarter against three
+  quarters). Not heard: the devbox has no listener.

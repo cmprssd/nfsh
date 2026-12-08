@@ -32,8 +32,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
-  rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; `start`, the
-  ignition; `set_overrun`, the exhaust customisation).
+  rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; the load by
+  throttle and speed, `load_target`, `set_speed`; `start`, the ignition; `set_overrun`, the
+  exhaust customisation).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
   lift's pops and backfires by chance each graph update, the ignition.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,

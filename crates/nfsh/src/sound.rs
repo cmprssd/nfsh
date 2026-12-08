@@ -51,6 +51,7 @@ impl Fill {
     fn render(&mut self, frames: usize) -> &[f32] {
         self.mono.resize(frames, 0.0);
         let c = &self.controls;
+        self.engine.set_speed(load(&c.speed));
         self.engine
             .render(load(&c.rpm), load(&c.throttle), &mut self.mono);
         if let Some(e) = &mut self.effects {
