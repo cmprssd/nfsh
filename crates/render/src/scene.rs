@@ -112,6 +112,10 @@ pub enum Shading {
     /// `Ext_WindowTint`), F = (1 − n·v)⁵, and the glass adds the sky and sun it
     /// reflects (see `docs/FORMATS.md`, "Car materials").
     Glass { tint: f32 },
+    /// The texture's colour, lit, blended over what is behind it by the texture's
+    /// alpha, after everything opaque: the police helicopter's rotor blurs
+    /// (`hs_pbr_rotor_max`), squares whose alpha makes them see-through discs.
+    Blend,
     /// A police car's light bulbs (`cs_pbr_coplight_max`): the texture's colour, lit,
     /// and glowing as its program says, each vertex colour channel (r, g, b, a) the
     /// share of its colour in [`CopLight::colours`] at `strength` (cd/m²) times its
@@ -526,6 +530,13 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
                 shading: Shading::Solid { colour: CAR_RUBBER },
                 second: false,
             },
+        });
+    }
+    if name.starts_with("hs_pbr_rotor") {
+        return m.texture("Diffuse").map(|t| CarLook {
+            texture: Some(t),
+            shading: Shading::Blend,
+            second: false,
         });
     }
     if name.starts_with("cs_pbr_licenseplate") {
@@ -1299,18 +1310,16 @@ pub fn decode(
     })
 }
 
-/// Whether the section named `section` is one of the police helicopter's rotor
-/// blurs, which nfsh doesn't draw: the main rotor's blurred disc (`RotorBlurred_*`), a
-/// square whose colour map's alpha makes it a see-through disc, drawn opaque by nfsh's
-/// car shading (a dark square over the helicopter); the tail rotor's
-/// (`TailRotorBlurred_*`), likewise; and the slow-motion blades
-/// (`RotorSlowmotionBlur_*`). The blades modelled in its parts are drawn, turning
-/// (`heli.rs`; decided by Claude, pending review).
-pub fn rotor_blur(section: &str) -> bool {
-    let s = section.to_ascii_lowercase();
-    ["rotorblurred", "tailrotorblurred", "rotorslowmotionblur"]
-        .iter()
-        .any(|r| s.starts_with(r))
+/// Whether the section named `section` is the police helicopter's slow-motion rotor
+/// blades (`RotorSlowmotionBlur_*`), which nfsh doesn't draw: by its name it is for
+/// slow motion, which nfsh has none of. Its blurred discs (`RotorBlurred_*`,
+/// `TailRotorBlurred_*`) are drawn see-through ([`Shading::Blend`]) and its blades
+/// modelled in its parts are drawn, both turning (`heli.rs`; decided by Claude,
+/// pending review).
+pub fn rotor_slow_motion_blur(section: &str) -> bool {
+    section
+        .to_ascii_lowercase()
+        .starts_with("rotorslowmotionblur")
 }
 
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
@@ -1337,7 +1346,7 @@ fn lod_sections(
             if frostbite::texture::shadow_only(shader)
                 || frostbite::texture::cat_eyes(shader)
                 || material.is_some_and(|m| car_light_bar_glass(shader, m))
-                || rotor_blur(&s.name)
+                || rotor_slow_motion_blur(&s.name)
             {
                 return None;
             }
@@ -1486,13 +1495,43 @@ mod tests {
         s
     }
 
+    /// Its slow-motion blades are left out; its blurred discs are drawn blended by
+    /// their colour map's alpha.
     #[test]
-    fn the_helicopters_rotor_blurs_are_left_out() {
-        assert!(rotor_blur("TailRotorBlurred_Max"));
-        assert!(rotor_blur("RotorSlowmotionBlur_Low"));
-        assert!(rotor_blur("RotorBlurred_Max"));
-        assert!(!rotor_blur("M_Parts_Max"));
-        assert!(!rotor_blur(""));
+    fn the_helicopters_rotor_blurs_blend_and_its_slow_motion_blades_are_left_out() {
+        assert!(rotor_slow_motion_blur("RotorSlowmotionBlur_Low"));
+        assert!(!rotor_slow_motion_blur("RotorBlurred_Max"));
+        assert!(!rotor_slow_motion_blur("TailRotorBlurred_Max"));
+        assert!(!rotor_slow_motion_blur("M_Parts_Max"));
+        assert!(!rotor_slow_motion_blur(""));
+        let disc = Material {
+            textures: vec![TextureParameter {
+                name: "Diffuse".into(),
+                texture: Some([4; 16]),
+            }],
+            ..Material::default()
+        };
+        assert_eq!(
+            car_look(
+                "Vehicles/Shaders/HS_PBR_Rotor_Max",
+                "RotorBlurred_Max",
+                &disc
+            ),
+            Some(CarLook {
+                texture: Some([4; 16]),
+                shading: Shading::Blend,
+                second: false,
+            })
+        );
+        assert_eq!(
+            car_look(
+                "vehicles/shaders/hs_pbr_rotor_max",
+                "",
+                &Material::default()
+            ),
+            None,
+            "no colour map, no look"
+        );
     }
 
     /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
@@ -2538,7 +2577,7 @@ mod tests {
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
-                Shading::Decal { .. } | Shading::Glass { .. } => 4,
+                Shading::Decal { .. } | Shading::Glass { .. } | Shading::Blend => 4,
             }] += 1;
         }
         let painted = scene

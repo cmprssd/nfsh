@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.144.0] - 2026-12-08
+
+### Added
+
+- **The police helicopter's rotor blurs**: its main rotor's blurred disc and its tail
+  rotor's are drawn see-through, blended by their colour maps' alpha after everything
+  opaque, and turn with their rotors; the tail's sits on the tail, where its blueprint
+  places it. The slow-motion blades stay left out.
+
 ## [0.143.0] - 2026-12-08
 
 ### Added

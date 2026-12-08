@@ -2819,7 +2819,15 @@ them hold the formulas as `MathEntityData` instructions (read by hand, not run):
   `gameplay/ai/helitrait` (`IgnoreNoFlyZones` alone). Its one mesh holds the body
   (`M_Paint_*`, `M_Parts_*`, the still blades among the parts) and rotor blurs:
   `RotorBlurred_*` (a 16 m square at the rotor's height), `TailRotorBlurred_*` (at the
-  origin) and `RotorSlowmotionBlur_*`.
+  origin) and `RotorSlowmotionBlur_*`. Its materials use the helicopter's own shaders,
+  each naming its maps itself: the body `hs_pbr_paint_max` with its livery as its
+  `Diffuse` (`helicopter_coplivery_d`, BC1: white, with dark blue POLICE bands and
+  its number), `Smoothness` 0.87 and `MetalMask` 0.015 (the item's `DefaultPaint`,
+  0, 0, 0, is not read by it); the parts `hs_pbr_texture_max` (`helicopter_misc_d`,
+  `_m`); the three blurs `hs_pbr_rotor_max`, a `Diffuse` alone (`helicopter_rotors_d`,
+  `_trail_rotors_d`, `_rotors_slow_d`, BC3), its alpha what is seen of the blur
+  (about a quarter on average on the main disc, whole at the hub). Their shader
+  database entries add only `Smoothness` and `MetalMask` defaults (0.17, 0).
 - **The fine**: `gameplay/cops/finecalculationplb` multiplies a participant's integer
   property by `gameplay/cops/basefine` (`"10000"`) and compares it with the bank; the
   property is read as the heat level.

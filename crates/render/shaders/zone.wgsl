@@ -3,7 +3,7 @@
 // normal map (or, where it has none, from the triangle itself, by its screen-space
 // derivatives), lit by the time of day's sun and sky, exposed; then, once a pixel
 // after the scene (fs_post), fogged, tonemapped and graded.
-// Decals are blended over what is drawn under them, then cars' windows over all of it. The ground is its tiles' colour
+// Decals (and the helicopter's rotor blurs) are blended over what is drawn under them, then cars' windows over all of it. The ground is its tiles' colour
 // with its layers' diffuse maps over it as detail, its normal (from its heights) bent
 // by their normal maps. Asphalt blends two layers by its road's mask, lays detail
 // colours over them and gives way to the ground at its edges.
@@ -741,12 +741,17 @@ fn vista(in: Out, albedo: vec3<f32>) -> vec4<f32> {
     return lit(in.world, n, albedo, 1.0);
 }
 
-// Road lines, cracks and tyre marks over the asphalt.
+// Road lines, cracks and tyre marks over the asphalt; with look.colour.w = 2
+// (scene.rs, Shading::Blend: the helicopter's rotor blurs), the texture's own colour
+// by its alpha, the vertex colour unread.
 @fragment
 fn fs_decal(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(colour, filtered, in.uv);
-    let alpha = saturate(dot(c.ba, look.select.xy)) * look.opacity.x * in.vertex_colour.r;
-    let paint = c.r * select(in.vertex_colour.rgb, look.colour.rgb, look.colour.w > 0.5);
+    let own = look.colour.w > 1.5;
+    let weight = select(in.vertex_colour.r, 1.0, own);
+    let alpha = saturate(dot(c.ba, look.select.xy)) * look.opacity.x * weight;
+    let line = c.r * select(in.vertex_colour.rgb, look.colour.rgb, look.colour.w > 0.5);
+    let paint = select(line, c.rgb, own);
     return shade(in.world, mapped(in), paint, alpha);
 }
 

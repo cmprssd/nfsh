@@ -4321,3 +4321,38 @@ Heat isn't run; what the data doesn't say is ruled here.
   zone 544 (a save at 120,000 heat, `--camera 5440,80,-640,-20,6`), one built with the
   rotors held still, show the same body with its blades at another angle, and the tail
   rotor on the tail. Not seen live (no window opened unattended).
+
+## 2026-12-08: The helicopter's rotor blurs and its livery (decided by Claude, pending review)
+
+- **Its livery was already worn**: the handoff took its dark look for a missing paint
+  (its item's `DefaultPaint` is 0, 0, 0). Its body's shader, `hs_pbr_paint_max`, is
+  the helicopter's own, not the cars' paint: it names its livery as its own `Diffuse`
+  (`helicopter_coplivery_d`, white with dark blue POLICE bands) and reads no
+  `DefaultPaint`, and nfsh already draws that map (FORMATS "The helicopter"). It
+  looks dark in the night shot because it is seen from below, against the sky, lit by
+  the street lamps; seen from above it is its white and blue. Its `Smoothness` (0.87)
+  and `MetalMask` are not read yet (drawn as a plain colour map).
+- **The blurs**: `hs_pbr_rotor_max`'s materials name a colour map alone, its alpha
+  what is seen of the blur. Heat isn't run, and the shader program's blending isn't
+  read, so they are drawn as the data's alpha says: a new `Shading::Blend`, the map's
+  own colour, lit, blended by its alpha in the decal pass (after everything opaque,
+  writing no depth), with the vertex colour unread. A cut-out was not used: the main
+  disc's alpha is about a quarter almost everywhere, so a cut at a half would leave
+  nearly nothing.
+- **Which and when**: the main rotor's blurred disc (`RotorBlurred_*`, on part 1)
+  turns with the main rotor's piece; the tail rotor's (`TailRotorBlurred_*`, part 5,
+  modelled at the origin) is a piece of its own at part 5's placement (0, 1.685,
+  -9.285, 1.4 cm off the tail blades' part 6) turning at the tail rotor's rate. Both
+  are drawn whenever the helicopter is, beside the turning blades: nothing in its
+  blueprint switches blades and blurs by speed (its health states and parts only
+  place them). The slow-motion blades (`RotorSlowmotionBlur_*`, part 3) stay left out:
+  by their name they are for slow motion, which nfsh has none of.
+- **Checked**: unit tests of the rotor shader's look and the slow-motion blades left
+  out (`scene.rs`), and a real-device draw of a blended square (opaque texel in its
+  own colour over grey, a clear one leaving the grey whole, a black vertex colour
+  weighing nothing; `tests/draw.rs`). The headless `--drive --car car_nissan_gtr_2017
+  --race d7_circuitrace_01 --cop --night` shot on zone 544 (a save at 120,000 heat,
+  `--camera 5440,80,-640,-20,6`) sees the disc nearly edge-on, faint, no dark square;
+  the same shot from above (`--camera 5440,130,-640,-20,-25`) shows the disc
+  see-through over the road, its hub ring and dark streaks, with the blades turning
+  in it. Not seen live (no window opened unattended).
