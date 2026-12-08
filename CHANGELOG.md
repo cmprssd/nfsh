@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.132.0] - 2026-12-08
+
+### Changed
+
+- **A car's windows are see-through**: drawn after everything opaque, blended over
+  what is behind them as `cs_pbr_glass_max` draws clean glass. They let through
+  (1 − F) × the vertex colour's green × the car's tint (F = (1 − n·v)⁵), and add the
+  sky they reflect. The tint is the item's `WindowTint` (0.9 on most cars), else the
+  car's `DefaultWindowTint`. The GT-R's seats and steering wheel show through its
+  windscreen and rear window, behind the black band at the glass's edge; they were
+  opaque, near black.
+
 ## [0.131.0] - 2026-12-08
 
 ### Changed

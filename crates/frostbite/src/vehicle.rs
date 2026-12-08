@@ -78,6 +78,11 @@ pub struct Car {
     /// The livery over its paint, its colour map's partition (`…_d`); `None` for
     /// none, as every car is sold ([`police_livery`] gives a cop's).
     pub livery: Option<[u8; 16]>,
+    /// How much light its windows let through (0 to 1), which the glass shader takes
+    /// as `Ext_WindowTint`: the item's `WindowTint` (0.9 on most cars), else its
+    /// customisation's `DefaultWindowTint` ([`window_tint`]); `None` when neither
+    /// is set.
+    pub window_tint: Option<f32>,
 }
 
 /// One of a car's parts: its mesh and where it goes.
@@ -778,9 +783,12 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
     if half_track > 0.3 && half_track < 2.0 {
         handling.half_track = half_track;
     }
-    let paint = ebx(store, &item_name(store, &folder, &car))
-        .ok()
-        .and_then(|d| default_paint(&Partition::parse(&d).ok()?));
+    let item = ebx(store, &item_name(store, &folder, &car)).ok();
+    let item = item.as_deref().and_then(|d| Partition::parse(d).ok());
+    let paint = item.as_ref().and_then(default_paint);
+    let vehicle = player(store, &folder, &car, "").ok();
+    let vehicle = vehicle.as_deref().and_then(|d| Partition::parse(d).ok());
+    let window_tint = window_tint(item.as_ref(), vehicle.as_ref());
     Ok(Car {
         name: car,
         mesh,
@@ -790,6 +798,7 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
         left_out,
         paint,
         livery: None,
+        window_tint,
     })
 }
 
@@ -868,6 +877,24 @@ pub fn default_paint(p: &Partition) -> Option<[f32; 3]> {
     let o = p.object(p.instances.first()?);
     let v = field(p, o, "DefaultPaint").ok()??;
     vec3(p, Some(v)).ok()
+}
+
+/// How much light a car's windows let through: the `WindowTint` of its item `item`
+/// (its first instance) when above 0, else the `DefaultWindowTint` of the
+/// `RaceVehicleCustomizationComponentData` in its vehicle partition `vehicle` when
+/// above 0. Traffic cars, bikes and test items set 0, which is taken as unset
+/// (decided by Claude, pending review).
+pub fn window_tint(item: Option<&Partition>, vehicle: Option<&Partition>) -> Option<f32> {
+    let set = |t: f32| (t > 0.0 && t <= 1.0).then_some(t);
+    let own = item.and_then(|p| float(p, p.object(p.instances.first()?), "WindowTint").ok());
+    own.and_then(set).or_else(|| {
+        let p = vehicle?;
+        p.instances
+            .iter()
+            .filter(|i| p.type_name(i.type_index) == "RaceVehicleCustomizationComponentData")
+            .find_map(|i| float(p, p.object(i), "DefaultWindowTint").ok())
+            .and_then(set)
+    })
 }
 
 #[cfg(test)]
@@ -987,6 +1014,7 @@ mod tests {
             left_out: Vec::new(),
             paint: None,
             livery: None,
+            window_tint: None,
         };
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();
@@ -1065,6 +1093,28 @@ mod tests {
         assert_eq!(parse_vec3("(1, 2)"), None);
         assert_eq!(parse_vec3("(1, 2, 3, 4)"), None);
         assert_eq!(parse_vec3("1, 2, 3"), None);
+    }
+
+    /// A car's windows let through its item's `WindowTint`; where the item sets 0
+    /// (traffic cars), its customisation's `DefaultWindowTint`; else nothing is set.
+    #[test]
+    fn the_window_tint_is_the_items_else_the_cars_default() {
+        let item = |t| partition("RaceVehicleItemData", &[("WindowTint", t)], "items/car");
+        let custom = partition(
+            "RaceVehicleCustomizationComponentData",
+            &[("DefaultWindowTint", 0.6)],
+            "vehicles/player/car",
+        );
+        let (gtr, traffic) = (item(0.9), item(0.0));
+        let (gtr, traffic, custom) = (
+            Partition::parse(&gtr).unwrap(),
+            Partition::parse(&traffic).unwrap(),
+            Partition::parse(&custom).unwrap(),
+        );
+        assert_eq!(window_tint(Some(&gtr), Some(&custom)), Some(0.9));
+        assert_eq!(window_tint(Some(&traffic), Some(&custom)), Some(0.6));
+        assert_eq!(window_tint(Some(&traffic), None), None);
+        assert_eq!(window_tint(None, None), None);
     }
 
     /// Each police car's day and night liveries, from the store `NFSH_STORE` points

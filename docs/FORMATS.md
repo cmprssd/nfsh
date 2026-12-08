@@ -2134,6 +2134,19 @@ by the game.
   `(v4.w, v5.w)`, the second texture coordinates (`TEXCOORD1`; the program's detail
   and rain read `(v2.w, v3.w)` times their tiling, `TEXCOORD0`).
 - **Chassis**: the shader's `shared_car_chassis_d` (`UsePaintColor` 0).
+- **Windows** (`cs_pbr_glass_max`, worked out on 2026-12-08 from its fullest pixel
+  program, 2,258 instructions): two outputs, blended as `o0 + behind × o1` (o0's and
+  o1's alpha are 1). o1, what is let through, is one grey: (1 − opacity) ×
+  `TEXCOORD0.y` × `Ext_WindowTint.x`. `TEXCOORD0` carries the vertex colour, as the
+  paint's selector does, and the GT-R's windows' green is 1 but on a band at their
+  edge (32 of the windscreen's 1,827 vertices), where it is 0. The opacity is
+  the most of the dust, dirt, livery and damage layers' cover (all 0 on clean glass)
+  raised by Schlick's term with no base reflectance: cover + (1 − cover) ×
+  (1 − n·v)⁵. o0 is the light the glass gives back (its layers lit, times the opacity,
+  plus its reflections), then fogged. `Ext_WindowTint` defaults to 1 (clear); the game
+  sets it from the car item's `WindowTint` (0.9 on 144 items; 0 on traffic cars, bikes
+  and test items), or the vehicle's `RaceVehicleCustomizationComponentData`
+  `DefaultWindowTint` (0.6 on 167 cars).
 - **Light glass** (`Roboto/CS_LGlass`, `CS_PBR_LightGlass_*`): the program chooses
   `C_ClearGlass`, `C_RedGlass`, `C_OrangeGlass` or `C_MiscGlass` by a per-vertex
   index; the material's name says which (`M_LGlass_InnerRed_Max`,

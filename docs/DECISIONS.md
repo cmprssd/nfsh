@@ -4020,3 +4020,38 @@ layout the 0.129.0 entry left as what remained.
   sills, the window surround and the front intake's surround go from orange to
   black; nothing else changes. The career's own car (a BMW) has no trim vertices in
   view and draws the same.
+
+## 2026-12-08: The car's windows
+
+- **Windows are drawn as `cs_pbr_glass_max`'s pixel program draws clean glass**,
+  read from the cars' shader database (no original running): what is behind shows
+  through by (1 − (1 − n·v)⁵) × the vertex colour's green × `Ext_WindowTint`, and the
+  glass adds what it reflects. The program's transmittance is one grey (o1's three
+  channels are one value), so a plain premultiplied blend (`ONE`,
+  `ONE_MINUS_SRC_ALPHA`, alpha = 1 − transmittance) draws it, without dual-source
+  blending. The windows draw in their own pass after the decals, testing depth but
+  not writing it.
+- **`TEXCOORD0.y` is taken as the vertex colour's green**, as the paint's selector
+  (`TEXCOORD0.x`) is its red; the vertex program isn't in the database. The GT-R's
+  windows' green is 0 only on a band at their edge, which then lets nothing
+  through: the black frit. Decided by Claude, pending review.
+- **The tint is the car item's `WindowTint`, else the vehicle's
+  `DefaultWindowTint`**, taken as how much light gets through, as the shader's
+  default of 1 is clear glass. Most items say 0.9 and most vehicles 0.6; which one the
+  game passes, and whether it maps the value first, would need the executable.
+  The item's is taken, and a 0 (traffic cars, bikes) counts as unset. Decided by
+  Claude, pending review.
+- **Left out**: the dust, dirt, rain and damage layers (nfsh sets none of their
+  amounts, so the program's cover is 0); the sun's highlight (the program's lobe
+  isn't read, and a sharp Blinn-Phong one over a flat rear window turned the whole of
+  it white at midday); lamplight in the reflection. What the glass reflects is the
+  sky light nfsh has from the mirrored direction (`ambient_of`) at glass's
+  reflectance (0.04 face on, rising with Schlick's term). Decided by Claude, pending
+  review.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.131.0). The
+  windscreen, side and rear windows go from near black to see-through. The seats,
+  steering wheel and rear shelf show behind them, darkened by the tint, inside the
+  black band at the glass's edge, and the side glass reflects the sky. Nothing else
+  changes. Glass without a texture had fallen back to plain grey in the scene's
+  packing until it was let through like the other one-colour looks.

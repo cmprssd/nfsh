@@ -1,6 +1,6 @@
 //! Draws a [`Scene`] on the GPU: its buffers and textures uploaded once, one instanced
 //! draw per mesh section, lit by a time of day's [`Light`]; opaque draws first, then
-//! the ground, cut out, then decals blended over them. Each frame draws only the
+//! the ground, cut out, then decals blended over them, then cars' windows. Each frame draws only the
 //! placements whose box is in view ([`crate::cull`]).
 
 use std::ffi::CStr;
@@ -48,6 +48,10 @@ const DECAL: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_decal.spv")),
     c"fs_decal",
 );
+const GLASS: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_glass.spv")),
+    c"fs_glass",
+);
 const ASPHALT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_asphalt.spv")),
     c"fs_asphalt",
@@ -70,6 +74,7 @@ enum Pass {
     Ground,
     Cutout,
     Decal,
+    Glass,
 }
 
 impl Pass {
@@ -85,6 +90,7 @@ impl Pass {
             Shading::Ground => Self::Ground,
             Shading::Cutout | Shading::Vista => Self::Cutout,
             Shading::Decal { .. } => Self::Decal,
+            Shading::Glass { .. } => Self::Glass,
         }
     }
 }
@@ -98,7 +104,7 @@ struct Look {
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
     select: [f32; 4],
-    /// …times `opacity[0]`.
+    /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`.
     opacity: [f32; 4],
     /// What a decal's texture's red is multiplied by: this when `w` is 1, else the
     /// vertex colour.
@@ -198,6 +204,7 @@ impl Look {
                     look.dirt = rgb(e.dirt, 0.0);
                 }
             }
+            Shading::Glass { tint } => look.opacity[1] = tint,
             Shading::Decal {
                 select,
                 opacity,
@@ -374,7 +381,7 @@ type DetailLook = ([[f32; 4]; 2], [[f32; 4]; 8], [[f32; 4]; 8], [[f32; 4]; 8]);
 pub struct ZoneRenderer {
     gpu: Arc<Gpu>,
     /// One per [`Pass`], in its order.
-    pipelines: [vk::Pipeline; 5],
+    pipelines: [vk::Pipeline; 6],
     layout: vk::PipelineLayout,
     set_layout: vk::DescriptorSetLayout,
     /// The looks' set: one dynamic uniform buffer.
@@ -479,7 +486,7 @@ impl ZoneRenderer {
         // if a later step fails.
         let mut r = Self {
             gpu: gpu.clone(),
-            pipelines: [vk::Pipeline::null(); 5],
+            pipelines: [vk::Pipeline::null(); 6],
             layout: vk::PipelineLayout::null(),
             set_layout: vk::DescriptorSetLayout::null(),
             look_layout: vk::DescriptorSetLayout::null(),
@@ -641,6 +648,7 @@ impl ZoneRenderer {
             (GROUND, Pass::Ground),
             (CUTOUT, Pass::Cutout),
             (DECAL, Pass::Decal),
+            (GLASS, Pass::Glass),
         ]
         .into_iter()
         .enumerate()
@@ -812,7 +820,7 @@ impl ZoneRenderer {
             .collect();
         r.draws.sort_by_key(|&(d, _, set)| {
             let pass = Pass::of(&d.shading);
-            (pass, if pass == Pass::Decal { None } else { Some(set) })
+            (pass, if pass >= Pass::Decal { None } else { Some(set) })
         });
         if !looks.is_empty() {
             let mut bytes = vec![0u8; looks.len() * LOOK_STRIDE];
@@ -1471,7 +1479,9 @@ impl Drop for ZoneRenderer {
 /// The ground has its own vertex shader, in world space, which reads the texture
 /// coordinates' 8 bytes as two sets of four weights, and its normals.
 /// A decal blends by its alpha, doesn't write depth, and is pulled a little towards
-/// the eye so it stays over the road it lies on.
+/// the eye so it stays over the road it lies on. A window adds its light (the
+/// fragment's colour, premultiplied) to what is behind it, kept as much as one less
+/// its alpha says, and doesn't write depth either.
 fn pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
@@ -1588,6 +1598,7 @@ fn pipeline(
         .viewport_count(1)
         .scissor_count(1);
     let decal = pass == Pass::Decal;
+    let glass = pass == Pass::Glass;
     // With reversed depth, a positive bias moves towards the eye.
     let raster = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
@@ -1600,12 +1611,16 @@ fn pipeline(
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
     let depth = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
-        .depth_write_enable(!decal)
+        .depth_write_enable(!decal && !glass)
         .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
     let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA)
-        .blend_enable(decal)
-        .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+        .blend_enable(decal || glass)
+        .src_color_blend_factor(if glass {
+            vk::BlendFactor::ONE
+        } else {
+            vk::BlendFactor::SRC_ALPHA
+        })
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         .color_blend_op(vk::BlendOp::ADD)
         .src_alpha_blend_factor(vk::BlendFactor::ZERO)

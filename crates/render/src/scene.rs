@@ -82,6 +82,12 @@ pub enum Shading {
     /// The texture's colour, at coordinates moved as its normal map's blue, a
     /// height, says the surface stands out (manholes, the grass of planters and plots).
     Parallax(Parallax),
+    /// A car's window (`cs_pbr_glass_max`), blended over what is behind it after
+    /// everything opaque, as its program draws clean glass: what is behind shows
+    /// through by (1 − F) × the vertex colour's green × `tint` (the car's
+    /// `Ext_WindowTint`), F = (1 − n·v)⁵, and the glass adds the sky and sun it
+    /// reflects (see `docs/FORMATS.md`, "Car materials").
+    Glass { tint: f32 },
     /// A police car's light bulbs (`cs_pbr_coplight_max`): the texture's colour, lit,
     /// and glowing as its program says, each vertex colour channel (r, g, b, a) the
     /// share of its colour in [`CopLight::colours`] at `strength` (cd/m²) times its
@@ -353,9 +359,6 @@ pub fn asphalt_layers(m: &Material, noise: Option<[u8; 16]>) -> [Option<[u8; 16]
     layers
 }
 
-/// The cars' glass, seen from outside (linear): windows drawn opaque, near black
-/// (decided by Claude, pending review: Heat's glass is see-through).
-pub const CAR_GLASS: [f32; 3] = [0.02, 0.02, 0.022];
 /// A tyre's rubber (linear; decided by Claude, pending review).
 pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
 
@@ -365,7 +368,8 @@ pub const CAR_RUBBER: [f32; 3] = [0.03, 0.03, 0.03];
 /// (`Ext_T_Livery_Diffuse`, transparent but on the cops), calipers their
 /// `Ext_Caliper_Diffuse`, grilles their `DiffuseColor` or `Diffuse`, rims their
 /// `Ext_Rim_Main_Diffuse`, lights' glass the clear, red or orange glass colour its
-/// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), windows [`CAR_GLASS`], tyres [`CAR_RUBBER`], each one colour;
+/// section's (material's) name says (`C_RedGlass`, `RedGlass`, ...), tyres [`CAR_RUBBER`], each one colour;
+/// windows [`Shading::Glass`] at their `Ext_WindowTint` (1, clear, when unset);
 /// licence plates their `Ext_T_LicensePlate_Diffuse`; the rest their `T_Diffuse`,
 /// else the one colour map (`…_d`) their shader binds (the chassis' and the trim's
 /// swatches), else grey. The trim's swatch atlas (`swatches_d`, 16 by 16 cells) is
@@ -447,7 +451,16 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
         });
     }
     if name.starts_with("cs_pbr_glass") {
-        return solid(CAR_GLASS);
+        let tint = m
+            .vector(frostbite::carshaders::WINDOW_TINT)
+            .map_or(1.0, |v| v[0]);
+        return Some(CarLook {
+            texture: None,
+            shading: Shading::Glass {
+                tint: tint.clamp(0.0, 1.0),
+            },
+            second: false,
+        });
     }
     if name.starts_with("cs_pbr_tire") {
         return solid(CAR_RUBBER);
@@ -865,8 +878,8 @@ fn add_model(
             .map(&mut index);
         let mut layers = [None; 6];
         let shading = match s.shading {
-            // One colour needs no texture, nor does a glow.
-            Shading::Solid { .. } | Shading::CopLight(_) => s.shading,
+            // One colour needs no texture, nor does a glow or a window.
+            Shading::Solid { .. } | Shading::CopLight(_) | Shading::Glass { .. } => s.shading,
             // Paint without its livery's map or coordinates is the paint alone.
             Shading::Livery { paint, .. } if texture.is_none() => Shading::Solid { colour: paint },
             // The trim's swatches without their atlas: the paint all over.
@@ -1423,7 +1436,14 @@ mod tests {
             look("Roboto/CS_LGlass", "M_LGlass_InnerClear_Low", &glass),
             solid([0.9; 3])
         );
-        assert_eq!(look("cs_pbr_glass_max", "", &paint), solid(CAR_GLASS));
+        let window = |tint: f32| Some((None, Shading::Glass { tint }, false));
+        assert_eq!(
+            look("cs_pbr_glass_max", "", &paint),
+            window(1.0),
+            "clear unset"
+        );
+        let tinted = m(&[("Ext_WindowTint", [0.9; 4])], &[]);
+        assert_eq!(look("cs_pbr_glass_max", "", &tinted), window(0.9));
         assert_eq!(look("cs_pbr_tire_max", "", &paint), solid(CAR_RUBBER));
         // Its own map first, else the one map its shader binds; the trim's swatches
         // at the second coordinates.
@@ -2270,7 +2290,7 @@ mod tests {
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
-                Shading::Decal { .. } => 4,
+                Shading::Decal { .. } | Shading::Glass { .. } => 4,
             }] += 1;
         }
         let painted = scene
