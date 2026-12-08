@@ -35,10 +35,12 @@ pub const TURN_RATE: f32 = 90.0;
 pub const DEPARTING_CLIMB: f32 = 15.0;
 pub const DEPARTING_TIME: f32 = 12.0;
 
-/// The main rotor's parts (its hub and blades; the mesh's `PartIndex`es) and the tail
-/// rotor's blades, drawn turning apart from the rest.
+/// The main rotor's parts (its hub, blades and blurred disc; the mesh's
+/// `PartIndex`es), the tail rotor's blades and the tail rotor's blurred disc, each
+/// drawn turning apart from the rest, where the blueprint places its part.
 pub const MAIN_ROTOR: [u16; 3] = [1, 2, 3];
 pub const TAIL_ROTOR: [u16; 1] = [6];
+pub const TAIL_BLUR: [u16; 1] = [5];
 /// How fast the main rotor turns, degrees a second, where its blueprint's timeline
 /// can't be read: the timeline's own value ([`vehicle::rotor_spin`]).
 pub const MAIN_SPIN: f32 = 560.0;
@@ -166,8 +168,13 @@ impl Helicopter {
             .inspect_err(|e| eprintln!("  helicopter parts: {e}"))
             .unwrap_or_default();
         let main = spin.unwrap_or(MAIN_SPIN);
-        let rotors = [(&MAIN_ROTOR[..], main), (&TAIL_ROTOR[..], main * TAIL_SPIN)]
-            .map(|(parts, rate)| (model.take_parts(|p| parts.contains(&p)), parts, rate));
+        let tail = main * TAIL_SPIN;
+        let rotors = [
+            (&MAIN_ROTOR[..], main),
+            (&TAIL_ROTOR[..], tail),
+            (&TAIL_BLUR[..], tail),
+        ]
+        .map(|(parts, rate)| (model.take_parts(|p| parts.contains(&p)), parts, rate));
         let mut h = Self::bare();
         h.position = [at[0], at[1] - PARKED_DEPTH, at[2]];
         let instance = scene::place(scene, &car.mesh.name, model, &h.transform())

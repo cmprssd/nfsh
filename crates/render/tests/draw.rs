@@ -710,6 +710,30 @@ fn decals_blend_over_what_is_under_them() {
 }
 
 #[test]
+fn a_rotor_blur_blends_its_own_colour_by_its_alpha() {
+    // Its vertex colour, black, weighs nothing: the alpha alone does.
+    let blur = |g: &Geometry| Section {
+        geometry: Geometry {
+            colours: Some(vec![[0, 0, 0, 255]; g.positions.len()]),
+            ..g.clone()
+        },
+        ..textured(1, Shading::Blend)(g)
+    };
+    let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
+    let (red, _) = middle_of(
+        |g| vec![textured(1, Shading::Colour)(g)],
+        |_| Ok(bc1(0x37, RED)),
+    );
+    // Listed before the grey, an opaque texel is still drawn over it, in its colour.
+    let (m, missing) = middle_of(|g| vec![blur(g), grey(g)], |_| Ok(bc1(0x37, RED)));
+    assert_eq!(missing, []);
+    assert_eq!(m, red, "grey {plain:?}");
+    // Where its alpha is 0, what is behind shows whole.
+    let (m, _) = middle_of(|g| vec![grey(g), blur(g)], |_| Ok(bc1(0x39, CLEAR)));
+    assert_eq!(m, plain);
+}
+
+#[test]
 fn a_window_lets_through_what_is_behind_it_by_its_tint() {
     let glass = |tint, green: u8| {
         move |g: &Geometry| Section {

@@ -92,7 +92,7 @@ impl Pass {
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground => Self::Ground,
             Shading::Cutout | Shading::Vista => Self::Cutout,
-            Shading::Decal { .. } => Self::Decal,
+            Shading::Decal { .. } | Shading::Blend => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
         }
     }
@@ -112,7 +112,8 @@ struct Look {
     /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`.
     opacity: [f32; 4],
     /// What a decal's texture's red is multiplied by: this when `w` is 1, else the
-    /// vertex colour.
+    /// vertex colour; `w` 2 for [`Shading::Blend`]: the texture's own colour, its
+    /// opacity not weighed by the vertex colour.
     colour: [f32; 4],
     /// The ground's: each detail layer's scale (0 for none)…
     scale: [[f32; 4]; 2],
@@ -220,6 +221,11 @@ impl Look {
                 }
             }
             Shading::Glass { tint } => look.opacity[1] = tint,
+            // By the texture's alpha, in its own colour.
+            Shading::Blend => {
+                look.select = [0.0, 1.0, 0.0, 0.0];
+                look.colour = [1.0, 1.0, 1.0, 2.0];
+            }
             Shading::Decal {
                 select,
                 opacity,
