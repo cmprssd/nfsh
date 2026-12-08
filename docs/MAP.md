@@ -21,6 +21,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `install.rs`: `nfsh install`, copy a store or a complete install into an install of kept languages and tiers.
 - `setup.rs`: `nfsh setup`, the setup screen of a complete install: languages, Look (`LOOKS`), tiers, exact sizes, copy or play (`Setup`: `line`, `screen`, `interact`).
 - `disc.rs`: `nfsh disc plan`/`image`, a store's or install's files in disc layout order, the smallest disc (`DISCS`).
+- `disc_check.rs`: `nfsh disc check`, a read trace played against the disc's drive model (`Drive`, `check`, `LOAD_BUDGET`).
 - `disc_root.rs`: the disc's root, read-me and start files (`files`, `stage`) and the burning steps (`BURNING`).
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
@@ -64,7 +65,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
-- `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed.
+- `replay.rs`: `nfsh replay`, re-reads an `NFSH_READ_TRACE` trace past the file cache, timed; parses traces (`parse_timed`: reads and frame marks).
 
 ## Heat's formats (`crates/frostbite/src`)
 

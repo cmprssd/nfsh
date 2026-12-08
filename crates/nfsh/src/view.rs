@@ -1139,6 +1139,7 @@ fn headless(
         let at = i as f64 * HEADLESS_STEP;
         let [x, y, z, yaw, pitch] = path.at(at);
         let camera = Camera::new([x, y, z], yaw, pitch, SIZE.0, SIZE.1);
+        frostbite::cas::trace_frame();
         let begin = Instant::now();
         let now = times.at(clock_after(o.clock, o.day_minutes, at), at);
         let pixels = renderer
@@ -2170,6 +2171,7 @@ impl View {
         path: Option<(&CameraPath, Instant)>,
         garage: Option<&crate::garage::Garage>,
     ) -> nfsh_render::Result<Duration> {
+        frostbite::cas::trace_frame();
         let now = Instant::now();
         let dt = now - self.last_frame;
         self.last_frame = now;

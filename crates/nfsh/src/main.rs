@@ -9,6 +9,7 @@
 mod camera;
 mod career;
 mod disc;
+mod disc_check;
 mod disc_root;
 mod drive;
 mod ebx;
@@ -78,6 +79,12 @@ usage: nfsh disc image DIR OUT [EXTRA...]
   README.txt (both ways to play, and burning the image), start-windows.cmd and
   start-linux.sh, which open nfsh setup on the disc and play the local copy once
   made; the start files run nfsh.exe and nfsh, given as EXTRA.
+usage: nfsh disc check DIR TRACE [EXTRA...]
+  Plays the read trace TRACE (nfsh writes one to the file $NFSH_READ_TRACE, with a
+  mark at each frame's start) against that disc's drive: each read where the plan
+  puts its file, read faster further out, a seek when it jumps. Reports the load's
+  reads on the disc and the frames whose reads put them over 16.7 ms; fails when any
+  does, or when the trace has no frames.
 usage: nfsh setup SOURCE [DEST]
   The setup screen of the complete install in the folder SOURCE (the disc's), on the
   terminal: the languages, one Look (Original, Reduced, Minimum) or, in its advanced
@@ -204,7 +211,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         let start = Instant::now();
-        return match view::run(&options) {
+        let result = view::run(&options);
+        // The frames' marks come after the load's last flush.
+        frostbite::cas::flush_trace();
+        return match result {
             Ok(text) => {
                 print!("{text}");
                 eprintln!("view took {:.1} s", start.elapsed().as_secs_f64());
@@ -278,6 +288,9 @@ fn main() -> ExitCode {
         };
     }
     if let Some(("disc", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        if let Some(options) = disc_check::options(rest) {
+            return finish("disc check", Instant::now(), disc_check::run(&options));
+        }
         let Some(options) = disc::options(rest) else {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

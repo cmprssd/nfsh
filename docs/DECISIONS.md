@@ -3878,3 +3878,43 @@ down as the owner's own steps.
   with them on a BD-R 25. Not checked: the Windows start file under cmd.exe (win-sandbox
   not run for three lines of batch) and either start file on a burned disc; the owner's
   first disc is that check.
+
+## 2026-12-08: The disc check (0.128.0)
+
+Decided by Claude, pending review. Step 5 of "The disc and installer, in steps":
+`nfsh disc check DIR TRACE [EXTRA…]` (`crates/nfsh/src/disc_check.rs`) plays a recorded
+read trace against a model of the disc's drive.
+
+- **The drive model**: the drive spins at one speed, so its rate goes with the radius,
+  from the data area's 24 mm to its 58 mm, and the plan's sectors fill rings of equal
+  area outwards. A BD-R is read by a 6x BD drive, 10.3 to 25.7 MiB/s, 0.2 s a seek; a
+  DVD by a 16x drive (8.7 to 21.1, 0.1 s), a CD by a 52x one (3.4 to 7.4, 0.1 s). A gap
+  up to 1 MiB ahead is read through, anything else seeks. A dual-layer disc is modelled
+  at its first layer's speeds. Why: the published speeds of common drives; no drive was
+  measured, so the model errs slow on seeks rather than fast.
+- **The trace gets a time and frame marks**: each read line ends in its time in ms and
+  each frame's start is a `# frame MS` line (`frostbite::cas::trace_frame`, called by
+  the headless and windowed frame loops). The first frame counts in the load, as `nfsh
+  view` counts it. Each later frame is charged its own reads in full, as if it waited on
+  them: nfsh has no read-ahead in play yet, so that is what would happen.
+- **Two budgets**: no frame over 16.7 ms because of the disc (a frame already over it as
+  traced is the GPU's, counted apart), and **the load's reads within 60 s** on the disc.
+  Why 60 s: the org rule speaks of frames only, but a load that takes half an hour is not
+  playable either; a minute is about what a disc game's first load takes, and the reads
+  alone are a floor under the load's time, so going over it is certain, not estimated.
+- **The result on the devbox's complete install** (`~/nfsh-data/nfsh-complete`, a BD-R
+  25), the speedway path headless (zone 495, rings 0, 2,400 frames): **the frames pass**,
+  no frame reads (nfsh loads everything before the first frame), and **the load fails**:
+  14,375 reads of 742.7 MiB with 10,208 seeks, 2,108 s of reads on the disc against 11.4 s
+  traced from the local drive. The seeks are the whole cost: the same bytes read in one
+  pass near the edge would take about 35 s. Why so many: an install's files are read as
+  asked ("An install's files are read as asked", 2026-11-12), not sorted as a store's.
+- **So play from the disc stays off-limits**: setup's row now says the check fails it.
+  Step 6 is next: the load's reads of an install sorted and merged as a store's are (the
+  64 KiB rule), the layout revised by what the check shows, then a new trace checked.
+- **How it was checked:** synthetic traces in the tests (a frame waiting on a seek fails,
+  a load of 400 seeks fails, a frame over budget as traced is not the disc's, reads in
+  sequence cost no seek, the rate at the centre and edge), and the devbox's trace above.
+  Not checked: a real drive's speeds and seeks, and the windowed loop's marks (only the
+  headless trace was recorded; one windowed run started by mistake without
+  `--headless` opened a window briefly on the devbox's desktop).
