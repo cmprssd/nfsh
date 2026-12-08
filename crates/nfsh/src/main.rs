@@ -26,6 +26,7 @@ mod mesh;
 mod path;
 mod pursuit;
 mod race;
+mod radio;
 mod replay;
 mod roadblock;
 mod rotor;

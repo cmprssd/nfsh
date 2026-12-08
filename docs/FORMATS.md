@@ -2924,6 +2924,55 @@ wheel rolls on its rim until the tyre reinflates.
   `race/cameras/subbehaviours/chasecamera_bursttiresshake`; the spike strip prop
   (`prop_metalspikes_01`) is a static mesh, about 0.97 m wide and 0.28 m high.
 
+## The cops' radio
+
+Worked out 2026-12-08 from the data (Heat isn't run); `frostbite::cop_radio` reads it.
+The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
+
+- **Events**: `ctxtfiles/cops_sentences` (a `SentenceDatabase`) has 118 `SentenceEvent`s,
+  each named (`ROADBLOCK_SPIKE_STRIPS_HIT`) with its `SentencePlayerParameter`s
+  (`ParamName`, `NameHash` the ebx name hash). `ctxtfiles/cops_sentenceinputevents`
+  describes each parameter (`BoxOfficeParameterDescription`): `day_or_night` takes 1
+  `NIGHT` or 2 `DAY` (0 `invalid`); `patrol_car_ID`, `city` and the rest are plain ints,
+  default 0.
+- **Sentences**: each language's `ctxtfiles/<l>/cops_<l>` (`en/cops_en`) holds a
+  `SentenceGroupEventData` per event (its `SentenceEvent` the database's), whose
+  `Sentences` are `Sentence`s (`Probability`, `Priority`: 100 and 1 for every roadblock
+  one) whose `Phrases` play in order, each a `Phrase` naming its wave asset (`NewWave`),
+  the parameters it is selected by, and a `PlaybackMessage` (`PursuitRadioOn` at 75%,
+  `PursuitRadioOff` at 95%). The roadblock events: `ROADBLOCK_{STATIC,PROPS,SPIKE_STRIPS}_
+  SETUP` (dispatch's line, `bcontrol_roadblock_*_setup_city` or `…_highway_patrol`, by
+  `city`; half the sentences add a unit's `bgeneric_confirmation` after a second's
+  silence), `…_HIT` (props: `…_HIT_SLOWED` and `…_HIT_STILL_GOING`; half add dispatch's
+  `bcontrol_generic_confirmation`), `…_AVOIDED`, `ROADBLOCK_STATIC_SETUP_ADDITIONAL` and
+  `ROADBLOCK_SPIKE_STRIPS_HIT_LOUDHAILER` (`btarget_on_rims` through the loudhailer).
+  Every sentence starts with `silence_500ms`, a wave asset of its own.
+- **A wave asset's lines**: a `LocalizedWaveAsset` (`content/broadblock_spike_strips_hit`;
+  English at `content/`, the others under `content/<l>/`) with one chunk, mono EA layer
+  3 at 48 kHz: its lines' SPS streams back to back (header, data and end blocks each),
+  13 to 89 of them, a line each of 1 to 5 s. `ControlParameterCount` and
+  `SelectionParameterCount` 2.
+- **Its res** of the same name, a little-endian sound bank (`SBle`, its size, then
+  datasets tagged `TESD`, offsets from the file's start): a dataset's row count is at
+  +0x38, its field count (u16) +0x3C, level count (u16) +0x3E, field records' offset
+  (u16, from the dataset) +0x40, level records' +0x42, key records' (u32) +0x44. A
+  24-byte field record: name hash, type (top byte the width: 1, 2 or 4), a constant, 0,
+  where its column is stored (0: not stored). One dataset is the stream table (a row per
+  line in chunk order; field 0xE8E591DD its byte offset in the chunk); another the
+  selection, rows sorted by key, whose field 0x6AC4E4EA is each row's stream (not stored
+  with type 0x00010102: row k is stream k).
+- **The selection's levels** (32 bytes each: the bounds' offset, 4 words, a word, its
+  first key and key count packed as count << 24 | first) are tried in order: the full key,
+  then one key fewer, down to a catch-all. A key record (24 bytes): name hash, how many
+  values, the first value, the last. A level's groups are its keys' combinations, the
+  last key varying fastest; its bounds (a byte each under 256 rows) give each group's
+  first row and end with the row count; no bounds, every group has the word at +0x18
+  rows. A unit's lines: an unnamed key 0xE6CEA7B7 (one value, 0), `patrol_car_ID` (4
+  values from 1) and `day_or_night` (2 from 1): `broadblock_spike_strips_hit`'s bounds
+  0, 10, 19, 32, 42, 53, 62, 65, 77, car 1's 10 night lines then its 9 day ones. A
+  dispatch line's keys: that one, `city` (1 the city, 2 the highway patrol: each
+  setup wave asset holds one) and `day_or_night`.
+
 ## Day and night
 
 Worked out 2026-12-07; `frostbite::daynight` reads the day. Heat runs no 24-hour clock:

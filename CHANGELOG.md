@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.146.0] - 2026-12-08
+
+### Added
+
+- **The cops' radio on roadblocks**: a roadblock set up, hit or avoided is called in on
+  the cops' radio in Heat's own words: dispatch announcing it (a unit confirming, half
+  the time), the unit reporting the hit (a smashable one by whether it slowed the car)
+  or the miss. Each roadblock's patrol car is one of Heat's four voices, by night or
+  day as the drive is, never the same line twice running; one sentence at a time.
+
 ## [0.145.0] - 2026-12-08
 
 ### Added

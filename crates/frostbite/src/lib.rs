@@ -6,6 +6,7 @@ pub mod audio;
 pub mod burst_sound;
 pub mod carshaders;
 pub mod cas;
+pub mod cop_radio;
 pub mod copy;
 pub mod damage;
 pub mod daynight;
