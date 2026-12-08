@@ -72,7 +72,8 @@ struct Look {
 
 @group(0) @binding(0) var colour: texture_2d<f32>;
 @group(0) @binding(1) var filtered: sampler;
-// Asphalt's other layers (scene.rs, ASPHALT_LAYERS); grey for every other draw.
+// Asphalt's other layers (scene.rs, ASPHALT_LAYERS); grey for every other draw but
+// a car's paint, whose trim swatches are in the first (scene.rs, Shading::Livery).
 @group(0) @binding(2) var damaged_diffuse: texture_2d<f32>;
 @group(0) @binding(3) var damaged_normal: texture_2d<f32>;
 @group(0) @binding(4) var road_mask: texture_2d<f32>;
@@ -470,15 +471,30 @@ fn linear(x: f32) -> f32 {
 // The texture's colour, or its red as grey (tint.w 1), times the tint; the tint alone
 // (tint.w 2: one colour, scene.rs Shading::Solid); the tint under the texture's
 // colour as much as its alpha (tint.w 3: a car's paint under its livery,
-// Shading::Livery).
-fn albedo(c: vec4<f32>) -> vec3<f32> {
+// Shading::Livery), or a trim swatch where the vertex colour `v` says (paint).
+fn albedo(c: vec4<f32>, v: vec4<f32>) -> vec3<f32> {
     if look.tint.w > 2.5 {
-        return mix(look.tint.rgb, c.rgb, c.a);
+        return mix(paint(v.r), c.rgb, c.a);
     }
     if look.tint.w > 1.5 {
         return look.tint.rgb;
     }
     return select(c.rgb, vec3(c.r), look.tint.w > 0.5) * look.tint.rgb;
+}
+
+// A car's paint, or where the selector `s` (its vertex colour's red) is under 0.99
+// one of its trim swatches (look.cut.z of them, 0: none): cell ⌊s × count⌋ of the
+// atlas, its cells a square laid out row by row, read at the cell's centre, as
+// cs_pbr_carpaint_max's program reads trimswatches_da (FORMATS "Car materials").
+fn paint(s: f32) -> vec3<f32> {
+    let count = look.cut.z;
+    if s >= 0.99 || count < 1.0 {
+        return look.tint.rgb;
+    }
+    let side = sqrt(count);
+    let cell = floor(s * count);
+    let at = vec2(fract(cell / side), floor(cell / side) / side) + 0.5 / side;
+    return textureSampleLevel(damaged_diffuse, filtered, at, 0.0).rgb;
 }
 
 // What a surface gives off on its own, exposed, added to the light it gives back
@@ -518,7 +534,7 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     emission = glow(in.vertex_colour);
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
     let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
-    return shade(in.world, n, albedo(textureSample(colour, filtered, uv)), 1.0);
+    return shade(in.world, n, albedo(textureSample(colour, filtered, uv), in.vertex_colour), 1.0);
 }
 
 // The colour's coordinates moved as rd_dcl_base_parallax's programs move them
@@ -574,9 +590,9 @@ fn fs_cutout(in: Out) -> @location(0) vec4<f32> {
         discard;
     }
     if look.cut.y > 0.5 {
-        return vista(in, albedo(c));
+        return vista(in, albedo(c, in.vertex_colour));
     }
-    return shade(in.world, mapped(in), albedo(c), 1.0);
+    return shade(in.world, mapped(in), albedo(c, in.vertex_colour), 1.0);
 }
 
 // Far vegetation (scene.rs, Shading::Vista), as its program does: the normal map's

@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.131.0] - 2026-12-08
+
+### Changed
+
+- **A car's paint has its trim**: where the paint program's selector (the vertex
+  colour's red) is under 0.99, the body takes its trim swatch instead of the paint, as
+  `cs_pbr_carpaint_max` reads it: the GT-R's sills, window surround and front intake
+  are black, not orange.
+- **Textures in Heat's format 0x14** (8-bit RGBA, sRGB) can be drawn: the trim swatches
+  (they were grey).
+
 ## [0.130.0] - 2026-12-08
 
 ### Added

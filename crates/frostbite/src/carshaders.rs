@@ -244,6 +244,10 @@ mod tests {
         assert_eq!(paint.vector("SwatchNum"), Some([256.0, 0.0, 0.0, 0.0]));
         assert!(paint.texture(LIVERY).is_some(), "its own, default_black");
         assert!(
+            paint.texture("trimswatches_da").is_some(),
+            "its trim's swatches"
+        );
+        assert!(
             m("cs_pbr_chassis_max")
                 .texture("shared_car_chassis_d")
                 .is_some()
