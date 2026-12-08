@@ -176,6 +176,8 @@ pub struct EngineMix {
     pub load_release: f32,
     /// The one-shots: pops, backfires, the limiter's click, the ignition.
     pub shots: Shots,
+    /// The exhaust noise's tiers: the car's own recordings or the shared ramps.
+    pub noise: NoiseTiers,
     layers: HashMap<(Option<bool>, Part, bool), LayerMix>,
 }
 
@@ -218,6 +220,7 @@ impl EngineMix {
             load_attack: 1000.0,
             load_release: 1000.0,
             shots: Shots::default(),
+            noise: NoiseTiers::default(),
             layers,
         }
     }
@@ -229,7 +232,102 @@ impl EngineMix {
         let mut mix = build(&patch.values, &patch.curves);
         mix.shots =
             crate::engine_shots::build(&patch.values, &patch.curves, &patch.assets, &patch.waves);
+        mix.noise = NoiseTiers::build(&patch);
         Ok(mix)
+    }
+}
+
+/// One group of a `MultiCrossfaderNodeData`: as the graph gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub begin: f32,
+    pub end: f32,
+    pub amplitude: f32,
+}
+
+/// The exhaust noise's tiers, as the graph switches them: the car's own accelerating
+/// and decelerating exhaust noise (tier 0), and two shared ramps
+/// (`customized_noise_ramps/…`, sport and race), crossfaded by a control, the tier
+/// parameter plus a fifth of another (both unnamed, 0 unless set; a stock car's 0).
+/// Two voices play the two loudest tiers, each at its weight
+/// (FORMATS "The noise tiers").
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NoiseTiers {
+    /// Each tier's recording, accelerating and decelerating, as the patch names them.
+    pub accel: [Option<String>; 3],
+    pub decel: [Option<String>; 3],
+    /// The crossfader's groups, one a tier.
+    pub fades: Vec<Fade>,
+    /// The control, as the patch sets it.
+    pub control: f32,
+}
+
+impl NoiseTiers {
+    fn build(patch: &Patch) -> Self {
+        let value = |h: u32| {
+            (patch.values.get(&h).copied())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+        };
+        let named = |hs: [u32; 3]| hs.map(|h| patch.assets.get(&h).cloned());
+        Self {
+            accel: named(param::NOISE_ACCEL),
+            decel: named(param::NOISE_DECEL),
+            fades: (patch.crossfaders.get(&node::NOISE_TIERS).cloned()).unwrap_or_default(),
+            control: value(param::TIER) + value(param::TIER_FINE) / 5.0,
+        }
+    }
+
+    /// Each tier's weight at `control`. Read (decided by Claude, pending review): a
+    /// group is full at its `begin`, crossfaded linearly with its neighbours from the
+    /// one before's `begin` and to its `end`; the first holds below its `begin` and the
+    /// last above it, so some tier always plays. Without groups the car's own plays.
+    pub fn weights(&self, control: f32) -> [f32; 3] {
+        let mut w = [0.0; 3];
+        if self.fades.is_empty() {
+            w[0] = 1.0;
+            return w;
+        }
+        let c = if control.is_finite() { control } else { 0.0 };
+        let n = self.fades.len().min(3);
+        for (k, out) in w.iter_mut().enumerate().take(n) {
+            let g = self.fades[k];
+            let rise = match k.checked_sub(1).map(|j| self.fades[j].begin) {
+                Some(from) if c < g.begin => ramp(c, from, g.begin),
+                _ => 1.0,
+            };
+            let fall = if k + 1 < n && c > g.begin {
+                1.0 - ramp(c, g.begin, g.end)
+            } else {
+                1.0
+            };
+            *out = (g.amplitude * rise * fall).clamp(0.0, 1.0);
+        }
+        w
+    }
+
+    /// The weight of the recording `leaf` (`nissan_gtr_2017_accel_exh_noise`) at
+    /// `control`: its tier's, or 1 for a recording that is no tier's.
+    pub fn weight_of(&self, leaf: &str, control: f32) -> f32 {
+        let w = self.weights(control);
+        let is = |n: &Option<String>| {
+            n.as_deref()
+                .is_some_and(|n| n.rsplit('/').next() == Some(leaf))
+        };
+        (0..3)
+            .find(|&k| is(&self.accel[k]) || is(&self.decel[k]))
+            .map_or(1.0, |k| w[k])
+    }
+}
+
+/// Where `v` lies from `a` to `b`, 0 to 1; 1 when they meet.
+fn ramp(v: f32, a: f32, b: f32) -> f32 {
+    if b - a > f32::EPSILON {
+        ((v - a) / (b - a)).clamp(0.0, 1.0)
+    } else if v >= b {
+        1.0
+    } else {
+        0.0
     }
 }
 
@@ -242,6 +340,8 @@ pub(crate) struct Patch {
     pub curves: HashMap<[u8; 16], RaceCurve>,
     pub assets: HashMap<u32, String>,
     pub waves: HashMap<[u8; 16], Vec<String>>,
+    /// The graph's multi-crossfaders' groups, by node.
+    pub crossfaders: HashMap<[u8; 16], Vec<Fade>>,
 }
 
 impl Patch {
@@ -255,7 +355,8 @@ impl Patch {
         let shared = Partition::parse(&data)?;
         let mut values = HashMap::new();
         let mut curves = HashMap::new();
-        defaults(&shared, &mut values, &mut curves)?;
+        let mut crossfaders = HashMap::new();
+        defaults(&shared, &mut values, &mut curves, &mut crossfaders)?;
         let config = Config::read(store, &mut entries, config)?;
         // The configuration's curves replace the graph's points, keeping its ranges.
         for (guid, points) in config.curves {
@@ -286,6 +387,7 @@ impl Patch {
             curves,
             assets,
             waves,
+            crossfaders,
         })
     }
 }
@@ -316,11 +418,13 @@ fn key(leaf: &str) -> Option<(Option<bool>, Part, bool)> {
     Some((accel, part, has("noise")))
 }
 
-/// The shared graph's parameter defaults by name hash, and its race curves by GUID.
+/// The shared graph's parameter defaults by name hash, its race curves by GUID and its
+/// multi-crossfaders' groups by GUID.
 fn defaults(
     p: &Partition,
     values: &mut HashMap<u32, f32>,
     curves: &mut HashMap<[u8; 16], RaceCurve>,
+    crossfaders: &mut HashMap<[u8; 16], Vec<Fade>>,
 ) -> Result<()> {
     for inst in &p.instances {
         let ty = p.type_name(inst.type_index);
@@ -352,6 +456,28 @@ fn defaults(
                         port("OutMax")?,
                     ),
                 );
+            }
+            "MultiCrossfaderNodeData" => {
+                let Some(guid) = inst.guid else { continue };
+                let mut groups = Vec::new();
+                for v in elements(p, o, "CrossfaderGroups")? {
+                    let Value::Class(Ref::Internal(i)) = v else {
+                        continue;
+                    };
+                    let Some(g) = p.instances.get(i) else {
+                        continue;
+                    };
+                    let g = p.object(g);
+                    let f = |n: &str| -> Result<f32> {
+                        Ok(number(field(p, g, n)?).map_or(0.0, |v| v as f32))
+                    };
+                    groups.push(Fade {
+                        begin: f("FadeBegin")?,
+                        end: f("FadeEnd")?,
+                        amplitude: f("FadeAmplitude")?,
+                    });
+                }
+                crossfaders.insert(guid, groups);
             }
             "RaceCurveNodeData" => {
                 let Some(guid) = inst.guid else { continue };
@@ -597,6 +723,8 @@ mod node {
     pub const TIER_ACCEL_EXH_NOISE: [u8; 16] = guid("f02c6cc2153a7841bfdf2a68098b729d");
     pub const TIER_DECEL_EXH_NOISE: [u8; 16] = guid("7c533c2b61ff5a40b9e386b43508fbbf");
     pub const TIER_EXH_FLOOR: [u8; 16] = guid("d0847fb043383b468ab264e3149e1fdf");
+    /// The multi-crossfader weighing the exhaust noise's tiers.
+    pub const NOISE_TIERS: [u8; 16] = guid("de7e155e7d04a243934a0859ee334e0f");
 }
 
 /// Parameters without a known name, by hash.
@@ -607,6 +735,11 @@ mod param {
     pub const MAX_RPM: u32 = 2_547_484_616;
     pub const IDLE_PITCH: u32 = 297_101_294;
     pub const TIER: u32 = 3_429_804_177;
+    /// Added to the tier, a fifth of it, for the noise tiers' control.
+    pub const TIER_FINE: u32 = 3_658_619_981;
+    /// The asset parameters of the exhaust noise's tiers (own, sport, race).
+    pub const NOISE_ACCEL: [u32; 3] = [2_909_712_889, 2_909_577_299, 3_602_183_084];
+    pub const NOISE_DECEL: [u32; 3] = [3_326_570_426, 3_326_434_896, 4_265_641_807];
     pub const LOAD_ATTACK: u32 = 3_334_160_310;
     pub const LOAD_RELEASE: u32 = 3_222_100_676;
 }
@@ -734,6 +867,7 @@ fn build(values: &HashMap<u32, f32>, curves: &HashMap<[u8; 16], RaceCurve>) -> E
         load_attack: value(param::LOAD_ATTACK, 1000.0).max(0.0),
         load_release: value(param::LOAD_RELEASE, 1000.0).max(0.0),
         shots: Shots::default(),
+        noise: NoiseTiers::default(),
         layers,
     }
 }
@@ -770,6 +904,43 @@ mod tests {
         assert!(ease.at(-0.8) < 0.15 && ease.at(-0.8) > 0.0);
         assert!((ease.at(1.0) - 1.5).abs() < 1e-6);
         assert!(ease.at(f32::NAN).is_finite());
+    }
+
+    #[test]
+    fn the_noise_tiers_crossfade_between_neighbours() {
+        let fade = |begin: f32, end: f32| Fade {
+            begin,
+            end,
+            amplitude: 1.0,
+        };
+        let t = NoiseTiers {
+            fades: vec![fade(0.0, 0.5), fade(0.5, 1.0), fade(1.0, 2.0)],
+            ..NoiseTiers::default()
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert_eq!(t.weights(0.0), [1.0, 0.0, 0.0]);
+        assert!(near(t.weights(0.125), [0.75, 0.25, 0.0]));
+        assert_eq!(t.weights(0.5), [0.0, 1.0, 0.0]);
+        assert!(near(t.weights(0.75), [0.0, 0.5, 0.5]));
+        // Held beyond the ends: the own below, the race tier above.
+        assert_eq!(t.weights(-3.0), [1.0, 0.0, 0.0]);
+        assert_eq!(t.weights(1.5), [0.0, 0.0, 1.0]);
+        assert_eq!(t.weights(9.0), [0.0, 0.0, 1.0]);
+        assert_eq!(t.weights(f32::NAN), [1.0, 0.0, 0.0]);
+        // No groups read: the car's own.
+        assert_eq!(NoiseTiers::default().weights(0.7), [1.0, 0.0, 0.0]);
+        // A recording's weight is its tier's, any other's 1.
+        let t = NoiseTiers {
+            accel: [
+                Some("a/car_accel_exh_noise".into()),
+                Some("r/sport".into()),
+                None,
+            ],
+            ..t
+        };
+        assert_eq!(t.weight_of("car_accel_exh_noise", 0.5), 0.0);
+        assert_eq!(t.weight_of("sport", 0.5), 1.0);
+        assert_eq!(t.weight_of("car_accel_eng_tone", 0.5), 1.0);
     }
 
     #[test]

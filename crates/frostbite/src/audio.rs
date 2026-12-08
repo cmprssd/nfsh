@@ -236,14 +236,16 @@ pub struct Octane {
 }
 
 impl Octane {
-    /// Reads an Octane chunk: `Octn21`, a flags u16, then (little-endian) the rpm range
+    /// Reads an Octane chunk: `Octn21` (version 2.1; `Gnsu20`, 2.0, the shared noise
+    /// ramps', the same after it), a flags u16, then (little-endian) the rpm range
     /// (two f32), the mark count, the grain count, the sample count, the rate, a word
     /// we don't use, the marks (where the sweep reaches each of that many even steps
     /// of its range), the grain boundaries, and the samples as EA-XAS groups.
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::new(data);
-        if r.bytes(6)? != b"Octn21" {
-            bail!("Octane: not an Octn21 asset");
+        let magic = r.bytes(6)?;
+        if magic != b"Octn21" && magic != b"Gnsu20" {
+            bail!("Octane: not an Octn21 or Gnsu20 asset");
         }
         let flags = r.u16_le()?;
         let f32 = |r: &mut Reader| r.u32_le().map(f32::from_bits);
@@ -329,8 +331,6 @@ impl EngineSound {
                 Some(store.ebx_at(at)?.1.name.to_lowercase())
             })
             .collect();
-        names.sort();
-        names.dedup();
         let chunks = store.whole_chunks();
         let mut sound = Self {
             layers: Vec::new(),
@@ -338,6 +338,11 @@ impl EngineSound {
             mix: EngineMix::read(store, &p).map_err(|e| crate::Error(format!("{name}: {e}")))?,
             shots: HashMap::new(),
         };
+        // The exhaust noise's tiers may name ramps only an ancestor imports.
+        let tiers = &sound.mix.noise;
+        names.extend(tiers.accel.iter().chain(&tiers.decel).flatten().cloned());
+        names.sort();
+        names.dedup();
         for n in sound.mix.shots.recordings() {
             let Ok(streams) = variations(store, &mut entries, &chunks, n, MOST_SHOTS) else {
                 continue;
@@ -352,14 +357,18 @@ impl EngineSound {
         }
         for n in names {
             let leaf = n.rsplit('/').next().unwrap_or(&n).to_owned();
-            if n.contains("/octanedata/") {
+            let tier = sound.mix.noise.weight_of(&leaf, sound.mix.noise.control);
+            if n.contains("/octanedata/") || n.contains("/customized_noise_ramps/") {
+                // A tier the patch doesn't play isn't read.
+                if tier <= 0.0 {
+                    continue;
+                }
                 let pedal = if leaf.contains("_decel_") {
                     Pedal::Decel
                 } else {
                     Pedal::Accel
                 };
-                let bytes = chunk(store, &mut entries, &chunks, &n)?;
-                let o = Octane::parse(&bytes).map_err(|e| crate::Error(format!("{n}: {e}")))?;
+                let o = octane(store, &mut entries, &chunks, &n)?;
                 sound.layers.push((leaf, pedal, o));
             } else if n.contains("/renders/") && leaf.contains("_idle_") {
                 let bytes = chunk(store, &mut entries, &chunks, &n)?;
@@ -372,6 +381,23 @@ impl EngineSound {
         }
         Ok(sound)
     }
+}
+
+/// The Octane asset `name` (an ebx name), decoded.
+fn octane(
+    store: &Store,
+    entries: &mut crate::store::Entries,
+    chunks: &HashMap<[u8; 16], Location>,
+    name: &str,
+) -> Result<Octane> {
+    let bytes = chunk(store, entries, chunks, name)?;
+    Octane::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))
+}
+
+/// Reads the Octane asset `name` (an ebx name, e.g. one of `NoiseTiers`' ramps).
+pub fn read_octane(store: &Store, name: &str) -> Result<Octane> {
+    let mut entries = store.entries()?;
+    octane(store, &mut entries, &store.whole_chunks(), name)
 }
 
 /// The most variations read of a one-shot (the GT-R's pops have 19): enough that a
@@ -635,6 +661,64 @@ mod tests {
         unsorted[48..52].copy_from_slice(&80u32.to_le_bytes());
         assert!(Octane::parse(&unsorted).is_err());
         assert!(Octane::parse(&octane()[..60]).is_err());
+    }
+
+    /// The GT-R's exhaust noise tiers from the store `NFSH_STORE` points at: stock,
+    /// the control is 0 and its own recordings play alone, the shared ramps the patch
+    /// names left unread; each ramp decodes as an Octane noise sweep.
+    #[test]
+    fn reads_the_gtrs_exhaust_noise_tiers_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let s = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR).unwrap();
+        let t = &s.mix.noise;
+        assert_eq!(t.control, 0.0);
+        assert_eq!(t.weights(t.control), [1.0, 0.0, 0.0]);
+        let leaf =
+            |n: &Option<String>| n.as_deref().unwrap().rsplit('/').next().unwrap().to_owned();
+        assert_eq!(leaf(&t.accel[0]), "nissan_gtr_2017_accel_exh_noise");
+        assert_eq!(leaf(&t.decel[0]), "nissan_gtr_2017_decel_exh_noise");
+        let ramps: Vec<String> = [&t.accel[1], &t.accel[2], &t.decel[1], &t.decel[2]]
+            .into_iter()
+            .map(|n| n.clone().unwrap())
+            .collect();
+        assert_eq!(
+            ramps
+                .iter()
+                .map(|n| n.rsplit('/').next().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "6b_sport_accel_exh_rx_noise_porsche_911carrerarsr_1974",
+                "6b_race_accel_exh_noise_porsche_991gt3rs_2015",
+                "6b_sport_decel_exh_noise_porsche_911carrerarsr_1974",
+                "8v_race_decel_exh_noise_tvr_cerbera",
+            ]
+        );
+        // The crossfader's groups: own up to a half, sport to 1, race from 1.
+        let fades: Vec<[f32; 2]> = t.fades.iter().map(|f| [f.begin, f.end]).collect();
+        assert_eq!(fades, [[0.0, 0.5], [0.5, 1.0], [1.0, 2.0]]);
+        assert_eq!(t.weights(0.25), [0.5, 0.5, 0.0]);
+        assert_eq!(t.weights(1.0), [0.0, 0.0, 1.0]);
+        // Stock, the own noise layers are read and the ramps aren't.
+        let names: Vec<&str> = s.layers.iter().map(|l| l.0.as_str()).collect();
+        assert!(
+            names.contains(&"nissan_gtr_2017_accel_exh_noise"),
+            "{names:?}"
+        );
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.contains("porsche") || n.contains("tvr"))
+        );
+        for n in &ramps {
+            let o = read_octane(&store, n).unwrap();
+            // Version 2.0, its flags 0: noise by the graph's player, not its flag.
+            assert!(o.grains.len() > 300 && o.wave.rate == 48_000, "{n}");
+            assert!(o.min_rpm > 1000.0 && o.max_rpm > 6000.0, "{n}");
+        }
     }
 
     /// The GT-R's engine sound from the store `NFSH_STORE` points at: its ten Octane

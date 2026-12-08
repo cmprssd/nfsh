@@ -90,6 +90,8 @@ pub(crate) fn at(w: &[i16], pos: f64) -> f32 {
 /// One Octane layer playing.
 struct Layer {
     mix: LayerMix,
+    /// Its exhaust noise tier's weight (1 when it is no tier's).
+    weight: f32,
     /// Its gain now, and how much it moves each sample towards the next reading.
     gain: f32,
     step: f32,
@@ -101,12 +103,13 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(mix: LayerMix, octane: Octane) -> Self {
+    fn new(mix: LayerMix, weight: f32, octane: Octane) -> Self {
         let rpms = (0..octane.grains.len() - 1)
             .map(|k| octane.grain_rpm(k))
             .collect();
         let mut layer = Self {
             mix,
+            weight,
             gain: 0.0,
             step: 0.0,
             octane,
@@ -220,7 +223,10 @@ impl Engine {
         let of = |name: &str| mix.layer(name).cloned().unwrap_or_else(|| even.clone());
         let layers: Vec<Layer> = (sound.layers.into_iter())
             .filter(|(_, _, o)| o.grains.len() > 1)
-            .map(|(name, _, o)| Layer::new(of(&name), o))
+            .map(|(name, _, o)| {
+                let weight = mix.noise.weight_of(&name, mix.noise.control);
+                Layer::new(of(&name), weight, o)
+            })
             .collect();
         let idle = (sound.idle.into_iter())
             .filter(|(_, w)| !w.samples.is_empty())
@@ -302,7 +308,7 @@ impl Engine {
         let (load, intake) = (self.load, self.intake);
         let n = CONTROL as f32;
         for l in &mut self.layers {
-            let to = l.mix.gain(rpm, load, intake) * fade_in;
+            let to = l.mix.gain(rpm, load, intake) * fade_in * l.weight;
             l.step = (to - l.gain) / n;
         }
         for i in &mut self.idle {
@@ -525,6 +531,54 @@ mod tests {
         e.set_speed(60.0);
         let (a, d) = levels(&listen_at(&mut e, rpm, 0.0));
         assert!((d / a - 3.0).abs() < 0.3, "{a} {d}");
+    }
+
+    /// The exhaust noise's tiers crossfade by the patch's control: a quarter of the way
+    /// from the car's own (one wave a cycle) to the sport ramp (two), three to one.
+    #[test]
+    fn the_noise_tiers_crossfade_by_the_control() {
+        use frostbite::engine_patch::{Fade, NoiseTiers};
+        let mut twice = sine_sweep();
+        for w in twice.grains.windows(2) {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            for (k, s) in twice.wave.samples[a..b].iter_mut().enumerate() {
+                let phase = k as f32 / (b - a) as f32 * 2.0 * std::f32::consts::TAU;
+                *s = (phase.sin() * 16_000.0) as i16;
+            }
+        }
+        let fade = |begin: f32, end: f32| Fade {
+            begin,
+            end,
+            amplitude: 1.0,
+        };
+        let mut m = mix();
+        m.noise = NoiseTiers {
+            accel: [
+                Some("cars/car/octanedata/car_accel_exh_noise".into()),
+                Some("cars/customized_noise_ramps/sport_accel_exh_noise".into()),
+                Some("cars/customized_noise_ramps/race_accel_exh_noise".into()),
+            ],
+            decel: [None, None, None],
+            fades: vec![fade(0.0, 0.5), fade(0.5, 1.0), fade(1.0, 2.0)],
+            control: 0.125,
+        };
+        let sound = EngineSound {
+            layers: vec![
+                ("car_accel_exh_noise".into(), Pedal::Accel, sine_sweep()),
+                ("sport_accel_exh_noise".into(), Pedal::Accel, twice),
+            ],
+            idle: Vec::new(),
+            mix: m,
+            shots: Default::default(),
+        };
+        let mut e = Engine::new(sound, 800.0, 4000.0, 48_000);
+        let rpm = 2400.0;
+        let s = listen(&mut e, rpm);
+        let (own, sport) = (
+            amplitude(&s, 48_000.0, rpm / 120.0),
+            amplitude(&s, 48_000.0, rpm / 60.0),
+        );
+        assert!((own / sport - 3.0).abs() < 0.3, "{own} {sport}");
     }
 
     /// The patch's speed term: half of (speed / 60 m/s)^4, held at 60, added to the

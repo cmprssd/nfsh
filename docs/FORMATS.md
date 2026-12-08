@@ -2338,9 +2338,32 @@ exhaust ramp rises linearly from a floor at idle (a curve of the tier parameter,
 ENG or EXH trim and the engine curve or exhaust ramp, faded out by normalised rpm over 0 to
 another parameter (the GT-R's 0.2); their pitch rises from 1 at idle by a parameter (the
 GT-R's 0.1) at twice the idle rpm. Not read: the mixer sends and master gains common to
-every layer, the trigger envelopes, an exhaust side-chain, the intake's random jitter,
-the noise-tier switch (the car's own exhaust noise recording against two shared noise
-ramps), and the one-shots (below).
+every layer, the trigger envelopes, an exhaust side-chain, the intake's random jitter;
+the noise tiers and the one-shots are below.
+
+### The noise tiers
+
+Worked out 2026-12-08 the same way; `frostbite::engine_patch::NoiseTiers` reads it. The
+exhaust noise isn't one recording but three, by asset parameter (hashes, own, sport,
+race): accelerating 2909712889, 2909577299, 3602183084; decelerating 3326570426,
+3326434896, 4265641807. The GT-R configures its own `accel/decel_exh_noise` and, from
+`audio/vehicles/cars/customized_noise_ramps/`, the sport `6b_sport_accel_exh_rx_noise_…`
+and `6b_sport_decel_exh_noise_…` (a Porsche 911 Carrera RSR's) and the race
+`6b_race_accel_exh_noise_…` (a 991 GT3 RS's) and `8v_race_decel_exh_noise_tvr_cerbera`.
+
+A `MultiCrossfaderNodeData` (`de7e…`) weighs them by a control, the tier parameter (hash
+3429804177) plus a fifth of another (hash 3658619981), both 0 unless set; neither is set
+by the GT-R or its ancestors, so a stock car's control is 0. Its three groups
+(`FadeBegin`, `FadeEnd`, `FadeAmplitude` 1, linear): 0 to 0.5, 0.5 to 1, 1 to 2. A
+`SortIndexByValue` ranks the three weights; the first two ranks, each latched by a
+`SimilarOrder` so a voice keeps its tier while the order holds, index two pairs of
+`AssetSwitcher`s (accelerating and decelerating), feeding four Octane players
+(`PlayMode_Noise`); a `ValueSelector` by the same index picks that tier's weight, which
+multiplies the player's gain (the noise layer's in the table above). So two tiers play
+at once, the two loudest, each at its weight. nfsh reads a group as full at its begin,
+crossfading linearly with the next to its end and with the one before from that one's
+begin; the first holds below its begin and the last above it (a reading). The ramps are
+Octane 2.0 (`Gnsu20`, flags 0) in the same layout as 2.1.
 
 ### The one-shots
 
@@ -2405,7 +2428,7 @@ at rate `r` is at `120 r / n` rpm (the GT-R's first exhaust grain, 2085 samples 
 
 | field | |
 |-------|--|
-| magic | `Octn21` |
+| magic | `Octn21` (`Gnsu20` in the 2.0 noise ramps, flags 0) |
 | flags | u16: `0x8000` on noise layers |
 | rpm | f32 min, f32 max (`MinRpm`, `MaxRpm`) |
 | marks | u32 count (50) |

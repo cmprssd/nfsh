@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.149.0] - 2026-12-08
+
+### Added
+
+- **The exhaust noise tiers**: the engine sound now reads the patch's exhaust noise
+  tiers, the car's own exhaust noise or the shared sport and race noise recordings,
+  crossfaded as the patch says. A stock car plays its own, as before; the shared ones are
+  read only when a tier picks them, ready for the garage's exhaust customisation.
+
 ## [0.148.0] - 2026-12-08
 
 ### Added
