@@ -56,6 +56,8 @@ pub const FLOAT3: u8 = 0x03;
 pub const HALF2: u8 = 0x06;
 pub const HALF4: u8 = 0x08;
 pub const UNORM4: u8 = 0x0D;
+/// Eight bytes: a car's [`TANGENT_FRAME`] ([`Frame::unpack_wide`]).
+pub const WIDE_FRAME: u8 = 0x19;
 
 /// Index formats (the LOD's word after its flags).
 const INDEX_U16: u32 = 0x21;
@@ -173,12 +175,24 @@ impl Frame {
     /// normal by its largest component's axis and sign, with the other two in 9 bits
     /// each; the tangent as an angle around it from a vector the normal's axis picks.
     pub fn unpack(b: [u8; 4]) -> Self {
-        let flags = b[3];
+        let byte = |x: u8| f32::from(x) / 255.0;
+        Self::from_parts(byte(b[0]), byte(b[1]), byte(b[2]), b[3])
+    }
+
+    /// Unpacks a car's eight-byte [`TANGENT_FRAME`] ([`WIDE_FRAME`]): as
+    /// [`Frame::unpack`]'s, with the two components and the angle in 16 bits each
+    /// (little-endian, over 65,536), then the flags, twice.
+    pub fn unpack_wide(b: [u8; 8]) -> Self {
+        let wide = |i: usize| f32::from(u16::from_le_bytes([b[i], b[i + 1]])) / 65536.0;
+        Self::from_parts(wide(0), wide(2), wide(4), b[6])
+    }
+
+    /// A frame from its two smaller normal components' and its tangent angle's low
+    /// parts (0 to 1) and its `flags`.
+    fn from_parts(first: f32, second: f32, turn: f32, flags: u8) -> Self {
         let bit = |n: u8| f32::from((flags >> n) & 1);
-        let small = |byte: u8, high: u8| {
-            (f32::from(byte) / 255.0 + bit(high)) * FRAC_1_SQRT_2 - FRAC_1_SQRT_2
-        };
-        let (a, c) = (small(b[0], 4), small(b[1], 5));
+        let small = |low: f32, high: u8| (low + bit(high)) * FRAC_1_SQRT_2 - FRAC_1_SQRT_2;
+        let (a, c) = (small(first, 4), small(second, 5));
         let large = (1.0 - a * a - c * c).abs().sqrt();
         let large = if flags & 1 != 0 { -large } else { large };
         let n = match (flags >> 1) & 3 {
@@ -193,7 +207,7 @@ impl Frame {
             [n[2], 0.0, -n[0]]
         };
         let r = normalize(reference);
-        let angle = (f32::from(b[2]) / 255.0 + f32::from(flags >> 6)) * FRAC_PI_2;
+        let angle = (turn + f32::from(flags >> 6)) * FRAC_PI_2;
         let (sin, cos) = angle.sin_cos();
         let nr = cross(n, r);
         // The vector turned by the angle points along u decreasing.
@@ -274,7 +288,15 @@ impl Lod {
             _ => Ok(None),
         };
         let (uvs2, colours2, uvs3) = (uvs(TEXCOORD1)?, colours(COLOUR1)?, uvs(TEXCOORD2)?);
-        let frames = colours(TANGENT_FRAME)?.map(|f| f.into_iter().map(Frame::unpack).collect());
+        let frames = match section.element(TANGENT_FRAME) {
+            Some(f) if f.format == WIDE_FRAME => Some(
+                self.attribute(section, f, data, |v| v.first_chunk::<8>().copied())?
+                    .into_iter()
+                    .map(Frame::unpack_wide)
+                    .collect(),
+            ),
+            _ => colours(TANGENT_FRAME)?.map(|f| f.into_iter().map(Frame::unpack).collect()),
+        };
         let normals = match section.element(NORMAL) {
             Some(n) if frames.is_none() && n.format == HALF4 => {
                 Some(self.attribute(section, n, data, |v| {
@@ -1035,6 +1057,35 @@ mod tests {
     }
 
     #[test]
+    fn unpacks_wide_tangent_frames() {
+        // The GT-R's chassis: a face along +x, then -x (the flags' low bit).
+        let f = Frame::unpack_wide([0, 0, 0, 0, 3, 0, 0xF8, 0xF8]);
+        assert_near(f.normal, [1.0, 0.0, 0.0]);
+        let f = Frame::unpack_wide([0, 0, 0, 0, 0, 0, 0xF9, 0xF9]);
+        assert_near(f.normal, [-1.0, 0.0, 0.0]);
+        // The four-byte frame's layout with 16 bits a part: half of the first's low
+        // part, without its high bit, is 1/sqrt 8 below 0 (the second, 0 with its high
+        // bit, is 0).
+        let f = Frame::unpack_wide([0x00, 0x80, 0, 0, 0, 0, 0x24, 0x24]);
+        let a = -0.5 * FRAC_1_SQRT_2;
+        assert_near(f.normal, [a, 0.0, (1.0 - a * a).sqrt()]);
+        // The four-byte frame's bytes as the high bytes: the same frame, to the
+        // four-byte one's precision.
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-2);
+        for b in [
+            [0x00, 0x00, 0x00, 0x78],
+            [0xB4, 0x00, 0x00, 0xBC],
+            [0x40, 0xC0, 0x80, 0x3A],
+        ] {
+            let wide = Frame::unpack_wide([0, b[0], 0, b[1], 0, b[2], b[3], b[3]]);
+            let narrow = Frame::unpack(b);
+            assert!(near(wide.normal, narrow.normal), "{wide:?} {narrow:?}");
+            assert!(near(wide.tangent, narrow.tangent), "{wide:?} {narrow:?}");
+            assert_eq!(wide.sign, narrow.sign);
+        }
+    }
+
+    #[test]
     fn reads_tangent_frames() {
         let (res, chunk) = sample();
         let set = MeshSet::parse(&res).unwrap();
@@ -1052,6 +1103,9 @@ mod tests {
         let frames = lod.section(&s, &chunk).unwrap().frames.unwrap();
         assert_eq!(frames.len(), 3);
         assert_near(frames[0].normal, [1.0, 0.0, 0.0]);
+        // A car's, eight bytes, doesn't fit a four-byte stream.
+        s.elements.last_mut().unwrap().format = WIDE_FRAME;
+        assert!(lod.section(&s, &chunk).is_err());
     }
 
     #[test]

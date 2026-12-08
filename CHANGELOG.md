@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.136.0] - 2026-12-08
+
+### Changed
+
+- **Cars are lit by their own normals**: a car mesh's eight-byte tangent frame is now
+  read, so curved panels shade smoothly instead of by their triangles, and **a car's
+  tyres take their normal map** (`A_normal`), the tread and sidewall lettering, as
+  `cs_pbr_tire_max`'s program reads it.
+
 ## [0.135.0] - 2026-12-08
 
 ### Changed
