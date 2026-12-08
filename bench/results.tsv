@@ -71,3 +71,6 @@ nfsh	0.122.0	frame_median_ms	18.06	BASELINE.md: Fog and grading once a pixel on 
 nfsh	0.122.0	frame_low1_ms	22.22	BASELINE.md: Fog and grading once a pixel on the speedway path (0.122.0, 2026-12-07)
 nfsh	0.125.0	complete_install_gib	22.50	SIZES.md: The complete install and the disc
 nfsh	0.125.0	disc_gib	22.51	SIZES.md: The complete install and the disc
+nfsh	0.130.0	load_warm_s	11.09	BASELINE.md: The complete install in its load's order (0.130.0, 2026-12-08)
+nfsh	0.130.0	frame_median_ms	18.07	BASELINE.md: The complete install in its load's order (0.130.0, 2026-12-08)
+nfsh	0.130.0	frame_low1_ms	21.95	BASELINE.md: The complete install in its load's order (0.130.0, 2026-12-08)
