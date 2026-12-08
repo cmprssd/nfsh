@@ -4127,3 +4127,23 @@ layout the 0.129.0 entry left as what remained.
   GT-R's orange goes a little deeper, with the sky's sheen on its roof, bonnet and
   boot lid and a lighter shaded flank; 625, 1,239 and 885 pixels of 921,600 change
   by over 1%, all on the paint.
+
+## 2026-12-08: A car's tangent frames and its tyres' normal maps
+
+- **A car's tangent frame is read** (vertex element 0x34 in format 0x19, eight bytes;
+  `docs/FORMATS.md`, "Meshes"): the four-byte frame's layout with 16 bits a part,
+  worked out from the GT-R's meshes (the flags pick the right axis on 95% of vertices,
+  the tangent runs along u within 10° on 91%). The cars were lit by their triangles'
+  normals; now they are lit by the art's own, so curved panels shade smoothly.
+- **A tyre is bent by its normal map**, `A_normal` (its mesh's shader override's),
+  else `cs_pbr_tire_max`'s own `shared_tire_01_regular_n`, at the second texture
+  coordinates as the metal map, read as the deferred program reads it (BC5, along the
+  frame). No original running: the program was read from the cars' shader database.
+- **Left out**: the blurred normal at speed (`Ext_TireBlur`, 0 when still), the
+  tyrebomb lettering and dirt, as before. Decided by Claude, pending review.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.135.0): the
+  GT-R's paint shades smoothly across its flanks and bonnet, the tyres' sidewalls
+  take faint rings; 14,342, 12,208 and 16,612 pixels of 921,600 change by over 1%,
+  all on the car. The career's BMW (`--orbit 90`) likewise, with no stray patches.
+  The city's meshes are unchanged (no 0x19 frames there).

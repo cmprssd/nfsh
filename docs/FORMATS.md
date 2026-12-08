@@ -1361,7 +1361,7 @@ Vertex elements seen (usage/format, bytes):
 | 0x21 | 0x06 (2 halves, 4), 0x02 (2 floats, 8) | texture coordinates, the first set: the colour texture's, and on roads the tiling layers' |
 | 0x22-0x26 | the same | further texture coordinate sets: on roads, 0x22 maps the road's mask (`detailMask`, 0 to 1 across the mask) and 0x23 the shoulder (`Shoulder_NH`) |
 | 0x1E | 0x0D (4 bytes) | a vertex colour, RGBA, a byte each: road lines are white (219 to 255) or yellow (255, 146, 19); on cracks and tyre marks only red varies, 0 to 255 (taken as their fade) |
-| 0x34 | 0x0D (4 bytes) | the tangent frame: the normal and tangent, packed (below) |
+| 0x34 | 0x0D (4 bytes), 0x19 (8, on cars) | the tangent frame: the normal and tangent, packed (below) |
 | 0x06 | 0x08 (4 halves, 8) | a normal without a tangent, on sections without 0x34: x, y, z, then always 1 (below) |
 | 0x02-0x05, 0x07, 0x08, 0x1F, 0x2A, 0x33, 0xBC, 0xD0 | 0x0C, 0x0D (4 bytes), 0x13 (4), 0x17, 0x19 (8), 0x03, 0x08 | not worked out: a second set of lightmap coordinates is likely among them; 0x1F is a second four-byte colour on roads; 0x2A (3 floats, the third 0) runs 0 to 1 across a road piece |
 
@@ -1383,6 +1383,18 @@ it; every frame comes out orthonormal, and 93% of the vertices (28.5 of 30.5 mil
 take a normal within 30° of their triangles' average, the rest mostly where a vertex
 joins faces at an angle and the art chose its normal. The axis code 3 has not been
 seen.
+
+**A car's tangent frame** (0x34 in format 0x19, worked out on 2026-12-08 from the
+GT-R's 37 meshes, 312,141 vertices) is eight bytes, the same frame with 16 bits a
+part: the two smaller components' and the angle's low parts as little-endian u16s
+over 65,536 (bytes 0, 2 and 4), then the flags byte, twice (6 and 7, always equal).
+Where the four-byte frame takes a byte over 255, this takes the u16 over 65,536; the
+flags' bits are the same. Checked on the GT-R: the axis and sign bits pick the
+largest component of the vertex's triangles' normal on 95% of vertices; the tangent
+lies within 10° of the first texture coordinates' u on 91% (27,288 of 29,984
+sampled); the normal is within 30° of its largest triangle's on 82%, the rest on
+chamfers and rounded edges, where the art's normals follow the broad faces. Until
+this was read the cars were lit by their triangles' normals.
 
 **The normal alone** (0x06, worked out on 2026-11-16) is on 1,646 sections of the
 city, none with a tangent frame. Every one of its 1,217,187 vertices is unit length to

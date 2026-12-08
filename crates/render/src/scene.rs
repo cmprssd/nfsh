@@ -81,7 +81,8 @@ pub enum Shading {
     /// `colour` (linear) is the base colour, no metal, and the texture, its metal map
     /// ([`CAR_TYRE_METAL`], at the second texture coordinates), gives the smoothness
     /// (green) and the reflectance (red, 0.5 of it as the program writes it: F0 =
-    /// 0.16 × (red / 2)², 4% at 1); see `docs/FORMATS.md`, "Car materials".
+    /// 0.16 × (red / 2)², 4% at 1); its normal map ([`CAR_TYRE_NORMAL`]) bends it;
+    /// see `docs/FORMATS.md`, "Car materials".
     Tyre { colour: [f32; 3] },
     /// A road's asphalt, the texture its clean layer's diffuse.
     Asphalt(Asphalt),
@@ -386,6 +387,12 @@ pub const CAR_RUBBER: [f32; 3] = [0.6 * 0.010_329_8, 0.6 * 0.010_329_8, 0.6 * 0.
 /// own, which its mesh's shader override sets: `shared_tire_race02_m`, ...), else the
 /// shader's own, as [`frostbite::carshaders::Shaders::fill`] names it.
 pub const CAR_TYRE_METAL: [&str; 2] = ["A_Smoothness", "shared_tire_01_m"];
+
+/// The tyre's normal map ([`Shading::Tyre`]), its tread and lettering, at the same
+/// coordinates: the material's `A_normal` (its mesh's shader override's,
+/// `shared_tire_race02_n`, ...), else the shader's own. `cs_pbr_tire_max` reads it
+/// as the rest of Heat's normal maps (BC5: red and green the normal along the frame).
+pub const CAR_TYRE_NORMAL: [&str; 2] = ["A_normal", "shared_tire_01_regular_n"];
 
 /// How material `m` of a car's shader (`vehicles/shaders/...`) is drawn, with what it
 /// leaves to its shader filled in ([`frostbite::carshaders::Shaders::fill`]); `None`
@@ -1282,30 +1289,7 @@ fn lod_sections(
             });
             let second = car.is_some_and(|c| c.second);
 
-            let (layers, normal_map) = match (look, material) {
-                (Some((_, Shading::Asphalt(_))), Some(m)) => (asphalt_layers(m, noise), None),
-                // The paint's trim swatches beside its livery.
-                (Some((_, Shading::Livery { .. })), Some(m)) => {
-                    let mut layers = [None; 6];
-                    layers[0] = m.texture(CAR_TRIM_SWATCHES);
-                    (layers, None)
-                }
-                // The trim's metal map beside its swatches.
-                (Some((_, Shading::Swatch)), Some(m)) => {
-                    let mut layers = [None; 6];
-                    layers[0] = m.texture(CAR_SWATCH_METAL);
-                    (layers, None)
-                }
-                (
-                    Some((
-                        _,
-                        Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. },
-                    )),
-                    _,
-                ) => ([None; 6], None),
-                (Some((_, Shading::Vista)), Some(m)) => ([None; 6], m.texture("_NT")),
-                _ => ([None; 6], material.and_then(|m| m.texture("Normal"))),
-            };
+            let (layers, normal_map) = section_maps(look.map(|l| l.1), material, noise);
             Some(lod.section(s, data).map(|mut geometry| {
                 if second && geometry.uvs2.is_some() {
                     geometry.uvs = geometry.uvs2.take();
@@ -1325,6 +1309,39 @@ fn lod_sections(
             }))
         })
         .collect()
+}
+
+/// The other textures a section of `shading` and `material` draws with, beside its
+/// colour: its [`Draw::layers`] and its normal map.
+fn section_maps(
+    shading: Option<Shading>,
+    material: Option<&Material>,
+    noise: Option<[u8; 16]>,
+) -> ([Option<[u8; 16]>; 6], Option<[u8; 16]>) {
+    match (shading, material) {
+        (Some(Shading::Asphalt(_)), Some(m)) => (asphalt_layers(m, noise), None),
+        // The paint's trim swatches beside its livery.
+        (Some(Shading::Livery { .. }), Some(m)) => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture(CAR_TRIM_SWATCHES);
+            (layers, None)
+        }
+        // The trim's metal map beside its swatches.
+        (Some(Shading::Swatch), Some(m)) => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture(CAR_SWATCH_METAL);
+            (layers, None)
+        }
+        (Some(Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. }), _) => {
+            ([None; 6], None)
+        }
+        (Some(Shading::Vista), Some(m)) => ([None; 6], m.texture("_NT")),
+        // The tyre's tread and lettering.
+        (Some(Shading::Tyre { .. }), Some(m)) => {
+            ([None; 6], CAR_TYRE_NORMAL.iter().find_map(|n| m.texture(n)))
+        }
+        _ => ([None; 6], material.and_then(|m| m.texture("Normal"))),
+    }
 }
 
 /// A view of the whole scene from above one corner of its bounds, looking at the
@@ -1551,6 +1568,14 @@ mod tests {
         // The tyre's own map first.
         let own = m(&[], &[("A_Smoothness", 10), ("shared_tire_01_m", 9)]);
         assert_eq!(look("cs_pbr_tire_max", "", &own), rubber(10));
+        // Bent by its normal map, its own (its mesh's override) first, else its
+        // shader's.
+        let maps =
+            |m: &Material| section_maps(Some(Shading::Tyre { colour: CAR_RUBBER }), Some(m), None);
+        assert_eq!(maps(&tyre), ([None; 6], Some([8; 16])));
+        let own = m(&[], &[("A_normal", 11), ("shared_tire_01_regular_n", 8)]);
+        assert_eq!(maps(&own), ([None; 6], Some([11; 16])));
+        assert_eq!(maps(&paint), ([None; 6], None));
         // Its own map first, else the one map its shader binds; the trim's swatches
         // at the second coordinates.
         let badge = m(
