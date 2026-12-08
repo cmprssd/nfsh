@@ -2020,21 +2020,35 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         })
         .flatten();
     let rotors = heli.as_ref().map_or(0, |h| h.waves.len());
+    // The cops' radio only when roadblocks may be called in.
+    let lines = (d.cops.as_ref())
+        .is_some_and(|c| c.roadblocks.is_some())
+        .then(|| {
+            frostbite::cop_radio::Radio::read(store, &crate::roadblock::events())
+                .inspect_err(|e| eprintln!("  cops' radio: {e}"))
+                .ok()
+        })
+        .flatten();
+    let radio_lines: usize = lines
+        .as_ref()
+        .map_or(0, |l| l.banks.values().map(|b| b.len()).sum());
     let read = reading.elapsed().as_secs_f64();
     let (idle_rpm, max_rpm) = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
     let s = Speaker::open(move |rate| {
         let effects = effects.map(|e| Effects::new(e, rate));
         let sirens = siren.map(|s| Sirens::new(s, rate));
         let rotor = heli.map(|h| Rotor::new(h, rate));
+        let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
         let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
         engine.start();
-        (engine, effects, sirens, rotor)
+        (engine, effects, sirens, rotor, radio)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;
     eprintln!(
         "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, \
-         {sirens} siren modes, {rotors} helicopter loops, read in {read:.2} s"
+         {sirens} siren modes, {rotors} helicopter loops, {radio_lines} radio lines, \
+         read in {read:.2} s"
     );
     Some(s)
 }
@@ -2230,7 +2244,15 @@ impl View {
                     }
                     d.step(input, dt.as_secs_f32().min(0.1));
                     let blow = d.take_blow();
+                    // Taken every frame, heard or not.
+                    let calls = (d.cops.as_mut())
+                        .and_then(|c| c.roadblocks.as_mut())
+                        .map(|r| r.take_calls())
+                        .unwrap_or_default();
                     if let Some(s) = &self.speaker {
+                        for call in calls {
+                            s.radio(call);
+                        }
                         s.set(d.car.rpm, input.throttle);
                         let braking = input.brake > input.throttle;
                         let speed = d.car.speed.hypot(d.car.slide);

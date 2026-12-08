@@ -1,18 +1,21 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
 //! blows, wind and scrape ([`Effects`]), the chasing cops' sirens ([`Sirens`]) and the
-//! police helicopter ([`Rotor`]) where they could be read, on the system's default output. The frame loop only sets atomics
+//! police helicopter ([`Rotor`]) and the cops' radio ([`crate::radio`]) where they could be read, on the system's default output. The frame loop only sets atomics
 //! (rpm, throttle, the skid, the speed, the strongest blow and scrape since the last
 //! buffer) and the sirens' and helicopter's latest cues, which the sound thread takes without waiting;
 //! the device's own thread renders. With no device the car drives in silence.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
+use crate::radio::{Radio, Voice};
+use crate::roadblock::Call;
 use crate::rotor::{Rotor, RotorCue};
 use crate::sirens::{SirenCue, Sirens};
 
@@ -50,6 +53,7 @@ struct Fill {
     effects: Option<Effects>,
     sirens: Option<Sirens>,
     rotor: Option<Rotor>,
+    radio: Option<Voice>,
     controls: Arc<Controls>,
     mono: Vec<f32>,
 }
@@ -93,6 +97,9 @@ impl Fill {
             }
             r.render(&mut self.mono);
         }
+        if let Some(r) = &mut self.radio {
+            r.render(&mut self.mono, Instant::now());
+        }
         for s in &mut self.mono {
             *s = s.clamp(-1.0, 1.0);
         }
@@ -100,12 +107,21 @@ impl Fill {
     }
 }
 
-/// What a speaker plays: the engine, and the effects, sirens and helicopter if read.
-pub type Voices = (Engine, Option<Effects>, Option<Sirens>, Option<Rotor>);
+/// What a speaker plays: the engine, and the effects, sirens, helicopter and radio if
+/// read.
+pub type Voices = (
+    Engine,
+    Option<Effects>,
+    Option<Sirens>,
+    Option<Rotor>,
+    Option<Radio>,
+);
 
 /// The engine playing on the default output. Dropping it stops the sound.
 pub struct Speaker {
     controls: Arc<Controls>,
+    /// Where the radio's calls go, when it has lines.
+    calls: Option<mpsc::Sender<(Call, Instant)>>,
     _stream: cpal::Stream,
 }
 
@@ -117,13 +133,15 @@ impl Speaker {
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
-        let (engine, effects, sirens, rotor) = make(config.sample_rate);
+        let (engine, effects, sirens, rotor, radio) = make(config.sample_rate);
+        let (calls, radio) = radio.map(Radio::split).unzip();
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
             effects,
             sirens,
             rotor,
+            radio,
             controls: Arc::clone(&controls),
             mono: Vec::new(),
         };
@@ -157,6 +175,7 @@ impl Speaker {
         stream.play().map_err(|e| e.to_string())?;
         Ok(Self {
             controls,
+            calls,
             _stream: stream,
         })
     }
@@ -172,6 +191,14 @@ impl Speaker {
     pub fn sirens(&self, cues: Vec<SirenCue>) {
         if let Ok(mut at) = self.controls.cues.lock() {
             *at = Some(cues);
+        }
+    }
+
+    /// A roadblock called in, for the radio to say when its turn comes.
+    pub fn radio(&self, call: Call) {
+        if let Some(c) = &self.calls {
+            // The radio's thread gone (it can't be), the call is dropped.
+            let _ = c.send((call, Instant::now()));
         }
     }
 

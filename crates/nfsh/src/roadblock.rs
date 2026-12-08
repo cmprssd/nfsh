@@ -6,7 +6,9 @@
 //! barriers, bollards and vehicles are solid; its cones, sawhorses, signs and lamps are
 //! knocked out of the way; its spike strips stay and burst each tyre that rolls over
 //! them ([`crate::drive::Car::burst_tyre`]). Driving into it counts a hit, past it
-//! untouched an avoidance. See DECISIONS "2026-12-07: Roadblocks" and "Spike strips".
+//! untouched an avoidance. Each raised spot's patrol car calls it in on the radio once
+//! when it is set up, once when hit and once when avoided ([`Call`]). See DECISIONS
+//! "2026-12-07: Roadblocks", "Spike strips" and "The cops' radio on roadblocks".
 
 use std::collections::HashMap;
 
@@ -36,6 +38,65 @@ pub const PASSED: f32 = 40.0;
 pub const PLACED_WITHIN: f32 = crate::drive::REACH;
 /// A solid prop's mass, kilograms: it doesn't give.
 const SOLID_MASS: f32 = 1.0e7;
+/// The patrol cars whose voices the radio has (`patrol_car_ID`'s values, 1 to 4).
+pub const PATROL_CARS: u32 = 4;
+/// How long after touching a smashable roadblock, seconds, it is called in as having
+/// slowed the car or not, and below what part of its speed when it touched the car
+/// has slowed (decided by Claude, pending review).
+pub const HIT_VERDICT: f32 = 1.0;
+pub const SLOWED: f32 = 0.5;
+/// The most calls kept untaken.
+const MOST_CALLS: usize = 16;
+
+/// A roadblock called in on the cops' radio: the sentence event, the patrol car
+/// saying it, and whether by night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Call {
+    pub event: &'static str,
+    pub patrol_car: u32,
+    pub night: bool,
+}
+
+/// What happened at a roadblock, to call in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    Setup,
+    Hit,
+    /// A smashable one hit, the car slowed by it.
+    HitSlowed,
+    Avoided,
+}
+
+/// The radio's sentence event for `kind` at `moment` (the sentence database's names).
+pub fn event(kind: Kind, moment: Moment) -> &'static str {
+    match (kind, moment) {
+        (Kind::Static, Moment::Setup) => "ROADBLOCK_STATIC_SETUP",
+        (Kind::Static, Moment::Hit | Moment::HitSlowed) => "ROADBLOCK_STATIC_HIT",
+        (Kind::Static, Moment::Avoided) => "ROADBLOCK_STATIC_AVOIDED",
+        (Kind::Smashable, Moment::Setup) => "ROADBLOCK_PROPS_SETUP",
+        (Kind::Smashable, Moment::Hit) => "ROADBLOCK_PROPS_HIT_STILL_GOING",
+        (Kind::Smashable, Moment::HitSlowed) => "ROADBLOCK_PROPS_HIT_SLOWED",
+        (Kind::Smashable, Moment::Avoided) => "ROADBLOCK_PROPS_AVOIDED",
+        (Kind::Spikestrip, Moment::Setup) => "ROADBLOCK_SPIKE_STRIPS_SETUP",
+        (Kind::Spikestrip, Moment::Hit | Moment::HitSlowed) => "ROADBLOCK_SPIKE_STRIPS_HIT",
+        (Kind::Spikestrip, Moment::Avoided) => "ROADBLOCK_SPIKE_STRIPS_AVOIDED",
+    }
+}
+
+/// Every event a roadblock may call in.
+pub fn events() -> Vec<&'static str> {
+    let moments = [
+        Moment::Setup,
+        Moment::Hit,
+        Moment::HitSlowed,
+        Moment::Avoided,
+    ];
+    let mut out: Vec<_> = (Kind::ALL.iter())
+        .flat_map(|&k| moments.map(|m| event(k, m)))
+        .collect();
+    out.dedup();
+    out
+}
 
 /// Whether a prop whose mesh is `name` stops a car (barriers, bollards, vehicles),
 /// else is knocked away (cones, sawhorses, signs, lamps, spikes): decided by Claude,
@@ -100,12 +161,18 @@ pub struct Placed {
     pub hit: bool,
     pub reached: bool,
     pub counted: bool,
+    /// The patrol car calling it in this approach (1 to [`PATROL_CARS`]).
+    pub patrol_car: u32,
+    /// A smashable one touched: the car's speed then and the seconds until it is
+    /// called in.
+    pub verdict: Option<(f32, f32)>,
 }
 
 impl Placed {
     fn lower(&mut self) {
         self.state = State::Waiting;
         (self.hit, self.reached, self.counted) = (false, false, false);
+        self.verdict = None;
         for p in &mut self.props {
             p.knocked = false;
         }
@@ -124,6 +191,8 @@ pub struct Roadblocks {
     pub avoided: u32,
     /// Tyres burst on spike strips.
     pub burst: u32,
+    /// Called in on the radio and not yet taken ([`Roadblocks::take_calls`]).
+    pub calls: Vec<Call>,
 }
 
 impl Roadblocks {
@@ -190,6 +259,8 @@ impl Roadblocks {
                 hit: false,
                 reached: false,
                 counted: false,
+                patrol_car: 1,
+                verdict: None,
             });
         }
         let r = Self {
@@ -200,6 +271,7 @@ impl Roadblocks {
             hits: 0,
             avoided: 0,
             burst: 0,
+            calls: Vec::new(),
         };
         for (i, instance, _) in r.instances() {
             if let Some(at) = scene.instances.get_mut(i) {
@@ -223,6 +295,11 @@ impl Roadblocks {
         x ^= x << 17;
         self.seed = x;
         (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// The roadblocks called in since the last call, oldest first.
+    pub fn take_calls(&mut self) -> Vec<Call> {
+        std::mem::take(&mut self.calls)
     }
 
     /// One tick: spots entering the roll window are rolled for at escalation `level`
@@ -257,7 +334,12 @@ impl Roadblocks {
                         let chance = self.chances.of(level, night, kind);
                         let u = self.roll();
                         if self.always || u < chance {
-                            self.spots[k].state = State::Raised;
+                            let patrol_car = 1 + (self.roll() * PATROL_CARS as f32) as u32;
+                            let s = &mut self.spots[k];
+                            s.state = State::Raised;
+                            s.patrol_car = patrol_car.min(PATROL_CARS);
+                            let said = (kind, Moment::Setup, s.patrol_car);
+                            self.call(said, night);
                             lines.push(format!(
                                 "pursuit: a {} roadblock {d:.0} m ahead",
                                 kind.name()
@@ -269,15 +351,37 @@ impl Roadblocks {
                 }
                 State::Raised => {
                     let s = &mut self.spots[k];
+                    let before = car.speed.hypot(car.slide);
                     let (touched, burst) = if d < AT + 20.0 {
                         meet(s, car, body, handling)
                     } else {
                         (false, 0)
                     };
+                    let mut said = None;
                     if touched && !s.hit {
                         s.hit = true;
                         self.hits += 1;
                         lines.push(format!("pursuit: {} roadblock hit", s.kind.name()));
+                        // A smashable one is called in once it shows whether the car
+                        // slowed; the others at once.
+                        match s.kind {
+                            Kind::Smashable => s.verdict = Some((before, HIT_VERDICT)),
+                            kind => said = Some((kind, Moment::Hit, s.patrol_car)),
+                        }
+                    }
+                    if let Some((then, left)) = s.verdict {
+                        let left = left - crate::drive::TICK;
+                        s.verdict = (left > 0.0).then_some((then, left));
+                        if left <= 0.0 {
+                            let now = car.speed.hypot(car.slide);
+                            let slowed = now < SLOWED * then;
+                            let moment = if slowed {
+                                Moment::HitSlowed
+                            } else {
+                                Moment::Hit
+                            };
+                            said = Some((s.kind, moment, s.patrol_car));
+                        }
                     }
                     if burst > 0 {
                         self.burst += burst;
@@ -289,9 +393,13 @@ impl Roadblocks {
                         s.counted = true;
                         self.avoided += 1;
                         lines.push(format!("pursuit: {} roadblock avoided", s.kind.name()));
+                        said = Some((s.kind, Moment::Avoided, s.patrol_car));
                     }
                     if d > FORGET {
                         s.lower();
+                    }
+                    if let Some(said) = said {
+                        self.call(said, night);
                     }
                 }
                 State::Down => {
@@ -302,6 +410,19 @@ impl Roadblocks {
             }
         }
         lines
+    }
+
+    /// Calls in `kind` at `moment` by `patrol_car`.
+    fn call(&mut self, (kind, moment, patrol_car): (Kind, Moment, u32), night: bool) {
+        // Nobody taking them (a headless run), the oldest give way.
+        if self.calls.len() >= MOST_CALLS {
+            self.calls.remove(0);
+        }
+        self.calls.push(Call {
+            event: event(kind, moment),
+            patrol_car,
+            night,
+        });
     }
 
     /// Each prop's instance: a raised spot's where it stands (a knocked one out of
@@ -454,6 +575,8 @@ mod tests {
                 hit: false,
                 reached: false,
                 counted: false,
+                patrol_car: 1,
+                verdict: None,
             }],
             chances: Chances {
                 day: vec![[0.0; 3]; 3],
@@ -464,6 +587,7 @@ mod tests {
             hits: 0,
             avoided: 0,
             burst: 0,
+            calls: Vec::new(),
         }
     }
 
@@ -635,5 +759,112 @@ mod tests {
         let mut beside = Car::new([4.0, 0.0, 100.0], 0.0);
         tick(&mut r, &mut beside, 1, true);
         assert_eq!(beside.burst, [0.0; 4]);
+    }
+
+    /// The events called in since the last look.
+    fn called(r: &mut Roadblocks) -> Vec<&'static str> {
+        r.take_calls().iter().map(|c| c.event).collect()
+    }
+
+    #[test]
+    fn a_roadblock_is_called_in_once_when_set_up_once_when_hit_and_not_avoided() {
+        let mut r = one(Kind::Static, [0.0, 0.0, 100.0], vec![barrier()]);
+        r.always = true;
+        let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+        tick(&mut r, &mut car, 1, true);
+        let setup = r.take_calls();
+        assert_eq!(setup.len(), 1);
+        assert_eq!(setup[0].event, "ROADBLOCK_STATIC_SETUP");
+        assert!(setup[0].night && (1..=PATROL_CARS).contains(&setup[0].patrol_car));
+        tick(&mut r, &mut car, 1, true);
+        assert!(called(&mut r).is_empty(), "set up once");
+        // Into it, and held against it for a while: one hit, by the same car.
+        car.position = [0.0, 0.0, 98.0];
+        for _ in 0..10 {
+            car.speed = 20.0;
+            tick(&mut r, &mut car, 1, true);
+        }
+        let hit = r.take_calls();
+        assert_eq!(
+            hit.iter().map(|c| c.event).collect::<Vec<_>>(),
+            ["ROADBLOCK_STATIC_HIT"]
+        );
+        assert_eq!(hit[0].patrol_car, setup[0].patrol_car);
+        car.position = [0.0, 0.0, 150.0];
+        tick(&mut r, &mut car, 1, true);
+        assert!(called(&mut r).is_empty(), "a hit isn't also avoided");
+    }
+
+    #[test]
+    fn a_roadblock_passed_untouched_is_called_in_avoided_once() {
+        for (kind, said) in [
+            (Kind::Static, "ROADBLOCK_STATIC_AVOIDED"),
+            (Kind::Smashable, "ROADBLOCK_PROPS_AVOIDED"),
+            (Kind::Spikestrip, "ROADBLOCK_SPIKE_STRIPS_AVOIDED"),
+        ] {
+            let mut r = one(kind, [0.0, 0.0, 100.0], vec![barrier()]);
+            r.always = true;
+            let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+            tick(&mut r, &mut car, 1, false);
+            assert!(!r.take_calls()[0].night);
+            for z in [100.0, 150.0, 160.0] {
+                car.position = [10.0, 0.0, z];
+                tick(&mut r, &mut car, 1, false);
+            }
+            assert_eq!(called(&mut r), [said]);
+        }
+    }
+
+    #[test]
+    fn a_smashable_roadblock_is_called_in_by_whether_it_slowed_the_car() {
+        let mut cone = barrier();
+        cone.solid = false;
+        for (after, said) in [
+            (20.0, "ROADBLOCK_PROPS_HIT_STILL_GOING"),
+            (5.0, "ROADBLOCK_PROPS_HIT_SLOWED"),
+        ] {
+            let mut r = one(Kind::Smashable, [0.0, 0.0, 100.0], vec![cone.clone()]);
+            r.always = true;
+            let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+            tick(&mut r, &mut car, 1, true);
+            assert_eq!(called(&mut r), ["ROADBLOCK_PROPS_SETUP"]);
+            car.position = [0.0, 0.0, 99.0];
+            car.speed = 20.0;
+            tick(&mut r, &mut car, 1, true);
+            assert!(called(&mut r).is_empty(), "not until it shows");
+            car.speed = after;
+            let ticks = (HIT_VERDICT / crate::drive::TICK).ceil() as usize + 5;
+            for _ in 0..ticks {
+                tick(&mut r, &mut car, 1, true);
+            }
+            assert_eq!(called(&mut r), [said]);
+        }
+    }
+
+    #[test]
+    fn a_spike_strip_hit_is_called_in_once_for_all_its_bursts() {
+        let mut r = one(Kind::Spikestrip, [0.0, 0.0, 100.0], vec![strip()]);
+        r.always = true;
+        let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+        tick(&mut r, &mut car, 1, true);
+        assert_eq!(called(&mut r), ["ROADBLOCK_SPIKE_STRIPS_SETUP"]);
+        let h = crate::drive::tests::gtr();
+        for axle in [0, 2] {
+            let at = car.wheel_points(&h)[axle][1] - car.position[2];
+            car.position = [0.0, 0.0, 100.0 - at];
+            car.speed = 20.0;
+            tick(&mut r, &mut car, 1, true);
+        }
+        assert_eq!(r.burst, 2);
+        assert_eq!(called(&mut r), ["ROADBLOCK_SPIKE_STRIPS_HIT"]);
+    }
+
+    #[test]
+    fn every_kind_and_moment_has_an_event() {
+        assert_eq!(events().len(), 10);
+        assert_eq!(
+            event(Kind::Smashable, Moment::HitSlowed),
+            "ROADBLOCK_PROPS_HIT_SLOWED"
+        );
     }
 }

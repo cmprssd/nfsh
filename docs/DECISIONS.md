@@ -4401,3 +4401,53 @@ car_nissan_gtr_2017 --race d7_circuitrace_01 --orbit 120 --burst --shot` against
 same shot without `--burst`: the car sits lower on its left side, its sill nearer the
 road and its wheels sunk to their rims. Not heard live (no sound device opened
 unattended).
+
+## 2026-12-08: The cops' radio on roadblocks (decided by Claude, pending review)
+
+A roadblock raised, hit or avoided is now called in on the cops' radio, said as Heat's
+own sentences (`frostbite::cop_radio`, `radio.rs`, `roadblock::Call`; FORMATS "The cops'
+radio"). Heat isn't run: the events, sentences, lines and how a line is chosen are read
+from the sentence database, the language's sentence file and each wave asset's res.
+
+- **Which event**: a roadblock raised says its kind's `…_SETUP`, touched its `…_HIT`,
+  passed untouched its `…_AVOIDED` (static `ROADBLOCK_STATIC_*`, smashable
+  `ROADBLOCK_PROPS_*`, spike strip `ROADBLOCK_SPIKE_STRIPS_*`), each once per approach.
+  A smashable one touched is called in a second later (`HIT_VERDICT`): `…_HIT_SLOWED`
+  when the car has lost half its speed since it touched (`SLOWED`), else
+  `…_HIT_STILL_GOING`; the data has the two events, not when Heat sends which. A spike
+  strip is one hit however many tyres it bursts.
+- **Not said**: `ROADBLOCK_STATIC_SETUP_ADDITIONAL` (a second static roadblock; nfsh
+  raises each spot alone) and `ROADBLOCK_SPIKE_STRIPS_HIT_LOUDHAILER` (the loudhailer
+  needs its own patch, `vo_loudhailer`), nor the radio's own patch (the sentence
+  database's `SentenceSoundPatchMapping`, by `patch_mapping_ID`) or its
+  `PursuitRadioOn`/`Off` messages: the lines play as recorded.
+- **Who says it**: each raised roadblock rolls its patrol car, 1 to 4 (the lines'
+  `patrol_car_ID` takes 4 values), kept for its hit or avoidance and the unit's
+  confirmation in its setup; `day_or_night` is the drive's (1 night, 2 day, as the
+  parameter's enum names them); `city` is 1, the city's dispatch lines (nfsh doesn't
+  know a highway from a street; the highway patrol's are 2).
+- **Which sentence and line**: a sentence of the event drawn at random (every roadblock
+  sentence has probability 100, priority 1), among those whose every wave has lines for
+  the keys at its first level (so the highway patrol's aren't said in the city), else
+  among those with lines at any level; in each wave a line drawn at random from the
+  first level that has any (the full key, then one key fewer, as the res orders them),
+  never the same line twice running.
+- **Heard**: one sentence at a time at 0.6 of full scale (`LEVEL`), mono, not placed:
+  it is the radio. Sentences wait their turn, at most 2 (the oldest give way), and one
+  not begun 4 s after it was called in is dropped (`STALE`). A thread of its own picks
+  and decodes each sentence (EA layer 3, 2 to 6 s), so neither the frame loop nor the
+  sound thread waits on it. The banks are read when the speaker opens with roadblocks
+  about, about 20 MiB of compressed lines kept; a line is decoded when it is said.
+- **Language**: the first, in nfsh's order, whose sentence file and lines the store
+  holds: English on the devbox.
+
+Checked: a store test reads the 10 roadblock events' sentences and decodes every line
+of the 17 wave assets they name (the silences and confirmations among them), finds lines for each of the 4 cars by night and day for
+every event, and the city's setup sentences only; unit tests (a chunk split into its
+streams, lines selected by car and time with the fallback, a sentence said never
+repeating a line, a bad res refused; each roadblock called in once on setup, once on a
+hit held for many ticks, once avoided for each kind, a smashable hit by whether it
+slowed the car, a spike strip once for two bursts; sentences played whole one after
+another with stale ones dropped, a line resampled to the output). Not heard live (no
+sound device opened unattended). Which spots each heat raises (the
+`TaggedRoadblockProviderEntityData` wiring) stays in the later file.
