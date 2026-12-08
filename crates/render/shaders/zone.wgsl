@@ -60,7 +60,7 @@ struct Look {
     dirt: vec4<f32>,
     ground_map: vec4<f32>,
     // A cut-out draw's: the alpha under which a pixel is not drawn, and 1 in y for
-    // far vegetation's normals (scene.rs, Shading::Vista).
+    // far vegetation's normals (scene.rs, Shading::Vista) or a car paint's flakes.
     cut: vec4<f32>,
     // Parallax (scene.rs, Parallax): its height (0: none), steps face on and edge
     // on, and the blue that lies on the surface.
@@ -549,7 +549,17 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
         return swatch(in.world, seen_normal(in.world, n), c.rgb, textureSample(damaged_diffuse, filtered, uv).rg);
     }
     if look.tint.w > 2.5 {
-        return car_paint(in.world, seen_normal(in.world, n), c, in.vertex_colour, in.normal.y);
+        let f = flakes(in.uv3, paint_row(in.vertex_colour.r));
+        let flake = bent(in.normal, in.tangent, f.rg);
+        return car_paint(
+            in.world,
+            seen_normal(in.world, in.normal),
+            seen_normal(in.world, flake),
+            c,
+            in.vertex_colour,
+            in.normal.y,
+            f.b,
+        );
     }
     return shade(in.world, n, albedo(c, in.vertex_colour), 1.0);
 }
@@ -567,25 +577,41 @@ fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f3
 
 // A car's paint (scene.rs, Shading::Livery) under its livery `c`, its vertex colour `v`
 // and its mesh normal's height `up`, as cs_pbr_carpaint_max's deferred program writes a
-// clean, dry car (FORMATS "Car materials"): three layers. Under them the colour, 0.98 ×
+// clean, dry car (FORMATS "Car materials"), its flakes' normal `flake` and the coat's
+// reflectance factor `reflectance` (flakes): three layers. Under them the colour, 0.98 ×
 // as much as clamp(green² × clamp(up + 1, 0.01, 1), 0.2, 1), diffused (its fifth
 // output); over it the flakes, a metal of base colour 0.6 × the colour, as much as the
 // paint's row (paint_metal) says, the livery taking that towards none as much as it
-// covers; on top the clear coat, a dielectric reflecting 4% × (green² ×
-// clamp(up + 1, 0.05, 1))² face on, all of it edge on (its smoothness 1). What the
+// covers, turned by their own normal; on top the clear coat, a dielectric reflecting
+// 4% × (green² × clamp(up + 1, 0.05, 1) × reflectance)² face on, all of it edge on
+// (its smoothness 1), by the mesh's normal. What the
 // flakes and the coat reflect is the sky's light from the mirrored direction; the
 // sun's highlight is left out, as on the glass. How Heat's lighting pass lights the
 // paint's layers isn't read (decided by Claude, pending review).
-fn car_paint(world: vec3<f32>, n: vec3<f32>, c: vec4<f32>, v: vec4<f32>, up: f32) -> vec4<f32> {
+fn car_paint(world: vec3<f32>, n: vec3<f32>, flake: vec3<f32>, c: vec4<f32>, v: vec4<f32>, up: f32, reflectance: f32) -> vec4<f32> {
     let colour = albedo(c, v);
     let metal = mix(paint_metal(paint_row(v.r)), 0.0, c.a);
-    let k = v.g * v.g * clamp(up + 1.0, 0.05, 1.0);
+    let k = v.g * v.g * clamp(up + 1.0, 0.05, 1.0) * reflectance;
     let f0 = 0.04 * k * k;
     let e = normalize(push.eye.xyz - world);
     let coat = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(n, e)), 5.0);
-    emission += (metal * 0.6 * colour * (1.0 - coat) + coat) * ambient_of(world, reflect(-e, n));
+    emission += metal * 0.6 * colour * (1.0 - coat) * ambient_of(world, reflect(-e, flake));
+    emission += coat * ambient_of(world, reflect(-e, n));
     let body = clamp(v.g * v.g * clamp(up + 1.0, 0.01, 1.0), 0.2, 1.0);
     return lit(world, n, 0.98 * body * colour, 1.0);
+}
+
+// The paint's flakes at the second coordinates `uv` for its type's `row`, as
+// cs_pbr_carpaint_max's programs read paintnormalarray (FORMATS "Car materials"):
+// from row 3 up, layer row - 3 at uv × TileMultiply (0.02) × the layer's own tiling
+// (45 for layer 0); under row 3 flat. Red and green are the flakes' normal, blue
+// the coat's reflectance factor. Only layer 0 is uploaded (scene.rs,
+// CAR_PAINT_FLAKES), so the rows past 3, which no car item's type reaches, are drawn
+// flat too, as is a paint without the flakes' map (look.cut.y).
+fn flakes(uv: vec2<f32>, row: f32) -> vec3<f32> {
+    // Sampled before the test: the row varies by pixel.
+    let f = textureSample(normal_map, filtered, uv * (0.02 * 45.0)).rgb;
+    return select(f, vec3(0.5, 0.5, 1.0), look.cut.y < 0.5 || row < 2.5 || row > 3.5);
 }
 
 // The row of the paint's type: the item's (look.cut.w) where the selector `s` is 0.99
