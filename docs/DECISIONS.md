@@ -4147,3 +4147,31 @@ layout the 0.129.0 entry left as what remained.
   take faint rings; 14,342, 12,208 and 16,612 pixels of 921,600 change by over 1%,
   all on the car. The career's BMW (`--orbit 90`) likewise, with no stray patches.
   The city's meshes are unchanged (no 0x19 frames there).
+
+## 2026-12-08: The paint's flakes
+
+- **The flakes are drawn from `cs_pbr_carpaint_max`'s deferred program** (read for
+  behaviour, no original running): from row 3 up, `paintnormalarray`'s layer row − 3
+  at `TileMultiply` (0.02) × the layer's tiling (the program's immediate constant
+  buffer, 45 for layer 0) bends the flakes' normal, and its blue scales the clear
+  coat's reflectance. The flakes' metal reflects the sky along that normal; the coat
+  and the diffused colour keep the mesh's normal, as the program's fifth output
+  keeps the geometric one. Decided by Claude, pending review.
+- **The flakes are read at the second texture coordinates** (element 0x22), as the
+  vertex program that would say which input feeds `TEXCOORD7`.zw isn't in the
+  database: of the paint's four sets, only 0x22 puts a texel at a flake's size
+  (0.07 mm; 0x24 would make them 20 cm). Decided by Claude, pending review.
+- **Only layer 0 is uploaded** (5.6 MB with its mips, of the array's 56 MB): every
+  car item's type is row 0, 2 or 3 (FORMATS "Car materials"), so it is the only layer
+  a car item reaches; a trim cell on row 4 or more, which would read another, is
+  drawn flat. Format 0x12 is now read as 8-bit unorm, and any array a draw names
+  draws as its first layer. Decided by Claude, pending review.
+- **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
+  `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.136.0): fewer
+  than 35 pixels of 921,600 change at all and none by over 1%. At that distance a
+  pixel covers dozens of texels, so the mips average the flakes to flat, and what
+  they reflect, nfsh's sky light, changes little with direction. A render with the
+  tiling 100 times coarser and the coordinates drawn as colour showed the map and
+  the box-mapped coordinates reaching the paint. The flakes will show once the
+  paint has the sun's highlight, which is still left out.
+

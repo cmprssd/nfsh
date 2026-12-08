@@ -2146,8 +2146,18 @@ by the game.
   takes the colour towards 0.013 as the alpha falls), else 0.6. From row 3 up the
   normal comes from `paintnormalarray` (format 0x12, 1024², 10 layers: red and green
   the normal, blue a reflectance factor, alpha the flakes' metal; 1 on all but layers
-  0, 2, 7 and 8; layer 0's alpha averages 0.75) at layer row − 3, read at the fourth
-  coordinates' zw × `TileMultiply` (0.02); under row 3 it is flat. y × 16 picks how the
+  0, 2, 7 and 8; layer 0's alpha averages 0.75) at layer row − 3 (at most 9), read at
+  the pixel program's `TEXCOORD7`.zw × `TileMultiply` (0.02) × the layer's own tiling,
+  from the program's immediate constant buffer: 45, (20, 2), 220, 220, 230, 110, 10,
+  6, 20 and 50 for layers 0 to 9; under row 3 it is flat (red and green 0.5, blue
+  and alpha 1). Its red and green are unpacked as the road's are (× 2 − 1, the third
+  component 1 − xy) and turned by the frame. The cars' vertex program isn't in the
+  database; `TEXCOORD7`.xy is the livery's coordinates (element 0x23), and zw is
+  taken as the second texture coordinates (element 0x22): on the GT-R's paint a box
+  map of about 0.064 m a unit (−10 to 11 across the car), so layer 0 repeats every
+  7 cm and a texel is 0.07 mm, a flake's size; 0x24 (0.06 to 0.15, about 200 m a
+  unit) fits an atlas instead. Layer 0's red and green run 65 to 190 (means 0.49 and
+  0.52), its blue is 255 throughout. y × 16 picks how the
   colour moves with the view (a hue shift by n·v; y 0 leaves it as it is) and z × 16
   picks the wet coat. A clean, dry car's base colour (o1) is 0.6 × the paint (by
   way of HSV, as the trim); the reflectance (o2.z) is 0.5 × green² × clamp(n.y + 1,
@@ -2159,7 +2169,7 @@ by the game.
 - **Format 0x14**: 8-bit red, green, blue and alpha, 4 bytes a pixel, uncompressed;
   taken as sRGB (the trim swatches, UI logos and HUD art, a car's drop shadow: colour
   maps), while 0x12, the same layout, holds data (SMAA's tables, LUTs, the paint's
-  normal array) and is left unread.
+  normal array), read as unorm; an array of it draws as its first layer.
 - **Trim** (`CS_PBR_Opaque_Max`, `M_Opaque_ChromeSmooth_Max` and the like): the
   shader's `swatches_d` (16 by 16 cells, 64 px each: greys, chrome, colours), read at
   `(v4.w, v5.w)`, the second texture coordinates (`TEXCOORD1`; the program's detail

@@ -141,8 +141,9 @@ struct Look {
     /// …and where the ground map lies: its corner (x, z) and one over its size.
     ground_map: [f32; 4],
     /// A cut-out draw's: the alpha under which a pixel is not drawn, and 1 in `y`
-    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind); in `z`
-    /// [`Shading::Livery`]'s trim swatches (0 for none), and in `w` its paint's row.
+    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind) or
+    /// [`Shading::Livery`]'s flakes; in `z` the livery's trim swatches (0 for none),
+    /// and in `w` its paint's row.
     cut: [f32; 4],
     /// [`Shading::Parallax`]'s height (0 for none), steps face on and edge on, and
     /// neutral blue.
@@ -190,8 +191,10 @@ impl Look {
                 paint,
                 swatches,
                 row,
+                flakes,
             } => {
                 look.tint = rgb(paint, 3.0);
+                look.cut[1] = f32::from(u8::from(flakes));
                 look.cut[2] = swatches;
                 look.cut[3] = row;
             }
@@ -320,6 +323,7 @@ pub fn vk_format(code: u32) -> Option<vk::Format> {
     use vk::Format as F;
     Some(match code {
         frostbite::texture::R8G8B8A8_SRGB => F::R8G8B8A8_SRGB,
+        frostbite::texture::R8G8B8A8_UNORM => F::R8G8B8A8_UNORM,
         0x36 => F::BC1_RGB_UNORM_BLOCK,
         0x37 => F::BC1_RGB_SRGB_BLOCK,
         0x38 => F::BC1_RGBA_UNORM_BLOCK,
@@ -1122,8 +1126,15 @@ impl ZoneRenderer {
         uploader: &mut Uploader,
         loaded: frostbite::Result<Loaded>,
     ) -> std::result::Result<Image, (Option<String>, String)> {
-        let (name, texture, data) = loaded.map_err(|e| (None, e.0))?;
+        let (name, mut texture, mut data) = loaded.map_err(|e| (None, e.0))?;
         let fail = |why: String| (Some(name.clone()), why);
+        // An array draws as its first layer: the paint's flakes, of which every car
+        // item's type reads that one (scene.rs, CAR_PAINT_FLAKES).
+        if texture.kind == Kind::Array {
+            let (flat, bytes) = (texture.layer(&data, 0))
+                .ok_or_else(|| fail("the array's first layer is past the chunk".into()))?;
+            (texture, data) = (flat, Bytes::Heap(bytes));
+        }
         let format = self.sampled_format(&texture).map_err(fail)?;
         let mips = mips(&texture, data.len()).map_err(fail)?;
         let (start, bytes) = (Instant::now(), data.len() as u64);
@@ -1814,6 +1825,7 @@ mod tests {
         assert_eq!(vk_format(0x39), Some(vk::Format::BC1_RGBA_SRGB_BLOCK));
         assert_eq!(vk_format(0x43), Some(vk::Format::BC7_SRGB_BLOCK));
         assert_eq!(vk_format(0x14), Some(vk::Format::R8G8B8A8_SRGB));
+        assert_eq!(vk_format(0x12), Some(vk::Format::R8G8B8A8_UNORM));
         assert_eq!(vk_format(0x3A), None);
         // Every format the reader names has a Vulkan one.
         for f in frostbite::texture::FORMATS {

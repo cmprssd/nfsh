@@ -167,7 +167,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
-  `place` adds one more model (the car); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row; zone.wgsl `car_paint`).
+  `place` adds one more model (the car); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row and its flakes, `CAR_PAINT_FLAKES`; zone.wgsl `car_paint`, `flakes`).
 - `src/zone.rs`: draws a `Scene`; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`); the pass after it (`post`).
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`).

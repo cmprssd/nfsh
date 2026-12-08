@@ -63,11 +63,15 @@ pub enum Shading {
     /// paint gives way to a trim swatch: cell ⌊red × `swatches`⌋ of the atlas in
     /// [`Draw::layers`]' first slot ([`CAR_TRIM_SWATCHES`]), its cells in a square,
     /// read at its centre; `swatches` 0 for none. `row` is the paint's type, the
-    /// row that picks how metal its flakes are (FORMATS "Car materials").
+    /// row that picks how metal its flakes are (FORMATS "Car materials"). With
+    /// `flakes`, the flakes' normals are the section's normal map, the first layer
+    /// of [`CAR_PAINT_FLAKES`], read at the second texture coordinates (carried as
+    /// the third).
     Livery {
         paint: [f32; 3],
         swatches: f32,
         row: f32,
+        flakes: bool,
     },
     /// A car's trim (`cs_pbr_opaque_max` and the like), as its program reads its
     /// swatches: the texture's colour ([`CAR_SWATCHES`]) times 0.6 is its base colour,
@@ -449,6 +453,7 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
                     paint,
                     swatches,
                     row,
+                    flakes: m.texture(CAR_PAINT_FLAKES).is_some(),
                 },
                 second: false,
             },
@@ -571,6 +576,12 @@ pub const CAR_SWATCH_METAL: &str = "swatches_m";
 /// The paint's trim swatch atlas ([`Shading::Livery`]), as
 /// [`frostbite::carshaders::Shaders::fill`] names it.
 pub const CAR_TRIM_SWATCHES: &str = "trimswatches_da";
+
+/// The paint's flakes ([`Shading::Livery`]), as
+/// [`frostbite::carshaders::Shaders::fill`] names it: an array of ten layers (format
+/// 0x12: red and green a normal, blue the coat's reflectance, alpha the flakes'
+/// metal), of which only the first is uploaded, the one every car item's type reads.
+pub const CAR_PAINT_FLAKES: &str = "paintnormalarray";
 
 /// How one of a car's materials is drawn ([`car_look`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -954,13 +965,17 @@ fn add_model(
                 paint,
                 swatches,
                 row,
+                flakes,
             } => {
                 layers[0] = s.layers[0].map(&mut index);
                 let swatches = if layers[0].is_some() { swatches } else { 0.0 };
+                // The flakes need their map and their coordinates.
+                let flakes = flakes && normal_map.is_some() && g.uvs3.is_some();
                 Shading::Livery {
                     paint,
                     swatches,
                     row,
+                    flakes,
                 }
             }
             // A tyre without its metal map is its rubber alone.
@@ -1294,9 +1309,11 @@ fn lod_sections(
                 if second && geometry.uvs2.is_some() {
                     geometry.uvs = geometry.uvs2.take();
                 }
-                // The livery is laid out on the third coordinates (TEXCOORD2).
+                // The livery is laid out on the third coordinates (TEXCOORD2), the
+                // flakes on the second (TEXCOORD1), which take the third's place.
                 if matches!(look, Some((_, Shading::Livery { .. }))) {
-                    geometry.uvs = geometry.uvs3.clone();
+                    geometry.uvs = geometry.uvs3.take();
+                    geometry.uvs3 = geometry.uvs2.clone();
                 }
                 Section {
                     lod: k,
@@ -1320,11 +1337,11 @@ fn section_maps(
 ) -> ([Option<[u8; 16]>; 6], Option<[u8; 16]>) {
     match (shading, material) {
         (Some(Shading::Asphalt(_)), Some(m)) => (asphalt_layers(m, noise), None),
-        // The paint's trim swatches beside its livery.
+        // The paint's trim swatches beside its livery, and its flakes.
         (Some(Shading::Livery { .. }), Some(m)) => {
             let mut layers = [None; 6];
             layers[0] = m.texture(CAR_TRIM_SWATCHES);
-            (layers, None)
+            (layers, m.texture(CAR_PAINT_FLAKES))
         }
         // The trim's metal map beside its swatches.
         (Some(Shading::Swatch), Some(m)) => {
@@ -1492,7 +1509,8 @@ mod tests {
                 Shading::Livery {
                     paint: [0.443, 0.086, 0.01],
                     swatches: 0.0,
-                    row: 0.0
+                    row: 0.0,
+                    flakes: false,
                 },
                 false
             ))
@@ -1527,6 +1545,18 @@ mod tests {
                 _
             ))
         ));
+        // With its flakes, which ride as its normal map beside the swatches.
+        let mut flaked = trimmed.clone();
+        flaked.textures.push(TextureParameter {
+            name: CAR_PAINT_FLAKES.into(),
+            texture: Some([10; 16]),
+        });
+        let Some((_, shading, _)) = look("CS_PBR_CarPaint_Max", "M_Carpaint_Max", &flaked) else {
+            panic!("no look for the flaked paint");
+        };
+        assert!(matches!(shading, Shading::Livery { flakes: true, .. }));
+        let (layers, normal_map) = section_maps(Some(shading), Some(&flaked), None);
+        assert_eq!((layers[0], normal_map), (Some([9; 16]), Some([10; 16])));
         let caliper = m(&[("Ext_Caliper_Diffuse", [0.3, 0.1, 0.0, 1.0])], &[]);
         assert_eq!(
             look("cs_pbr_caliper_high", "", &caliper),

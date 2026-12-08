@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.137.0] - 2026-12-08
+
+### Changed
+
+- **A car's paint has its flakes**: `paintnormalarray`'s first layer (format 0x12, now
+  read) bends the flakes' reflection, at the paint's second texture coordinates times
+  0.9, as `cs_pbr_carpaint_max`'s program reads it for the GT-R's type; its blue
+  scales the clear coat. At driving distance they average out, so the car looks as
+  it did.
+
 ## [0.136.0] - 2026-12-08
 
 ### Changed

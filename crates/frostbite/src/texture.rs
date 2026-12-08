@@ -135,6 +135,11 @@ pub const R10G10B10A2: u32 = 0x1B;
 /// Not in [`FORMATS`], whose formats are block-compressed.
 pub const R8G8B8A8_SRGB: u32 = 0x14;
 
+/// Heat's format 0x12: 0x14's layout, 8-bit red, green, blue and alpha, but holding
+/// data, not colour (the car paint's flakes, `paintnormalarray`; SMAA's tables). Not
+/// in [`FORMATS`], whose formats are block-compressed.
+pub const R8G8B8A8_UNORM: u32 = 0x12;
+
 /// The format Heat numbers `code`, if it is worked out.
 pub fn format(code: u32) -> Option<Format> {
     FORMATS.iter().copied().find(|f| f.code == code)
@@ -334,6 +339,26 @@ impl Texture {
         let size = u64::from(self.mip_sizes[level]) / u64::from(self.slices(level));
         let start = self.offset(level) + size * u64::from(layer);
         Some(usize::try_from(start).ok()?..usize::try_from(start + size).ok()?)
+    }
+
+    /// Layer `layer` of an array's chunk `data` as a flat texture of its own, with
+    /// its bytes, every mip of it; `None` for any other kind, a layer it hasn't, or
+    /// a chunk cut short.
+    pub fn layer(&self, data: &[u8], layer: u16) -> Option<(Texture, Vec<u8>)> {
+        if self.kind != Kind::Array {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        for level in 0..self.mips() {
+            bytes.extend_from_slice(data.get(self.mip(level, layer)?)?);
+        }
+        let flat = Texture {
+            kind: Kind::Flat,
+            layers: 1,
+            streamed: 0,
+            ..self.clone()
+        };
+        Some((flat, bytes))
     }
 }
 
@@ -923,6 +948,21 @@ mod tests {
         assert_eq!(t.mip(1, 0), Some(192..208));
         assert_eq!(t.mip(3, 2), Some(320..336));
         assert_eq!(t.tail_offset(), 192);
+    }
+
+    #[test]
+    fn an_arrays_layer_is_a_flat_texture_of_its_mips() {
+        let t = Texture::parse(&header(3, 0x42, (8, 8), 3, &[64, 16, 16, 16])).unwrap();
+        let data: Vec<u8> = (0..t.chunk_bytes()).map(|i| (i / 16) as u8).collect();
+        let (flat, bytes) = t.layer(&data, 2).unwrap();
+        assert_eq!((flat.kind, flat.layers, flat.streamed), (Kind::Flat, 1, 0));
+        assert_eq!(flat.chunk_bytes(), 112);
+        // Mip 0 at 128..192, mip 1 at 224..240, 2 at 272..288, 3 at 320..336.
+        let blocks: Vec<u8> = bytes.chunks(16).map(|c| c[0]).collect();
+        assert_eq!(blocks, [8, 9, 10, 11, 14, 17, 20]);
+        assert_eq!(t.layer(&data, 3), None);
+        assert_eq!(t.layer(&data[..300], 2), None);
+        assert_eq!(flat.layer(&bytes, 0), None);
     }
 
     #[test]
