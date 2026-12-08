@@ -1981,15 +1981,36 @@ struct View {
     shown: (Instant, Vec<f64>, Vec<f32>),
 }
 
+/// The driven car's exhaust customisation, 0 to 1 each in `Exhaust::NAMES`' order: the
+/// career's for it, or Heat's stock where it keeps none (or there is no career). Tone
+/// and resonance are kept but not heard yet (DECISIONS "The exhaust customisation").
+fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
+    let kept = (d.career.as_ref()).and_then(|c| c.save.exhausts.get(&d.name).copied());
+    if let Some(e) = kept {
+        return std::array::from_fn(|k| e.value(k));
+    }
+    frostbite::engine_patch::exhaust_stock(store)
+        .inspect_err(|e| eprintln!("  exhaust customisation: {e}; stock is 0"))
+        .unwrap_or_default()
+        .map(|v| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+}
+
 /// The driven car's engine on the default sound output; none, and why said, where it
 /// can't be read or there is no output: the car still drives.
 fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let reading = Instant::now();
+    let [overrun, timbre, ..] = exhaust(store, d);
     // A car without its own engine sound plays the GT-R's.
-    let sound = frostbite::audio::EngineSound::read(store, &d.name)
+    let sound = frostbite::audio::EngineSound::read(store, &d.name, timbre)
         .or_else(|e| {
             eprintln!("  engine sound of {}: {e}; the GT-R's instead", d.name);
-            frostbite::audio::EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR)
+            frostbite::audio::EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR, timbre)
         })
         .inspect_err(|e| eprintln!("  engine sound: {e}"))
         .ok()?;
@@ -2039,6 +2060,7 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         let rotor = heli.map(|h| Rotor::new(h, rate));
         let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
         let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
+        engine.set_overrun(overrun);
         engine.start();
         (engine, effects, sirens, rotor, radio)
     })
@@ -2059,8 +2081,8 @@ struct Pads {
 }
 
 impl Pads {
-    /// The garage's moves pressed on any gamepad since the last call: the d-pad's up
-    /// and down, and South (A, cross) for Enter.
+    /// The garage's moves pressed on any gamepad since the last call: the d-pad, South
+    /// (A, cross) for Enter and West (X, square) for the next exhaust setting.
     fn menu(&mut self) -> Vec<Pick> {
         let mut picks = Vec::new();
         while let Some(event) = self.gilrs.next_event() {
@@ -2069,7 +2091,10 @@ impl Pads {
                 picks.extend(match button {
                     gilrs::Button::DPadUp => Some(Pick::Up),
                     gilrs::Button::DPadDown => Some(Pick::Down),
+                    gilrs::Button::DPadLeft => Some(Pick::Less),
+                    gilrs::Button::DPadRight => Some(Pick::More),
                     gilrs::Button::South => Some(Pick::Enter),
+                    gilrs::Button::West => Some(Pick::Setting),
                     _ => None,
                 });
             }
@@ -2127,14 +2152,24 @@ enum Pick {
     Up,
     Down,
     Enter,
+    /// The next exhaust setting, and a step down or up of it.
+    Setting,
+    Less,
+    More,
 }
 
-/// Does `pick` in the garage; what Enter did is said on stderr too.
+/// Does `pick` in the garage; what Enter or a step did is said on stderr too.
 fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
-    match pick {
-        Pick::Up => g.select(-1),
-        Pick::Down => g.select(1),
-        Pick::Enter => eprintln!("garage: {}", g.enter().to_lowercase()),
+    let said = match pick {
+        Pick::Up => return g.select(-1),
+        Pick::Down => return g.select(1),
+        Pick::Setting => return g.next_setting(),
+        Pick::Enter => g.enter(),
+        Pick::Less => g.adjust(-1),
+        Pick::More => g.adjust(1),
+    };
+    if !said.is_empty() {
+        eprintln!("garage: {}", said.to_lowercase());
     }
 }
 
@@ -2383,6 +2418,9 @@ impl ApplicationHandler for App<'_> {
                 let pick = match code {
                     KeyCode::ArrowUp => Some(Pick::Up),
                     KeyCode::ArrowDown => Some(Pick::Down),
+                    KeyCode::ArrowLeft => Some(Pick::Less),
+                    KeyCode::ArrowRight => Some(Pick::More),
+                    KeyCode::Tab => Some(Pick::Setting),
                     KeyCode::Enter | KeyCode::NumpadEnter => Some(Pick::Enter),
                     _ => None,
                 };

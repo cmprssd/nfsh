@@ -312,8 +312,10 @@ pub struct EngineSound {
 impl EngineSound {
     /// Reads the engine sound of `car` (a vehicle name, e.g. `car_nissan_gtr_2017`)
     /// from `store`: the Octane assets and idle renders its `_engineexhaust` patch
-    /// imports, and the mix it configures.
-    pub fn read(store: &Store, car: &str) -> Result<Self> {
+    /// imports, and the mix it configures, its exhaust noise tiers at the player's
+    /// exhaust `timbre` (0 stock to 1, [`crate::engine_patch::NoiseTiers::set_timbre`]):
+    /// only the tiers that play at it are read.
+    pub fn read(store: &Store, car: &str, timbre: f32) -> Result<Self> {
         let car = car.to_lowercase();
         let short = car.strip_prefix("car_").unwrap_or(&car);
         let name = format!("audio/vehicles/cars/{short}/{short}_engineexhaust");
@@ -338,6 +340,7 @@ impl EngineSound {
             mix: EngineMix::read(store, &p).map_err(|e| crate::Error(format!("{name}: {e}")))?,
             shots: HashMap::new(),
         };
+        sound.mix.noise.set_timbre(timbre);
         // The exhaust noise's tiers may name ramps only an ancestor imports.
         let tiers = &sound.mix.noise;
         names.extend(tiers.accel.iter().chain(&tiers.decel).flatten().cloned());
@@ -673,7 +676,7 @@ mod tests {
             return;
         };
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
-        let s = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR).unwrap();
+        let s = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR, 0.0).unwrap();
         let t = &s.mix.noise;
         assert_eq!(t.control, 0.0);
         assert_eq!(t.weights(t.control), [1.0, 0.0, 0.0]);
@@ -713,6 +716,12 @@ mod tests {
                 .iter()
                 .any(|n| n.contains("porsche") || n.contains("tvr"))
         );
+        // The timbre turned up, the sport ramps play beside the own; the race's don't.
+        let c = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR, 1.0).unwrap();
+        assert!((c.mix.noise.control - 0.2).abs() < 1e-6);
+        let names: Vec<&str> = c.layers.iter().map(|l| l.0.as_str()).collect();
+        assert!(names.iter().any(|n| n.contains("_sport_")), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("_race_")), "{names:?}");
         for n in &ramps {
             let o = read_octane(&store, n).unwrap();
             // Version 2.0, its flags 0: noise by the graph's player, not its flag.
@@ -730,7 +739,7 @@ mod tests {
             return;
         };
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
-        let s = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR).unwrap();
+        let s = EngineSound::read(&store, crate::vehicle::DEFAULT_CAR, 0.0).unwrap();
         let accel = s.layers.iter().filter(|l| l.1 == Pedal::Accel).count();
         assert_eq!((accel, s.layers.len() - accel), (6, 4));
         let (_, _, exh) = (s.layers.iter())

@@ -4554,3 +4554,44 @@ unread in its engine sound and decodes each (over 300 grains at 48 kHz, 1,000 to
 rpm and more); unit tests of the weights (between neighbours, held at the ends, NaN, no
 groups, a recording's weight) and of the engine playing two tiers three to one a quarter
 of the way across. Not heard live (no sound device opened unattended).
+
+## 2026-12-09: The exhaust customisation (decided by Claude, pending review)
+
+The garage sets each owned car's exhaust customisation, saved in the career and taken by
+the engine sound when the car is driven (`crates/nfsh/src/garage.rs`, `career.rs`'s
+`Exhaust`, `view.rs`'s `exhaust`; `crates/frostbite/src/engine_patch.rs`'s
+`EXHAUST_CUSTOM`, `exhaust_stock`, `NoiseTiers::set_timbre`; FORMATS "The exhaust
+customisation"). Heat isn't run: the item is read from its data.
+
+- **Heat's item is four tweakables**: no customisation item in `gameplay/customization`
+  holds the exhaust's sound (that folder only unlocks the visual exhaust); a search of
+  every ebx for `ExhaustCustom` finds `audio/system/tweakables/exhaustcustom_overrun`,
+  `_timbre`, `_tone` and `_resonance` (floats, default 0) and the menu's mixer. Their
+  names hashed are the shared engine graph's inputs `IN_ExhaustCustomOverrun`,
+  `…Timbre` (the noise tiers' "fifth of another", now named), `…Tone` and `…Resonance`,
+  each scaled from 0..1 in the graph, so nfsh's settings run 0 (stock) to 1.
+- **Ten steps each**: the slider's steps are in Heat's UI (Rime), not read. Tenths, the
+  value saved as steps (`exhaust CAR 10 0 3 0`, stock left out, a car sold forgotten).
+- **What is heard**: the overrun goes to `Engine::set_overrun` (the pops and backfires,
+  0.149.0's one-shots); the timbre moves the noise tiers' control by up to 0.2, so at the
+  top the sport ramp plays at 0.4 beside the car's own at 0.6 (the race tier needs the
+  unnamed tier parameter, which the timbre doesn't reach). The sound is read once, when
+  the drive starts, at the car's setting, so only the tiers it plays are read; changing
+  it in the garage applies to the next drive (the garage and the drive are separate
+  modes), so `read_octane` isn't needed mid-drive yet.
+- **Tone and resonance are kept, not heard**: traced from the graph, the tone (squared)
+  moves a cascade of EQ bands and a low shelf between 200 and 600 Hz and their
+  amplitudes, and the resonance (to the 0.3) a delay line's time, a feedback send and a
+  low-pass's cutoff (500 to 2,000 Hz). nfsh's engine has no EQ or delay stage yet; they
+  are saved now so the garage needn't change when it does (the later file).
+- **Keys**: Tab picks the setting, Left and Right step it; on a gamepad West (X,
+  square) and the d-pad's left and right. Each step is saved at once, as Enter is.
+- **No career**: a drive without a career, or a car without a line, plays Heat's stock,
+  the tweakables' defaults.
+
+Checked: a store test reads the four tweakables' defaults (all 0) and the GT-R's sound
+at timbre 1 (control 0.2, the sport ramps read, the race ones not); unit tests of the
+hashes, of `set_timbre` (clamped, NaN stock), of the save (round trip, stock and sold
+forgotten, bad lines refused, a car not owned forgotten) and of the garage (stepped,
+held at stock, round the settings, saved, none on an offer). Not heard live (no sound
+device opened unattended).

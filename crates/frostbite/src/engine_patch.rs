@@ -248,7 +248,8 @@ pub struct Fade {
 /// The exhaust noise's tiers, as the graph switches them: the car's own accelerating
 /// and decelerating exhaust noise (tier 0), and two shared ramps
 /// (`customized_noise_ramps/…`, sport and race), crossfaded by a control, the tier
-/// parameter plus a fifth of another (both unnamed, 0 unless set; a stock car's 0).
+/// parameter (unnamed, 0 unless set) plus a fifth of `IN_ExhaustCustomTimbre`, the
+/// player's exhaust customisation (0 stock to 1; a stock car's control is 0).
 /// Two voices play the two loudest tiers, each at its weight
 /// (FORMATS "The noise tiers").
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -258,7 +259,9 @@ pub struct NoiseTiers {
     pub decel: [Option<String>; 3],
     /// The crossfader's groups, one a tier.
     pub fades: Vec<Fade>,
-    /// The control, as the patch sets it.
+    /// The tier parameter, as the patch sets it.
+    pub tier: f32,
+    /// The control: the tier plus a fifth of the timbre ([`NoiseTiers::set_timbre`]).
     pub control: f32,
 }
 
@@ -270,12 +273,25 @@ impl NoiseTiers {
                 .unwrap_or(0.0)
         };
         let named = |hs: [u32; 3]| hs.map(|h| patch.assets.get(&h).cloned());
+        let tier = value(param::TIER);
         Self {
             accel: named(param::NOISE_ACCEL),
             decel: named(param::NOISE_DECEL),
             fades: (patch.crossfaders.get(&node::NOISE_TIERS).cloned()).unwrap_or_default(),
-            control: value(param::TIER) + value(param::TIER_FINE) / 5.0,
+            tier,
+            control: tier + value(param::TIMBRE) / 5.0,
         }
+    }
+
+    /// Sets the player's exhaust timbre (`IN_ExhaustCustomTimbre`, 0 stock to 1,
+    /// clamped; not a number is stock): the control becomes the tier plus a fifth of it.
+    pub fn set_timbre(&mut self, timbre: f32) {
+        let t = if timbre.is_finite() {
+            timbre.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.control = self.tier + t / 5.0;
     }
 
     /// Each tier's weight at `control`. Read (decided by Claude, pending review): a
@@ -697,6 +713,26 @@ const fn digit(c: u8) -> u8 {
     }
 }
 
+/// The exhaust customisation's tweakables, the player's four settings the engine graph
+/// takes as `IN_ExhaustCustomOverrun`, `…Timbre`, `…Tone` and `…Resonance`.
+pub const EXHAUST_CUSTOM: [&str; 4] = [
+    "audio/system/tweakables/exhaustcustom_overrun",
+    "audio/system/tweakables/exhaustcustom_timbre",
+    "audio/system/tweakables/exhaustcustom_tone",
+    "audio/system/tweakables/exhaustcustom_resonance",
+];
+
+/// Heat's stock exhaust customisation from `store`: each of [`EXHAUST_CUSTOM`]'s
+/// `DefaultValue`s, in its order.
+pub fn exhaust_stock(store: &Store) -> Result<[f32; 4]> {
+    let mut out = [0.0; 4];
+    for (v, name) in out.iter_mut().zip(EXHAUST_CUSTOM) {
+        let data = crate::progression::ebx(store, name)?;
+        *v = crate::daynight::default_value(&Partition::parse(&data)?)?;
+    }
+    Ok(out)
+}
+
 /// The shared graph's curves the mix reads (FORMATS "Engine sound: the mix").
 mod node {
     use super::guid;
@@ -735,8 +771,9 @@ mod param {
     pub const MAX_RPM: u32 = 2_547_484_616;
     pub const IDLE_PITCH: u32 = 297_101_294;
     pub const TIER: u32 = 3_429_804_177;
-    /// Added to the tier, a fifth of it, for the noise tiers' control.
-    pub const TIER_FINE: u32 = 3_658_619_981;
+    /// `IN_ExhaustCustomTimbre`, added to the tier, a fifth of it, for the noise
+    /// tiers' control.
+    pub const TIMBRE: u32 = 3_658_619_981;
     /// The asset parameters of the exhaust noise's tiers (own, sport, race).
     pub const NOISE_ACCEL: [u32; 3] = [2_909_712_889, 2_909_577_299, 3_602_183_084];
     pub const NOISE_DECEL: [u32; 3] = [3_326_570_426, 3_326_434_896, 4_265_641_807];
@@ -965,5 +1002,35 @@ mod tests {
         assert_eq!(name_hash("GAIN_ENG_Trim"), 3_937_543_242);
         assert_eq!(name_hash("IN_RPM_Normalised"), 825_941_509);
         assert_eq!(name_hash("IN_EngineLoad"), 3_084_719_893);
+        // The exhaust customisation's four inputs.
+        assert_eq!(name_hash("IN_ExhaustCustomTimbre"), param::TIMBRE);
+        assert_eq!(name_hash("IN_ExhaustCustomTone"), 34_905_144);
+        assert_eq!(name_hash("IN_ExhaustCustomResonance"), 3_620_735_556);
+    }
+
+    /// Heat's exhaust customisation from the store `NFSH_STORE` points at: its four
+    /// tweakables, all 0 stock.
+    #[test]
+    fn reads_heats_exhaust_customisation_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        assert_eq!(exhaust_stock(&store).unwrap(), [0.0; 4]);
+    }
+
+    #[test]
+    fn the_timbre_moves_the_noise_tiers_control() {
+        let mut t = NoiseTiers {
+            tier: 0.25,
+            ..NoiseTiers::default()
+        };
+        t.set_timbre(1.0);
+        assert!((t.control - 0.45).abs() < 1e-6, "{}", t.control);
+        t.set_timbre(5.0);
+        assert!((t.control - 0.45).abs() < 1e-6, "{}", t.control);
+        t.set_timbre(f32::NAN);
+        assert_eq!(t.control, 0.25);
     }
 }
