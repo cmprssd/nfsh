@@ -75,6 +75,8 @@ const HEADLESS_STEP: f64 = 1.0 / 60.0;
 const FRAMES_EVERY: usize = 2;
 /// How many rings of bordering zones are drawn around the one named, by default.
 const RINGS: usize = 1;
+/// Seconds a burst car's shot lets it settle on its rims first.
+const BURST_SETTLE: f64 = 2.0;
 /// The hours the clock starts at by day and with `--night`, and N jumps between: the
 /// keys where midday and tealnight are drawn alone.
 const DAY_NIGHT: (f32, f32) = (13.0, 2.0);
@@ -143,6 +145,8 @@ pub struct Options {
     pub car: Option<String>,
     /// The garage's list over the zone ([`crate::garage`]) instead of a car.
     pub garage: bool,
+    /// The driven car's left tyres start burst, to look at a car on its rims.
+    pub burst: bool,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -158,17 +162,17 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--car CAR] [--orbit DEG] [--race RACE] [--cop [--roadblock]]] [--garage]`: a
+/// [--drive [--car CAR] [--orbit DEG] [--burst] [--race RACE] [--cop [--roadblock]]] [--garage]`: a
 /// path is not a screenshot, only a path is drawn headless, only a headless path writes
-/// its frames, a path is neither driven nor raced, only a driven car is chased or
-/// chosen, only a chase raises every roadblock, and the garage is neither driven nor
+/// its frames, a path is neither driven nor raced, only a driven car is chased,
+/// chosen or burst, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
-    let (mut car, mut garage, mut roadblock) = (None, false, false);
+    let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -195,6 +199,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--cop" => cop = true,
             "--roadblock" => roadblock = true,
             "--garage" => garage = true,
+            "--burst" => burst = true,
             "--car" => car = Some(it.next()?.to_ascii_lowercase()),
             "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
@@ -213,6 +218,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (cop && !drive)
         || (roadblock && !cop)
         || (car.is_some() && !drive)
+        || (burst && !drive)
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
         || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
@@ -242,6 +248,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         roadblock,
         car,
         garage,
+        burst,
     })
 }
 
@@ -1011,6 +1018,10 @@ pub fn run(o: &Options) -> Result<String, String> {
             None => Driving::new(&store, &mut scene, (&folder, &model), start, heading)?,
         };
         d.orbit = o.orbit;
+        if o.burst {
+            d.car.burst_tyre(0);
+            d.car.burst_tyre(2);
+        }
         if let Some(r) = race {
             eprintln!(
                 "  race: {}, {} gates, {:.1} km through them from the grid, {} lap{}",
@@ -1071,10 +1082,12 @@ pub fn run(o: &Options) -> Result<String, String> {
     let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
     (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
-    // A race's shot shows its countdown's first step: the car held on the grid till then.
+    // A race's shot shows its countdown's first step: the car held on the grid till then;
+    // a burst car's, the car settled on its rims.
     if o.shot.is_some()
         && let Some(d) = &mut driving
-        && let Some(to) = d.race.as_ref().map(crate::race::Run::to_count)
+        && let Some(to) =
+            (d.race.as_ref().map(crate::race::Run::to_count)).or(o.burst.then_some(BURST_SETTLE))
         && to > 0.0
     {
         // Half a tick over, so rounding can't stop it one short.
@@ -2924,6 +2937,13 @@ mod tests {
         // The chase camera swings round the car only when there is one.
         let o = options(&args("store 495 --drive --orbit 90 --shot z.png")).unwrap();
         assert_eq!(o.orbit, 90.0);
+        assert!(!o.burst);
+        assert!(
+            options(&args("store 495 --drive --burst --shot z.png"))
+                .unwrap()
+                .burst
+        );
+        assert!(options(&args("store 495 --burst")).is_none());
         assert!(options(&args("store 495 --orbit 90")).is_none());
         assert!(options(&args("store 495 --drive --orbit x")).is_none());
         // A car is chosen only to drive it, by its name in lower case.

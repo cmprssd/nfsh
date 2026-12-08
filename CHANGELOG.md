@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.145.0] - 2026-12-08
+
+### Added
+
+- **A burst tyre heard and seen**: a tyre burst by a spike strip plays Heat's deflate,
+  one of its five recordings at random, never the same twice running, at a pitch
+  drawn between 1 and 1.2, as its burst-and-reinflate patch says; the tyre whole again
+  plays the reinflate, 3 dB down. The burst wheel sinks onto its rim, and the car
+  leans onto that corner until it reinflates. `nfsh view --drive --burst` starts the
+  car with its left tyres burst, to look at it.
+
 ## [0.144.0] - 2026-12-08
 
 ### Added

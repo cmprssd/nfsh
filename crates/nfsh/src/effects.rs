@@ -3,10 +3,12 @@
 //! they slip, and its blows, a metal impact over a low thump, as loud as the blow
 //! was fast: a guardrail's (slow or fast) against a wall, a car's against a car; the
 //! wind past it, risen with its speed as Heat's `AerodynamicsPatch` says; and its metal
-//! scraping while it slides along a wall. Rendered into a buffer, like the engine, so a
+//! scraping while it slides along a wall; a tyre bursting and, later, reinflating, as
+//! Heat's `Wheel_BurstAndReinflate` patch plays them. Rendered into a buffer, like the engine, so a
 //! test can listen without a sound device.
 
 use frostbite::audio::{CarEffects, Wave};
+use frostbite::burst_sound::Play;
 use frostbite::vehicle::Handling;
 
 use crate::drive::{Blows, Car};
@@ -27,8 +29,8 @@ const BLOW: [f32; 2] = [1.0, 12.0];
 /// Seconds after a blow's sound starts before a softer blow starts another: a car
 /// pressed along a wall is struck every tick.
 const BLOW_GAP: f32 = 0.12;
-/// At most this many sounds of blows play at once (a blow is two: its impact and its
-/// thump); a new one replaces the oldest.
+/// At most this many one-shots play at once (a blow is two: its impact and its thump;
+/// a burst one); a new one replaces the oldest.
 const MOST_BLOWS: usize = 8;
 /// From this closing speed, m/s, a blow against a wall plays the guardrail's fast
 /// impacts, below it the slow ones (decided by Claude, pending review: Heat's own
@@ -60,6 +62,11 @@ const SCRAPE_HOLD: f32 = 0.1;
 /// How loud the wind and a scrape are at full voice (decided by Claude, pending review).
 const WIND_LEVEL: f32 = 0.4;
 const SCRAPE_LEVEL: f32 = 0.5;
+/// How loud a burst's deflate and a reinflate are at the patch's 0 dB: a blow's impact
+/// at full voice (decided by Claude, pending review: the patch's loudness is relative).
+const BURST_LEVEL: f32 = BLOW_LEVEL;
+/// At most this many tyres' bursts or reinflates are started in one buffer.
+const MOST_AT_ONCE: u32 = 4;
 /// Seconds the skids' levels take to move two thirds of the way to a new value.
 const SMOOTHING: f32 = 0.04;
 
@@ -177,14 +184,18 @@ const THUMPS: usize = 0;
 const CAR: usize = 1;
 const WALL_SLOW: usize = 2;
 const WALL_FAST: usize = 3;
+const DEFLATES: usize = 4;
+const REINFLATES: usize = 5;
 
-/// A blow's sound playing: which set and variation, how far in, how loud.
+/// A one-shot playing (a blow's, a burst's): which set and variation, how far in, how
+/// loud, at what playback rate.
 #[derive(Debug, Clone, Copy)]
 struct Struck {
     set: usize,
     wave: usize,
     pos: f64,
     gain: f32,
+    pitch: f32,
 }
 
 /// The skids, blows, wind and scrape, rendered at a rate.
@@ -197,12 +208,18 @@ pub struct Effects {
     /// The scrape's level by the last slide along a wall, and seconds since it.
     scrape_gain: f32,
     since_scrape: f32,
-    /// The thumps, car impacts and guardrail impacts, slow and fast.
-    sets: [Vec<Wave>; 4],
+    /// The thumps, car impacts and guardrail impacts, slow and fast; the deflates and
+    /// reinflates.
+    sets: [Vec<Wave>; 6],
     playing: Vec<Struck>,
-    /// Each set's next variation to play; per blow against a wall and a car, seconds
-    /// since the last started, with its gain.
-    next: [usize; 4],
+    /// How the deflate and the reinflate play, and the state of the draws of their
+    /// variation and pitch.
+    deflate: Play,
+    reinflate: Play,
+    seed: u64,
+    /// Each set's next variation to play (a deflate's last); per blow against a wall
+    /// and a car, seconds since the last started, with its gain.
+    next: [usize; 6],
     since: [f32; 2],
     last_gain: [f32; 2],
     out_rate: f32,
@@ -223,6 +240,8 @@ impl Effects {
                 sounds.car_impacts,
                 sounds.wall_slow,
                 sounds.wall_fast,
+                sounds.burst.deflates,
+                sounds.burst.reinflates,
             ]
             .map(|set| {
                 (set.into_iter())
@@ -230,7 +249,11 @@ impl Effects {
                     .collect()
             }),
             playing: Vec::new(),
-            next: [0; 4],
+            deflate: sounds.burst.deflate,
+            reinflate: sounds.burst.reinflate,
+            seed: 0x9E37_79B9_7F4A_7C15,
+            // None drawn yet.
+            next: [0, 0, 0, 0, usize::MAX, usize::MAX],
             since: [f32::INFINITY; 2],
             last_gain: [0.0; 2],
             out_rate: out_rate.max(1) as f32,
@@ -258,6 +281,21 @@ impl Effects {
             self.play(THUMPS, gain * THUMP_LEVEL);
             (self.since[kind], self.last_gain[kind]) = (0.0, gain);
         }
+        // Each tyre burst plays a deflate, each whole again a reinflate.
+        for _ in 0..blows.bursts.min(MOST_AT_ONCE) {
+            self.play_drawn(DEFLATES, self.deflate);
+        }
+        for _ in 0..blows.reinflated.min(MOST_AT_ONCE) {
+            self.play_drawn(REINFLATES, self.reinflate);
+        }
+    }
+
+    /// The next draw, 0 to 1 (a xorshift).
+    fn draw(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed >> 40) as f32 / (1u64 << 24) as f32
     }
 
     /// Starts set `set`'s next variation at `gain`, if it has any.
@@ -266,16 +304,45 @@ impl Effects {
         if n == 0 {
             return;
         }
+        let wave = self.next[set] % n;
+        self.next[set] = (wave + 1) % n;
+        self.start(set, wave, gain, 1.0);
+    }
+
+    /// Starts one of set `set`'s variations drawn at random, never the last one again
+    /// (the deflate's random selection keeps one in its history), at `how`'s gain and
+    /// a pitch drawn from its range.
+    fn play_drawn(&mut self, set: usize, how: Play) {
+        let n = self.sets[set].len();
+        if n == 0 {
+            return;
+        }
+        let last = self.next[set];
+        let mut wave = ((self.draw() * n as f32) as usize).min(n - 1);
+        if n > 1 && wave == last {
+            wave = (wave + 1 + ((self.draw() * (n - 1) as f32) as usize).min(n - 2)) % n;
+        }
+        self.next[set] = wave;
+        let [lo, hi] = how.pitch;
+        let pitch = lo + (hi - lo) * self.draw();
+        self.start(set, wave, how.gain * BURST_LEVEL, pitch);
+    }
+
+    fn start(&mut self, set: usize, wave: usize, gain: f32, pitch: f32) {
         if self.playing.len() >= MOST_BLOWS {
             self.playing.remove(0);
         }
-        let wave = self.next[set] % n;
-        self.next[set] = (wave + 1) % n;
+        let pitch = if pitch.is_finite() {
+            pitch.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
         self.playing.push(Struck {
             set,
             wave,
             pos: 0.0,
             gain,
+            pitch,
         });
     }
 
@@ -310,7 +377,7 @@ impl Effects {
             for s in &mut self.playing {
                 let w = &self.sets[s.set][s.wave];
                 mix += crate::engine::at(&w.samples, s.pos) * s.gain;
-                s.pos += f64::from(w.rate as f32 / r);
+                s.pos += f64::from(w.rate as f32 / r * s.pitch);
             }
             *o += mix;
         }
@@ -325,6 +392,7 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frostbite::burst_sound::BurstSound;
 
     /// A second of a 300 Hz sine at 24 kHz, full scale.
     fn tone() -> Wave {
@@ -348,12 +416,78 @@ mod tests {
             wall_fast: vec![tone(); 2],
             wind: tone(),
             wall_scrape: tone(),
+            burst: BurstSound {
+                deflates: vec![tone(); 5],
+                deflate: Play {
+                    gain: 1.0,
+                    pitch: [1.0, 1.2],
+                },
+                reinflates: vec![tone()],
+                reinflate: Play {
+                    gain: 0.7,
+                    pitch: [1.0, 1.2],
+                },
+            },
         };
         Effects::new(sounds, 48_000)
     }
 
     fn peak(out: &[f32]) -> f32 {
         out.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+    }
+
+    /// A tyre burst plays one deflate, never the same variation twice running, at a
+    /// pitch in the patch's range; a tyre whole again plays the reinflate; nothing
+    /// else does.
+    #[test]
+    fn a_burst_plays_one_deflate_per_tyre_and_a_reinflate_when_whole() {
+        let mut e = effects();
+        e.strike(Blows::default());
+        assert!(e.playing.is_empty());
+        e.strike(Blows {
+            bursts: 1,
+            ..Blows::default()
+        });
+        assert_eq!(e.playing.len(), 1);
+        assert_eq!(e.playing[0].set, DEFLATES);
+        e.strike(Blows {
+            bursts: 2,
+            ..Blows::default()
+        });
+        let deflates: Vec<_> = (e.playing.iter()).filter(|s| s.set == DEFLATES).collect();
+        assert_eq!(deflates.len(), 3);
+        for w in deflates.windows(2) {
+            assert_ne!(w[0].wave, w[1].wave);
+        }
+        for s in &deflates {
+            assert!((1.0..=1.2).contains(&s.pitch), "{}", s.pitch);
+            assert!((s.gain - BURST_LEVEL).abs() < 1e-6);
+        }
+        e.strike(Blows {
+            reinflated: 1,
+            ..Blows::default()
+        });
+        let reinflate = e.playing.last().unwrap();
+        assert_eq!(reinflate.set, REINFLATES);
+        assert!((reinflate.gain - 0.7 * BURST_LEVEL).abs() < 1e-6);
+        // Heard, then over: a second of tone, at most 1.2 times as fast.
+        let mut out = vec![0.0; 4_800];
+        e.render(Skid::default(), 0.0, &mut out);
+        assert!(peak(&out) > 0.5, "{}", peak(&out));
+        let mut rest = vec![0.0; 48_000];
+        e.render(Skid::default(), 0.0, &mut rest);
+        assert!(e.playing.is_empty());
+        // Many deflates in a row never repeat one straight after itself.
+        let mut last = usize::MAX;
+        for _ in 0..200 {
+            e.strike(Blows {
+                bursts: 1,
+                ..Blows::default()
+            });
+            let wave = e.playing.last().unwrap().wave;
+            assert_ne!(wave, last);
+            last = wave;
+        }
     }
 
     #[test]
@@ -534,6 +668,8 @@ mod tests {
                 wall: 30.0,
                 car: 30.0,
                 scrape: 30.0,
+                bursts: 4,
+                reinflated: 4,
             });
             e.render(skid, 1e9, chunk);
         }

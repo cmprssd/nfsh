@@ -131,7 +131,7 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--car CAR] [--orbit DEG] [--cop [--roadblock]]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--burst] [--cop [--roadblock]]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
@@ -157,6 +157,8 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
   camera following it; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Not with --path.
+  --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
+  first). With --drive only.
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
   it steers toward the car and closes to 8 m behind; the pursuit's start and, every
   5 s, the distance and the heat built are printed, and HEAT n shows at the top left.

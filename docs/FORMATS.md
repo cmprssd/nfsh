@@ -2901,6 +2901,23 @@ wheel rolls on its rim until the tyre reinflates.
   `TireReinflateTimeItemData`) cut the time by `TireReinflateTimeScalarReduction` 0.4
   and 0.8. The base time wasn't found in any ebx (a search of every one for
   "inflat").
+- **The sound** (worked out 2026-12-08; `frostbite::burst_sound` reads it): the
+  `SoundPatchAsset` `audio/cars/tires/1_hashtag/flat/wheel_burstandreinflate`, as
+  `wheel_burstandreinflate_config_racer` configures it (`…_config_cop` too, for the
+  cops). Two samplers, each fed its wave by an asset parameter, each started by its own
+  event once (not looping): the start event plays the deflate, `audio/cars/spikestrip/
+  spikestrip_deflate` (5 stereo variations, `NewWaveSelectionBehaviorTypeRandom` with
+  `HistoryEntryCount` 1: none twice running); a second event the reinflate,
+  `…/flat/spikestrip_tirereinflate` (one). Each sampler's amplitude is a dB-to-linear
+  transform of a public parameter, its pitch a uniform random number generator, drawn
+  on the sampler's trigger, between two more. By name hash: the deflate's asset
+  4041534980, decibels 3895792057 (configured 0), pitch 202583716 to 202583482 (1 to
+  1.2); the reinflate's asset 406520885, decibels 30857425 (−3), pitch 120981452 to
+  120981714 (1 to 1.2). A cone output carries an attenuation curve (the player's own
+  car is heard at none).
+- **The wheel on its rim**: each car's tyres are fitted to its rims (`RimsItemData`'s
+  diameter, see "Cars"); a burst tyre's wheel is taken to sink by most of the sidewall
+  between them, the data giving no flat tyre's shape.
 - **Elsewhere**: each car's `FxComponentData` names a `TireBurstEffect`
   (`fx/nfs16/car/collisions/fx_spikestrip_hit`) and
   `SpeedScalarForFrontWheelTireBurstEffects` (0.8); the chase camera has

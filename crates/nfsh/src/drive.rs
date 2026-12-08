@@ -43,6 +43,25 @@ pub const RIM_DRAG: [[f32; 2]; 2] = [[9.0, 0.0], [12.0, 15.0]];
 /// review: Heat's tyres reinflate, its reinflatable-tyres items cutting the time by
 /// 0.4 and 0.8, but the base time isn't in the data read).
 pub const REINFLATE: f32 = 15.0;
+/// How much of a tyre's sidewall (its outside's radius less its rim's) a burst wheel
+/// sinks by, the rest the flattened rubber under the rim (decided by Claude, pending
+/// review: Heat's data gives the rim's and the tyre's sizes, not a flat tyre's shape).
+pub const FLAT_SAG: f32 = 0.8;
+
+/// How far each of a car's corners sinks when its tyre is burst, metres, front left,
+/// front right, rear left, rear right: [`FLAT_SAG`] of the sidewall of the wheel there
+/// (none where a wheel's rim isn't known).
+pub fn flats(wheels: &[Wheel]) -> [f32; 4] {
+    let mut out = [0.0f32; 4];
+    for w in wheels {
+        let side = w.radius - w.rim;
+        if w.rim > 0.0 && side.is_finite() && side > 0.0 {
+            let k = corner(w);
+            out[k] = out[k].max(FLAT_SAG * side);
+        }
+    }
+    out
+}
 
 /// A burst tyre's drag at slip angle `angle` degrees, of its load: [`RIM_DRAG`]'s
 /// straight line, held at its ends.
@@ -749,7 +768,8 @@ impl Driving {
         let surface =
             surface.unwrap_or_else(|| Arc::new(Surface::new(scene, [start[0], start[2]], REACH)));
         let gathered = gathering.elapsed().as_secs_f64();
-        let state = Car::new(grounded(&surface, start), heading);
+        let mut state = Car::new(grounded(&surface, start), heading);
+        state.flat = flats(&car.wheels);
         let h = car.handling;
         let ride = car.ride_height();
         let world = drawn(&state, ride);
@@ -892,6 +912,7 @@ impl Driving {
     /// `heading`, at rest.
     pub fn put(&mut self, start: [f32; 3], heading: f32) {
         self.car = Car::new(grounded(&self.surface, start), heading);
+        self.car.flat = flats(&self.wheels);
         self.lag = 0.0;
         self.world = drawn(&self.car, self.ride);
     }
@@ -982,10 +1003,12 @@ impl Driving {
             let theirs = std::mem::take(&mut d.car.blow);
             let gap = pursuit::distance(d.car.position, self.car.position);
             let soften = 1.0 + gap.max(0.0) / BLOW_HALF_AT;
+            // Only the driven car's own tyres are heard bursting.
             heard = Blows {
                 wall: heard.wall.max(theirs.wall / soften),
                 car: heard.car.max(theirs.car / soften),
                 scrape: heard.scrape.max(theirs.scrape / soften),
+                ..heard
             };
         }
         heard
@@ -1475,6 +1498,9 @@ pub struct Car {
     /// Seconds until each tyre, burst, is whole again (0 whole), in the same order:
     /// a burst one rolls on its rim ([`RIM_GRIP`], [`rim_drag`]).
     pub burst: [f32; 4],
+    /// How far each corner sinks while its tyre is burst, metres, in the same order
+    /// ([`flats`]): its wheel sits lower on its rim.
+    pub flat: [f32; 4],
     /// The fastest a point of the car closed on a wall and on a car, m/s, and slid
     /// along a wall, since this was last taken ([`Driving::take_blow`]): what a blow
     /// and a scrape sound by.
@@ -1482,12 +1508,15 @@ pub struct Car {
 }
 
 /// The fastest blows against a wall and against a car, closing speeds in m/s, and the
-/// fastest the car's touching point slid along a wall, m/s (0 for none).
+/// fastest the car's touching point slid along a wall, m/s (0 for none); how many of
+/// its tyres burst, and how many were whole again.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Blows {
     pub wall: f32,
     pub car: f32,
     pub scrape: f32,
+    pub bursts: u32,
+    pub reinflated: u32,
 }
 
 /// `x`'s sign, 0 for 0 (where `signum` gives 1).
@@ -1524,6 +1553,7 @@ impl Car {
             spin: [0.0; 4],
             slip: [0.0; 4],
             burst: [0.0; 4],
+            flat: [0.0; 4],
             blow: Blows::default(),
         }
     }
@@ -1550,6 +1580,7 @@ impl Car {
         let whole = *b == 0.0;
         if whole {
             *b = REINFLATE;
+            self.blow.bursts += 1;
         }
         whole
     }
@@ -1628,7 +1659,9 @@ impl Car {
         self.steer += (wanted - self.steer).clamp(-turn, turn);
 
         for b in &mut self.burst {
+            let was = *b;
             *b = (*b - dt).max(0.0);
+            self.blow.reinflated += u32::from(was > 0.0 && *b == 0.0);
         }
         let m = h.mass;
         let mph = u.abs() / MPH;
@@ -1855,6 +1888,10 @@ impl Car {
                 z + forward[2] * cz + right[2] * cx,
             );
             ground[k] = surface.height(px, pz, corner + STEP).unwrap_or(y);
+            // A burst tyre's wheel stands on its rim: as if the ground there were lower.
+            if self.burst[k] > 0.0 {
+                ground[k] -= self.flat[k];
+            }
             compression[k] = ground[k] - corner;
         }
         let (mut lift, mut pitching, mut rolling) = (0.0f32, 0.0f32, 0.0f32);
@@ -2837,6 +2874,58 @@ pub(crate) mod tests {
         assert!(car.burst[1] > 0.0);
         run(&mut car, Input::default(), 1.0 + TICK);
         assert_eq!(car.burst, [0.0; 4]);
+        // Heard once burst and once whole again.
+        assert_eq!((car.blow.bursts, car.blow.reinflated), (1, 1));
+    }
+
+    #[test]
+    fn a_burst_wheel_sits_lower_on_its_rim() {
+        // The GT-R's wheels at all four corners: a sidewall of 0.34 - 0.254 m.
+        let wheel = |x: f32, z: f32| Wheel {
+            centre: [x, 0.192, z],
+            front: z > 0.0,
+            radius: 0.34,
+            rim: 0.254,
+        };
+        let wheels = [(0.78, 1.39), (-0.78, 1.39), (0.78, -1.39), (-0.78, -1.39)];
+        let flat = flats(&wheels.map(|(x, z)| wheel(x, z)));
+        let sag = FLAT_SAG * (0.34 - 0.254);
+        assert!(flat.iter().all(|f| (f - sag).abs() < 1e-6), "{flat:?}");
+        // No rim known, no sag.
+        assert_eq!(
+            flats(&[Wheel {
+                rim: 0.0,
+                ..wheel(0.78, 1.39)
+            }]),
+            [0.0; 4]
+        );
+        // At rest on flat ground, the front left tyre burst: that wheel drops most of
+        // the sag below the body, the body leans onto that corner, and all is back
+        // once it reinflates.
+        let surface = Surface::new(&quads(&[ground()]), [0.0; 2], 30.0);
+        let mut car = Car::new([0.0; 3], 0.0);
+        car.flat = flat;
+        let [cx, cz] = Wheels::of(&gtr(), 0.0).at[0];
+        let body = |c: &Car| c.position[1] + cz * c.pitch.sin() + cx * c.roll.sin();
+        settle(&mut car, &surface, 2.0);
+        let (rest, rest_body) = (car.travel, body(&car));
+        assert!(car.burst_tyre(0));
+        settle(&mut car, &surface, 2.0);
+        // The wheel, where the body's corner and its spring put it, down by the sag.
+        let dropped = (rest_body + rest[0]) - (body(&car) + car.travel[0]);
+        assert!((dropped - sag).abs() < 1e-3, "{dropped} of {sag}");
+        let sank = rest_body - body(&car);
+        assert!(sank > 0.3 * sag && sank < sag, "{sank} of {sag}");
+        // Its left side down (the right up, a positive roll), and its nose.
+        assert!(
+            car.roll > 0.0 && car.pitch < 0.0,
+            "{} {}",
+            car.roll,
+            car.pitch
+        );
+        car.burst = [0.0; 4];
+        settle(&mut car, &surface, 3.0);
+        assert!((car.travel[0] - rest[0]).abs() < 1e-3, "{:?}", car.travel);
     }
 
     #[test]
@@ -3669,11 +3758,13 @@ pub(crate) mod tests {
             centre: [0.781, 0.192, 1.391],
             front: true,
             radius: 0.34,
+            rim: 0.254,
         },
         Wheel {
             centre: [-0.799, 0.192, -1.391],
             front: false,
             radius: 0.34,
+            rim: 0.254,
         },
     ];
 
