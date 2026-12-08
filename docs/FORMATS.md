@@ -2132,7 +2132,17 @@ by the game.
 - **Trim** (`CS_PBR_Opaque_Max`, `M_Opaque_ChromeSmooth_Max` and the like): the
   shader's `swatches_d` (16 by 16 cells, 64 px each: greys, chrome, colours), read at
   `(v4.w, v5.w)`, the second texture coordinates (`TEXCOORD1`; the program's detail
-  and rain read `(v2.w, v3.w)` times their tiling, `TEXCOORD0`).
+  and rain read `(v2.w, v3.w)` times their tiling, `TEXCOORD0`). Its `swatches_m`
+  (BC1, unorm, 16 by 16 cells of 16 px), read at the same coordinates, holds each
+  swatch's metalness in red (255 on row 1's chromes and silvers, 0 on row 0's
+  plastics) and smoothness in green (0xD9 on the glossy black). Worked out on
+  2026-12-08 from the shader's deferred program (358 instructions, four outputs:
+  red goes out as the metal mask, green, raised towards 1 by the rain, with the
+  normal) and its forward one (853, where 1 − green is the roughness, squared). Both
+  take 0.6 × the swatch's colour as the base colour (by way of HSV: hue and
+  saturation kept, value × 0.6), darkened by the wear map and scratches, which are 0
+  on a clean car; dirt, dust and rain blend over it by `Ext_DirtColor_Amt` and
+  `Ext_DustColor_Amt`, which the game sets.
 - **Chassis**: the shader's `shared_car_chassis_d` (`UsePaintColor` 0).
 - **Windows** (`cs_pbr_glass_max`, worked out on 2026-12-08 from its fullest pixel
   program, 2,258 instructions): two outputs, blended as `o0 + behind × o1` (o0's and

@@ -665,6 +665,46 @@ fn a_window_lets_through_what_is_behind_it_by_its_tint() {
 }
 
 #[test]
+fn a_trim_swatch_takes_its_metal_maps_metalness() {
+    const WHITE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    // Red the metalness, green the smoothness (half).
+    let rough = solid(0, 32, 0);
+    let metal = solid(31, 32, 0);
+    let swatch = |map: Option<u8>| {
+        move |g: &Geometry| {
+            let mut layers = [None; 6];
+            layers[0] = map.map(|m| [m; 16]);
+            Section {
+                layers,
+                ..textured(1, Shading::Swatch)(g)
+            }
+        }
+    };
+    let load = |rough_or_metal: [u8; 8]| {
+        move |t: &[u8; 16]| {
+            Ok(match t[0] {
+                1 => bc1(0x37, WHITE),
+                _ => bc1(0x36, rough_or_metal),
+            })
+        }
+    };
+    let (plain, _) = middle(textured(1, Shading::Colour), load(rough));
+    let (dielectric, missing) = middle(swatch(Some(2)), load(rough));
+    assert_eq!(missing, []);
+    let (metallic, _) = middle(swatch(Some(2)), load(metal));
+    // The base colour is 0.6 of the swatch's, diffused, with a little sky reflected;
+    // a metal diffuses none, and face on reflects the sky at its base colour.
+    assert!(
+        dielectric[0] < plain[0] - 10 && metallic[0] < dielectric[0] - 50,
+        "plain {plain:?}, dielectric {dielectric:?}, metal {metallic:?}"
+    );
+    assert!(metallic[0] > 0, "the sky it reflects");
+    // Without its metal map, the swatch's colour as it is.
+    let (alone, _) = middle(swatch(None), load(rough));
+    assert_eq!(alone, plain);
+}
+
+#[test]
 fn textures_that_fail_are_drawn_grey_and_listed() {
     for load in [
         Box::new(|_: &[u8; 16]| Err(frostbite::Error("no chunk".into())))

@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.133.0] - 2026-12-08
+
+### Changed
+
+- **A car's metal trim is metal**: the trim takes its swatch's metalness and
+  smoothness from `swatches_m` (red and green), as `cs_pbr_opaque_max`'s programs
+  read them, with 0.6 × the swatch's colour as its base colour. A metal diffuses no
+  light and reflects the sky at its base colour; the rest diffuses it and reflects 4%.
+  The GT-R's exhaust tips, the chrome strip under its grille and its badge reflect the
+  sky, darker and bluish; they were flat white.
+
 ## [0.132.0] - 2026-12-08
 
 ### Changed
