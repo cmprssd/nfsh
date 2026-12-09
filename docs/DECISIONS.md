@@ -4933,3 +4933,34 @@ drives 200 cars 600 m each over 1,469 nodes: no jump, 6 ran out of road. Headles
 (`--drive --after N --shot`, zone 496): a van crosses a junction in its right-hand lane
 between 1 and 4 s, an ambulance turns through it, a hatchback steers into its bend; the
 parked cars stand on their wheels. Not driven live (no window opened unattended).
+
+## 2026-12-09: Traffic around the player (decided by Claude, pending review)
+
+A pool of traffic cars drives the lanes around the driven car, where one drove off for good.
+Heat isn't run: the lanes and each edge's `TrafficDensityScale` are its data, the rest is below.
+
+- **24 cars, placed up front and used again**, since the scene is fixed once drawn: Heat's
+  ten in turn, each in a colour from its palette, kept as it comes and goes.
+- **How many are on the road**: one per 80 m of lane within 230 m of the player at density
+  1, fewer at less, at most the pool. Heat's data give the roads' shares, not a count.
+- **Where one joins**: 25 to 230 m off, 25 m clear of every other car, on ground loaded,
+  rolled with the denser roads, the nearer and those ahead of a moving player likelier. It
+  must be out of view: over 60° off the chase camera's way, or behind a wall. Only 300 to
+  380 m off, a few pixels high, may one join in view, so a long road ahead isn't empty.
+- **When one leaves**: out of view, once past 250 m, held up 15 s, or its way or ground has
+  ended (until then it stands there); in view, only past 420 m.
+- **Distance**: each looks along the way it is going to take, round bends and over nodes, as
+  far as it needs to stop in, and keeps 3 m and 1 s behind what is there, at its speed when
+  it drives on. This also covers the player. Of two cars crossing, the later in the pool
+  gives way, for 5 s at most, so two can't wait on each other for good.
+- **Not yet**: traffic doesn't slow for bends, stop at signals or yield by Heat's
+  intersections, so cars can brush through each other at a junction; nor do cops and rivals
+  meet it.
+
+Checked: unit tests (where cars join and leave, how many, the spacing straight on, round a
+corner and in a queue, giving way). Headless in zone 496, the player standing in a lane: over
+90 s 21 to 24 cars were on the road, and at 5 s steps at most one pair was within 3 m of each
+other (3 of 18 looks); over 180 s every car held up was queued behind the player. Shots at 2
+and 6 s show cars on both sides of the road, moved on between them. The pool loads in 0.9 s and
+its tick took 0.13 to 0.20 ms on average, 1.2 ms at worst, at 120 ticks a second. Not driven
+live (no window opened unattended), so joining while the player drives is covered by tests only.
