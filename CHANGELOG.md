@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.158.0] - 2026-12-09
+
+### Added
+
+- **Traffic all around you**: driving, up to 24 of Heat's traffic cars fill the roads near
+  you, more on the roads Heat makes busier and fewer on the quiet ones. Those you leave
+  behind come back on another road, out of your sight or too far off to notice.
+- **Traffic keeps its distance**: each car follows the one ahead at its speed, round bends
+  and through junctions, queues behind your car when you block its lane, and of two cars
+  crossing one gives way.
+
 ## [0.157.0] - 2026-12-09
 
 ### Added

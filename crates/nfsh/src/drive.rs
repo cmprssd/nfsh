@@ -672,8 +672,8 @@ impl Driving {
     /// ([`crate::traffic::Traffic`]); with none placed, the roads stay empty (said on
     /// stderr).
     pub fn add_traffic(&mut self, store: &Store, scene: &mut Scene, roads: Roads) {
-        let start = self.car.position;
-        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, start) {
+        let player = (&self.car, &self.body);
+        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, player) {
             Ok(t) => self.traffic = Some(t),
             Err(e) => eprintln!("  traffic: none ({e})"),
         }
@@ -853,19 +853,65 @@ impl Driving {
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let mut car = car.clone();
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
         // Without the cars' shaders the car is drawn as its materials name it alone.
         let mut shaders = carshaders::Shaders::read(store)
             .inspect_err(|e| eprintln!("  car shaders: {e}"))
             .ok();
-        let mut painted = dressed(&mut meshes, &car.mesh, shaders.as_mut(), &car)
-            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
-        let baked = baked_wheels(&mut painted, &mut car);
         let gathering = std::time::Instant::now();
         let surface =
             surface.unwrap_or_else(|| Arc::new(Surface::new(scene, [start[0], start[2]], REACH)));
         let gathered = gathering.elapsed().as_secs_f64();
+        let d = Self::placed_with(
+            &mut meshes,
+            shaders.as_mut(),
+            scene,
+            car,
+            surface,
+            start,
+            heading,
+        )?;
+        for why in &car.left_out {
+            eprintln!("  car part left out: {why}");
+        }
+        let h = &d.handling;
+        eprintln!(
+            "  car: {} ({:.0} kg, {:.0} lb-ft, {} gears, final drive {}, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m, body {:.2}×{:.2} m) at {:.1?}; {} surface and {} wall triangles around it, gathered in {:.2} s",
+            d.name,
+            h.mass,
+            h.powertrain.torque.peak(),
+            h.powertrain.forward,
+            h.powertrain.final_drive,
+            h.wheelbase,
+            h.max_steer,
+            d.pieces.len() - 1,
+            d.wheels.len(),
+            d.ride,
+            2.0 * d.body.half[0],
+            2.0 * d.body.half[1],
+            d.car.position,
+            d.surface.len(),
+            d.surface.wall_count(),
+            gathered
+        );
+        Ok(d)
+    }
+
+    /// Places `car` as [`Driving::placed`] does, quietly, on a `surface` gathered
+    /// already and through `meshes` and `shaders` read once for many cars.
+    pub(crate) fn placed_with(
+        meshes: &mut Meshes,
+        mut shaders: Option<&mut carshaders::Shaders>,
+        scene: &mut Scene,
+        car: &vehicle::Car,
+        surface: Arc<Surface>,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        let mut car = car.clone();
+        let mut painted = dressed(meshes, &car.mesh, shaders.as_deref_mut(), &car)
+            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
+        let baked = baked_wheels(&mut painted, &mut car);
         let mut state = Car::new(grounded(&surface, start), heading);
         state.flat = flats(&car.wheels);
         let h = car.handling;
@@ -923,7 +969,7 @@ impl Driving {
         for (k, p) in car.parts.iter().enumerate() {
             let t = place_part(p, &car.wheels, 0.0, &spin).then(&world);
             // A part that can't be drawn is left off, not the car.
-            let drawn = dressed(&mut meshes, &p.mesh, shaders.as_mut(), &car)
+            let drawn = dressed(meshes, &p.mesh, shaders.as_deref_mut(), &car)
                 .map_err(|e| format!("{}: {e}", p.mesh.name))
                 .and_then(|model| put(&p.mesh.name, model, &t, Some(k)));
             if let Err(e) = drawn {
@@ -955,28 +1001,6 @@ impl Driving {
             }
         }
         let body = Body::of(reach, ride);
-        for why in &car.left_out {
-            eprintln!("  car part left out: {why}");
-        }
-        eprintln!(
-            "  car: {} ({:.0} kg, {:.0} lb-ft, {} gears, final drive {}, wheelbase {:.2} m, steering {:.0}°, {} parts, {} wheels, ride {:.2} m, body {:.2}×{:.2} m) at {:.1?}; {} surface and {} wall triangles around it, gathered in {:.2} s",
-            car.name,
-            h.mass,
-            h.powertrain.torque.peak(),
-            h.powertrain.forward,
-            h.powertrain.final_drive,
-            h.wheelbase,
-            h.max_steer,
-            pieces.len() - 1,
-            car.wheels.len(),
-            ride,
-            2.0 * body.half[0],
-            2.0 * body.half[1],
-            state.position,
-            surface.len(),
-            surface.wall_count(),
-            gathered
-        );
         let d = Self {
             name: car.name.clone(),
             car: state,
@@ -1088,7 +1112,7 @@ impl Driving {
                 body: &self.body,
                 handling: &self.handling,
             };
-            traffic.tick(&self.surface, player);
+            traffic.tick(&self.surface, player, self.orbit);
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race
@@ -2895,6 +2919,23 @@ impl Surface {
         found.iter().map(|&i| &self.walls[i as usize]).collect()
     }
 
+    /// Whether no wall it holds (they reach [`HEADROOM`] over the ground) stands
+    /// between `from` and `to`.
+    pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let d = [0, 1, 2].map(|k| to[k] - from[k]);
+        let steps = (d[0].hypot(d[2]) / CELL).ceil().max(1.0) as usize;
+        let at = |k: usize, i: usize| from[k] + d[k] * (i as f32 / steps as f32);
+        (0..steps).all(|i| {
+            let side = |k: usize| {
+                let (a, b) = (at(k, i), at(k, i + 1));
+                (a.min(b), a.max(b))
+            };
+            let ((x0, x1), (z0, z1)) = (side(0), side(2));
+            let walls = self.walls_in([x0, z0], [x1, z1]);
+            !walls.into_iter().any(|w| crosses(from, d, w))
+        })
+    }
+
     /// How many walls it holds.
     pub fn wall_count(&self) -> usize {
         self.walls.len()
@@ -2924,6 +2965,22 @@ impl Surface {
     pub fn len(&self) -> usize {
         self.triangles.len()
     }
+}
+
+/// Whether the line from `from` as far as `d` passes through triangle `t`.
+fn crosses(from: [f32; 3], d: [f32; 3], t: &[[f32; 3]; 3]) -> bool {
+    let sub = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (e1, e2, s) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(from, t[0]));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    // Along the triangle's plane.
+    if det.abs() < 1e-6 {
+        return false;
+    }
+    let q = cross(s, e1);
+    let (u, v, along) = (dot(s, p) / det, dot(d, q) / det, dot(e2, q) / det);
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&along)
 }
 
 /// Whether what is drawn so is a road or the ground.
@@ -3754,6 +3811,21 @@ pub(crate) mod tests {
             [[-half, lo, z], [half, lo, z], [half, hi, z], [-half, hi, z]],
             Shading::Colour,
         )
+    }
+
+    #[test]
+    fn a_wall_hides_what_is_behind_it_and_lower() {
+        let surface = Surface::new(
+            &quads(&[ground(), wall_at(40.0, 10.0, 0.0, 3.0)]),
+            [0.0; 2],
+            90.0,
+        );
+        let eye = [0.0, 2.0, 0.0];
+        assert!(!surface.sees(eye, [0.0, 1.0, 80.0]), "behind it");
+        assert!(surface.sees(eye, [0.0, 1.0, 39.0]), "before it");
+        assert!(surface.sees(eye, [30.0, 1.0, 80.0]), "past its end");
+        assert!(surface.sees(eye, [0.0, 9.0, 80.0]), "over it");
+        assert!(surface.sees(eye, [0.0, 1.0, -80.0]), "the other way");
     }
 
     /// Drives `car` on `surface` for `seconds` with `input` held, colliding and
