@@ -1982,8 +1982,7 @@ struct View {
 }
 
 /// The driven car's exhaust customisation, 0 to 1 each in `Exhaust::NAMES`' order: the
-/// career's for it, or Heat's stock where it keeps none (or there is no career). Tone
-/// and resonance are kept but not heard yet (DECISIONS "The exhaust customisation").
+/// career's for it, or Heat's stock where it keeps none (or there is no career).
 fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
     let kept = (d.career.as_ref()).and_then(|c| c.save.exhausts.get(&d.name).copied());
     if let Some(e) = kept {
@@ -2005,7 +2004,7 @@ fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
 /// can't be read or there is no output: the car still drives.
 fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let reading = Instant::now();
-    let [overrun, timbre, ..] = exhaust(store, d);
+    let [overrun, timbre, tone, resonance] = exhaust(store, d);
     // A car without its own engine sound plays the GT-R's.
     let sound = frostbite::audio::EngineSound::read(store, &d.name, timbre)
         .or_else(|e| {
@@ -2061,6 +2060,7 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
         let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
         engine.set_overrun(overrun);
+        engine.set_custom(timbre, tone, resonance);
         engine.start();
         (engine, effects, sirens, rotor, radio)
     })

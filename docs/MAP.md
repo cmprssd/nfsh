@@ -34,7 +34,10 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; the load by
   throttle and speed, `load_target`, `set_speed`; `start`, the ignition; `set_overrun`, the
-  exhaust customisation's overrun, from `view.rs`'s `exhaust`).
+  exhaust customisation's overrun, `set_custom` its timbre, tone and resonance, from
+  `view.rs`'s `exhaust`; each recording on its `Bus`).
+- `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
+  timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
   lift's pops and backfires by chance each graph update, the ignition.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
@@ -130,7 +133,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load;
   the exhaust noise's tiers, `NoiseTiers::weights`, `set_timbre`; the exhaust customisation's
-  tweakables, `EXHAUST_CUSTOM`, `exhaust_stock`).
+  tweakables, `EXHAUST_CUSTOM`, `exhaust_stock`; its filters, `ExhaustFilters::stages`).
 - `siren.rs`: the cops' siren patch (`SirenPatch::read`: each mode's loop and wind-down, the
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
 - `burst_sound.rs`: a tyre bursting and reinflating heard (`BurstSound::read`: the deflate's

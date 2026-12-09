@@ -2381,11 +2381,40 @@ defaults. Heat's exhaust sound customisation is four `TweakableVarAsset`s,
 |-------|-------------|--------|
 | overrun | scale-clamps | the one-shots' chances, level and gain (below) |
 | timbre | divided by 5; scale-clamps 0..1 onto 1..1.5, -1..1 | the noise tiers' control (above), two high shelves' amplitude, a gain |
-| tone | squared, onto 200..600 Hz; a range mapper | two cascading EQs' band frequencies and amplitudes, a low shelf, a gain |
+| tone | squared, onto the car's range; a range mapper | two cascading EQs' band frequencies and amplitudes, a low shelf, a gain |
 | resonance | to the 0.3, scale-clamps | a low-pass's cutoff (500..2,000 Hz), a delay's time, a feedback send, a low shelf's amplitude |
 
-nfsh plays the overrun and the timbre's control; the EQs, shelves, delay and feedback
-aren't rendered.
+Worked out 2026-12-09 (`ExhaustFilters`; nfsh's `exhaust_fx.rs` renders it). The graph's
+audio runs on voices, each a chain of plugins (`SoundGraphVoiceInfo`, the plugins'
+four-letter ids) ending in sends to other voices (`SoundGraphPluginConnection`, by the
+send's `ConnectionIndex` less one); a node's `Plugin` names its voice and place. The
+exhaust's tone recordings and idle renders play into one voice (gain, timbre shelf,
+four cascading EQs, an EQ with gain, a gain), its four noise players into another
+(the timbre's high shelf, a gain); both send to the resonance's voice (a gain, the
+feedback's return), which sends on to the exhaust's output and to the comb's voice
+(delay, Butterworth low-pass, low shelf, feedback send back to the return). The engine
+and intake play into other voices.
+
+- **Tone** (0..1): the fundamental runs from the car's `976690240` to its `976690014`
+  by the tone squared (the graph's 0 and 0; the GT-R's 115 and 500 Hz). A range mapper
+  gives the level, `2501088924` (1), once the tone reaches 0.05, else 0. Six peaks
+  (cascading EQ mode 1, Q 6) at the fundamental times 1, 3, 5, 7, 9 and 11 boost by the
+  level times their own plus 3 dB (`1284446602`, `…601`, `…600`, `…607`, `…606`,
+  `…605`: the graph's 6, 15, 15, 15, 9, 9; the GT-R's 6, 13, 12, 15, 12, 12). The same
+  EQs' mode 4 at twice the fundamental and mode 5 at 11 times (Q 1) take the six
+  boosts' sum, times the level, as a cut; a gain after adds it back.
+- **Resonance** (0..1), to the 0.3 (r): the comb's delay is 1 / (100..400 Hz by r), its
+  low-pass 500..2,000 Hz, its low shelf at twice the tone's fundamental 1..0.5, its
+  feedback 0..0.707 by r times `137992889` dB (0). The resonance's voice's gain is
+  -0.3 × dB(1 + the feedback's 0..0.707) once the resonance is above 0.
+- **Timbre** (0..1), besides the noise tiers' control: the noise's high shelf at 1 kHz,
+  1..1.5; the noise's gain, the timbre times `3693687398` dB (the GT-R's 8) times a
+  mixer's value (read as 1); the resonance's voice down a fifth of that, held 0..20 dB.
+  Its shelf on the tone's voice is 1 for any timbre from 0.
+
+nfsh plays all of it but the tone's two shelves and the gain after them (DECISIONS
+"The exhaust's tone and resonance"); the voices' other EQs and gains, which the
+customisation doesn't reach, aren't rendered.
 
 ### The one-shots
 

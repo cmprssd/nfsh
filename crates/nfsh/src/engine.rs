@@ -6,8 +6,9 @@
 //! test can listen without a sound device.
 
 use frostbite::audio::{EngineSound, Octane, Wave};
-use frostbite::engine_patch::{EngineMix, LayerMix, RaceCurve};
+use frostbite::engine_patch::{EngineMix, ExhaustFilters, LayerMix, RaceCurve};
 
+use crate::exhaust_fx::ExhaustFx;
 use crate::shots::Player;
 
 /// Seconds a jump between grains, or an idle recording's loop, crossfades over.
@@ -87,9 +88,32 @@ pub(crate) fn at(w: &[i16], pos: f64) -> f32 {
     (a + (b - a) * frac) / 32768.0
 }
 
+/// Which of the graph's buses a recording plays through: the exhaust's tone (the
+/// tone's EQ), its noise (the timbre's shelf), both then the resonance's comb; or the
+/// rest (engine and intake), untouched by the exhaust customisation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Bus {
+    Tone,
+    Noise,
+    Other,
+}
+
+impl Bus {
+    /// The bus of the recording named `leaf` (`…_accel_exh_noise`, `…_idle_exh`).
+    fn of(leaf: &str) -> Self {
+        let words: Vec<&str> = leaf.split('_').collect();
+        match (words.contains(&"exh"), words.contains(&"noise")) {
+            (true, true) => Self::Noise,
+            (true, false) => Self::Tone,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// One Octane layer playing.
 struct Layer {
     mix: LayerMix,
+    bus: Bus,
     /// Its exhaust noise tier's weight (1 when it is no tier's).
     weight: f32,
     /// Its gain now, and how much it moves each sample towards the next reading.
@@ -103,12 +127,13 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(mix: LayerMix, weight: f32, octane: Octane) -> Self {
+    fn new(mix: LayerMix, bus: Bus, weight: f32, octane: Octane) -> Self {
         let rpms = (0..octane.grains.len() - 1)
             .map(|k| octane.grain_rpm(k))
             .collect();
         let mut layer = Self {
             mix,
+            bus,
             weight,
             gain: 0.0,
             step: 0.0,
@@ -160,6 +185,7 @@ impl Layer {
 /// An idle recording looping.
 struct Idle {
     mix: LayerMix,
+    bus: Bus,
     gain: f32,
     step: f32,
     wave: Wave,
@@ -201,6 +227,10 @@ pub struct Engine {
     countdown: usize,
     /// The car's speed, m/s, as last set.
     speed: f32,
+    /// The exhaust customisation's filters, as the patch sets them, and at the
+    /// player's setting (stock until `set_custom`).
+    filters: ExhaustFilters,
+    fx: ExhaustFx,
 }
 
 impl Engine {
@@ -225,13 +255,14 @@ impl Engine {
             .filter(|(_, _, o)| o.grains.len() > 1)
             .map(|(name, _, o)| {
                 let weight = mix.noise.weight_of(&name, mix.noise.control);
-                Layer::new(of(&name), weight, o)
+                Layer::new(of(&name), Bus::of(&name), weight, o)
             })
             .collect();
         let idle = (sound.idle.into_iter())
             .filter(|(_, w)| !w.samples.is_empty())
             .map(|(name, wave)| Idle {
                 mix: of(&name),
+                bus: Bus::of(&name),
                 gain: 0.0,
                 step: 0.0,
                 wave,
@@ -251,7 +282,11 @@ impl Engine {
         } else {
             f32::INFINITY
         };
+        let filters = mix.filters.clone();
+        let fx = ExhaustFx::new(&filters.stages(0.0, 0.0, 0.0), out_rate.max(1) as f32);
         Self {
+            filters,
+            fx,
             layers,
             idle,
             mix,
@@ -285,6 +320,14 @@ impl Engine {
         } else {
             0.0
         };
+    }
+
+    /// Sets Heat's exhaust customisation's `timbre`, `tone` and `resonance` (each 0
+    /// stock to 1) on the exhaust's filters: the tone's EQ, the timbre's shelf and the
+    /// resonance's comb. (Which noise tiers play by the timbre is settled when the sound
+    /// is read.)
+    pub fn set_custom(&mut self, timbre: f32, tone: f32, resonance: f32) {
+        self.fx.set(&self.filters.stages(timbre, tone, resonance));
     }
 
     /// The rpm as the patch counts it: 0 at its idle, 1 at its top.
@@ -340,10 +383,16 @@ impl Engine {
                 self.countdown = CONTROL;
             }
             self.countdown -= 1;
-            let mut mix = 0.0;
+            // Each recording on its bus: [rest, exhaust tone, exhaust noise].
+            let mut buses = [0.0f32; 3];
+            let slot = |b: Bus| match b {
+                Bus::Other => 0,
+                Bus::Tone => 1,
+                Bus::Noise => 2,
+            };
             for l in &mut self.layers {
                 l.gain += l.step;
-                mix += l.next(self.rpm, self.out_rate, fade_step) * l.gain;
+                buses[slot(l.bus)] += l.next(self.rpm, self.out_rate, fade_step) * l.gain;
             }
             // An idle recording rises in pitch with the rpm, at twice the patch's
             // idle by `idle_pitch` of its own.
@@ -351,8 +400,10 @@ impl Engine {
             let stretch = (1.0 + (ratio - 1.0) * self.mix.idle_pitch).clamp(1.0, MAX_STRETCH);
             for i in &mut self.idle {
                 i.gain += i.step;
-                mix += i.next(stretch, self.out_rate, fade_step) * i.gain;
+                buses[slot(i.bus)] += i.next(stretch, self.out_rate, fade_step) * i.gain;
             }
+            let exhaust = self.fx.tone(buses[1]) + self.fx.noise(buses[2]);
+            let mut mix = buses[0] + self.fx.bus(exhaust);
             let norm = self.normalised(self.rpm);
             mix += self.shots.next(norm, target, limiter);
             *o = (mix * LEVEL).tanh();
@@ -524,6 +575,38 @@ mod tests {
         e.set_speed(60.0);
         let (a, d) = levels(&listen_at(&mut e, rpm, 0.0));
         assert!((d / a - 3.0).abs() < 0.3, "{a} {d}");
+    }
+
+    /// The exhaust customisation's filters reach the exhaust and only it: at stock the
+    /// sound is as without them; the tone's peak lifts an exhaust tone on it, and an
+    /// engine recording is left alone.
+    #[test]
+    fn the_exhaust_filters_take_the_exhaust_alone() {
+        let mut m = mix();
+        // The tone's fundamental onto 20..40 Hz, so 2,400 rpm (a 20 Hz grain) sits on
+        // its peak at tone 0.
+        m.filters.tone_hz = [20.0, 40.0];
+        let sound = |name: &str| EngineSound {
+            layers: vec![(name.into(), Pedal::Accel, sine_sweep())],
+            idle: Vec::new(),
+            mix: m.clone(),
+            shots: Default::default(),
+        };
+        let rpm = 2400.0;
+        let level = |name: &str, custom: Option<[f32; 3]>| {
+            let mut e = Engine::new(sound(name), 800.0, 4000.0, 48_000);
+            if let Some([t, n, r]) = custom {
+                e.set_custom(t, n, r);
+            }
+            amplitude(&listen(&mut e, rpm), 48_000.0, rpm / 120.0)
+        };
+        let exh = "car_accel_exh";
+        assert_eq!(level(exh, None), level(exh, Some([0.0; 3])));
+        // Tone 0.1: its level on, the fundamental 20.2 Hz, 9 dB up there.
+        let (stock, toned) = (level(exh, None), level(exh, Some([0.0, 0.1, 0.0])));
+        assert!(toned > stock * 1.5, "{stock} {toned}");
+        let eng = "car_accel_eng";
+        assert_eq!(level(eng, None), level(eng, Some([1.0, 1.0, 1.0])));
     }
 
     /// The exhaust noise's tiers crossfade by the patch's control: a quarter of the way
