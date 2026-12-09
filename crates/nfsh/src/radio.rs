@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use frostbite::audio::Wave;
-use frostbite::cop_radio::{self, Radio as Lines};
+use frostbite::cop_radio::{self, Place, Radio as Lines};
 
 /// The patrol cars whose voices the radio has (`patrol_car_ID`'s values, 1 to 4).
 pub const PATROL_CARS: u32 = 4;
@@ -17,14 +17,16 @@ pub const PATROL_CARS: u32 = 4;
 const MOST_CALLS: usize = 16;
 
 /// Something called in on the cops' radio: the sentence event, the patrol car saying
-/// it (the lead unit, for the helicopter's), whether by night, and why the car is out
-/// of the pursuit (`LOST_PC`'s [`cop_radio::LOST_REASON`]; 0 for the rest).
+/// it (the lead unit, for the helicopter's), whether by night, why the car is out of
+/// the pursuit (`LOST_PC`'s [`cop_radio::LOST_REASON`]; 0 for the rest), and where the
+/// player is (none for the roadblocks').
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Call {
     pub event: &'static str,
     pub patrol_car: u32,
     pub night: bool,
     pub lost_reason: u32,
+    pub place: Place,
 }
 
 /// Adds `call` to `calls`; nobody taking them (a headless run), the oldest give way.
@@ -61,7 +63,12 @@ pub const SIDE: &str = "COLLISION_COP_SIDE";
 pub const RAMMED: &str = "COLLISION_PLAYER_TO_COP_AGGRESSION";
 pub const RAMMING: &str = "COLLISION_COP_TO_PLAYER_AGGRESSION";
 pub const HEALTH_LOW: &str = "COLLISION_HEALTH_LOW_COP";
-pub const PURSUIT_EVENTS: [&str; 19] = [
+/// The busting run out, told as the unit's line and then dispatch asking where the
+/// player is and the unit's answer: said for [`BUSTING_FAILED`] when the player's
+/// place has lines ([`said_as`]).
+pub const BUSTING_FAILED_UNIT: &str = "BUSTING_FAILED_LOCATION_UPDATE_P1";
+pub const LOCATION_UPDATE: &str = "BUSTING_FAILED_LOCATION_UPDATE_P2";
+pub const PURSUIT_EVENTS: [&str; 21] = [
     PURSUIT_START,
     FOUND,
     SEARCH,
@@ -81,7 +88,19 @@ pub const PURSUIT_EVENTS: [&str; 19] = [
     RAMMED,
     RAMMING,
     HEALTH_LOW,
+    BUSTING_FAILED_UNIT,
+    LOCATION_UPDATE,
 ];
+
+/// The events `event` is said as: the busting run out as its location update when
+/// `placed` (the player's place has lines for it), else itself.
+pub fn said_as(event: &'static str, placed: bool) -> Vec<&'static str> {
+    if event == BUSTING_FAILED && placed {
+        vec![BUSTING_FAILED_UNIT, LOCATION_UPDATE]
+    } else {
+        vec![event]
+    }
+}
 
 /// Every event the radio may be asked to say: the pursuit's, and the roadblocks' when
 /// there are any.
@@ -202,9 +221,19 @@ impl Radio {
                 };
                 let mut last = HashMap::new();
                 for (call, at) in heard {
-                    let value =
-                        cop_radio::values_lost(call.patrol_car, call.night, call.lost_reason);
-                    match lines.say(call.event, &value, &mut roll, &mut last) {
+                    let value = cop_radio::values_at(
+                        call.patrol_car,
+                        call.night,
+                        call.lost_reason,
+                        call.place,
+                    );
+                    let placed = call.event == BUSTING_FAILED
+                        && !lines.sayable(LOCATION_UPDATE, &value).is_empty();
+                    let events = said_as(call.event, placed);
+                    let said: Result<Vec<Vec<Wave>>, _> = (events.iter())
+                        .map(|e| lines.say(e, &value, &mut roll, &mut last))
+                        .collect();
+                    match said.map(|w| w.concat()) {
                         Ok(waves) => {
                             let said = Said {
                                 samples: join(&waves, rate),
@@ -263,6 +292,16 @@ mod tests {
         v.render(&mut out, now);
         assert_eq!(out, [1.2, 1.0, 1.0], "added to what is there, then silent");
         assert!(waiting.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_busting_run_out_is_told_as_the_location_update_when_the_place_has_lines() {
+        assert_eq!(
+            said_as(BUSTING_FAILED, true),
+            [BUSTING_FAILED_UNIT, LOCATION_UPDATE]
+        );
+        assert_eq!(said_as(BUSTING_FAILED, false), [BUSTING_FAILED]);
+        assert_eq!(said_as(PURSUIT_START, true), [PURSUIT_START]);
     }
 
     #[test]

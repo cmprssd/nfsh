@@ -3083,13 +3083,21 @@ The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
   0, 10, 19, 32, 42, 53, 62, 65, 77, car 1's 10 night lines then its 9 day ones. A
   dispatch line's keys: that one, `city` (1 the city, 2 the highway patrol: each
   setup wave asset holds one) and `day_or_night`.
-- **Keys through a table**: a key record whose count has its top byte set (`0x0400000F`)
-  takes the low 24 bits' number of values through a lookup the res holds (its extra
-  words point at it; not followed): `direction_of_travel`, `location_ID`, `road_ID`,
-  `district_ID`, `vehicle_ID`, the pursuit's place and car lines. Such a level's groups
-  may outnumber its rows (4 cars × 15 locations over 37 rows), the empty ones repeating
-  a bound. The unnamed key's one value is 0 in English's banks, 2 in some other
-  languages'.
+- **Keys through a table** (worked out 2026-12-09): a key record whose count has its top
+  byte set (`0x0400000F`) takes the low 24 bits' number of values through a table: the
+  record's fourth word is its last value, its fifth the table's offset (from the file's
+  start), and the top byte the entries' width (1, 2 or 4 bytes). Each entry is a value
+  less the first value (the record's third word), rising from 0 to the last: a value's
+  group is its place in the table. `direction_of_travel` (width 1): `_st` banks take
+  east and west (entries 0 and 2 from 2), `_th` banks north and south, the words' own
+  endings. `district_ID` (18, or 16 and 17 in some banks) and `location_ID` (15), width
+  4, take voice-over tags' `HashId`s (Where the radio says the player is); `road_ID`
+  takes 15 or 16 of the `RoadVoiceOverTag`s, which carry no `HashId` (a `CategoryHash`
+  only, nothing found placing them), `vehicle_ID` 98 cars. A patrol car key may go
+  through one too (`bescaped_escape_point_direction_th_high`, 3 of the 4). Such a
+  level's groups may outnumber its rows (4 cars × 15 locations over 37 rows), the empty
+  ones repeating a bound. The unnamed key's one value is 0 in English's banks, 2 in some
+  other languages'. The record's sixth word (differing by level) isn't followed.
 - **One partition for every language**: a line's `LocalizedWaveAsset`s in each language
   share their partition GUID, so the GUID a phrase imports names any language's copy
   (`content/de/bbusted` from `en/cops_en`); the language's own is found by path.
@@ -3116,7 +3124,44 @@ The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
   value each: 1 for falling behind, 2 for taken out. Given 0, only the generic one is
   found at its first level. `RAM_ATTEMPT_*`, `PIT_ATTEMPT_STARTED`,
   `SIDE_SLAM_ATTEMPT_FINISHED` and the others are lines for cop tactics nfsh's cops
-  don't use; `BUSTING_FAILED_LOCATION_UPDATE_P2` names the place by tables.
+  don't use; `BUSTING_FAILED_LOCATION_UPDATE_P2` names the place (Where the radio says
+  the player is).
+
+## Where the radio says the player is
+
+Worked out 2026-12-09 from the data (Heat isn't run); `frostbite::places` reads it.
+
+- **The sentences**: `PURSUIT_START_GENERIC`'s day sentences after the generic two add
+  dispatch's `bcontrol_pursuit_start_location_request`, then the unit's heading
+  (`bpursuit_start_direction_{st,th}[_high]`) and its location or district
+  (`bpursuit_start_{location,district}_…`, the same half); by night only the generic
+  one. `BUSTING_FAILED_LOCATION_UPDATE_P1` is the unit's `bbusting_failed_p1`; `…_P2`
+  dispatch's `bcontrol_busting_failed_unit`, the unit's `bnow_heading_direction_…` and
+  location or district, then dispatch repeating them (`bcontrol_location_update_
+  direction_…`, `bcontrol_pursuit_start_{location,district}_…`) or confirming.
+  `PURSUIT_START_AFTER_SEARCH`, `SEARCH_STARTED` (`bescaped_escape_point_direction_…`,
+  `bsearch_started_district`) and `LOCATION_UPDATE_REQUEST` name them likewise; the
+  street sentences take `road_ID`, the car's `vehicle_ID`.
+- **The tags**: `gameplay/world/voiceovertags/` holds 18 `district_*_vo`, 15
+  `location_*_vo` (`VoiceOverTag`, `HashId` the value the keys take: Rockview Light
+  0x00182F39 to Hawking Spaceport 0x7F17F966, a location bank's first and last) and 16
+  `road_*_vo` (`RoadVoiceOverTag`, no `HashId`).
+- **The places**: `levels/mainlevel/spatialdistricts_schematic` and
+  `…/spatiallocations_schematic` hold a `RaceVoiceOverLocationEntityData` each
+  (`VoiceOverTag`, `LocationType` `RaceVoiceOverLocationType_District` or `_Location`,
+  `PerimeterSize` 50), no transform; `…/spatialdistricts` and `…/spatiallocations` a
+  `RaceVolumeVectorShapeData` each (`Points`, a closed outline in world x, z at a
+  constant y; `OffsetY`, `Height`, `ConvexPolygons` its pieces; a district's
+  `DistrictTag` the collectibles' `UniqueTag`, `d1_z2_downtownpalmcity`). The sub-world
+  `levels/mainlevel/world_spatialdistricts` joins them: its `LinkConnections` run from
+  each voice-over entity to its shape, and from two
+  `WorldPositionToDistrictEntityData`s to every district's. The map's labels (`MapBasicPoiEntityData`, `ID_DOWNTOWN_PALM_CITY`) sit
+  inside their districts. nfsh takes a point inside an outline, else within its
+  perimeter of the nearest, as in it.
+- **The compass**: Heat's world has east at +z and north at -x: Westside's label lies
+  1600 m -z of Downtown's, Cape Castille (the cape) and Port Murphy furthest +z, the
+  Mendoza Keys furthest +x (south), and a left-handed world turned a quarter keeps the
+  map unmirrored. No compass or map transform was found in the data to confirm it.
 
 ## Day and night
 
