@@ -416,6 +416,7 @@ impl Roadblocks {
             patrol_car,
             night,
             lost_reason: 0,
+            place: frostbite::cop_radio::Place::default(),
         };
         crate::radio::queue(&mut self.calls, call);
     }

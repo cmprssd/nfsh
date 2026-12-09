@@ -30,6 +30,28 @@ pub const LEAD_UNIT: &str = "lead_unit_ID";
 pub const LOST_REASON: &str = "lost_reason";
 pub const FELL_BEHIND: u32 = 1;
 pub const TAKEN_OUT: u32 = 2;
+/// The place keys nfsh gives a value, the player's heading, district and location
+/// ([`Place`]), each through a table (`Key::mapped`).
+pub const DIRECTION: &str = "direction_of_travel";
+pub const DISTRICT: &str = "district_ID";
+pub const LOCATION: &str = "location_ID";
+/// Every key nfsh gives a value ([`values_at`]): a wave keyed through a table by any
+/// other (`road_ID`, `vehicle_ID`) isn't read.
+const GIVEN: [&str; 8] = [
+    PATROL_CAR,
+    LEAD_UNIT,
+    DAY_OR_NIGHT,
+    CITY,
+    LOST_REASON,
+    DIRECTION,
+    DISTRICT,
+    LOCATION,
+];
+/// `direction_of_travel`'s values, as its parameter description's enum names them.
+pub const NORTH: u32 = 1;
+pub const EAST: u32 = 2;
+pub const SOUTH: u32 = 3;
+pub const WEST: u32 = 4;
 /// The key every bank's levels start with, which no parameter names: one value per
 /// bank (0 in English's, 2 in German's pursuit lines), which it always takes.
 pub const UNNAMED: u32 = 0xE6CE_A7B7;
@@ -37,12 +59,15 @@ pub const UNNAMED: u32 = 0xE6CE_A7B7;
 pub const NIGHT: u32 = 1;
 pub const DAY: u32 = 2;
 
-/// A selection key of a level: its name hash, how many values it takes and the first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A selection key of a level: its name hash, how many values it takes and the first;
+/// a key through a table, the values it takes, rising (FORMATS "Keys through a
+/// table").
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub hash: u32,
     pub count: u32,
     pub min: u32,
+    pub table: Vec<u32>,
 }
 
 impl Key {
@@ -51,11 +76,21 @@ impl Key {
         self.count & 0xFF_FFFF
     }
 
-    /// Whether its values go through a table (the count's top byte set, as the
-    /// pursuit's direction and location keys do): nfsh doesn't follow it, and a
-    /// level keyed by it is passed over.
+    /// Whether its values go through a table: the count's top byte set, the width of
+    /// the table's entries (the pursuit's direction, district and location keys).
     pub fn mapped(&self) -> bool {
         self.count >> 24 != 0
+    }
+
+    /// The group `value` falls in: its place in the table, or its offset from the
+    /// first value; none when it isn't one the key takes.
+    pub fn index(&self, value: u32) -> Option<usize> {
+        if self.mapped() {
+            self.table.iter().position(|&t| t == value)
+        } else {
+            let v = value.wrapping_sub(self.min);
+            (v < self.values()).then_some(v as usize)
+        }
     }
 }
 
@@ -170,14 +205,12 @@ impl Bank {
             let mut group = 0usize;
             for key in &level.keys {
                 let v = if key.hash == UNNAMED && key.values() == 1 {
-                    0
+                    Some(0)
                 } else {
-                    value(key.hash).wrapping_sub(key.min)
+                    key.index(value(key.hash))
                 };
-                if key.mapped() || v >= key.values() {
-                    continue 'levels;
-                }
-                group = group * key.values() as usize + v as usize;
+                let Some(v) = v else { continue 'levels };
+                group = group * key.values() as usize + v;
             }
             let (a, b) = (
                 level.bounds[group] as usize,
@@ -188,6 +221,11 @@ impl Bank {
             }
         }
         None
+    }
+
+    /// Whether its lines name a place: its first level has a key through a table.
+    pub fn placed(&self) -> bool {
+        (self.levels.first()).is_some_and(|l| l.keys.iter().any(Key::mapped))
     }
 
     /// Line `stream` decoded.
@@ -259,10 +297,17 @@ fn selection(d: &[u8]) -> Result<(Vec<u32>, Vec<Level>)> {
             let keys = (first..first + count)
                 .map(|k| {
                     let at = o + key_at + FIELD * k;
+                    let (count, min) = (u32_at(d, at + 4)?, u32_at(d, at + 8)?);
+                    let table = if count >> 24 == 0 {
+                        Vec::new()
+                    } else {
+                        table(d, at, count, min)?
+                    };
                     Ok(Key {
                         hash: u32_at(d, at)?,
-                        count: u32_at(d, at + 4)?,
-                        min: u32_at(d, at + 8)?,
+                        count,
+                        min,
+                        table,
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -290,6 +335,37 @@ fn selection(d: &[u8]) -> Result<(Vec<u32>, Vec<Level>)> {
         return Ok((stream, out));
     }
     bail!("radio res: no row table")
+}
+
+/// The values of the key through a table whose record is at `at`: its count's low 24
+/// bits entries at the record's fifth word, each the count's top byte wide and an
+/// offset from the first value `min`, rising from 0 to the last value (the record's
+/// fourth word).
+fn table(d: &[u8], at: usize, count: u32, min: u32) -> Result<Vec<u32>> {
+    let (width, n) = ((count >> 24) as usize, (count & 0xFF_FFFF) as usize);
+    let (last, from) = (u32_at(d, at + 12)?, u32_at(d, at + 16)? as usize);
+    if n == 0 || n > MOST_ROWS || ![1, 2, 4].contains(&width) {
+        bail!("radio res: a table of {n} entries {width} bytes wide");
+    }
+    let entry = |k: usize| {
+        let p = from + k * width;
+        match width {
+            1 => d.get(p).map(|&b| u32::from(b)).ok_or(()),
+            2 => u16_at(d, p).map_err(|_| ()),
+            _ => u32_at(d, p).map_err(|_| ()),
+        }
+    };
+    let offsets: Vec<u32> = (0..n)
+        .map(entry)
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|()| crate::Error("radio res: a key's table runs past the end".into()))?;
+    if offsets[0] != 0
+        || offsets.windows(2).any(|w| w[0] >= w[1])
+        || min.wrapping_add(offsets[n - 1]) != last
+    {
+        bail!("radio res: a key's table {offsets:?} from {min} to {last}");
+    }
+    Ok(offsets.iter().map(|o| min.wrapping_add(*o)).collect())
 }
 
 /// A level's bounds at `at`: `groups + 1` entries rising from 0 to `rows`, of a byte
@@ -391,8 +467,9 @@ impl Radio {
             sentences.insert(event.clone(), list);
         }
         // Each wave's res, read before its lines: a sentence naming a wave keyed first
-        // by a table nfsh doesn't follow (a direction, location, street, district or
-        // vehicle: `Key::mapped`) is left out, and its lines aren't read.
+        // through a table by a key nfsh gives no value (a street or a vehicle: not
+        // `GIVEN`) is left out, and its lines aren't read.
+        let given = GIVEN.map(name_hash);
         let mut reses: HashMap<String, Option<Vec<u8>>> = HashMap::new();
         for wave in sentences.values().flatten().flatten() {
             if reses.contains_key(wave) {
@@ -403,7 +480,7 @@ impl Radio {
             };
             let res = entries.read(res.location)?;
             let (_, levels) = selection(&res).map_err(|e| crate::Error(format!("{wave}: {e}")))?;
-            let followed = !levels[0].keys.iter().any(Key::mapped);
+            let followed = (levels[0].keys.iter()).all(|k| !k.mapped() || given.contains(&k.hash));
             reses.insert(wave.clone(), followed.then_some(res));
         }
         for list in sentences.values_mut() {
@@ -435,7 +512,8 @@ impl Radio {
     }
 
     /// The sentences of `event` that can be said with `value`: those whose every wave
-    /// has lines at its first level; if none, those whose every wave has lines at all.
+    /// has lines at its first level; if none, those whose every wave has lines at all,
+    /// a place's at its first level.
     pub fn sayable(&self, event: &str, value: &dyn Fn(u32) -> u32) -> Vec<&[String]> {
         let Some(list) = self.events.get(event) else {
             return Vec::new();
@@ -451,8 +529,14 @@ impl Radio {
         if !strict.is_empty() {
             return strict;
         }
+        // Falling back never names a place: a wave keyed through a table (a heading,
+        // district or location) counts only at its first level.
+        let placed = |w: &String| (self.banks.get(w)).is_some_and(Bank::placed);
         (list.iter())
-            .filter(|s| s.iter().all(|w| found(w).is_some()))
+            .filter(|s| {
+                s.iter()
+                    .all(|w| found(w).is_some_and(|(level, _)| level == 0 || !placed(w)))
+            })
             .map(Vec::as_slice)
             .collect()
     }
@@ -518,20 +602,44 @@ fn localized(store: &Store, wave: &str, language: &str) -> String {
     }
 }
 
+/// Where the player is, as the radio's place keys take it: heading ([`NORTH`] to
+/// [`WEST`]), district and location (their voice-over tags' `HashId`s); 0 for none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Place {
+    pub direction: u32,
+    pub district: u32,
+    pub location: u32,
+}
+
 /// The values of the selection keys nfsh gives, by name hash, others 0: the patrol
 /// car (the lead unit too, for the helicopter's lines), day or night, the city.
 pub fn values(patrol_car: u32, night: bool) -> impl Fn(u32) -> u32 {
-    values_lost(patrol_car, night, 0)
+    values_at(patrol_car, night, 0, Place::default())
 }
 
 /// [`values`], with why the patrol car is out of the pursuit ([`LOST_REASON`]).
 pub fn values_lost(patrol_car: u32, night: bool, lost_reason: u32) -> impl Fn(u32) -> u32 {
+    values_at(patrol_car, night, lost_reason, Place::default())
+}
+
+/// [`values_lost`], with where the player is.
+pub fn values_at(
+    patrol_car: u32,
+    night: bool,
+    lost_reason: u32,
+    place: Place,
+) -> impl Fn(u32) -> u32 {
     let (patrol, lead, dn, city, lost) = (
         name_hash(PATROL_CAR),
         name_hash(LEAD_UNIT),
         name_hash(DAY_OR_NIGHT),
         name_hash(CITY),
         name_hash(LOST_REASON),
+    );
+    let (direction, district, location) = (
+        name_hash(DIRECTION),
+        name_hash(DISTRICT),
+        name_hash(LOCATION),
     );
     move |h| {
         if h == patrol || h == lead {
@@ -542,6 +650,12 @@ pub fn values_lost(patrol_car: u32, night: bool, lost_reason: u32) -> impl Fn(u3
             1
         } else if h == lost {
             lost_reason
+        } else if h == direction {
+            place.direction
+        } else if h == district {
+            place.district
+        } else if h == location {
+            place.location
         } else {
             0
         }
@@ -601,6 +715,9 @@ mod tests {
         s
     }
 
+    /// Where the test res keeps its keys' tables.
+    const TABLES: usize = 0x3C0;
+
     /// A res of `rows` rows whose streams are `column` (a byte each), with a full
     /// level of `keys` over `bounds`, and a catch-all level.
     fn res(column: &[u8], keys: &[Key], bounds: &[u8]) -> Vec<u8> {
@@ -632,6 +749,16 @@ mod tests {
             put(&mut d, at, key.hash);
             put(&mut d, at + 4, key.count);
             put(&mut d, at + 8, key.min);
+            if key.mapped() {
+                // Its table: offsets from the first value, the count's top byte wide.
+                let (width, from) = ((key.count >> 24) as usize, TABLES + 0x10 * k);
+                put(&mut d, at + 12, *key.table.last().unwrap());
+                put(&mut d, at + 16, from as u32);
+                for (e, v) in key.table.iter().enumerate() {
+                    let b = (v - key.min).to_le_bytes();
+                    d[from + e * width..from + (e + 1) * width].copy_from_slice(&b[..width]);
+                }
+            }
         }
         d
     }
@@ -644,16 +771,19 @@ mod tests {
                 hash: UNNAMED,
                 count: 1,
                 min: 0,
+                table: Vec::new(),
             },
             Key {
                 hash: name_hash(PATROL_CAR),
                 count: 2,
                 min: 1,
+                table: Vec::new(),
             },
             Key {
                 hash: name_hash(DAY_OR_NIGHT),
                 count: 2,
                 min: 1,
+                table: Vec::new(),
             },
         ];
         Bank::parse(chunk, &res(&[3, 0, 5, 1, 2, 4], &keys, &[0, 2, 2, 3, 6])).unwrap()
@@ -690,36 +820,60 @@ mod tests {
     }
 
     #[test]
-    fn a_key_through_a_table_is_passed_over_and_the_unnamed_key_takes_its_one_value() {
-        // Rows by (unnamed, its one value 2; a direction through a table, 2 values):
-        // the direction's level is never chosen, the catch-all is.
+    fn a_key_through_a_table_takes_its_place_in_the_table_and_the_unnamed_key_its_one_value() {
+        // Rows by (unnamed, its one value 2; the heading through a table of east and
+        // west, a byte each): east's line, then west's two.
         let chunk: Vec<u8> = (0..3).flat_map(|k| stream(&[k as i16; 8])).collect();
         let keys = [
             Key {
                 hash: UNNAMED,
                 count: 1,
                 min: 2,
+                table: Vec::new(),
             },
             Key {
-                hash: name_hash("direction_of_travel"),
+                hash: name_hash(DIRECTION),
                 count: 0x0100_0002,
-                min: 0,
+                min: EAST,
+                table: vec![EAST, WEST],
             },
         ];
         assert!(keys[1].mapped() && keys[1].values() == 2 && !keys[0].mapped());
-        let b = Bank::parse(chunk.clone(), &res(&[0, 1, 2], &keys, &[0, 1, 3])).unwrap();
+        let b = Bank::parse(chunk, &res(&[0, 1, 2], &keys, &[0, 1, 3])).unwrap();
+        assert_eq!(b.levels[0].keys[1].table, [EAST, WEST]);
+        let heading = |direction| Place {
+            direction,
+            ..Place::default()
+        };
+        let at = |p| values_at(1, true, 0, p);
+        assert_eq!(b.lines(&at(heading(EAST))), Some((0, vec![0])));
+        assert_eq!(b.lines(&at(heading(WEST))), Some((0, vec![1, 2])));
+        // North isn't in the table, nor is no heading: the catch-all.
+        assert_eq!(b.lines(&at(heading(NORTH))), Some((1, vec![0, 1, 2])));
         assert_eq!(b.lines(&values(1, true)), Some((1, vec![0, 1, 2])));
-        // Unmapped, the direction (0, as nfsh gives) picks its group under the
-        // unnamed key's value 2, which nfsh never gives.
-        let plain = [
-            keys[0],
-            Key {
-                count: 2,
-                ..keys[1]
-            },
-        ];
-        let b = Bank::parse(chunk, &res(&[0, 1, 2], &plain, &[0, 1, 3])).unwrap();
-        assert_eq!(b.lines(&values(1, true)), Some((0, vec![0])));
+    }
+
+    #[test]
+    fn a_table_that_doesnt_rise_to_the_last_value_is_refused() {
+        let chunk: Vec<u8> = (0..3).flat_map(|k| stream(&[k as i16; 8])).collect();
+        let key = |table: Vec<u32>| Key {
+            hash: name_hash(LOCATION),
+            count: 0x0400_0002,
+            min: 1000,
+            table,
+        };
+        let unnamed = Key {
+            hash: UNNAMED,
+            count: 1,
+            min: 0,
+            table: Vec::new(),
+        };
+        let ok = res(&[0, 1, 2], &[unnamed, key(vec![1000, 9000])], &[0, 1, 3]);
+        assert!(Bank::parse(chunk.clone(), &ok).is_ok());
+        let mut bad = ok.clone();
+        // The location key's second entry past the last value.
+        bad[TABLES + 0x10 + 4] = 0xFF;
+        assert!(Bank::parse(chunk, &bad).is_err());
     }
 
     #[test]
@@ -757,6 +911,7 @@ mod tests {
             hash: 1,
             count: 2,
             min: 1,
+            table: Vec::new(),
         }];
         // Bounds not reaching the rows, and a row naming a stream the chunk lacks.
         assert!(Bank::parse(chunk.clone(), &res(&[0], &keys, &[0, 0, 0])).is_err());
@@ -837,8 +992,8 @@ mod tests {
         );
     }
 
-    /// The pursuit's events: their sentences read, those naming a table nfsh doesn't
-    /// follow left out, every line decoded, each sayable by every car by night and day.
+    /// The pursuit's events: their sentences read, those naming a street or a car left
+    /// out, every line decoded, each sayable by every car by night and day.
     #[test]
     fn reads_and_decodes_the_pursuit_lines_from_the_store() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
@@ -859,10 +1014,11 @@ mod tests {
             "HELICOPTER_DEPARTS",
         ];
         let radio = Radio::read(&store, &events).unwrap();
-        // Of the 19 pursuit start sentences, those naming a direction, street,
-        // district, location or vehicle are left out, and their lines not read.
-        assert_eq!(radio.events["PURSUIT_START_GENERIC"].len(), 2);
-        assert_eq!(radio.events["SEARCH_STARTED"].len(), 1);
+        // Of the 19 pursuit start sentences, those naming a street or the car's make
+        // are left out, and their lines not read: the two generic ones and eight
+        // naming the heading and the location or district are kept.
+        assert_eq!(radio.events["PURSUIT_START_GENERIC"].len(), 10);
+        assert_eq!(radio.events["SEARCH_STARTED"].len(), 9);
         // Every line is English's own, in `content/` itself.
         assert!(
             (radio.banks.keys()).all(|w| w.rsplit_once('/').unwrap().0 == "audio/vo/cops/content"),
@@ -873,7 +1029,7 @@ mod tests {
             !radio
                 .banks
                 .keys()
-                .any(|w| w.contains("direction") || w.contains("vehicle")),
+                .any(|w| w.contains("street") || w.contains("vehicle")),
             "{:?}",
             radio.banks.keys()
         );
@@ -915,11 +1071,114 @@ mod tests {
         let day = radio.sayable("PURSUIT_START_GENERIC", &values(1, false));
         assert!(day.iter().all(|s| !s.last().unwrap().ends_with("_night")));
         let bytes: usize = radio.banks.values().map(|b| b.chunk.len()).sum();
-        // About 21 MiB of compressed lines kept, the tables' left unread.
-        assert!(bytes < 32 << 20, "{bytes}");
+        // About 46 MiB of compressed lines kept, the streets' and cars' unread.
+        eprintln!("pursuit lines: {bytes} bytes");
+        assert!(bytes < 64 << 20, "{bytes}");
         // Car 1's night lines are found at the first level.
         let b = &radio.banks["audio/vo/cops/content/bbusted"];
         assert_eq!(b.lines(&values(1, true)).map(|(l, _)| l), Some(0));
+    }
+
+    /// The place lines: for every district and location Heat outlines, and every
+    /// heading, the pursuit's start by day and the busting run out's location update
+    /// say them, the heading's own recordings (east and west `_st`, north and south
+    /// `_th`); with no place, none is said.
+    #[test]
+    fn says_the_players_heading_and_district_or_location() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let places = crate::places::Places::read(&store).unwrap();
+        let events = ["PURSUIT_START_GENERIC", "BUSTING_FAILED_LOCATION_UPDATE_P2"];
+        let radio = Radio::read(&store, &events).unwrap();
+        let named = |s: &[String], what: &str| s.iter().any(|w| w.contains(what));
+        let (mut missing, mut heard) = (Vec::new(), std::collections::HashSet::new());
+        for (list, what) in [
+            (&places.districts, "district"),
+            (&places.locations, "location"),
+        ] {
+            for p in list {
+                for direction in [NORTH, EAST, SOUTH, WEST] {
+                    let place = match what {
+                        "district" => Place {
+                            direction,
+                            district: p.tag,
+                            location: 0,
+                        },
+                        _ => Place {
+                            direction,
+                            district: 0,
+                            location: p.tag,
+                        },
+                    };
+                    let half = if [EAST, WEST].contains(&direction) {
+                        "_st"
+                    } else {
+                        "_th"
+                    };
+                    for e in events {
+                        for night in [true, false] {
+                            let v = values_at(1, night, 0, place);
+                            let said = radio.sayable(e, &v);
+                            let placed: Vec<_> = said.iter().filter(|s| named(s, what)).collect();
+                            if placed.is_empty() {
+                                missing.push(format!("{e} {} {direction} {night}", p.name));
+                                continue;
+                            }
+                            heard.insert(p.tag);
+                            assert!(
+                                placed.iter().all(|s| (s.iter())
+                                    .filter(|w| w.contains("direction"))
+                                    .all(|w| w.contains(half))),
+                                "{e} {} {direction}: {placed:?}",
+                                p.name
+                            );
+                            let mut x = 0.1f32;
+                            let mut roll = || {
+                                x = (x + 0.61).fract();
+                                x
+                            };
+                            radio.say(e, &v, &mut roll, &mut HashMap::new()).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+        // Every place is said with every heading, but for the start by night: its
+        // one night sentence is generic.
+        assert_eq!(heard.len(), places.districts.len() + places.locations.len());
+        assert_eq!(missing.len(), heard.len() * 4, "{missing:#?}");
+        assert!(
+            (missing.iter())
+                .all(|m| m.starts_with("PURSUIT_START_GENERIC ") && m.ends_with(" true")),
+            "{missing:#?}"
+        );
+        // No place: the start's generic sentences alone, and no location update.
+        let none = values_at(1, false, 0, Place::default());
+        let start = radio.sayable("PURSUIT_START_GENERIC", &none);
+        assert!(!start.is_empty() && start.iter().all(|s| !named(s, "direction")));
+        assert!(
+            radio
+                .sayable("BUSTING_FAILED_LOCATION_UPDATE_P2", &none)
+                .is_empty()
+        );
+        // A heading with no district or location is no place either.
+        let heading = values_at(
+            1,
+            false,
+            0,
+            Place {
+                direction: EAST,
+                ..Place::default()
+            },
+        );
+        assert!(
+            radio
+                .sayable("BUSTING_FAILED_LOCATION_UPDATE_P2", &heading)
+                .is_empty()
+        );
     }
 
     /// The pursuit's later moments: busting, the busting run out, a heat level up, a

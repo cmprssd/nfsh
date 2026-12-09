@@ -4723,3 +4723,48 @@ the noise smooth, within -1 to 1 and repeating; the camera turned toward the mov
 target by under 2 degrees; a drive's camera shaken after a burst, not for one before
 it, and exactly the car's chase once settled). Headless: the `--burst` shot is
 unchanged by this (no burst while driving), checked by comparing it against 0.152.0's.
+
+## 2026-12-09: The cops' radio names where the player is (decided by Claude, pending review)
+
+The cops' radio now says the place lines the earlier entries left out ("The cops'
+radio in the pursuit", "More of the pursuit on the cops' radio"): the player's heading
+and the district or location they are in (FORMATS "Keys through a table", "Where the
+radio says the player is"). Heat isn't run: the keys' tables, the places' outlines
+and which tag each outline is are read from the data; the compass and when the
+location update is said are nfsh's call.
+
+- **The keys' tables followed**: a key through a table selects its group by the
+  value's place in the table (entries are offsets from the key's first value). A
+  sentence is left out, its lines unread, only when a wave is keyed through a table
+  nfsh gives no value: the street (`road_ID`; the road tags have no `HashId` and
+  nothing found places them) and the car's make (`vehicle_ID`, not the place lines'
+  task: later file).
+- **The place**: each call carries the player's heading and district and location
+  (`Cops::place`, from the car the last tick met). The district and location are
+  Heat's own outlines joined to their voice-over tags by `world_spatialdistricts`'s
+  link connections: the one holding the car, else the nearest within its
+  `PerimeterSize` (50 m), else none. The heading is the nearest compass point of the
+  way the car goes (backwards in reverse), with east at +z and north at -x, read
+  from where the districts lie (Westside west of Downtown, the cape and the port
+  east, the Keys south); no compass was found in the data, so this is inferred.
+- **Said**: the sentences naming a place are chosen among the generic ones when the
+  place has lines (each event's own sentence weights aren't followed, as before);
+  falling back never names a place a wave wasn't selected for, so with no district
+  or location (or by night, for the start) only the generic sentences are said. The
+  busting run out (`BUSTING_FAILED`) is told as Heat's location update when the place
+  has lines: the unit's `BUSTING_FAILED_LOCATION_UPDATE_P1`, then `…_P2`, dispatch
+  asking and the unit answering with its heading and place, said as one; else as
+  before. The found-again and search-started calls gain their place sentences too.
+- **Loaded**: about 46 MiB of compressed lines for the pursuit's first ten events
+  (21 MiB before), plus the moments' 24 MiB, read whenever there are cops; the
+  places themselves are 33 outlines, read with the cops.
+
+Checked: a store test reads the 18 districts and 15 locations, finds Downtown's and
+Westside's map labels in their districts, and their tags span a location bank's
+table; one says the pursuit's start by day and the location update for every place
+and heading, the heading's own recordings each time, nothing placed by night's start
+or with no place; unit tests (a key through a table selecting by its place, a table
+that doesn't rise refused; a place holding a point inside or within its perimeter;
+the compass; a call naming the heading, district and location, backing up; the
+busting run out told as the location update). Not heard live (no sound device opened
+unattended).

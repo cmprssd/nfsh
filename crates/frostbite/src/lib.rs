@@ -32,6 +32,7 @@ pub mod lights;
 pub mod mesh;
 pub mod oodle;
 pub mod pacing;
+pub mod places;
 pub mod plan;
 pub mod powertrain;
 pub mod progression;

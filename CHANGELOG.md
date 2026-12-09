@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.154.0] - 2026-12-09
+
+### Added
+
+- **The cops say where you are**: the pursuit's start by day, the cops finding you
+  again and starting to search now name the way you are heading (north, east, south or
+  west) and the district or landmark you are in, as Heat's radio does: "heading east
+  in Downtown Palm City". When a busting runs out, the unit reports it and dispatch
+  asks where you are, answered with your heading and place. The 18 districts and 15
+  landmarks are the game's own outlines, read from your install.
+
 ## [0.153.0] - 2026-12-09
 
 ### Added
