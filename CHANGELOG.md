@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.150.0] - 2026-12-09
+
+### Added
+
+- **The exhaust customisation in the garage**: an owned car's exhaust now has Heat's
+  four settings, overrun, timbre, tone and resonance, each in ten steps from stock,
+  picked with Tab (X or square on a gamepad) and stepped with Left and Right. Each car
+  keeps its own, saved in the career. When driven, the overrun sets how often the
+  exhaust pops and backfires and the timbre blends in the sport exhaust noise; tone and
+  resonance are kept for when nfsh plays them.
+
 ## [0.149.0] - 2026-12-08
 
 ### Added

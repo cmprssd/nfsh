@@ -8,10 +8,12 @@
 //!
 //! The file is text, one `key value` a line (`bank 11000`, `rep 1000`, `car
 //! car_nissan_gtr_2017`, `driven car_nissan_gtr_2017`, and by night `heat 3400` and
-//! `unbanked 1200`); written whole to a temporary file and renamed over the old
+//! `unbanked 1200`, and a car's exhaust customisation when it isn't stock, `exhaust
+//! car_nissan_gtr_2017 10 0 3 0`, [`Exhaust`]); written whole to a temporary file and renamed over the old
 //! one, so a crash mid-write leaves the last save. A file that can't be read starts a
 //! new career, saying so, and is kept beside as `.bad` rather than overwritten.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use frostbite::heat::Heat;
@@ -30,6 +32,41 @@ pub struct Save {
     pub heat: i64,
     /// The night's rep not yet banked.
     pub unbanked: i64,
+    /// Each owned car's exhaust customisation, those not stock.
+    pub exhausts: BTreeMap<String, Exhaust>,
+}
+
+/// A car's exhaust customisation: Heat's four settings (its `ExhaustCustom_…`
+/// tweakables, which the engine graph takes as `IN_ExhaustCustom…`), each in
+/// [`Exhaust::STEPS`] steps from 0 (stock) to 1. Heat's own steps aren't in the data
+/// read: tenths (decided by Claude, pending review).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Exhaust {
+    /// The steps of each setting, in [`Exhaust::NAMES`]' order.
+    pub steps: [u8; 4],
+}
+
+impl Exhaust {
+    pub const STEPS: u8 = 10;
+    /// The settings: how often it pops and backfires (`Overrun`), which of the noise
+    /// tiers it plays (`Timbre`), its EQ's frequencies (`Tone`) and its resonance.
+    pub const NAMES: [&str; 4] = ["OVERRUN", "TIMBRE", "TONE", "RESONANCE"];
+
+    /// Setting `k`, 0 to 1.
+    pub fn value(&self, k: usize) -> f32 {
+        f32::from(self.steps.get(k).copied().unwrap_or(0).min(Self::STEPS)) / f32::from(Self::STEPS)
+    }
+
+    /// Moves setting `k` `by` steps, held at 0 and [`Exhaust::STEPS`].
+    pub fn step(&mut self, k: usize, by: i32) {
+        if let Some(s) = self.steps.get_mut(k) {
+            *s = (i32::from(*s) + by).clamp(0, i32::from(Self::STEPS)) as u8;
+        }
+    }
+
+    pub fn is_stock(&self) -> bool {
+        self.steps == [0; 4]
+    }
 }
 
 /// The longest save file read: a few hundred cars at most.
@@ -45,7 +82,27 @@ impl Save {
             driven: None,
             heat: 0,
             unbanked: 0,
+            exhausts: BTreeMap::new(),
         }
+    }
+
+    /// `car`'s exhaust customisation; stock when none is kept.
+    pub fn exhaust(&self, car: &str) -> Exhaust {
+        self.exhausts.get(car).copied().unwrap_or_default()
+    }
+
+    /// Keeps `car`'s exhaust customisation (stock forgets it); refused when the car
+    /// isn't owned.
+    pub fn set_exhaust(&mut self, car: &str, e: Exhaust) -> Result<(), String> {
+        if !self.owns(car) {
+            return Err(format!("{car}: not owned"));
+        }
+        if e.is_stock() {
+            self.exhausts.remove(car);
+        } else {
+            self.exhausts.insert(car.to_string(), e);
+        }
+        Ok(())
     }
 
     /// A new career started with the starter `car`: refused when a career is kept
@@ -123,6 +180,7 @@ impl Save {
         if self.driven.as_deref() == Some(sold.as_str()) {
             self.driven = None;
         }
+        self.exhausts.remove(&sold);
         self.bank = self.bank.saturating_add(o.sell.max(0));
         Ok(o)
     }
@@ -138,6 +196,10 @@ impl Save {
         if self.heat > 0 || self.unbanked > 0 {
             s += &format!("heat {}\nunbanked {}\n", self.heat, self.unbanked);
         }
+        for (car, e) in &self.exhausts {
+            let [a, b, c, d] = e.steps;
+            s += &format!("exhaust {car} {a} {b} {c} {d}\n");
+        }
         s
     }
 
@@ -147,6 +209,7 @@ impl Save {
     pub fn parse(text: &str) -> Result<Self, String> {
         let (mut bank, mut rep, mut cars, mut driven) = (None, None, Vec::new(), None);
         let (mut heat, mut unbanked) = (0, 0);
+        let mut exhausts = BTreeMap::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -176,21 +239,46 @@ impl Save {
                 }
                 "car" if is_name(value) => cars.push(value.to_string()),
                 "driven" if is_name(value) => driven = Some(value.to_string()),
+                "exhaust" => {
+                    let (car, e) = parse_exhaust(value).ok_or_else(bad)?;
+                    exhausts.insert(car.to_string(), e);
+                }
                 _ => return Err(bad()),
             }
         }
         match (bank, rep) {
-            (Some(bank), Some(rep)) if !cars.is_empty() => Ok(Self {
-                bank,
-                rep,
-                cars,
-                driven,
-                heat,
-                unbanked,
-            }),
+            (Some(bank), Some(rep)) if !cars.is_empty() => {
+                // A car no longer owned forgets its exhaust; stock needs no line.
+                exhausts.retain(|car, e: &mut Exhaust| cars.contains(car) && !e.is_stock());
+                Ok(Self {
+                    bank,
+                    rep,
+                    cars,
+                    driven,
+                    heat,
+                    unbanked,
+                    exhausts,
+                })
+            }
             _ => Err("bank, rep or a car missing".into()),
         }
     }
+}
+
+/// An `exhaust` line's value: a car and its four settings' steps, each at most
+/// [`Exhaust::STEPS`].
+fn parse_exhaust(value: &str) -> Option<(&str, Exhaust)> {
+    let mut words = value.split_whitespace();
+    let car = words.next().filter(|c| is_name(c))?;
+    let mut steps = [0u8; 4];
+    for s in &mut steps {
+        *s = words
+            .next()?
+            .parse()
+            .ok()
+            .filter(|&v| v <= Exhaust::STEPS)?;
+    }
+    words.next().is_none().then_some((car, Exhaust { steps }))
 }
 
 /// A car's name as Heat writes it: `car_` then letters, digits and underscores.
@@ -823,6 +911,58 @@ mod tests {
         sold.cars.pop();
         assert_eq!(sold.car(), "car_nissan_gtr_2017");
         assert!(Save::parse("bank 0\nrep 0\ncar car_a\ndriven ../x\n").is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_save_keeps_each_cars_exhaust() {
+        let path = scratch("exhaust");
+        let mut c = career(Some(path.clone()));
+        let gtr = "car_nissan_gtr_2017";
+        let mut e = Exhaust::default();
+        e.step(0, 99);
+        e.step(2, 3);
+        e.step(1, -1);
+        assert_eq!(e.steps, [10, 0, 3, 0]);
+        assert_eq!((e.value(0), e.value(2)), (1.0, 0.3));
+        assert!(
+            c.save.set_exhaust("car_bmw_m3_2018", e).is_err(),
+            "not owned"
+        );
+        c.save.set_exhaust(gtr, e).unwrap();
+        assert_eq!(c.keep(), None);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("exhaust car_nissan_gtr_2017 10 0 3 0\n"),
+            "{text}"
+        );
+        let (loaded, kept, _) = load(&path, || panic!("should read"));
+        assert!(kept);
+        assert_eq!(loaded.exhaust(gtr), e);
+        assert_eq!(loaded, c.save);
+        // Stock is forgotten, and so is a car's exhaust once it's sold.
+        c.save.set_exhaust(gtr, Exhaust::default()).unwrap();
+        assert!(!c.save.to_text().contains("exhaust"));
+        c.save.cars.push("car_ford_mustang_1965".into());
+        c.save.set_exhaust("car_ford_mustang_1965", e).unwrap();
+        c.save
+            .sell(&c.progression, "car_ford_mustang_1965")
+            .unwrap();
+        assert!(c.save.exhausts.is_empty());
+        // Steps past the top, a missing step, a stray word or a bad car are refused.
+        let base = "bank 0\nrep 0\ncar car_a\n";
+        for bad in [
+            "exhaust car_a 11 0 0 0",
+            "exhaust car_a 1 0 0",
+            "exhaust car_a 1 0 0 0 0",
+            "exhaust ../x 1 0 0 0",
+            "exhaust car_a -1 0 0 0",
+        ] {
+            assert!(Save::parse(&format!("{base}{bad}\n")).is_err(), "{bad}");
+        }
+        // A car not owned forgets its line.
+        let s = Save::parse(&format!("{base}exhaust car_b 1 0 0 0\n")).unwrap();
+        assert!(s.exhausts.is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

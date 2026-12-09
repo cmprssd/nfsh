@@ -34,7 +34,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; the load by
   throttle and speed, `load_target`, `set_speed`; `start`, the ignition; `set_overrun`, the
-  exhaust customisation).
+  exhaust customisation's overrun, from `view.rs`'s `exhaust`).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
   lift's pops and backfires by chance each graph update, the ignition.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
@@ -43,11 +43,11 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls) and
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
-  `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`), earned on a race finish, bust or
+  `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`; each car's `Exhaust`, `set_exhaust`), earned on a race finish, bust or
   escape (`Career`), the night's carried heat and unbanked rep (`escaped`, `bank`, `busted`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
   `chosen_car` picks the car driven.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
-  `enter` drives or buys, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
+  `enter` drives or buys, an owned car's exhaust `next_setting`, `adjust`, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
@@ -129,7 +129,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load;
-  the exhaust noise's tiers, `NoiseTiers::weights`).
+  the exhaust noise's tiers, `NoiseTiers::weights`, `set_timbre`; the exhaust customisation's
+  tweakables, `EXHAUST_CUSTOM`, `exhaust_stock`).
 - `siren.rs`: the cops' siren patch (`SirenPatch::read`: each mode's loop and wind-down, the
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
 - `burst_sound.rs`: a tyre bursting and reinflating heard (`BurstSound::read`: the deflate's

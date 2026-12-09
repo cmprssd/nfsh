@@ -2352,8 +2352,9 @@ and `6b_sport_decel_exh_noise_…` (a Porsche 911 Carrera RSR's) and the race
 `6b_race_accel_exh_noise_…` (a 991 GT3 RS's) and `8v_race_decel_exh_noise_tvr_cerbera`.
 
 A `MultiCrossfaderNodeData` (`de7e…`) weighs them by a control, the tier parameter (hash
-3429804177) plus a fifth of another (hash 3658619981), both 0 unless set; neither is set
-by the GT-R or its ancestors, so a stock car's control is 0. Its three groups
+3429804177) plus a fifth of `IN_ExhaustCustomTimbre` (the player's exhaust timbre, 0 to
+1), both 0 unless set; neither is set by the GT-R or its ancestors, so a stock car's
+control is 0. Its three groups
 (`FadeBegin`, `FadeEnd`, `FadeAmplitude` 1, linear): 0 to 0.5, 0.5 to 1, 1 to 2. A
 `SortIndexByValue` ranks the three weights; the first two ranks, each latched by a
 `SimilarOrder` so a voice keeps its tier while the order holds, index two pairs of
@@ -2364,6 +2365,27 @@ at once, the two loudest, each at its weight. nfsh reads a group as full at its 
 crossfading linearly with the next to its end and with the one before from that one's
 begin; the first holds below its begin and the last above it (a reading). The ramps are
 Octane 2.0 (`Gnsu20`, flags 0) in the same layout as 2.1.
+
+### The exhaust customisation
+
+Worked out 2026-12-09 the same way; `frostbite::engine_patch::exhaust_stock` reads the
+defaults. Heat's exhaust sound customisation is four `TweakableVarAsset`s,
+`audio/system/tweakables/exhaustcustom_overrun`, `_timbre`, `_tone`, `_resonance`
+(`VarType` float, `DefaultValue` "0"), beside a `MixerAsset`
+`audio/mixers/mixer_menu_exhaustcustomization`. The shared graph takes them as
+`AudioGraphParameter`s by name: `IN_ExhaustCustomOverrun` (791384943),
+`IN_ExhaustCustomTimbre` (3658619981), `IN_ExhaustCustomTone` (34905144) and
+`IN_ExhaustCustomResonance` (3620735556), each read as 0..1:
+
+| input | first nodes | drives |
+|-------|-------------|--------|
+| overrun | scale-clamps | the one-shots' chances, level and gain (below) |
+| timbre | divided by 5; scale-clamps 0..1 onto 1..1.5, -1..1 | the noise tiers' control (above), two high shelves' amplitude, a gain |
+| tone | squared, onto 200..600 Hz; a range mapper | two cascading EQs' band frequencies and amplitudes, a low shelf, a gain |
+| resonance | to the 0.3, scale-clamps | a low-pass's cutoff (500..2,000 Hz), a delay's time, a feedback send, a low shelf's amplitude |
+
+nfsh plays the overrun and the timbre's control; the EQs, shelves, delay and feedback
+aren't rendered.
 
 ### The one-shots
 

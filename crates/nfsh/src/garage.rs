@@ -1,7 +1,8 @@
 //! The garage: the career's cars owned and the dealership's offers as one list over
 //! the frame (`nfsh view STORE ZONE --garage`), a row selected. Enter on an owned car
-//! makes it the one driven next (`--drive` takes it); on an offer it buys it. Each is
-//! saved at once.
+//! makes it the one driven next (`--drive` takes it); on an offer it buys it. An owned
+//! car's exhaust customisation is set under the list: Tab picks the setting, Left and
+//! Right step it ([`crate::career::Exhaust`]). Each is saved at once.
 //!
 //! Heat's own garage (its Rime UI) isn't read: a plain list in its HUD font, the
 //! locked offers tagged with the level they unlock at (decided by Claude, pending
@@ -11,7 +12,7 @@ use std::ops::Range;
 
 use nfsh_render::{Align, Label};
 
-use crate::career::{Career, grouped};
+use crate::career::{Career, Exhaust, grouped};
 
 /// One line of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub struct Garage {
     pub career: Career,
     pub rows: Vec<Row>,
     pub selected: usize,
+    /// The exhaust setting Left and Right step, one of [`Exhaust::NAMES`].
+    pub setting: usize,
     /// What the last Enter did (or why it was refused), shown under the list.
     pub said: String,
 }
@@ -54,6 +57,7 @@ impl Garage {
             career,
             rows,
             selected: 0,
+            setting: 0,
             said: String::new(),
         }
     }
@@ -95,6 +99,43 @@ impl Garage {
         // The car stays selected where it moved (an offer bought joins the owned).
         if let Some(i) = self.rows.iter().position(|r| r.car() == row.car()) {
             self.selected = i;
+        }
+        said = said.to_ascii_uppercase();
+        self.said.clone_from(&said);
+        said
+    }
+
+    /// The next exhaust setting, round to the first after the last.
+    pub fn next_setting(&mut self) {
+        self.setting = (self.setting + 1) % Exhaust::NAMES.len();
+    }
+
+    /// Steps the selected owned car's exhaust setting `by`; saved. Returns what
+    /// happened, also kept in `said`; nothing on an offer or at either end.
+    pub fn adjust(&mut self, by: i32) -> String {
+        let Some(Row::Owned { car, .. }) = self.rows.get(self.selected).cloned() else {
+            return String::new();
+        };
+        let c = &mut self.career;
+        let mut e = c.save.exhaust(&car);
+        let before = e;
+        e.step(self.setting, by);
+        if e == before {
+            return String::new();
+        }
+        let mut said = format!(
+            "{} {} {}",
+            title(&car),
+            Exhaust::NAMES[self.setting],
+            e.steps[self.setting]
+        );
+        match c.save.set_exhaust(&car, e) {
+            Ok(()) => {
+                if let Some(err) = c.keep() {
+                    said += &format!("; {err}");
+                }
+            }
+            Err(err) => said = err,
         }
         said = said.to_ascii_uppercase();
         self.said.clone_from(&said);
@@ -148,8 +189,20 @@ impl Garage {
             out.push(label(text, right, y, size * 0.8, Align::Right));
             y += line;
         }
+        if let Some(Row::Owned { car, .. }) = self.rows.get(self.selected) {
+            let e = self.career.save.exhaust(car);
+            let settings: Vec<String> = (Exhaust::NAMES.iter().enumerate())
+                .map(|(k, name)| {
+                    let mark = if k == self.setting { ">" } else { "" };
+                    format!("{mark}{name} {}", e.steps[k])
+                })
+                .collect();
+            let text = format!("EXHAUST  {}", settings.join("  "));
+            out.push(label(text, left, y, size * 0.8, Align::Left));
+            y += line;
+        }
         let what = match self.rows.get(self.selected) {
-            Some(Row::Owned { .. }) => "UP/DOWN  ENTER: DRIVE NEXT",
+            Some(Row::Owned { .. }) => "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST",
             Some(Row::Offer { unlocks_at, .. }) if *unlocks_at > level => "UP/DOWN  LOCKED",
             Some(Row::Offer { .. }) => "UP/DOWN  ENTER: BUY",
             None => "",
@@ -297,7 +350,8 @@ mod tests {
             "$12,000",
             "  FORD MUSTANG 1965",
             "LV 2  $23,500",
-            "UP/DOWN  ENTER: DRIVE NEXT",
+            "EXHAUST  >OVERRUN 0  TIMBRE 0  TONE 0  RESONANCE 0",
+            "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST",
         ];
         assert_eq!(texts, want);
         // Everything is on the frame and in ASCII, which the font has.
@@ -379,6 +433,37 @@ mod tests {
         let (loaded, kept, _) = crate::career::load(&path, || panic!("should read"));
         assert!(kept);
         assert_eq!(loaded.car(), "car_porsche_991turbos_2018_icon");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_exhaust_is_stepped_on_an_owned_car_and_saved() {
+        let dir = std::env::temp_dir().join(format!("nfsh-garage-ex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("career.txt");
+        let mut g = garage(Some(path.clone()));
+        assert_eq!(g.adjust(-1), "", "already stock");
+        assert_eq!(g.adjust(1), "NISSAN GTR 2017 OVERRUN 1");
+        g.adjust(1);
+        g.next_setting();
+        g.next_setting();
+        assert_eq!(g.adjust(1), "NISSAN GTR 2017 TONE 1");
+        let texts: Vec<String> = (g.labels(1280.0, 720.0).into_iter())
+            .map(|l| l.text)
+            .collect();
+        assert!(
+            texts.contains(&"EXHAUST  OVERRUN 2  TIMBRE 0  >TONE 1  RESONANCE 0".to_string()),
+            "{texts:?}"
+        );
+        let (loaded, _, _) = crate::career::load(&path, || panic!("should read"));
+        assert_eq!(loaded.exhaust("car_nissan_gtr_2017").steps, [2, 0, 1, 0]);
+        // Round from the last setting to the first; an offer has no exhaust.
+        g.next_setting();
+        g.next_setting();
+        assert_eq!(g.setting, 0);
+        g.selected = 1;
+        assert_eq!(g.adjust(1), "");
+        assert!(!(g.labels(1280.0, 720.0).iter()).any(|l| l.text.starts_with("EXHAUST")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -279,13 +279,6 @@ impl Engine {
 
     /// Sets Heat's exhaust customisation, 0 (stock, no pops) to 1: how often the car
     /// pops and backfires, and how loud.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "set by the garage's exhaust customisation, to come"
-        )
-    )]
     pub fn set_overrun(&mut self, custom: f32) {
         self.shots.custom = if custom.is_finite() {
             custom.clamp(0.0, 1.0)
@@ -560,6 +553,7 @@ mod tests {
             ],
             decel: [None, None, None],
             fades: vec![fade(0.0, 0.5), fade(0.5, 1.0), fade(1.0, 2.0)],
+            tier: 0.125,
             control: 0.125,
         };
         let sound = EngineSound {
@@ -604,7 +598,7 @@ mod tests {
             return;
         };
         let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
-        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
+        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR, 0.0).unwrap();
         let mut e = Engine::new(sound, 1000.0, 7350.0, 48_000);
         let cycle = |s: &[f32], rpm: f32| {
             let expect = 120.0 * 48_000.0 / rpm;
@@ -640,7 +634,7 @@ mod tests {
             return;
         };
         let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
-        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
+        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR, 0.0).unwrap();
         let pedals: Vec<Pedal> = sound.layers.iter().map(|l| l.1).collect();
         let names: Vec<String> = sound.layers.iter().map(|l| l.0.clone()).collect();
         let mut e = Engine::new(sound, 1100.0, 7350.0, 48_000);
@@ -690,7 +684,7 @@ mod tests {
             return;
         };
         let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
-        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR).unwrap();
+        let sound = EngineSound::read(&store, frostbite::vehicle::DEFAULT_CAR, 0.0).unwrap();
         let mut e = Engine::new(sound, 1100.0, 7350.0, 48_000);
         let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
         let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
