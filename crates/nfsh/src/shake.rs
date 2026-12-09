@@ -77,7 +77,7 @@ impl Shake {
     pub fn aim(&self, camera: &mut Camera, distance: f32) {
         let [right, up, _] = self.offset();
         if distance > 0.0 {
-            camera.yaw = (camera.yaw + right.atan2(distance).to_degrees()).rem_euclid(360.0);
+            camera.yaw = (camera.yaw - right.atan2(distance).to_degrees()).rem_euclid(360.0);
             camera.pitch += up.atan2(distance).to_degrees();
         }
     }
@@ -204,7 +204,7 @@ mod tests {
         }
         let [right, up, _] = s.offset();
         s.aim(&mut camera, 7.4);
-        assert!((camera.yaw - 10.0 - right.atan2(7.4).to_degrees()).abs() < 1e-4);
+        assert!((camera.yaw - 10.0 + right.atan2(7.4).to_degrees()).abs() < 1e-4);
         assert!((camera.pitch + 10.0 - up.atan2(7.4).to_degrees()).abs() < 1e-4);
         // At most 0.2 m at 7.4 m: under 2 degrees.
         assert!((camera.yaw - 10.0).abs() < 2.0 && (camera.pitch + 10.0).abs() < 2.0);

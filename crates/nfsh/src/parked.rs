@@ -107,7 +107,7 @@ impl Parked {
             let Some(mut local) = cull::local_bounds(scene, instance) else {
                 continue;
             };
-            // From the mesh's space to the car's, +x its right (see `drawn`).
+            // From the mesh's space to the car's, +x its right (see `Car::transform`).
             local = [
                 [-local[1][0], local[0][1], local[0][2]],
                 [-local[0][0], local[1][1], local[1][2]],

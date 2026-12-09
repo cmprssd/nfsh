@@ -1658,20 +1658,15 @@ pub(crate) fn dressed(
 }
 
 /// Which of [`Car::travel`]'s corners `wheel` is at: front left, front right, rear
-/// left, rear right; a car mesh's +x is its left (see [`drawn`]).
+/// left, rear right; a car mesh's +x is its left (see [`Car::transform`]).
 fn corner(wheel: &Wheel) -> usize {
     let axle = if wheel.front { 0 } else { 2 };
     axle + usize::from(wheel.centre[0] < 0.0)
 }
 
-/// Where a car's meshes are drawn: [`Car::transform`] raised `ride` metres, mirrored
-/// in x, for a car mesh's +x is the car's left (the Crown Vic's steering wheel is at
-/// +x, its livery's lettering reads right this way round). The renderer culls no
-/// faces and turns normals back under a mirroring transform.
+/// Where a car's meshes are drawn: [`Car::transform`] raised `ride` metres.
 pub(crate) fn drawn(car: &Car, ride: f32) -> Transform {
-    let mut t = raised(car.transform(), ride);
-    t.right = t.right.map(|v| -v);
-    t
+    raised(car.transform(), ride)
 }
 
 /// `t` moved `ride` metres along its up.
@@ -1680,7 +1675,7 @@ fn raised(mut t: Transform, ride: f32) -> Transform {
     t
 }
 
-/// Where `part` is in the car mesh's space (+x the car's left, see [`drawn`]): a
+/// Where `part` is in the car mesh's space (+x the car's left, see [`Car::transform`]): a
 /// wheel's part turned `spin` (radians, by wheel) about the axle if it spins, then
 /// `steer` degrees about up if its wheel is a front one (positive towards the car's
 /// right, as [`Car::steer`]), at its wheel's centre; any other part where it is fitted.
@@ -1731,7 +1726,7 @@ pub struct Car {
     /// How far each wheel's spring is compressed past where it stands at rest,
     /// metres (negative extended), front left, front right, rear left, rear right.
     pub travel: [f32; 4],
-    /// Degrees from +z towards +x, as the camera's yaw.
+    /// Degrees from +z towards +x, as the camera's yaw: it falls turning right.
     pub heading: f32,
     /// Its velocity along the heading, in m/s; negative in reverse.
     pub speed: f32,
@@ -1852,7 +1847,7 @@ impl Car {
     /// The car's forward and right directions on the level.
     pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
         let (s, c) = self.heading.to_radians().sin_cos();
-        ([s, 0.0, c], [c, 0.0, -s])
+        ([s, 0.0, c], [-c, 0.0, s])
     }
 
     /// Moves the car `dt` seconds (best [`TICK`]) with `input` held, as a rigid body
@@ -1930,7 +1925,8 @@ impl Car {
         let m = h.mass;
         let mph = u.abs() / MPH;
         let wheels = Wheels::of(h, mph);
-        let omega = self.yaw_rate.to_radians();
+        // Here, turning right is positive: the heading falls.
+        let omega = -self.yaw_rate.to_radians();
         let (mut force, mut torque) = ([0.0f32; 2], 0.0f32);
         for k in 0..4 {
             let axle = k / 2;
@@ -2005,7 +2001,7 @@ impl Car {
         let next_u = u + self.accel[0] * dt;
         let next_w = self.slide + self.accel[1] * dt;
         let v = [0, 2].map(|k| forward[k] * next_u + right[k] * next_w);
-        self.yaw_rate = omega.to_degrees();
+        self.yaw_rate = -omega.to_degrees();
         self.heading = (self.heading + self.yaw_rate * dt).rem_euclid(360.0);
         let (forward, right) = self.axes();
         let mut speed = v[0] * forward[0] + v[1] * forward[2];
@@ -2221,17 +2217,18 @@ impl Car {
     }
 
     /// Where the drawn car is: at its position, facing its heading, pitched and
-    /// rolled as its body is.
+    /// rolled as its body is. A car mesh's +x is the car's left (the Crown Vic's
+    /// steering wheel is at +x), so the transform's x axis runs there.
     pub fn transform(&self) -> Transform {
         let (forward, right) = self.axes();
         let (sp, cp) = self.pitch.sin_cos();
         let (sr, cr) = self.roll.sin_cos();
         let f = normalize([forward[0] * cp, sp, forward[2] * cp]);
         let r = normalize([right[0] * cr, sr, right[2] * cr]);
-        let up = normalize(cross(f, r));
-        let right = cross(up, f);
+        let up = normalize(cross(r, f));
+        let left = cross(up, f);
         Transform {
-            right,
+            right: left,
             up,
             forward: f,
             trans: self.position,
@@ -2242,7 +2239,7 @@ impl Car {
     /// swung `orbit` degrees round it, looking that much to the right of its heading
     /// (90: from its left side).
     pub fn chase(&self, camera: &mut Camera, orbit: f32) {
-        let yaw = self.heading + orbit;
+        let yaw = self.heading - orbit;
         let (s, c) = yaw.to_radians().sin_cos();
         let [x, y, z] = self.position;
         camera.origin = [x - s * CHASE_BACK, y + CHASE_UP, z - c * CHASE_BACK];
@@ -3035,18 +3032,46 @@ pub(crate) mod tests {
             run(&mut car, held(false, false, !right, right), 1.0);
             (car.heading + 180.0).rem_euclid(360.0) - 180.0
         };
-        // Right is towards +x: the heading grows.
-        assert!(turned(10.0, true) > 0.0 && turned(10.0, false) < 0.0);
+        // Right is towards -x: the heading falls.
+        assert!(turned(10.0, true) < 0.0 && turned(10.0, false) > 0.0);
         // At rest it doesn't turn; the yaw rate peaks at moderate speed and the lock
         // closes at high speed, so the turning circle widens with speed.
         assert_eq!(turned(0.0, true), 0.0);
-        let radius = |v: f32| v / turned(v, true).to_radians();
+        let radius = |v: f32| v / turned(v, false).to_radians();
         assert!(radius(40.0) > radius(10.0));
         // Released, the wheels come back straight.
         let mut car = Car::new([0.0; 3], 0.0);
         run(&mut car, held(false, false, false, true), 1.0);
         run(&mut car, Input::default(), 1.0);
         assert_eq!(car.steer, 0.0);
+    }
+
+    /// Held right, the car goes to the right of the screen, and its drawn left side
+    /// (a mesh's +x) is on the left of it; a swung camera sees its left side.
+    #[test]
+    fn steering_right_goes_right_on_screen() {
+        let start = Car::new([100.0, 5.0, -40.0], 30.0);
+        let mut camera = Camera::new([0.0; 3], 0.0, 0.0, 1280, 720);
+        start.chase(&mut camera, 0.0);
+        let across = |c: &Camera, p: [f32; 3]| c.project(p).unwrap().0 - 640.0;
+        assert!(across(&camera, start.position).abs() < 0.1);
+        for (steer, side) in [(1.0, 1.0), (-1.0, -1.0)] {
+            let mut car = start;
+            car.speed = 10.0;
+            let input = Input {
+                steer,
+                ..Input::default()
+            };
+            run(&mut car, input, 1.0);
+            let x = across(&camera, car.position);
+            assert!(x * side > 20.0, "steer {steer}: {x} px");
+        }
+        let left = start.transform().apply([0.9, 0.0, 0.0]);
+        assert!(across(&camera, left) < -50.0);
+        // From its left side, its nose is to the left.
+        start.chase(&mut camera, 90.0);
+        let nose = start.transform().apply([0.0, 0.0, 2.0]);
+        assert!(across(&camera, nose) < -50.0);
     }
 
     /// The most sideways acceleration (in g) and slide angle
@@ -3076,12 +3101,16 @@ pub(crate) mod tests {
         let (g, slide, car) = corner(25.0, right, 2.0);
         assert!(g > 1.0 && g < 2.3, "{g}");
         assert!(slide < 10.0, "{slide}");
-        assert!(car.heading > 30.0 && car.heading < 180.0, "{}", car.heading);
-        assert!(car.position[0] > 0.0);
+        assert!(
+            car.heading > 180.0 && car.heading < 330.0,
+            "{}",
+            car.heading
+        );
+        assert!(car.position[0] < 0.0);
         // At 60 m/s the lock closes to 7.6°: still within the tyres, still stable.
         let (g, slide, car) = corner(60.0, right, 2.0);
         assert!(g > 1.0 && g < 2.3 && slide < 10.0, "{g} {slide}");
-        assert!(car.yaw_rate > 0.0);
+        assert!(car.yaw_rate < 0.0);
         // Left is the mirror.
         let left = Input {
             steer: -1.0,
@@ -3100,7 +3129,7 @@ pub(crate) mod tests {
         let h = gtr();
         let car = Car::new([10.0, 0.0, 20.0], 0.0);
         let w = car.wheel_points(&h);
-        assert!(w[0][0] < 10.0 && w[1][0] > 10.0 && w[0][1] > 20.0 && w[2][1] < 20.0);
+        assert!(w[0][0] > 10.0 && w[1][0] < 10.0 && w[0][1] > 20.0 && w[2][1] < 20.0);
         // Cornering on four rims: the rims' 0.3 of the tyres' grip across holds it to
         // well under the whole tyres' g, and it slides.
         let right = Input {
@@ -3313,9 +3342,9 @@ pub(crate) mod tests {
                 },
                 1.0,
             );
-            car.heading
+            360.0 - car.heading
         };
-        assert!(heading(0.5) > 0.0 && heading(0.5) < heading(1.0));
+        assert!(heading(0.5) > 0.0 && heading(0.5) < heading(1.0) && heading(1.0) < 180.0);
     }
 
     /// A scene of one placed quad, 20 m square, rising 1 m along +z, at height 5.
@@ -3772,7 +3801,7 @@ pub(crate) mod tests {
         a.speed = 15.0;
         assert!(!meet(&mut a, &mut b, 0.5));
         assert!(b.yaw_rate.abs() > 5.0, "{}", b.yaw_rate);
-        assert!(b.slide > 1.0, "{}", b.slide);
+        assert!(b.slide < -1.0, "{}", b.slide);
     }
 
     /// Each escalation tag drives its own car: the Charger's and killswitch tags the
@@ -3888,7 +3917,7 @@ pub(crate) mod tests {
         assert!(car.blow.wall > 0.5, "{:?}", car.blow);
         assert!((5.0..25.0).contains(&car.blow.scrape), "{:?}", car.blow);
         // Held against it by the steering, it scrapes on, tick after tick.
-        let press = Input::keys(true, false, true, false);
+        let press = Input::keys(true, false, false, true);
         let mut touches = 0;
         for _ in 0..60 {
             car.blow = Blows::default();
@@ -4121,16 +4150,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_car_mesh_is_drawn_with_its_plus_x_on_the_left() {
-        // Facing +z, the car's right is the world's +x: the mesh's +x goes to -x.
+        // Facing +z, the car's left is the world's +x, where the mesh's +x goes.
         let mut car = Car::new([0.0; 3], 0.0);
         let (_, right) = car.axes();
         let t = drawn(&car, 0.0);
-        assert!(
-            close(t.right, right.map(|v| -v)),
-            "{:?} {:?}",
-            t.right,
-            right
-        );
+        assert!(close(right, [-1.0, 0.0, 0.0]), "{right:?}");
+        assert!(close(t.right, [1.0, 0.0, 0.0]), "{:?}", t.right);
         // The GT-R's wheel at +x is its front left, the one at -x its rear right.
         assert_eq!(
             (super::corner(&WHEELS[0]), super::corner(&WHEELS[1])),
@@ -4440,20 +4465,20 @@ pub(crate) mod tests {
             districts: vec![square(7, Kind::District, [0.0, 0.0], 1000.0)],
             locations: vec![square(9, Kind::Location, [400.0, 400.0], 200.0)],
         }));
-        // Heading 0 is east (+z).
+        // Heading 0 is south (+z).
         let at = Place {
-            direction: frostbite::cop_radio::EAST,
+            direction: frostbite::cop_radio::SOUTH,
             district: 7,
             location: 9,
             vehicle: 0x8000_0041,
         };
         assert_eq!(cops.place(), at);
-        // Backing up while facing south (+x): going north, outside the location.
+        // Backing up while facing east (+x): going west, outside the location.
         player.car = Car::new([800.0, 0.0, 100.0], 90.0);
         player.car.speed = -3.0;
         cops.player = Some(player.car);
         let backing = Place {
-            direction: frostbite::cop_radio::NORTH,
+            direction: frostbite::cop_radio::WEST,
             district: 7,
             location: 0,
             vehicle: 0x8000_0041,

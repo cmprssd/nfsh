@@ -4861,3 +4861,40 @@ type table found them. Nothing is derived from the road meshes.
 Checked by a store test: the counts, the curves meeting their nodes and each other, the
 lanes at their offsets, and every way on starting within 0.1 m of where its lane ends.
 No change to what nfsh shows, so no release.
+
+## 2026-12-09: The world right-handed (decided by Claude, pending review)
+
+nfsh took Heat's space as left-handed, so it drew Palm City mirrored ("Heat's road
+lanes"). It is right-handed: y up, and looking along +z, +x is on the left.
+
+- **Fixed at the camera, bearings kept.** `Camera::axes` gives the right as -x at yaw 0.
+  Yaw and heading stay degrees from +z towards +x, the direction Heat's `SunRotationX`
+  and our recorded paths and bench views use, so each still looks where it did; a bearing
+  now falls turning right. Reversing the angle instead would have changed every path,
+  view and sun for nothing. No mesh, normal or tangent is touched: the renderer culls no
+  faces and turns the triangles' normals to the eye.
+- **A car needs no mirror of its own.** `Car::axes` gives the true right, and
+  `Car::transform` is a plain turn whose +x is the car's left, as its mesh has it. The
+  tyres' physics is unchanged, turning right positive within `Car::step` and the heading
+  falling by it. The same goes for the helicopter. A roadblock prop seen as a car
+  (`as_car`) turns its box's middle over, its +x being that car's left.
+- **The sky's panorama runs to the right** (u = `PanoramicRotation` less the bearing):
+  the glow of both suns fits that better, 0.010 to 0.030 and 0.500 to 0.506 against the
+  suns' 0.015 and 0.507 (with the bearing: 0.985 and 0.493). This settles the direction
+  the 2026-11-15 entry on the sky left open.
+- **The radio's compass is the freeway signs'**: north -z, east +x (FORMATS "Where the
+  radio says the player is"). The signs also show the handedness by themselves: "north,
+  left" stands where traffic drives +x, and -z is on the left there in a right-handed
+  space only. The earlier compass came from the districts' names alone.
+- **Heat's own camera agrees**: its matrix, read in the running game as "left, up, back",
+  is the usual right, up, back of a right-handed space (`nfsh camera`).
+- **Found: the direction signs' lettering isn't drawn**, only their green panels; left
+  for later. Sounds have no left or right yet, so nothing changes there.
+
+Checked: unit tests (steering right goes right on screen and a car's +x is on its left
+there, the axes and the projection, the panorama's halves left and right, the compass, a
+spike strip under the left tyres, a cop steering to a target on its left). Headless shots:
+the speedway pylon's "GAS" and "LAP" boards read right (`track-low`); the Crown Vic in its
+livery (a local patch, not committed) reads "POLICE" on both sides; two freeway signs
+stand on the right of their road, facing the traffic that comes up to them. Not driven
+live (no window opened unattended).

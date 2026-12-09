@@ -522,7 +522,8 @@ fn as_car(p: &Prop) -> (Car, Body) {
     let heading = t.forward[0].atan2(t.forward[2]).to_degrees();
     let [lo, hi] = p.local;
     let body = Body {
-        centre: [(lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0],
+        // The prop's +x is the car's left.
+        centre: [-(lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0],
         half: [(hi[0] - lo[0]) / 2.0, (hi[2] - lo[2]) / 2.0].map(|v| v.max(0.05)),
         bottom: lo[1],
         top: hi[1].max(lo[1] + 0.1),
@@ -732,10 +733,10 @@ mod tests {
     }
 
     /// A spike strip across the left half of the road at z = 100: 3 m wide (x from
-    /// -3 to 0), 0.6 m deep.
+    /// 0 to 3), 0.6 m deep.
     fn strip() -> Prop {
         Prop {
-            local: [[-3.0, 0.0, -0.3], [0.0, 0.28, 0.3]],
+            local: [[0.0, 0.0, -0.3], [3.0, 0.28, 0.3]],
             solid: false,
             spikes: true,
             ..barrier()
@@ -751,7 +752,7 @@ mod tests {
         assert_eq!(r.spots[0].state, State::Raised);
         let h = crate::drive::tests::gtr();
         // The car straddling the strip's edge, its front axle on the strip: only the
-        // front left tyre (at x = -half track) is over it.
+        // front left tyre (at x = half track) is over it.
         let front = car.wheel_points(&h)[0][1] - car.position[2];
         car.position = [0.0, 0.0, 100.0 - front];
         car.speed = 20.0;
@@ -772,7 +773,7 @@ mod tests {
         assert_eq!(car.burst.map(|b| b > 0.0), [true, false, true, false]);
         assert_eq!((r.burst, r.hits), (2, 1));
         // Beside it, the right side's tyres are never touched.
-        let mut beside = Car::new([4.0, 0.0, 100.0], 0.0);
+        let mut beside = Car::new([-4.0, 0.0, 100.0], 0.0);
         tick(&mut r, &mut beside, 1, true);
         assert_eq!(beside.burst, [0.0; 4]);
     }

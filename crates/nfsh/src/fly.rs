@@ -43,9 +43,9 @@ pub fn fly(camera: &mut Camera, keys: Keys, dt: f32) {
 }
 
 /// Turns the camera by a mouse movement in counts (x right, y down): right turns
-/// right, down looks down; pitch stops short of straight up and down.
+/// right (the yaw falls), down looks down; pitch stops short of straight up and down.
 pub fn look(camera: &mut Camera, dx: f64, dy: f64) {
-    camera.yaw = (camera.yaw + dx as f32 * DEGREES_PER_COUNT).rem_euclid(360.0);
+    camera.yaw = (camera.yaw - dx as f32 * DEGREES_PER_COUNT).rem_euclid(360.0);
     camera.pitch = (camera.pitch - dy as f32 * DEGREES_PER_COUNT).clamp(-89.0, 89.0);
 }
 
@@ -69,10 +69,10 @@ mod tests {
         let mut c = Camera::new([0.0; 3], 90.0, 0.0, 1280, 720);
         fly(&mut c, held(|k| k.forward = true), 1.0);
         assert_eq!(rounded(c.origin), [25.0, 0.0, 0.0]);
-        // Strafing right from facing +z goes +x.
+        // Strafing right from facing +z goes -x.
         let mut c = Camera::new([0.0; 3], 0.0, 0.0, 1280, 720);
         fly(&mut c, held(|k| k.right = true), 1.0);
-        assert_eq!(rounded(c.origin), [25.0, 0.0, 0.0]);
+        assert_eq!(rounded(c.origin), [-25.0, 0.0, 0.0]);
         // Looking straight down, forward goes down.
         let mut c = Camera::new([0.0; 3], 0.0, -89.0, 1280, 720);
         fly(&mut c, held(|k| k.forward = true), 0.5);
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn mouse_turns_and_stops_short_of_vertical() {
         let mut c = Camera::new([0.0; 3], 10.0, 0.0, 1280, 720);
-        look(&mut c, -200.0, 100.0);
+        look(&mut c, 200.0, 100.0);
         assert_eq!((c.yaw.round(), c.pitch.round()), (350.0, -10.0));
         look(&mut c, 0.0, -10_000.0);
         assert_eq!(c.pitch, 89.0);

@@ -1,15 +1,15 @@
 //! The view: a position and two angles in Frostbite's world space, mapped to Vulkan
 //! clip space with reversed, infinite depth.
 //!
-//! World space is Frostbite's: y up, and at yaw 0 the camera looks along +z with +x
-//! on its right (left-handed, like `Transform`'s right, up, forward).
+//! World space is Frostbite's: y up and right-handed, so at yaw 0 the camera looks
+//! along +z with +x on its left (DECISIONS "The world right-handed").
 
 pub type Vec3 = [f32; 3];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub origin: Vec3,
-    /// Turning right, in degrees, from +z towards +x.
+    /// The bearing it looks along, in degrees from +z towards +x: it grows turning left.
     pub yaw: f32,
     /// Looking up, in degrees, between -89 and 89.
     pub pitch: f32,
@@ -52,12 +52,12 @@ impl Camera {
         let (sy, cy) = self.yaw.to_radians().sin_cos();
         let (sp, cp) = self.pitch.to_radians().sin_cos();
         let forward = [cp * sy, sp, cp * cy];
-        let right = [cy, 0.0, -sy];
-        // forward × right, which is up in a left-handed space.
+        // forward × up on the level; then right × forward, up in a right-handed space.
+        let right = [-cy, 0.0, sy];
         let up = [
-            forward[1] * right[2] - forward[2] * right[1],
-            forward[2] * right[0] - forward[0] * right[2],
-            forward[0] * right[1] - forward[1] * right[0],
+            right[1] * forward[2] - right[2] * forward[1],
+            right[2] * forward[0] - right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
         ];
         [forward, right, up]
     }
@@ -116,11 +116,11 @@ mod tests {
     #[test]
     fn axes_follow_frostbite() {
         let [f, r, u] = Camera::new([0.0; 3], 0.0, 0.0, 640, 480).axes();
-        assert_eq!((f, r), ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        assert_eq!((f, r), ([0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]));
         assert!(close(u[1], 1.0));
-        // Yaw 90 turns right, to +x; its right is then -z.
+        // Yaw 90 turns left, to +x; its right is then +z.
         let [f, r, _] = Camera::new([0.0; 3], 90.0, 0.0, 640, 480).axes();
-        assert!(close(f[0], 1.0) && close(f[2], 0.0) && close(r[2], -1.0));
+        assert!(close(f[0], 1.0) && close(f[2], 0.0) && close(r[2], 1.0));
         // Positive pitch looks up.
         let [f, _, u] = Camera::new([0.0; 3], 0.0, 30.0, 640, 480).axes();
         assert!(close(f[1], 0.5) && u[2] < 0.0);
@@ -132,11 +132,11 @@ mod tests {
         // Straight ahead: the centre, depth near / distance.
         let (x, y, z) = c.project([0.0, 0.0, 10.0]).unwrap();
         assert!(close(x, 640.0) && close(y, 360.0) && close(z, 0.01));
-        // At the top edge of the vertical field of view: y = 0; right is +x.
+        // At the top edge of the vertical field of view: y = 0; right is -x.
         let t = (27.5f32).to_radians().tan();
         let (x, y, _) = c.project([0.0, 10.0 * t, 10.0]).unwrap();
         assert!(close(x, 640.0) && close(y, 0.0));
-        let (x, _, _) = c.project([10.0 * t * 1280.0 / 720.0, 0.0, 10.0]).unwrap();
+        let (x, _, _) = c.project([-10.0 * t * 1280.0 / 720.0, 0.0, 10.0]).unwrap();
         assert!(close(x, 1280.0));
         // Behind the camera: not on screen.
         assert!(c.project([0.0, 0.0, -1.0]).is_none());

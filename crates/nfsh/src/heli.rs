@@ -311,11 +311,10 @@ impl Helicopter {
     /// Its forward and right, flat, as [`Car::axes`].
     pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
         let (s, c) = self.heading.to_radians().sin_cos();
-        ([s, 0.0, c], [c, 0.0, -s])
+        ([s, 0.0, c], [-c, 0.0, s])
     }
 
-    /// Where its mesh is drawn: level, at its heading, mirrored in x as a car's (a
-    /// vehicle mesh's +x is its left).
+    /// Where its mesh is drawn: level, at its heading (a vehicle mesh's +x is its left).
     pub fn transform(&self) -> Transform {
         let (forward, right) = self.axes();
         Transform {
@@ -606,14 +605,14 @@ mod tests {
     }
 
     #[test]
-    fn its_mesh_is_drawn_mirrored_and_level_at_its_heading() {
+    fn its_mesh_is_drawn_level_at_its_heading_its_plus_x_on_the_left() {
         let mut h = Helicopter::bare();
         h.heading = 90.0;
         h.position = [1.0, 2.0, 3.0];
         let t = h.transform();
         assert!((t.forward[0] - 1.0).abs() < 1e-5);
         assert_eq!(t.up, [0.0, 1.0, 0.0]);
-        assert!((t.right[2] - 1.0).abs() < 1e-5, "mirrored: {:?}", t.right);
+        assert!((t.right[2] + 1.0).abs() < 1e-5, "{:?}", t.right);
         assert_eq!(t.trans, [1.0, 2.0, 3.0]);
     }
 }

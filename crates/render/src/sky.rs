@@ -40,7 +40,8 @@ struct Push {
 pub struct Look {
     /// The textures' values to exposed light: `LuminanceScale` × the exposure.
     pub scale: f32,
-    /// The bearing of the panorama's left edge, in turns.
+    /// The bearing of the panorama's left edge, in turns; the panorama runs against the
+    /// bearing, to the right.
     pub rotation: f32,
     /// The part of the panorama over the dome: left and zenith, right and horizon.
     pub uv: [f32; 4],

@@ -151,7 +151,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   dresses the day as Heat does instead, one of midday, low sun and overcast held 120
   minutes each, picked at random from SEED; --no-sky leaves the
   sky out (black, its textures not loaded); --camera starts at the
-  point X,Y,Z turned YAW degrees from +z towards +x and PITCH up, rather than above
+  point X,Y,Z turned YAW degrees from +z towards +x (to the left) and PITCH up, rather than above
   the zone. --path flies the camera path in FILE (lines of T X Y Z YAW PITCH, time
   in seconds) and closes at its end, printing the time to the first frame and the
   frame times along it (mean, median, p99, 1% low, max); --headless draws that path

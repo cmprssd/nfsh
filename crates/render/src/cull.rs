@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(place(&unit, &wide), [[-2.0, -2.0, -3.0], [2.0, 2.0, 3.0]]);
     }
 
-    /// At the origin looking along +z (+x on its right), 55° tall, 16:9.
+    /// At the origin looking along +z (+x on its left), 55° tall, 16:9.
     fn camera() -> Camera {
         Camera::new([0.0; 3], 0.0, 0.0, 1280, 720)
     }
@@ -222,7 +222,7 @@ mod tests {
         assert!(!f.sees(&cube([100.0, 0.0, 10.0])));
         assert!(!f.sees(&cube([-100.0, 0.0, 10.0])));
         assert!(!f.sees(&cube([0.0, 100.0, 10.0])));
-        // Just inside the right edge: 16:9 at 55° tall sees x up to 0.93 z.
+        // Just inside the left edge: 16:9 at 55° tall sees x up to 0.93 z.
         assert!(f.sees(&cube([9.0, 0.0, 10.0])));
         assert!(f.sees(&cube([0.0; 3])));
         // A box that can't be read is drawn.

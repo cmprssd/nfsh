@@ -22,19 +22,18 @@ use std::fmt::Write as _;
 /// A 4x4 matrix as it sits in memory: `m[row][column]`, rows 16 bytes apart.
 pub type Matrix = [[f32; 4]; 4];
 
-/// How a camera matrix is stored. Frostbite's world space is y up and left-handed,
-/// its transforms rows of right, up, forward and position (`render::camera`). The
-/// game's camera matrix is that transform turned half a turn about up: rows left, up,
-/// back and position, so the camera looks down its -z (measured in Heat 2026-11-12:
+/// How a camera matrix is stored. Frostbite's world space is y up and
+/// right-handed (`render::camera`). The game's camera matrix is rows of right, up, back
+/// and position, so the camera looks down its -z (measured in Heat 2026-11-12:
 /// cycling the chase, hood and bumper views moved the camera along -z, and -z pitched
 /// the chase view down at the car).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
-    /// The camera's transform: rows left, up, back, then its position.
+    /// The camera's transform: rows right, up, back, then its position.
     Transform,
     /// The view matrix for row vectors (`p * V`): the transform's inverse.
     View,
-    /// The transform transposed: columns left, up, back, position.
+    /// The transform transposed: columns right, up, back, position.
     TransformColumns,
     /// The view matrix for column vectors (`V * p`).
     ViewColumns,
@@ -613,12 +612,12 @@ mod tests {
     use super::*;
 
     /// The game's camera matrix at `p` looking along yaw/pitch as `render::Camera`
-    /// takes them: rows left, up, back and position.
+    /// takes them: rows right, up, back and position.
     fn transform(p: [f32; 3], yaw: f32, pitch: f32) -> Matrix {
         let c = nfsh_render::camera::Camera::new(p, yaw, pitch, 16, 9);
         let [f, r, u] = c.axes();
         [
-            [-r[0], -r[1], -r[2], 0.0],
+            [r[0], r[1], r[2], 0.0],
             [u[0], u[1], u[2], 0.0],
             [-f[0], -f[1], -f[2], 0.0],
             [p[0], p[1], p[2], 1.0],
