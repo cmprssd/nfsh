@@ -6,6 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.152.0] - 2026-12-09
+
+### Added
+
+- **More of the pursuit on the cops' radio**: the cops now call in the busting as it
+  starts and when the player gets away from it, each heat level up, a cop dropping
+  more than 150 m behind while another has the player, and every other wreck as a cop
+  taken out. A cop hit at 18 km/h or more says how: head on, on its side, rammed by
+  the player or ramming the player; and a cop whose health runs low says so, once.
+  These side calls keep 6 seconds apart.
+
+### Fixed
+
+- **Which way a blow is read**: a cop's blow was read with the contact turned the
+  wrong way round, so a player rear-ending a cop counted as the cop ramming the player
+  (and a head-on as a glancing blow). The damage each kind of blow does now matches
+  the hit.
+
 ## [0.151.0] - 2026-12-09
 
 ### Added

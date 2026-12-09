@@ -233,6 +233,11 @@ impl Pursuit {
         ))
     }
 
+    /// Whether the player is in the busting band now.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
     /// Whether the pursuit is over, busted or escaped.
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Busted | Phase::Escaped)

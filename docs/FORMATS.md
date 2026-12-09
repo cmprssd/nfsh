@@ -3077,6 +3077,19 @@ The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
   day and night lines), `PATROL_CAR_ARRIVED`, `PATROL_CAR_DISABLED` (a dispatch
   confirmation half the time), `HELICOPTER_DISPATCHED` (keyed by `lead_unit_ID`, 4
   values), `HELICOPTER_ARRIVES` and `HELICOPTER_DEPARTS` (one voice).
+- **The pursuit's later moments** (worked out 2026-12-09): `BUSTING` (`bbusting`),
+  `BUSTING_FAILED` (`bbusting_failed_p1`, then dispatch's
+  `bcontrol_busting_failed_generic` by `day_or_night`), `ESCALATION` (`bescalation`
+  through the loudhailer), the collisions `COLLISION_COP_HEAD_ON`, `_COP_SIDE`,
+  `_PLAYER_TO_COP_AGGRESSION` (each with dispatch's `bcollision_control_confirmation`
+  30 times in 130) and `_COP_TO_PLAYER_AGGRESSION`, `COLLISION_HEALTH_LOW_COP` (keyed
+  by the car alone): a unit's lines, by `patrol_car_ID` and `day_or_night`. `LOST_PC`
+  has three sentences, `blost_generic`, `blost_fall_behind_out` and `blost_take_out`;
+  the last two's banks add `lost_reason` (a plain int parameter, no enum names), one
+  value each: 1 for falling behind, 2 for taken out. Given 0, only the generic one is
+  found at its first level. `RAM_ATTEMPT_*`, `PIT_ATTEMPT_STARTED`,
+  `SIDE_SLAM_ATTEMPT_FINISHED` and the others are lines for cop tactics nfsh's cops
+  don't use; `BUSTING_FAILED_LOCATION_UPDATE_P2` names the place by tables.
 
 ## Day and night
 

@@ -415,6 +415,7 @@ impl Roadblocks {
             event: event(kind, moment),
             patrol_car,
             night,
+            lost_reason: 0,
         };
         crate::radio::queue(&mut self.calls, call);
     }
