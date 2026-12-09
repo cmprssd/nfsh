@@ -35,9 +35,14 @@ pub const TAKEN_OUT: u32 = 2;
 pub const DIRECTION: &str = "direction_of_travel";
 pub const DISTRICT: &str = "district_ID";
 pub const LOCATION: &str = "location_ID";
+/// The car's make, through a table of the cars' voice-over labels ([`Place::vehicle`]).
+pub const VEHICLE: &str = "vehicle_ID";
+/// The bits of a voice-over label's `NameHash` that `vehicle_ID` takes: its table holds
+/// the hashes with the top bit clear (FORMATS "The car the radio names").
+pub const VEHICLE_BITS: u32 = 0x7FFF_FFFF;
 /// Every key nfsh gives a value ([`values_at`]): a wave keyed through a table by any
-/// other (`road_ID`, `vehicle_ID`) isn't read.
-const GIVEN: [&str; 8] = [
+/// other (`road_ID`) isn't read.
+const GIVEN: [&str; 9] = [
     PATROL_CAR,
     LEAD_UNIT,
     DAY_OR_NIGHT,
@@ -46,6 +51,7 @@ const GIVEN: [&str; 8] = [
     DIRECTION,
     DISTRICT,
     LOCATION,
+    VEHICLE,
 ];
 /// `direction_of_travel`'s values, as its parameter description's enum names them.
 pub const NORTH: u32 = 1;
@@ -467,7 +473,7 @@ impl Radio {
             sentences.insert(event.clone(), list);
         }
         // Each wave's res, read before its lines: a sentence naming a wave keyed first
-        // through a table by a key nfsh gives no value (a street or a vehicle: not
+        // through a table by a key nfsh gives no value (a street: not
         // `GIVEN`) is left out, and its lines aren't read.
         let given = GIVEN.map(name_hash);
         let mut reses: HashMap<String, Option<Vec<u8>>> = HashMap::new();
@@ -603,12 +609,14 @@ fn localized(store: &Store, wave: &str, language: &str) -> String {
 }
 
 /// Where the player is, as the radio's place keys take it: heading ([`NORTH`] to
-/// [`WEST`]), district and location (their voice-over tags' `HashId`s); 0 for none.
+/// [`WEST`]), district and location (their voice-over tags' `HashId`s); and the car
+/// they drive, its voice-over label's `NameHash` (`vehicle::Car::voice`); 0 for none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Place {
     pub direction: u32,
     pub district: u32,
     pub location: u32,
+    pub vehicle: u32,
 }
 
 /// The values of the selection keys nfsh gives, by name hash, others 0: the patrol
@@ -636,10 +644,11 @@ pub fn values_at(
         name_hash(CITY),
         name_hash(LOST_REASON),
     );
-    let (direction, district, location) = (
+    let (direction, district, location, vehicle) = (
         name_hash(DIRECTION),
         name_hash(DISTRICT),
         name_hash(LOCATION),
+        name_hash(VEHICLE),
     );
     move |h| {
         if h == patrol || h == lead {
@@ -656,6 +665,8 @@ pub fn values_at(
             place.district
         } else if h == location {
             place.location
+        } else if h == vehicle {
+            place.vehicle & VEHICLE_BITS
         } else {
             0
         }
@@ -992,8 +1003,8 @@ mod tests {
         );
     }
 
-    /// The pursuit's events: their sentences read, those naming a street or a car left
-    /// out, every line decoded, each sayable by every car by night and day.
+    /// The pursuit's events: their sentences read, those naming a street left out,
+    /// every line decoded, each sayable by every car by night and day.
     #[test]
     fn reads_and_decodes_the_pursuit_lines_from_the_store() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
@@ -1014,10 +1025,10 @@ mod tests {
             "HELICOPTER_DEPARTS",
         ];
         let radio = Radio::read(&store, &events).unwrap();
-        // Of the 19 pursuit start sentences, those naming a street or the car's make
-        // are left out, and their lines not read: the two generic ones and eight
-        // naming the heading and the location or district are kept.
-        assert_eq!(radio.events["PURSUIT_START_GENERIC"].len(), 10);
+        // Every one of the 19 pursuit start sentences is kept: the two generic ones,
+        // eight naming the heading and the location or district, eight adding the
+        // car's make, and the night's naming the make alone.
+        assert_eq!(radio.events["PURSUIT_START_GENERIC"].len(), 19);
         assert_eq!(radio.events["SEARCH_STARTED"].len(), 9);
         // Every line is English's own, in `content/` itself.
         assert!(
@@ -1026,10 +1037,7 @@ mod tests {
             radio.banks.keys()
         );
         assert!(
-            !radio
-                .banks
-                .keys()
-                .any(|w| w.contains("street") || w.contains("vehicle")),
+            !radio.banks.keys().any(|w| w.contains("street")),
             "{:?}",
             radio.banks.keys()
         );
@@ -1071,9 +1079,10 @@ mod tests {
         let day = radio.sayable("PURSUIT_START_GENERIC", &values(1, false));
         assert!(day.iter().all(|s| !s.last().unwrap().ends_with("_night")));
         let bytes: usize = radio.banks.values().map(|b| b.chunk.len()).sum();
-        // About 46 MiB of compressed lines kept, the streets' and cars' unread.
+        // About 66 MiB of compressed lines kept (the cars' makes 23 of them), the
+        // streets' unread.
         eprintln!("pursuit lines: {bytes} bytes");
-        assert!(bytes < 64 << 20, "{bytes}");
+        assert!(bytes < 72 << 20, "{bytes}");
         // Car 1's night lines are found at the first level.
         let b = &radio.banks["audio/vo/cops/content/bbusted"];
         assert_eq!(b.lines(&values(1, true)).map(|(l, _)| l), Some(0));
@@ -1105,12 +1114,12 @@ mod tests {
                         "district" => Place {
                             direction,
                             district: p.tag,
-                            location: 0,
+                            ..Place::default()
                         },
                         _ => Place {
                             direction,
-                            district: 0,
                             location: p.tag,
+                            ..Place::default()
                         },
                     };
                     let half = if [EAST, WEST].contains(&direction) {
@@ -1179,6 +1188,70 @@ mod tests {
                 .sayable("BUSTING_FAILED_LOCATION_UPDATE_P2", &heading)
                 .is_empty()
         );
+    }
+
+    /// The start names the car's make: the cars' voice-over labels, read from their
+    /// vehicle partitions, through `vehicle_ID`'s table; by day after the heading and
+    /// place, by night alone. The career's BMW (`BMW_M3`) is in it; the GT-R
+    /// (`Nissan_GT_R`, unlike its Nismo) isn't and keeps the other sentences.
+    #[test]
+    fn names_the_cars_make_through_its_voice_over_label() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut entries = store.entries().unwrap();
+        let mut label = |car: &str| {
+            let name = format!("vehicles/player/{car}/{car}");
+            let data = entries.read(store.ebx(&name).unwrap().location).unwrap();
+            crate::vehicle::voice_label(&store, &Partition::parse(&data).unwrap())
+        };
+        let bmw = label("car_bmw_m3e30evo2_1988").unwrap();
+        let gtr = label("car_nissan_gtr_2017").unwrap();
+        assert_eq!((bmw, gtr), (2_641_076_732, 2_235_871_436));
+        let radio = Radio::read(&store, &["PURSUIT_START_GENERIC"]).unwrap();
+        let places = crate::places::Places::read(&store).unwrap();
+        let district = places.districts[0].tag;
+        let makes = |vehicle: u32, night: bool, district: u32| {
+            let place = Place {
+                direction: EAST,
+                district,
+                vehicle,
+                ..Place::default()
+            };
+            let v = values_at(1, night, 0, place);
+            let said = radio.sayable("PURSUIT_START_GENERIC", &v);
+            assert!(!said.is_empty());
+            let mut x = 0.3f32;
+            let mut roll = || {
+                x = (x + 0.37).fract();
+                x
+            };
+            radio
+                .say("PURSUIT_START_GENERIC", &v, &mut roll, &mut HashMap::new())
+                .unwrap();
+            (said.iter())
+                .filter(|s| s.iter().any(|w| w.contains("vehicle")))
+                .count()
+        };
+        assert!(makes(bmw, false, district) > 0, "the BMW's make by day");
+        assert_eq!(makes(bmw, false, 0), 0, "by day only after the place");
+        assert_eq!(makes(bmw, true, 0), 1, "by night alone");
+        for night in [false, true] {
+            assert_eq!(makes(gtr, night, district), 0, "the GT-R has no lines");
+            assert_eq!(makes(0, night, district), 0, "no car, no make");
+        }
+        // The bank's table is the labels' hashes with the top bit clear.
+        let bank = (radio.banks.iter())
+            .find(|(w, _)| w.ends_with("vpursuit_start_vehicle"))
+            .map(|(_, b)| b)
+            .unwrap();
+        let key = (bank.levels[0].keys.iter())
+            .find(|k| k.hash == name_hash(VEHICLE))
+            .unwrap();
+        assert_eq!(key.table.len(), 98);
+        assert!(key.index(bmw & VEHICLE_BITS).is_some() && key.index(gtr & VEHICLE_BITS).is_none());
     }
 
     /// The pursuit's later moments: busting, the busting run out, a heat level up, a

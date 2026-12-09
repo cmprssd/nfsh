@@ -194,6 +194,9 @@ pub struct Driving {
     /// The chase camera's shake on a burst tyre ([`Driving::chase`]): the driven car's
     /// alone, none for any other or with no shake read.
     pub shake: Option<crate::shake::Shake>,
+    /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
+    /// radio names its make by; 0 for none.
+    pub voice: u32,
 }
 
 /// The police cars chasing the driven car, each driven by [`pursuit::chase`], and the
@@ -240,6 +243,9 @@ pub struct Cops {
     pub places: Option<Box<Places>>,
     /// The player's car as the last tick met it.
     pub player: Option<Car>,
+    /// The player's car's voice-over label's `NameHash` ([`Driving::voice`]), its make
+    /// as the radio names it; 0 for none.
+    pub vehicle: u32,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -580,10 +586,12 @@ impl Driving {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
         };
+        cops.vehicle = self.voice;
         match Places::read(store) {
             Ok(p) => cops.places = Some(Box::new(p)),
             Err(e) => eprintln!("pursuit: no districts or locations for the radio ({e})"),
@@ -955,6 +963,7 @@ impl Driving {
             pacer: None,
             career: None,
             shake: None,
+            voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
         // of sight.
@@ -1172,16 +1181,22 @@ impl Cops {
     }
 
     /// Where the player is, as the radio names it: the heading they drive and the
-    /// district and location they are in ([`frostbite::places`]); none without them.
+    /// district and location they are in ([`frostbite::places`]), none without them;
+    /// and the car they drive.
     pub fn place(&self) -> Place {
+        let vehicle = self.vehicle;
         let (Some(places), Some(car)) = (&self.places, &self.player) else {
-            return Place::default();
+            return Place {
+                vehicle,
+                ..Place::default()
+            };
         };
         let [x, _, z] = car.position;
         Place {
             direction: places::direction(car.heading, car.speed < 0.0),
             district: places.district_at(x, z).map_or(0, |p| p.tag),
             location: places.location_at(x, z).map_or(0, |p| p.tag),
+            vehicle,
         }
     }
 
@@ -3470,6 +3485,7 @@ pub(crate) mod tests {
             pacer: None,
             career: None,
             shake: None,
+            voice: 0,
         }
     }
 
@@ -4135,6 +4151,7 @@ pub(crate) mod tests {
             pacer: None,
             career: None,
             shake: None,
+            voice: 0,
         };
         d.car.speed = 10.0;
         d.step(Input::default(), 0.01);
@@ -4175,6 +4192,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4272,6 +4290,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: Some(Box::new(Helicopter::bare())),
@@ -4379,6 +4398,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4387,6 +4407,13 @@ pub(crate) mod tests {
         player.car = Car::new([500.0, 0.0, 500.0], 0.0);
         cops.player = Some(player.car);
         assert_eq!(cops.place(), Place::default());
+        // The car's make is named with or without a place.
+        cops.vehicle = 0x8000_0041;
+        let car_only = Place {
+            vehicle: 0x8000_0041,
+            ..Place::default()
+        };
+        assert_eq!(cops.place(), car_only);
         cops.places = Some(Box::new(Places {
             districts: vec![square(7, Kind::District, [0.0, 0.0], 1000.0)],
             locations: vec![square(9, Kind::Location, [400.0, 400.0], 200.0)],
@@ -4396,6 +4423,7 @@ pub(crate) mod tests {
             direction: frostbite::cop_radio::EAST,
             district: 7,
             location: 9,
+            vehicle: 0x8000_0041,
         };
         assert_eq!(cops.place(), at);
         // Backing up while facing south (+x): going north, outside the location.
@@ -4406,6 +4434,7 @@ pub(crate) mod tests {
             direction: frostbite::cop_radio::NORTH,
             district: 7,
             location: 0,
+            vehicle: 0x8000_0041,
         };
         assert_eq!(cops.place(), backing);
         // The pursuit's first tick calls it in with the place.
@@ -4443,6 +4472,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4566,6 +4596,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4662,6 +4693,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4698,6 +4730,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4793,6 +4826,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,
@@ -4882,6 +4916,7 @@ pub(crate) mod tests {
             calls: Vec::new(),
             quiet: f32::INFINITY,
             places: None,
+            vehicle: 0,
             player: None,
             roadblocks: None,
             helicopter: None,

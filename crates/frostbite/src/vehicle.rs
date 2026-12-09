@@ -93,6 +93,9 @@ pub struct Car {
     /// customisation's `DefaultWindowTint` ([`window_tint`]); `None` when neither
     /// is set.
     pub window_tint: Option<f32>,
+    /// Its voice-over label's `NameHash` ([`voice_label`]), which the cops' radio names
+    /// it by; `None` when it has none.
+    pub voice: Option<u32>,
 }
 
 /// One of a car's parts: its mesh and where it goes.
@@ -891,6 +894,7 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
     let vehicle = player(store, &folder, &car, "").ok();
     let vehicle = vehicle.as_deref().and_then(|d| Partition::parse(d).ok());
     let window_tint = window_tint(item.as_ref(), vehicle.as_ref());
+    let voice = vehicle.as_ref().and_then(|v| voice_label(store, v));
     Ok(Car {
         name: car,
         mesh,
@@ -902,6 +906,7 @@ pub fn read_in(store: &Store, folder: &str, car: &str) -> Result<Car> {
         paint_material,
         livery: None,
         window_tint,
+        voice,
     })
 }
 
@@ -1006,6 +1011,35 @@ pub fn window_tint(item: Option<&Partition>, vehicle: Option<&Partition>) -> Opt
             .find_map(|i| float(p, p.object(i), "DefaultWindowTint").ok())
             .and_then(set)
     })
+}
+
+/// A car's voice-over label: the `NameHash` of the first `VoiceOverLabel` (in
+/// `audio/vo/vo_system_hp2`: `BMW_M3`, `Nissan_GT_R`) its vehicle partition `vehicle`'s
+/// `RaceVehicleEntityData` names through its `VoiceOverInfo`'s `Labels`; the cops'
+/// radio's `vehicle_ID` takes it (FORMATS "The car the radio names"). `None` when it
+/// names none (bikes, the helicopter) or the label can't be read.
+pub fn voice_label(store: &Store, vehicle: &Partition) -> Option<u32> {
+    let p = vehicle;
+    let car =
+        (p.instances.iter()).find(|i| p.type_name(i.type_index) == "RaceVehicleEntityData")?;
+    let Ref::Internal(info) = class_ref(p, p.object(car), "VoiceOverInfo").ok()? else {
+        return None;
+    };
+    let info = p.object(p.instances.get(info)?);
+    let Some(Value::Class(Ref::Import(label))) =
+        elements(p, info, "Labels").ok()?.into_iter().next()
+    else {
+        return None;
+    };
+    let import = p.imports.get(label)?;
+    let (_, data) = ebx_by_guid(store, &import.partition).ok()?;
+    let labels = Partition::parse(&data).ok()?;
+    let o = (labels.instances.iter()).find(|i| i.guid == Some(import.instance))?;
+    match field(&labels, labels.object(o), "NameHash").ok()? {
+        Some(Value::UInt(h)) => u32::try_from(h).ok(),
+        Some(Value::Int(h)) => Some(h as u32),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1128,6 +1162,7 @@ mod tests {
             paint_material: None,
             livery: None,
             window_tint: None,
+            voice: None,
         };
         assert!((car.ride_height() - 0.14).abs() < 1e-6);
         car.wheels.clear();
