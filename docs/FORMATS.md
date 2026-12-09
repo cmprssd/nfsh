@@ -3093,7 +3093,7 @@ The police voice-over is a BoxOffice sentence system under `audio/vo/cops/`:
   endings. `district_ID` (18, or 16 and 17 in some banks) and `location_ID` (15), width
   4, take voice-over tags' `HashId`s (Where the radio says the player is); `road_ID`
   takes 15 or 16 of the `RoadVoiceOverTag`s, which carry no `HashId` (a `CategoryHash`
-  only, nothing found placing them), `vehicle_ID` 98 cars. A patrol car key may go
+  only, nothing found placing them), `vehicle_ID` 98 cars (The car the radio names). A patrol car key may go
   through one too (`bescaped_escape_point_direction_th_high`, 3 of the 4). Such a
   level's groups may outnumber its rows (4 cars × 15 locations over 37 rows), the empty
   ones repeating a bound. The unnamed key's one value is 0 in English's banks, 2 in some
@@ -3134,8 +3134,8 @@ Worked out 2026-12-09 from the data (Heat isn't run); `frostbite::places` reads 
 - **The sentences**: `PURSUIT_START_GENERIC`'s day sentences after the generic two add
   dispatch's `bcontrol_pursuit_start_location_request`, then the unit's heading
   (`bpursuit_start_direction_{st,th}[_high]`) and its location or district
-  (`bpursuit_start_{location,district}_…`, the same half); by night only the generic
-  one. `BUSTING_FAILED_LOCATION_UPDATE_P1` is the unit's `bbusting_failed_p1`; `…_P2`
+  (`bpursuit_start_{location,district}_…`, the same half), and half of those add the
+  car's make (The car the radio names); by night the generic one, or the make alone. `BUSTING_FAILED_LOCATION_UPDATE_P1` is the unit's `bbusting_failed_p1`; `…_P2`
   dispatch's `bcontrol_busting_failed_unit`, the unit's `bnow_heading_direction_…` and
   location or district, then dispatch repeating them (`bcontrol_location_update_
   direction_…`, `bcontrol_pursuit_start_{location,district}_…`) or confirming.
@@ -3162,6 +3162,29 @@ Worked out 2026-12-09 from the data (Heat isn't run); `frostbite::places` reads 
   1600 m -z of Downtown's, Cape Castille (the cape) and Port Murphy furthest +z, the
   Mendoza Keys furthest +x (south), and a left-handed world turned a quarter keeps the
   map unmirrored. No compass or map transform was found in the data to confirm it.
+
+## The car the radio names
+
+Worked out 2026-12-09 from the data (Heat isn't run); `frostbite::vehicle::voice_label`
+reads it.
+
+- **The sentences**: by day, eight of `PURSUIT_START_GENERIC`'s place sentences go on
+  after the heading and place with dispatch's `bcontrol_vehicle_request` and the
+  unit's `vpursuit_start_vehicle`, then dispatch's generic line; by night one sentence
+  is `bpursuit_start_generic`, the request, the make and
+  `bcontrol_pursuit_start_generic_night`. `vpursuit_start_vehicle` is keyed by the
+  unnamed key, `patrol_car_ID`, `vehicle_ID` (98 values through a table) and
+  `day_or_night`.
+- **The car's label**: a car's vehicle partition (`vehicles/player/<car>/<car>`) has
+  its `RaceVehicleEntityData`'s `VoiceOverInfo` an `EntityVoiceOverInfo` whose
+  `Labels` import one `VoiceOverLabel` of `audio/vo/vo_system_hp2` (102 of them:
+  `NameHash`, `Name`: `BMW_M3`, `Nissan_GT_R`, `Nissan_GT_R_Nismo`); bikes and the
+  helicopter have none. `NameHash` is the Frostbite name hash of `Name` (`ebx::name_hash`).
+- **The table**: `vehicle_ID`'s entries are the labels' `NameHash`es with the top bit
+  clear (`& 0x7FFFFFFF`). 96 of the 102 labels are in it; `BMW_X6`, `Jaguar_F_Type_R`,
+  `MercedesBenz_AMG_GT`, `Nissan_GT_R`, `Nissan_370z_Nismo` and `UNUSED` aren't, and
+  its two other entries are the hashes of `BMW_X6M` and `Jaguar_F_Type`, names no label
+  has.
 
 ## Day and night
 

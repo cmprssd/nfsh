@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.155.0] - 2026-12-09
+
+### Added
+
+- **The cops name your car**: at the start of a pursuit, dispatch asks what you are
+  driving and the unit names its make, after your heading and place by day and on its
+  own by night, as Heat's radio does, for the 96 cars Heat recorded a name for. A car
+  it has no recording for (the GT-R, unlike its Nismo) keeps the other calls.
+
 ## [0.154.0] - 2026-12-09
 
 ### Added

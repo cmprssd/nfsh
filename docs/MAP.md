@@ -119,7 +119,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
   sub-items matched to the blueprint's slots; a cop's bare body slots their first mesh), paint;
   the cops' liveries (`police_livery`, `template_paint`); the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
-  `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`).
+  `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`); the voice-over label the radio names it by (`voice_label`).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.
@@ -139,7 +139,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   decibels by relative speed, the attenuation `FloatCurve`, the loudness; `Siren` decoded).
 - `burst_sound.rs`: a tyre bursting and reinflating heard (`BurstSound::read`: the deflate's
   variations and the reinflate, each's decibels and random pitch range, `Play`).
-- `cop_radio.rs`: the cops' radio lines (`Radio::read`: an event's sentences from `cops_<l>`, their waves' `Bank`s: lines split from the chunk, selected by the res's keys and levels, a key through a table by its `Key::index`, `lines`, `say`; the keys' `values_at`, the player's `Place`).
+- `cop_radio.rs`: the cops' radio lines (`Radio::read`: an event's sentences from `cops_<l>`, their waves' `Bank`s: lines split from the chunk, selected by the res's keys and levels, a key through a table by its `Key::index`, `lines`, `say`; the keys' `values_at`, the player's `Place` and car, `VEHICLE_BITS`).
 - `places.rs`: the districts and locations the radio names (`Places::read`: each voice-over tag and its outline, linked by `world_spatialdistricts`; `district_at`, `location_at`), the heading as a compass point (`direction`).
 - `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).

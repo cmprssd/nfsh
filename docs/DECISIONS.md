@@ -4768,3 +4768,34 @@ that doesn't rise refused; a place holding a point inside or within its perimete
 the compass; a call naming the heading, district and location, backing up; the
 busting run out told as the location update). Not heard live (no sound device opened
 unattended).
+
+## 2026-12-09: The cops' radio names the player's car (decided by Claude, pending review)
+
+The pursuit's start now names the car's make, the last part of it left unsaid ("The
+cops' radio names where the player is"; FORMATS "The car the radio names"). Heat isn't
+run: which label a car has and how the key's table holds it are read from the data.
+
+- **The car's label**, never a hand-made list: the first `VoiceOverLabel` its vehicle
+  partition's `RaceVehicleEntityData` names through `VoiceOverInfo`, read with the car
+  (`vehicle::Car::voice`) and carried to the radio with the place (`Place::vehicle`,
+  `Cops::vehicle`). `vehicle_ID` takes its `NameHash` with the top bit clear: 96 of
+  the 102 labels match the table that way, and the two entries left over are hashes
+  of names no label has; nothing else was found that matches.
+- **A car not in the table keeps the other sentences**, as a place with no lines does:
+  a wave keyed through a table counts only at its first level, so the make is never
+  said for a car it wasn't recorded for. The base GT-R (`Nissan_GT_R`) is one: Heat
+  recorded the Nismo's name, not its. So are bikes and any car whose label can't be
+  read.
+- **Said**: by day after the heading and place, by night on its own, as the data's
+  sentences are; among the sayable sentences, picked uniformly as before.
+- **Loaded**: `vpursuit_start_vehicle` holds every car's lines, 23 MiB of the
+  pursuit's 66 MiB of compressed lines, read whole whenever there are cops (off the
+  frame loop, on the radio's thread). Trimming it to the driven car's lines is a later
+  task.
+
+Checked: a store test reads the BMW's and the GT-R's labels from their vehicle
+partitions, finds the BMW in the 98-entry table and not the GT-R; the BMW's make is
+said by day after a place and by night alone, the GT-R's and no car's never; the
+pursuit's 19 start sentences are all kept and decoded. A unit test passes the car's
+label through `Cops::place` with and without a place. Not heard live (no sound device
+opened unattended).
