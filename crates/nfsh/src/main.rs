@@ -24,6 +24,7 @@ mod install;
 mod inventory;
 mod level;
 mod mesh;
+mod parked;
 mod path;
 mod pursuit;
 mod race;
@@ -159,7 +160,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --drive sets a car (the Nissan GT-R) on the road where the camera starts, facing
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
   camera following it; with --shot, the shot is from behind it. --orbit swings the
-  camera DEG degrees round the car (90: at its left side, 180: in front). Not with --path.
+  camera DEG degrees round the car (90: at its left side, 180: in front). Heat's parked
+  cars stand where the level parks them within 400 m (the nearest 32), solid to it.
+  Not with --path.
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
   first). With --drive only.
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:

@@ -2958,6 +2958,38 @@ spots the level places, not where the player happens to be.
   `SpikestripRoadblockSpawnProbability`. By night: 1 for entry 0 (no pursuit), 0.1 for
   entries 1 to 4, 0.2 for 5 to 9, the same for the three kinds. By day: 0 throughout.
 
+## Parked cars
+
+Worked out 2026-12-09; `frostbite::parked` reads it. Heat parks traffic cars on spots
+the level places.
+
+- **The spots**: `levels/mainlevel/d1_parkedcars`, `d2_`, `d3_`, `d4_` and
+  `d7_parkedcars` (no layer for districts 5 and 6) are `LayerData` partitions of
+  `ParkedCarLocatorEntityData` instances, 461 in all (99, 127, 82, 70 and 83): each a
+  `Transform` (world space, up +y, forward the car's nose), a `VehicleTag` (null on 439;
+  on 20 an import of a traffic car's tag, `traffic_bmw_128i_vehicletag`,
+  `traffic_bmw_e46328i_vehicletag`, `traffic_flatbedtruck`; on 2 `traffic_garbagetruck`),
+  `ColorIndex` (-1 on every one), and `DirtLevel`, `DustLevel` and `WearLevel` (0 to
+  0.5). 33 are not exported (no instance GUID). `levels/mainlevel/parkedcars` places
+  the five layers and `parkedcars_schematic`'s 57 `ParkedCarCollectionEntityData`
+  (`EnableOnStart`), linked to the locators by its link connections; not read.
+- **The tags** (`vehicles/vehicletags/*`) are a `VehicleTag` with a `Name` and
+  `TagHash` alone: which car a tag stands for isn't in the tag. Which car a spot with no
+  tag parks isn't in these partitions either.
+- **The traffic cars**: ten have an item, `items/trafficcars/trafficcar_<car>` (a
+  `RaceVehicleItemData` whose `RaceVehicle` is the car's `_reference`), and live under
+  `vehicles/traffic/<car>/`: `<car>` (the `RaceVehicleBlueprint`), `<car>_mesh`,
+  `<car>_racevehicleconfig` (linking the tuning, `vehicles/tuning/traffic/<car>/` and
+  the shared `generictraffictuning`) and `<car>_colorpalette`. Their wheels are in the
+  body mesh (the item names no parts). Their item's `DefaultPaint` is black but for the
+  ambulance's white.
+- **The palette** (`<car>_colorpalette`): a `LogicPrefabBlueprint` holding a
+  `TrafficColorPaletteEntityData` whose `PaletteEntries` are `TrafficColorPaletteEntry`s:
+  `Color` (linear RGB, as `Ext_Carpaint_Diffuse`), `Material` (a Vec4, `0.8, 0.4, 0.98,
+  0.5` on the BMW 128i's; not the item's `Material` row, not read), `WrapType`,
+  `Probability` (a weight: 0 to 25 on the 128i's 52 entries, 8 of them 0) and
+  `IsBright`.
+
 ## Burst tyres
 
 Worked out 2026-12-07; `frostbite::rim` reads it. A spike strip bursts a tyre and the

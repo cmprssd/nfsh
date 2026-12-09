@@ -1018,6 +1018,7 @@ pub fn run(o: &Options) -> Result<String, String> {
             None => Driving::new(&store, &mut scene, (&folder, &model), start, heading)?,
         };
         d.orbit = o.orbit;
+        d.add_parked(&store, &mut scene);
         if o.burst {
             d.car.burst_tyre(0);
             d.car.burst_tyre(2);

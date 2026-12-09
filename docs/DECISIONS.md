@@ -4799,3 +4799,39 @@ said by day after a place and by night alone, the GT-R's and no car's never; the
 pursuit's 19 start sentences are all kept and decoded. A unit test passes the car's
 label through `Cops::place` with and without a place. Not heard live (no sound device
 opened unattended).
+
+## 2026-12-09: Parked cars (decided by Claude, pending review)
+
+The streets get their first traffic: Heat's parked cars (FORMATS "Parked cars"), the
+step before cars driving the roads. Heat isn't run: the spots, cars and palettes are
+read from the data; where it doesn't say, nfsh picks as below.
+
+- **Where**: every `ParkedCarLocatorEntityData` of the five district layers, the
+  nearest 32 within 400 m of the driven car's start, over ground the drive
+  loaded; none farther, so a long race's route has them near its grid alone. Placed
+  once at the start, with the car (streaming them with the zones comes with moving
+  traffic).
+- **Which car**: the one a spot's tag names, by the tag's words (`bmw_128i` in
+  `car_bmw_128i_2009`); a spot with no tag (439 of 461), or the garbage truck's (no
+  traffic item), parks one of Heat's ten traffic cars picked by its locator's GUID, each
+  as likely. Where Heat picks for an untagged spot isn't in the partitions read; the
+  traffic manager's own tables, when found, replace this.
+- **Which colour**: one of the car's palette entries, picked by the GUID at their
+  `Probability` weights; the entry's `Material` isn't read (its four values aren't the
+  item's `Material` row the paint shader takes), so the paint's type stays the item's.
+  The spot's dirt, dust and wear aren't drawn yet.
+- **Solid, and holding**: the driven car meets each as it meets a car
+  (`collide_cars`), the parked one ten thousand tonnes and put back where it stood, so
+  it stops the car as a wall does. Heat's are shoved; pushing them (and the cops and
+  rivals meeting them) is a later step.
+- **The road graph for moving traffic** wasn't found: `levels/mainlevel/roadnetwork*`
+  are empty layers in the shipped data (no res or chunk in their bundles), though the
+  executable names `RoadNetwork*`, `RoadLane` and `WorldSplinesRoads` types; finding
+  where Heat's lanes are stored is the next traffic task.
+
+Checked: a store test reads the 461 spots (20 naming a traffic car) and every traffic
+car's palette (the BMW 128i's 44 entries of weight over 0); unit tests pick a tagged
+spot's car, spread the untagged over all ten, pick colours at their weights, keep the
+nearest 32 within reach, and stop a car against a parked one that holds. Seen headless
+(`--drive --shot`, zone 496, `--camera 4335,100,3890,25,-30`): 8 cars of 4 models in a
+lot's bays, square to their lines, red, blue and white.

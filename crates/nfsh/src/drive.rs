@@ -194,6 +194,9 @@ pub struct Driving {
     /// The chase camera's shake on a burst tyre ([`Driving::chase`]): the driven car's
     /// alone, none for any other or with no shake read.
     pub shake: Option<crate::shake::Shake>,
+    /// Heat's parked cars near the start, solid to the driven car
+    /// ([`Driving::add_parked`]); none for any other car, or with none read.
+    pub parked: Option<crate::parked::Parked>,
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
@@ -653,6 +656,15 @@ impl Driving {
         }
     }
 
+    /// Places Heat's parked cars near the driven car's start ([`crate::parked::Parked`]);
+    /// with none read, the streets stay empty (said on stderr).
+    pub fn add_parked(&mut self, store: &Store, scene: &mut Scene) {
+        match crate::parked::Parked::place(store, scene, &self.surface, self.car.position) {
+            Ok(p) => self.parked = Some(p),
+            Err(e) => eprintln!("  parked cars: none ({e})"),
+        }
+    }
+
     /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
     /// `models` (folder and model) in turn, each read once; one that can't be read
     /// is left out. Each runs the race as the player does, on the same countdown.
@@ -963,6 +975,7 @@ impl Driving {
             pacer: None,
             career: None,
             shake: None,
+            parked: None,
             voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -1035,6 +1048,13 @@ impl Driving {
         let input = self.race.as_ref().map_or(input, |r| r.held(input));
         self.car.step(&self.handling, input, TICK);
         self.car.collide(&self.surface, &self.body, &self.handling);
+        if let Some(parked) = &mut self.parked {
+            parked.meet(Meeting {
+                car: &mut self.car,
+                body: &self.body,
+                handling: &self.handling,
+            });
+        }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race
             && let Some(passed) = run.tick(self.car.position)
@@ -1145,7 +1165,7 @@ impl Driving {
 
 /// Where a car dropped at `start` stands on `surface`: on the highest surface under its
 /// height, else the highest there, else where it is.
-fn grounded(surface: &Surface, [x, y, z]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn grounded(surface: &Surface, [x, y, z]: [f32; 3]) -> [f32; 3] {
     let ground = (surface.height(x, z, y))
         .or_else(|| surface.height(x, z, f32::INFINITY))
         .unwrap_or(y);
@@ -1648,7 +1668,7 @@ fn corner(wheel: &Wheel) -> usize {
 /// in x, for a car mesh's +x is the car's left (the Crown Vic's steering wheel is at
 /// +x, its livery's lettering reads right this way round). The renderer culls no
 /// faces and turns normals back under a mirroring transform.
-fn drawn(car: &Car, ride: f32) -> Transform {
+pub(crate) fn drawn(car: &Car, ride: f32) -> Transform {
     let mut t = raised(car.transform(), ride);
     t.right = t.right.map(|v| -v);
     t
@@ -3485,6 +3505,7 @@ pub(crate) mod tests {
             pacer: None,
             career: None,
             shake: None,
+            parked: None,
             voice: 0,
         }
     }
@@ -4151,6 +4172,7 @@ pub(crate) mod tests {
             pacer: None,
             career: None,
             shake: None,
+            parked: None,
             voice: 0,
         };
         d.car.speed = 10.0;

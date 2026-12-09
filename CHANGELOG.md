@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.156.0] - 2026-12-09
+
+### Added
+
+- **Parked cars line the streets**: driving, Heat's parked cars stand where the level
+  parks them (461 spots over five districts; the nearest 32 within 400 m of the start),
+  each the traffic car its spot names or one of Heat's ten picked for it, painted from
+  that car's own palette at its weights. They are solid: the car stops against them as
+  against a wall (they don't move yet).
+
 ## [0.155.0] - 2026-12-09
 
 ### Added
