@@ -17,12 +17,14 @@ pub const PATROL_CARS: u32 = 4;
 const MOST_CALLS: usize = 16;
 
 /// Something called in on the cops' radio: the sentence event, the patrol car saying
-/// it (the lead unit, for the helicopter's), and whether by night.
+/// it (the lead unit, for the helicopter's), whether by night, and why the car is out
+/// of the pursuit (`LOST_PC`'s [`cop_radio::LOST_REASON`]; 0 for the rest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Call {
     pub event: &'static str,
     pub patrol_car: u32,
     pub night: bool,
+    pub lost_reason: u32,
 }
 
 /// Adds `call` to `calls`; nobody taking them (a headless run), the oldest give way.
@@ -47,7 +49,19 @@ pub const DISABLED: &str = "PATROL_CAR_DISABLED";
 pub const HELI_SENT: &str = "HELICOPTER_DISPATCHED";
 pub const HELI_ARRIVES: &str = "HELICOPTER_ARRIVES";
 pub const HELI_LEAVES: &str = "HELICOPTER_DEPARTS";
-pub const PURSUIT_EVENTS: [&str; 10] = [
+/// Its later moments: the busting begun and run out, a heat level up, a patrol car
+/// out of the pursuit, a cop hit head on or on its side, rammed by the player or
+/// ramming the player, and a cop's health low.
+pub const BUSTING: &str = "BUSTING";
+pub const BUSTING_FAILED: &str = "BUSTING_FAILED";
+pub const ESCALATION: &str = "ESCALATION";
+pub const LOST: &str = "LOST_PC";
+pub const HEAD_ON: &str = "COLLISION_COP_HEAD_ON";
+pub const SIDE: &str = "COLLISION_COP_SIDE";
+pub const RAMMED: &str = "COLLISION_PLAYER_TO_COP_AGGRESSION";
+pub const RAMMING: &str = "COLLISION_COP_TO_PLAYER_AGGRESSION";
+pub const HEALTH_LOW: &str = "COLLISION_HEALTH_LOW_COP";
+pub const PURSUIT_EVENTS: [&str; 19] = [
     PURSUIT_START,
     FOUND,
     SEARCH,
@@ -58,6 +72,15 @@ pub const PURSUIT_EVENTS: [&str; 10] = [
     HELI_SENT,
     HELI_ARRIVES,
     HELI_LEAVES,
+    BUSTING,
+    BUSTING_FAILED,
+    ESCALATION,
+    LOST,
+    HEAD_ON,
+    SIDE,
+    RAMMED,
+    RAMMING,
+    HEALTH_LOW,
 ];
 
 /// Every event the radio may be asked to say: the pursuit's, and the roadblocks' when
@@ -179,7 +202,8 @@ impl Radio {
                 };
                 let mut last = HashMap::new();
                 for (call, at) in heard {
-                    let value = cop_radio::values(call.patrol_car, call.night);
+                    let value =
+                        cop_radio::values_lost(call.patrol_car, call.night, call.lost_reason);
                     match lines.say(call.event, &value, &mut roll, &mut last) {
                         Ok(waves) => {
                             let said = Said {

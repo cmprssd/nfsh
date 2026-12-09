@@ -23,6 +23,13 @@ pub const DAY_OR_NIGHT: &str = "day_or_night";
 pub const CITY: &str = "city";
 /// The helicopter's lines are keyed by the lead unit, as a unit's by its patrol car.
 pub const LEAD_UNIT: &str = "lead_unit_ID";
+/// Why a patrol car is out of the pursuit (`LOST_PC`): its lines' banks take
+/// [`FELL_BEHIND`] or [`TAKEN_OUT`] (no enum names them: read from the banks' keys,
+/// `blost_fall_behind_out`'s and `blost_take_out`'s one value each); 0, the
+/// default, leaves only the generic line.
+pub const LOST_REASON: &str = "lost_reason";
+pub const FELL_BEHIND: u32 = 1;
+pub const TAKEN_OUT: u32 = 2;
 /// The key every bank's levels start with, which no parameter names: one value per
 /// bank (0 in English's, 2 in German's pursuit lines), which it always takes.
 pub const UNNAMED: u32 = 0xE6CE_A7B7;
@@ -514,11 +521,17 @@ fn localized(store: &Store, wave: &str, language: &str) -> String {
 /// The values of the selection keys nfsh gives, by name hash, others 0: the patrol
 /// car (the lead unit too, for the helicopter's lines), day or night, the city.
 pub fn values(patrol_car: u32, night: bool) -> impl Fn(u32) -> u32 {
-    let (patrol, lead, dn, city) = (
+    values_lost(patrol_car, night, 0)
+}
+
+/// [`values`], with why the patrol car is out of the pursuit ([`LOST_REASON`]).
+pub fn values_lost(patrol_car: u32, night: bool, lost_reason: u32) -> impl Fn(u32) -> u32 {
+    let (patrol, lead, dn, city, lost) = (
         name_hash(PATROL_CAR),
         name_hash(LEAD_UNIT),
         name_hash(DAY_OR_NIGHT),
         name_hash(CITY),
+        name_hash(LOST_REASON),
     );
     move |h| {
         if h == patrol || h == lead {
@@ -527,6 +540,8 @@ pub fn values(patrol_car: u32, night: bool) -> impl Fn(u32) -> u32 {
             if night { NIGHT } else { DAY }
         } else if h == city {
             1
+        } else if h == lost {
+            lost_reason
         } else {
             0
         }
@@ -905,5 +920,81 @@ mod tests {
         // Car 1's night lines are found at the first level.
         let b = &radio.banks["audio/vo/cops/content/bbusted"];
         assert_eq!(b.lines(&values(1, true)).map(|(l, _)| l), Some(0));
+    }
+
+    /// The pursuit's later moments: busting, the busting run out, a heat level up, a
+    /// patrol car lost (by why), and the cops' collisions; every line decoded, each
+    /// sayable by every car by night and day, a lost car's lines by its reason.
+    #[test]
+    fn reads_the_pursuits_moments_and_a_lost_car_by_its_reason() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let events = [
+            "BUSTING",
+            "BUSTING_FAILED",
+            "ESCALATION",
+            "LOST_PC",
+            "COLLISION_COP_HEAD_ON",
+            "COLLISION_COP_SIDE",
+            "COLLISION_PLAYER_TO_COP_AGGRESSION",
+            "COLLISION_COP_TO_PLAYER_AGGRESSION",
+            "COLLISION_HEALTH_LOW_COP",
+        ];
+        let radio = Radio::read(&store, &events).unwrap();
+        assert_eq!(radio.events["LOST_PC"].len(), 3);
+        for (name, bank) in &radio.banks {
+            for k in 0..bank.len() as u32 {
+                let w = bank.decode(k).unwrap_or_else(|e| panic!("{name} {k}: {e}"));
+                let seconds = w.samples.len() as f32 / w.rate as f32;
+                assert!(
+                    [44_100, 48_000].contains(&w.rate) && (0.05..12.0).contains(&seconds),
+                    "{name} {k}: {seconds} s at {} Hz",
+                    w.rate
+                );
+            }
+        }
+        for car in 1..=4 {
+            for night in [true, false] {
+                for e in events {
+                    for reason in [0, FELL_BEHIND, TAKEN_OUT] {
+                        let v = values_lost(car, night, reason);
+                        let mut last = HashMap::new();
+                        let mut roll = || 0.5;
+                        let said = radio.say(e, &v, &mut roll, &mut last);
+                        assert!(said.is_ok(), "{e} car {car} night {night} reason {reason}");
+                    }
+                }
+            }
+        }
+        // A lost car's sentences: the generic one, and its reason's.
+        let lost = |reason| -> Vec<String> {
+            let v = values_lost(2, true, reason);
+            let mut s: Vec<String> = (radio.sayable("LOST_PC", &v).iter())
+                .map(|s| s.last().unwrap().rsplit('/').next().unwrap().to_owned())
+                .collect();
+            s.sort();
+            s
+        };
+        assert_eq!(lost(0), ["blost_generic"]);
+        assert_eq!(
+            lost(FELL_BEHIND),
+            ["blost_fall_behind_out", "blost_generic"]
+        );
+        assert_eq!(lost(TAKEN_OUT), ["blost_generic", "blost_take_out"]);
+        let bytes: usize = radio.banks.values().map(|b| b.chunk.len()).sum();
+        eprintln!("moments' lines: {bytes} bytes");
+        assert!(bytes < 32 << 20, "{bytes}");
+    }
+
+    #[test]
+    fn the_lost_reason_is_given_with_the_car_and_the_time() {
+        let v = values_lost(3, false, TAKEN_OUT);
+        assert_eq!(v(name_hash(LOST_REASON)), TAKEN_OUT);
+        assert_eq!(v(name_hash(PATROL_CAR)), 3);
+        assert_eq!(v(name_hash(DAY_OR_NIGHT)), DAY);
+        assert_eq!(values(3, false)(name_hash(LOST_REASON)), 0);
     }
 }

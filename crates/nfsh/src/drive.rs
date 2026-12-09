@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use frostbite::carshaders;
+use frostbite::cop_radio;
 use frostbite::damage::{self, Blow, Graph};
 use frostbite::heat::Escalation;
 use frostbite::level::Transform;
@@ -226,6 +227,9 @@ pub struct Cops {
     /// The pursuit's moments called in on the radio and not yet taken
     /// ([`Cops::take_calls`]).
     pub calls: Vec<Call>,
+    /// Seconds since the last of the cops' side calls (a collision, a car lost
+    /// behind), which keep [`CHATTER_GAP`] apart.
+    pub quiet: f32,
 }
 
 /// One police car's wear: its health left and full, and its contact with the player.
@@ -239,6 +243,11 @@ pub struct Wear {
     /// Whether it touched the player last tick: a hit counts once per contact
     /// (decided by Claude, pending review: Heat's prefab has no cooldown of its own).
     pub touching: bool,
+    /// Whether it has called its health low ([`LOW_HEALTH`]), once while it chases.
+    pub low_said: bool,
+    /// Whether it has called itself lost behind, until it is back within half of
+    /// [`pursuit::RANGE`].
+    pub lost: bool,
 }
 
 impl Wear {
@@ -249,6 +258,8 @@ impl Wear {
             full,
             since_hit: f32::INFINITY,
             touching: false,
+            low_said: false,
+            lost: false,
         }
     }
 }
@@ -267,6 +278,25 @@ pub const REJOIN_TIME: f32 = 10.0;
 /// The least damage a blow must do to count (the cops' health profiles'
 /// `MinimumGameplayDamageToCount`).
 pub const LEAST_DAMAGE: f32 = 1.0;
+/// The cops' side calls on the radio, decided by Claude, pending review (Heat's
+/// timings aren't in its data): a collision is called in at this closing speed or
+/// more, m/s (18 km/h); a side call keeps this many seconds from the last; a cop calls
+/// its health low below this share of its full health.
+pub const CALL_CLOSING: f32 = 5.0;
+pub const CHATTER_GAP: f32 = 6.0;
+pub const LOW_HEALTH: f32 = 0.3;
+
+/// The collision a cop calls in for the blow it takes from the player: hit head on,
+/// on its side, rammed by the player, or ramming the player; none for a glancing one.
+pub fn collision_call(kind: Blow) -> Option<&'static str> {
+    match kind {
+        Blow::FrontSmash => Some(radio::HEAD_ON),
+        Blow::SideSlam => Some(radio::SIDE),
+        Blow::TBoneVictim | Blow::RearEndVictim => Some(radio::RAMMED),
+        Blow::TBoneInstigator | Blow::RearEndInstigator => Some(radio::RAMMING),
+        _ => None,
+    }
+}
 /// The cosine of the angle within which a contact is on a car's front or rear,
 /// else its side.
 const END_ON: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -538,6 +568,7 @@ impl Driving {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -1084,10 +1115,17 @@ impl Cops {
 
     /// Calls in `event` in the voice of the cop numbered `id`.
     fn call(&mut self, event: &'static str, id: usize) {
+        self.call_lost(event, id, 0);
+    }
+
+    /// Calls in `event` in the voice of the cop numbered `id`, out of the pursuit for
+    /// `lost_reason`.
+    fn call_lost(&mut self, event: &'static str, id: usize, lost_reason: u32) {
         let call = Call {
             event,
             patrol_car: radio::voice(id),
             night: self.night,
+            lost_reason,
         };
         radio::queue(&mut self.calls, call);
     }
@@ -1245,12 +1283,14 @@ impl Cops {
             handling,
         } = player;
         self.held_back = (self.held_back - TICK).max(0.0);
+        self.quiet += TICK;
         self.number();
         let lead = self.lead();
         // Its first tick: the lead unit calls the pursuit in.
         if self.pursuit.ticks == 0 && !self.pursuit.over() {
             self.call(radio::PURSUIT_START, lead);
         }
+        let level = self.pursuit.level();
         if let Some(line) = self.wave() {
             eprintln!("{line}");
         }
@@ -1283,6 +1323,10 @@ impl Cops {
         }
         self.wear.resize(self.cars.len(), Wear::default());
         let mut wrecked = Vec::new();
+        // The side call this tick, the car's index and why lost, and a car whose
+        // health ran low (called once, past the gap).
+        let mut side: Option<(&'static str, usize, u32)> = None;
+        let mut low = None;
         let chasing = &mut self.cars[..self.chasing];
         for (k, (_, d)) in chasing.iter_mut().enumerate() {
             let held = if over {
@@ -1318,12 +1362,15 @@ impl Cops {
                 if let Some(line) = self.pursuit.hit(speed) {
                     eprintln!("{line}");
                 }
-                // Its blow, the normal turned to point from the cop to the player.
+                // Its blow: the contact's normal points from the cop to the player.
+                let kind = blow(&d.car, target, c.normal);
+                if !over && c.closing >= CALL_CLOSING && side.is_none() {
+                    side = collision_call(kind).map(|e| (e, k, 0));
+                }
                 if let Some(g) = &self.damage
                     && !over
                     && w.since_hit >= g.between_hits
                 {
-                    let kind = blow(&d.car, target, [-c.normal[0], -c.normal[1]]);
                     let damage = g.damage(kind, c.closing);
                     if damage >= LEAST_DAMAGE {
                         w.since_hit = 0.0;
@@ -1336,6 +1383,9 @@ impl Cops {
                         );
                         if w.health <= 0.0 {
                             wrecked.push(k);
+                        } else if w.health < LOW_HEALTH * w.full && !w.low_said {
+                            w.low_said = true;
+                            low = Some(k);
                         }
                     }
                 }
@@ -1360,12 +1410,41 @@ impl Cops {
                 );
             }
         }
+        // A cop left more than the range behind while another has the player calls
+        // itself lost, once until it is back within half the range.
+        let has_player = self.gap(target) <= pursuit::RANGE;
+        for k in 0..self.chasing {
+            let gap = pursuit::distance(self.cars[k].1.car.position, target.position);
+            let w = &mut self.wear[k];
+            if gap < pursuit::RANGE / 2.0 {
+                w.lost = false;
+            } else if !over && has_player && gap > pursuit::RANGE && !w.lost && side.is_none() {
+                side = Some((radio::LOST, k, cop_radio::FELL_BEHIND));
+            }
+        }
+        if let Some(k) = low {
+            self.call(radio::HEALTH_LOW, self.ids[k]);
+            self.quiet = 0.0;
+        } else if let Some((event, k, reason)) = side
+            && self.quiet >= CHATTER_GAP
+        {
+            if event == radio::LOST {
+                self.wear[k].lost = true;
+            }
+            self.call_lost(event, self.ids[k], reason);
+            self.quiet = 0.0;
+        }
         // Wrecked: out of the chase, parked where it stopped (drawn out of sight).
         for &k in wrecked.iter().rev() {
             if let Some(line) = self.pursuit.takedown() {
                 eprintln!("{line}");
             }
-            self.call(radio::DISABLED, self.ids[k]);
+            // Every other wreck the cop says it was taken out, the rest disabled.
+            if self.pursuit.takedowns.is_multiple_of(2) {
+                self.call_lost(radio::LOST, self.ids[k], cop_radio::TAKEN_OUT);
+            } else {
+                self.call(radio::DISABLED, self.ids[k]);
+            }
             self.chasing -= 1;
             self.cars[k].1.lights = None;
             self.cars.swap(k, self.chasing);
@@ -1382,6 +1461,7 @@ impl Cops {
         }
         let gap = self.gap(target);
         let phase = self.pursuit.phase;
+        let (held, busting) = (self.pursuit.held(), self.pursuit.busting);
         let line = self.pursuit.tick(gap, target.speed);
         let event = match (phase, self.pursuit.phase) {
             (Phase::Busted, _) | (Phase::Escaped, _) => None,
@@ -1393,6 +1473,18 @@ impl Cops {
         };
         if let Some(e) = event {
             self.call(e, lead);
+        }
+        // The busting begun, run out without a bust, and a heat level up.
+        if !self.pursuit.over() {
+            let p = &self.pursuit;
+            if p.held() && !held {
+                self.call(radio::BUSTING, lead);
+            } else if busting > 0.0 && p.busting == 0.0 && !p.held() {
+                self.call(radio::BUSTING_FAILED, lead);
+            }
+            if self.pursuit.level() > level {
+                self.call(radio::ESCALATION, lead);
+            }
         }
         if let Some(line) = line {
             eprintln!("{line}");
@@ -3974,6 +4066,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -4068,6 +4161,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: Some(Box::new(Helicopter::bare())),
         };
@@ -4155,6 +4249,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -4192,14 +4287,51 @@ pub(crate) mod tests {
         let gone = lost + pursuit::SEARCH_TIME + 2.0;
         assert_eq!(run(&mut c, far, gone), [radio::SEARCH, radio::ESCAPED]);
         assert!(run(&mut c, far, 5.0).is_empty());
-        // Held still beside the cop: busted, once, by day.
+        // Held still beside the cop: busting, then busted, once each, by day.
         let mut c = cops();
         c.reinforce(&still().car, true);
         assert_eq!(
             run(&mut c, 3.0, pursuit::BUSTING_TIME + 2.0),
-            [radio::PURSUIT_START, radio::BUSTED]
+            [radio::PURSUIT_START, radio::BUSTING, radio::BUSTED]
         );
         assert!(run(&mut c, 3.0, 2.0).is_empty());
+        // Held a while, then away before the bust: busting, then its failing once
+        // the busting has run back down; held again, busting again.
+        let mut c = cops();
+        c.reinforce(&still().car, true);
+        assert_eq!(
+            run(&mut c, 3.0, 2.0),
+            [radio::PURSUIT_START, radio::BUSTING]
+        );
+        assert!(run(&mut c, 20.0, 1.0).is_empty(), "still running down");
+        assert_eq!(run(&mut c, 20.0, 2.0), [radio::BUSTING_FAILED]);
+        assert!(run(&mut c, 20.0, 5.0).is_empty());
+        assert_eq!(run(&mut c, 3.0, 1.0), [radio::BUSTING]);
+        // A heat level up: the escalation, once, in the lead unit's voice.
+        let mut c = cops();
+        c.pursuit = Pursuit::with(Some(pursuit::tests::rules()));
+        c.reinforce(&still().car, true);
+        assert_eq!(run(&mut c, 20.0, 1.0), [radio::PURSUIT_START]);
+        // The next whole second's chase score takes it past 3000: level 2.
+        c.pursuit.score = 2990;
+        assert_eq!(run(&mut c, 20.0, 1.5), [radio::ESCALATION]);
+        assert_eq!(c.pursuit.level(), 2);
+        assert!(run(&mut c, 20.0, 2.0).is_empty());
+    }
+
+    /// Each blow a cop takes from the player is called in as its collision.
+    #[test]
+    fn a_cops_collision_is_called_by_its_blow() {
+        assert_eq!(collision_call(Blow::FrontSmash), Some(radio::HEAD_ON));
+        assert_eq!(collision_call(Blow::SideSlam), Some(radio::SIDE));
+        assert_eq!(collision_call(Blow::TBoneVictim), Some(radio::RAMMED));
+        assert_eq!(collision_call(Blow::RearEndVictim), Some(radio::RAMMED));
+        assert_eq!(collision_call(Blow::TBoneInstigator), Some(radio::RAMMING));
+        assert_eq!(
+            collision_call(Blow::RearEndInstigator),
+            Some(radio::RAMMING)
+        );
+        assert_eq!(collision_call(Blow::General), None);
     }
 
     #[test]
@@ -4238,6 +4370,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -4331,6 +4464,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -4364,6 +4498,7 @@ pub(crate) mod tests {
             wave_extra: 0,
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
         };
@@ -4442,6 +4577,96 @@ pub(crate) mod tests {
         assert_eq!(blow(&cop, &at(3.0, 0.0, 0.0), side), Blow::SideSlam);
     }
 
+    /// The cops' side calls: a cop left behind calls itself lost, once until it is
+    /// back; a hit is called by its blow, no sooner than the gap after the last side
+    /// call; a cop's health low once; and the second wreck is a cop taken out.
+    #[test]
+    fn the_cops_side_calls_keep_their_gap_and_say_why_a_car_is_lost() {
+        let mut cops = Cops {
+            cars: vec![("a".to_string(), still()), ("b".to_string(), still())],
+            chasing: 2,
+            pursuit: Pursuit::with(Some(pursuit::tests::rules())),
+            escalation: None,
+            night: true,
+            wear: vec![Wear::full(35.0), Wear::full(35.0)],
+            ids: Vec::new(),
+            calls: Vec::new(),
+            quiet: f32::INFINITY,
+            roadblocks: None,
+            helicopter: None,
+            damage: Some(flat_graph(10.0)),
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+        };
+        let mut player = still();
+        // For `seconds`: the player at 20 m/s rams cop a from behind (or passes 30 m
+        // off), cop b `b` metres to the side; the calls, with why lost.
+        let mut run = |cops: &mut Cops, touching: bool, b: f32, seconds: f32| {
+            for _ in 0..(seconds / TICK).round().max(1.0) as usize {
+                // Ahead of the player, facing its way (+z).
+                let a = if touching {
+                    [0.0, 0.0, 4.6]
+                } else {
+                    [30.0, 0.0, 0.0]
+                };
+                cops.cars[0].1.put(a, 0.0);
+                cops.cars[1].1.put([b, 0.0, 0.0], 0.0);
+                player.put([0.0; 3], 0.0);
+                player.car.speed = 20.0;
+                let meeting = Meeting {
+                    car: &mut player.car,
+                    body: &player.body,
+                    handling: &player.handling,
+                };
+                cops.tick(meeting, &mut None);
+            }
+            // The player slowed beside a cop is being busted: not a side call.
+            (cops.take_calls().iter())
+                .filter(|c| ![radio::BUSTING, radio::BUSTING_FAILED].contains(&c.event))
+                .map(|c| (c.event, c.patrol_car, c.lost_reason))
+                .collect::<Vec<_>>()
+        };
+        let far = pursuit::RANGE + 50.0;
+        let (a, b) = (radio::voice(0), radio::voice(1));
+        // b left behind while a has the player: lost, fallen behind, once.
+        assert_eq!(
+            run(&mut cops, false, far, TICK),
+            [
+                (radio::PURSUIT_START, a, 0),
+                (radio::LOST, b, cop_radio::FELL_BEHIND)
+            ]
+        );
+        assert!(run(&mut cops, false, far, CHATTER_GAP + 1.0).is_empty());
+        // Back within half the range, then behind again: lost again.
+        assert!(run(&mut cops, false, 40.0, 1.0).is_empty());
+        assert_eq!(
+            run(&mut cops, false, far, TICK),
+            [(radio::LOST, b, cop_radio::FELL_BEHIND)]
+        );
+        // Rammed from behind before the gap is up: not called; after it, called.
+        let calls = run(&mut cops, true, 40.0, TICK);
+        assert!(calls.is_empty(), "{calls:?}");
+        assert_eq!(cops.wear[0].health, 25.0);
+        run(&mut cops, false, 40.0, CHATTER_GAP);
+        assert_eq!(run(&mut cops, true, 40.0, TICK), [(radio::RAMMED, a, 0)]);
+        assert_eq!(cops.wear[0].health, 15.0);
+        // Its health low (5 of 35): called at once, past the gap, and only once.
+        run(&mut cops, false, 40.0, 1.0);
+        assert_eq!(
+            run(&mut cops, true, 40.0, TICK),
+            [(radio::HEALTH_LOW, a, 0)]
+        );
+        // Wrecked, the night's second takedown: taken out.
+        cops.pursuit.takedowns = 1;
+        run(&mut cops, false, 40.0, 1.0);
+        assert_eq!(
+            run(&mut cops, true, 40.0, TICK),
+            [(radio::LOST, a, cop_radio::TAKEN_OUT)]
+        );
+        assert_eq!(cops.chasing, 1);
+    }
+
     #[test]
     fn blows_wreck_a_cop_which_leaves_the_chase_and_another_comes_later() {
         let mut cops = Cops {
@@ -4453,6 +4678,7 @@ pub(crate) mod tests {
             wear: vec![Wear::full(35.0), Wear::full(40.0)],
             ids: Vec::new(),
             calls: Vec::new(),
+            quiet: f32::INFINITY,
             roadblocks: None,
             helicopter: None,
             damage: Some(flat_graph(20.0)),

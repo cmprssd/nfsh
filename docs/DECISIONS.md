@@ -4639,3 +4639,53 @@ through changes and bad numbers) and of the engine (the exhaust untouched at sto
 lifted at tone 0.1, an engine recording untouched at 1); a store test reads the GT-R's
 ranges (115 to 500 Hz, the boosts, the comb's 100 to 400 Hz, its cutoff and feedback).
 Not heard live (no sound device opened unattended).
+
+## 2026-12-09: More of the pursuit on the cops' radio (decided by Claude, pending review)
+
+The cops' radio now calls in more of the pursuit's moments, after "The cops' radio in
+the pursuit" (FORMATS "The pursuit's later moments"). Heat isn't run: which event fits
+which moment is read from the events' names, their lines and the banks' keys; when and
+how often Heat sends each is nfsh's call.
+
+- **The busting**: the player entering the busting band says `BUSTING`; the busting
+  run back down to nothing without a bust, `BUSTING_FAILED`; held again, `BUSTING`
+  again. In the lead unit's voice.
+- **A heat level up**: `ESCALATION`, once per level, the lead unit's (by the pursuit's
+  heat level, `Pursuit::level`).
+- **A car lost** (`LOST_PC`, by `lost_reason`): a chasing cop more than the range
+  (150 m) from the player while the nearest is within it calls itself lost, fallen
+  behind (1), once until it is back within half the range. nfsh's cops don't leave the
+  chase by falling behind, so this is the moment that fits. A wreck alternates: the
+  night's odd takedowns stay `PATROL_CAR_DISABLED`, the even ones are `LOST_PC` taken
+  out (2), in the wrecked car's voice; both at once would say the same thing twice.
+- **Collisions**: a new contact with a cop at 5 m/s (18 km/h) or more is called by its
+  blow (`collision_call`): a front smash `COLLISION_COP_HEAD_ON`, a side slam
+  `COLLISION_COP_SIDE`, the player's front into the cop's side or rear
+  `COLLISION_PLAYER_TO_COP_AGGRESSION`, the cop's front into the player
+  `COLLISION_COP_TO_PLAYER_AGGRESSION`; a glancing blow isn't. In the hit cop's voice.
+- **Health low**: a cop whose health falls under 30% of its full health without being
+  wrecked says `COLLISION_HEALTH_LOW_COP`, once while it chases, in place of that
+  hit's collision call.
+- **Rate**: the side calls (collisions, a car lost behind) keep `CHATTER_GAP`, 6 s, from
+  the last side call; one waiting for the gap is dropped (a car lost behind tries again
+  next tick). Health low ignores the gap but restarts it. The moments (busting, a level
+  up, wrecks) are each said once when they come. The radio's own queue still drops
+  stale sentences and keeps two waiting.
+- **Not said**: the ram, PIT, side slam, block and kill switch attempts (nfsh's cops
+  only chase), the player's health (nfsh doesn't track it in the pursuit), traffic and
+  world collisions, and the place lines (no district or heading names for the player's
+  place: later file).
+- **Loaded**: about 24 MiB more compressed lines, read with the pursuit's whenever
+  there are cops (45 MiB with the first ten events).
+- **Fixed on the way**: a cop's blow was read with the contact's normal turned the
+  wrong way (`Contact::normal` already points from the second car, the cop, to the
+  first), so a rear-ending counted as `RearEndInstigator` and a head-on as `General`;
+  the damage graph's kinds and the calls now follow the hit.
+
+Checked: a store test reads the nine events' sentences in English, decodes every line,
+says each for every car by night and day with each lost reason, and finds `LOST_PC`'s
+generic line alone for reason 0, with the fall-behind or take-out line for 1 or 2;
+unit tests (each blow kind's call; busting, its failing, busting again; busted after
+busting; a level up once; a car lost behind once until back; a hit inside the gap not
+called and one after it called by its blow; health low once; the second wreck taken
+out). Not heard live (no sound device opened unattended).
