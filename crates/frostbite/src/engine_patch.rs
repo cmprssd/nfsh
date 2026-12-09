@@ -178,6 +178,9 @@ pub struct EngineMix {
     pub shots: Shots,
     /// The exhaust noise's tiers: the car's own recordings or the shared ramps.
     pub noise: NoiseTiers,
+    /// The exhaust customisation's filters: the tone's EQ, the resonance's comb, the
+    /// timbre's shelf.
+    pub filters: ExhaustFilters,
     layers: HashMap<(Option<bool>, Part, bool), LayerMix>,
 }
 
@@ -221,6 +224,7 @@ impl EngineMix {
             load_release: 1000.0,
             shots: Shots::default(),
             noise: NoiseTiers::default(),
+            filters: ExhaustFilters::default(),
             layers,
         }
     }
@@ -233,6 +237,7 @@ impl EngineMix {
         mix.shots =
             crate::engine_shots::build(&patch.values, &patch.curves, &patch.assets, &patch.waves);
         mix.noise = NoiseTiers::build(&patch);
+        mix.filters = ExhaustFilters::build(&patch.values, &patch.curves);
         Ok(mix)
     }
 }
@@ -733,6 +738,148 @@ pub fn exhaust_stock(store: &Store) -> Result<[f32; 4]> {
     Ok(out)
 }
 
+/// The exhaust customisation's filters as the car's patch sets them over the shared
+/// graph (FORMATS "The exhaust customisation"): what the tone, resonance and timbre
+/// (each 0 stock to 1) do to the exhaust. [`ExhaustFilters::stages`] gives the numbers
+/// at a setting; at 0 every stage is transparent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExhaustFilters {
+    /// The tone's fundamental, Hz, at tone 0 and 1 (by the tone squared between).
+    pub tone_hz: [f32; 2],
+    /// The tone's level, taken once the tone reaches [`TONE_ON`], and each band's
+    /// boost before the graph adds 3 dB, at the fundamental's harmonics [`HARMONICS`].
+    pub tone_level: f32,
+    pub tone_db: [f32; 6],
+    /// By the resonance to the 0.3: the comb's low-pass cutoff (Hz), its frequency
+    /// (Hz, the delay its inverse), its feedback and its low shelf's amplitude.
+    pub cutoff: RaceCurve,
+    pub comb_hz: RaceCurve,
+    pub feedback: RaceCurve,
+    pub loop_shelf: RaceCurve,
+    /// The feedback's trim, dB.
+    pub feedback_db: f32,
+    /// By the timbre: the noise's high shelf's amplitude (1 kHz), and the noise's
+    /// gain, dB at timbre 1.
+    pub noise_shelf: RaceCurve,
+    pub noise_db: f32,
+}
+
+/// The tone's band harmonics: peaks (Q [`PEAK_Q`]) at these multiples of the
+/// fundamental. (The graph also has a low shelf at twice it and a high shelf at 11
+/// times, Q 1, cutting by the peaks' sum, and a gain after as much up: left out.)
+pub const HARMONICS: [f32; 6] = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0];
+pub const PEAK_Q: f32 = 6.0;
+/// The tone's range mapper: below this the tone's level is 0.
+pub const TONE_ON: f32 = 0.05;
+
+/// [`ExhaustFilters`] at one setting: plain numbers for the engine's filters.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ExhaustStages {
+    /// The tone's fundamental (Hz) and its peaks (dB, at [`HARMONICS`]). The graph's
+    /// two shelves, cutting by the peaks' sum, and its gain after, putting it back, are
+    /// left out (DECISIONS "The exhaust's tone and resonance").
+    pub tone_hz: f32,
+    pub peaks_db: [f32; 6],
+    /// The noise's high shelf amplitude (linear, 1 kHz) and its gain (dB).
+    pub noise_shelf: f32,
+    pub noise_db: f32,
+    /// The whole exhaust's gain before the comb (dB).
+    pub bus_db: f32,
+    /// The comb: its frequency (Hz), the loop's low-pass cutoff (Hz), its low shelf
+    /// (linear amplitude at twice the tone's fundamental) and its feedback (linear).
+    pub comb_hz: f32,
+    pub cutoff_hz: f32,
+    pub loop_shelf: f32,
+    pub feedback: f32,
+}
+
+impl Default for ExhaustFilters {
+    /// The shared graph's own ranges and defaults.
+    fn default() -> Self {
+        Self {
+            tone_hz: [0.0, 0.0],
+            tone_level: 1.0,
+            tone_db: [6.0, 15.0, 15.0, 15.0, 9.0, 9.0],
+            cutoff: RaceCurve::line([0.0, 1.0], 500.0, 2000.0),
+            comb_hz: RaceCurve::line([0.0, 1.0], 100.0, 400.0),
+            feedback: RaceCurve::line([0.0, 1.0], 0.0, 0.707),
+            loop_shelf: RaceCurve::line([0.0, 1.0], 1.0, 0.5),
+            feedback_db: 0.0,
+            noise_shelf: RaceCurve::line([0.0, 1.0], 1.0, 1.5),
+            noise_db: 0.0,
+        }
+    }
+}
+
+impl ExhaustFilters {
+    fn build(values: &HashMap<u32, f32>, curves: &HashMap<[u8; 16], RaceCurve>) -> Self {
+        let d = Self::default();
+        let value = |h: u32, or: f32| {
+            values
+                .get(&h)
+                .copied()
+                .filter(|v| v.is_finite())
+                .unwrap_or(or)
+        };
+        let curve = |g: [u8; 16], or: RaceCurve| curves.get(&g).cloned().unwrap_or(or);
+        Self {
+            tone_hz: param::TONE_HZ.map(|h| value(h, 0.0)),
+            tone_level: value(param::TONE_LEVEL, d.tone_level),
+            tone_db: std::array::from_fn(|k| value(param::TONE_DB[k], d.tone_db[k])),
+            cutoff: curve(node::RES_CUTOFF, d.cutoff),
+            comb_hz: curve(node::RES_COMB, d.comb_hz),
+            feedback: curve(node::RES_FEEDBACK, d.feedback),
+            loop_shelf: curve(node::RES_SHELF, d.loop_shelf),
+            feedback_db: value(param::FEEDBACK_DB, 0.0),
+            noise_shelf: curve(node::TIMBRE_SHELF, d.noise_shelf),
+            noise_db: value(param::TIMBRE_DB, 0.0),
+        }
+    }
+
+    /// The filters at the player's `timbre`, `tone` and `resonance` (each 0 stock to 1,
+    /// clamped; not a number is stock), as the graph wires them.
+    pub fn stages(&self, timbre: f32, tone: f32, resonance: f32) -> ExhaustStages {
+        let unit = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let (timbre, tone, resonance) = (unit(timbre), unit(tone), unit(resonance));
+        // The tone: squared onto the fundamental's range; a range mapper turns its
+        // level on from TONE_ON; each band boosts by the level times its own plus 3 dB.
+        let tone_hz = self.tone_hz[0] + (self.tone_hz[1] - self.tone_hz[0]) * tone * tone;
+        let level = if tone >= TONE_ON {
+            self.tone_level
+        } else {
+            0.0
+        };
+        let peaks_db = self.tone_db.map(|db| level * (db + 3.0));
+        // The resonance, to the 0.3: the comb's feedback (and the bus's trim down by it
+        // once the resonance is set), and the timbre's trim of the bus.
+        let r = resonance.powf(0.3);
+        let fb = self.feedback.at(r);
+        let res_db = if resonance > 0.0 {
+            -0.3 * 20.0 * (1.0 + fb).log10()
+        } else {
+            0.0
+        };
+        let timbre_db = timbre * self.noise_db;
+        ExhaustStages {
+            tone_hz,
+            peaks_db,
+            noise_shelf: self.noise_shelf.at(timbre),
+            noise_db: timbre_db,
+            bus_db: res_db - 0.2 * timbre_db.clamp(0.0, 20.0),
+            comb_hz: self.comb_hz.at(r),
+            cutoff_hz: self.cutoff.at(r),
+            loop_shelf: self.loop_shelf.at(r),
+            feedback: fb * db_to_gain(self.feedback_db),
+        }
+    }
+}
+
 /// The shared graph's curves the mix reads (FORMATS "Engine sound: the mix").
 mod node {
     use super::guid;
@@ -761,6 +908,13 @@ mod node {
     pub const TIER_EXH_FLOOR: [u8; 16] = guid("d0847fb043383b468ab264e3149e1fdf");
     /// The multi-crossfader weighing the exhaust noise's tiers.
     pub const NOISE_TIERS: [u8; 16] = guid("de7e155e7d04a243934a0859ee334e0f");
+    /// The resonance's scale-clamps: the comb's low-pass cutoff, its frequency, its
+    /// feedback and its low shelf's amplitude; the timbre's noise shelf.
+    pub const RES_CUTOFF: [u8; 16] = guid("0d1a494016980444be86ac082a2907d0");
+    pub const RES_COMB: [u8; 16] = guid("2972f9c24571af4a863da8fef8336965");
+    pub const RES_FEEDBACK: [u8; 16] = guid("429d0300b86730489bd665dd0e3a9ff4");
+    pub const RES_SHELF: [u8; 16] = guid("9aa282e655004a489803873e55ba8ce0");
+    pub const TIMBRE_SHELF: [u8; 16] = guid("5b4e2f4235694540a0ccae6d87d41cfd");
 }
 
 /// Parameters without a known name, by hash.
@@ -779,6 +933,21 @@ mod param {
     pub const NOISE_DECEL: [u32; 3] = [3_326_570_426, 3_326_434_896, 4_265_641_807];
     pub const LOAD_ATTACK: u32 = 3_334_160_310;
     pub const LOAD_RELEASE: u32 = 3_222_100_676;
+    /// The exhaust tone's fundamental at tone 0 and 1, its level, and its bands' boosts
+    /// at the harmonics 1, 3, 5, 7, 9 and 11.
+    pub const TONE_HZ: [u32; 2] = [976_690_240, 976_690_014];
+    pub const TONE_LEVEL: u32 = 2_501_088_924;
+    pub const TONE_DB: [u32; 6] = [
+        1_284_446_602,
+        1_284_446_601,
+        1_284_446_600,
+        1_284_446_607,
+        1_284_446_606,
+        1_284_446_605,
+    ];
+    /// The resonance's feedback trim (dB) and the timbre's noise gain (dB at 1).
+    pub const FEEDBACK_DB: u32 = 137_992_889;
+    pub const TIMBRE_DB: u32 = 3_693_687_398;
 }
 
 /// The mix from the graph's values and curves, as configured.
@@ -905,6 +1074,7 @@ fn build(values: &HashMap<u32, f32>, curves: &HashMap<[u8; 16], RaceCurve>) -> E
         load_release: value(param::LOAD_RELEASE, 1000.0).max(0.0),
         shots: Shots::default(),
         noise: NoiseTiers::default(),
+        filters: ExhaustFilters::default(),
         layers,
     }
 }
@@ -1032,5 +1202,42 @@ mod tests {
         assert!((t.control - 0.45).abs() < 1e-6, "{}", t.control);
         t.set_timbre(f32::NAN);
         assert_eq!(t.control, 0.25);
+    }
+
+    /// The GT-R's exhaust filters from the store: the tone's fundamental between 0 and
+    /// a few hundred Hz, its bands boosted, the resonance's ranges as the graph's
+    /// scale-clamps give them; printed (`--nocapture`) for DECISIONS.
+    #[test]
+    fn reads_the_gtrs_exhaust_filters() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let name = "audio/vehicles/cars/nissan_gtr_2017/nissan_gtr_2017_engineexhaust";
+        let data = crate::progression::ebx(&store, name).unwrap();
+        let mix = EngineMix::read(&store, &Partition::parse(&data).unwrap()).unwrap();
+        let f = &mix.filters;
+        eprintln!("{f:?}");
+        for (t, n, r) in [
+            (0.0, 0.0, 0.0),
+            (0.0, 0.1, 0.0),
+            (0.0, 1.0, 0.0),
+            (1.0, 0.0, 1.0),
+        ] {
+            eprintln!("timbre {t} tone {n} resonance {r}: {:?}", f.stages(t, n, r));
+        }
+        assert!(f.tone_hz[0] >= 0.0 && f.tone_hz[1] > f.tone_hz[0] && f.tone_hz[1] < 5000.0);
+        assert!(f.tone_level > 0.0 && f.tone_db.iter().all(|d| (-30.0..=30.0).contains(d)));
+        let top = f.stages(0.0, 1.0, 1.0);
+        assert!((100.0..=400.0).contains(&top.comb_hz), "{top:?}");
+        assert!((500.0..=2000.0).contains(&top.cutoff_hz), "{top:?}");
+        assert!(top.feedback > 0.0 && top.feedback < 1.0, "{top:?}");
+        let stock = f.stages(0.0, 0.0, 0.0);
+        assert_eq!((stock.bus_db, stock.feedback), (0.0, 0.0));
+        assert_eq!(
+            (stock.peaks_db, stock.noise_db, stock.noise_shelf),
+            ([0.0; 6], 0.0, 1.0)
+        );
     }
 }

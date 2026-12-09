@@ -4595,3 +4595,47 @@ hashes, of `set_timbre` (clamped, NaN stock), of the save (round trip, stock and
 forgotten, bad lines refused, a car not owned forgotten) and of the garage (stepped,
 held at stock, round the settings, saved, none on an offer). Not heard live (no sound
 device opened unattended).
+
+## 2026-12-09: The exhaust's tone and resonance (decided by Claude, pending review)
+
+All four exhaust settings are now heard: the tone, resonance and timbre's filters run
+on the engine's exhaust (`crates/nfsh/src/exhaust_fx.rs`, `engine.rs`'s `Bus` and
+`set_custom`; `crates/frostbite/src/engine_patch.rs`'s `ExhaustFilters`; FORMATS "The
+exhaust customisation"). Heat isn't run: the stages, their wiring and the car's values
+are read from the shared graph and the GT-R's patch.
+
+- **Where they sit**: the graph's audio routing is read from its voices and sends. The
+  tone's EQs are on the exhaust's tone voice (its tone layers and idle renders), the
+  timbre's shelf and gain on the exhaust noise's voice, the comb on the voice both feed;
+  the engine and intake recordings are left alone. nfsh classes a recording by its name
+  (`exh`, `noise`). The one-shots (pops, backfires) stay outside the filters: their
+  voices take another path that is not traced.
+- **Standard forms**: the peaks and shelves are the audio EQ cookbook's biquads; a shelf
+  the graph gives no Q is a Butterworth one (0.707), as is the comb's 2nd-order
+  low-pass. Cascading EQ mode 1 is read as a peak (Q 6 as given).
+- **The tone's shelves and gain are left out**: read literally, the graph cuts with a
+  low shelf at twice the fundamental and a high shelf at 11 times by the six peaks' sum
+  (88 dB on the GT-R) and adds as much back with a gain after. With standard shelves
+  that buries the band (about 40 dB down at the third harmonic) or, with the gain,
+  raises it 88 dB: neither can be meant, so the modes 4 and 5 (read as the shelves) or
+  their amplitudes mean something not yet understood. Since the cut and the gain are
+  equal and opposite, both are left out and the six peaks play (9 to 18 dB at Q 6 on
+  the GT-R). The tone's level switches on at 0.05, as the range mapper does, so every
+  tone step from 0.1 plays the peaks; the steps move the fundamental.
+- **The comb**: what the resonance's voice puts out is fed back, delayed by the comb's
+  period, low-passed and shelved, at the feedback (0.707 at most, held under 0.95), with
+  the delay read with linear interpolation; Frostbite's feedback send may add a block's
+  delay, not modelled. The voice's gain before it (the resonance's trim, the timbre's
+  fifth) is applied.
+- **Timbre's mixer value**: the noise's gain is multiplied by a mixer's value
+  (`MixerReceiveEntry`, not read); read as 1.
+- **Clicks**: a change of setting keeps each filter's state (only the coefficients move);
+  settings change between drives today, so this is for safety.
+
+Checked: unit tests of the filters (untouched at stock, the third harmonic's peak up by
+its 16 dB with the sound well below the fundamental unchanged, the timbre's 11.5 dB on
+the noise above the shelf, the comb's tooth louder than between its teeth, bounded
+through changes and bad numbers) and of the engine (the exhaust untouched at stock and
+lifted at tone 0.1, an engine recording untouched at 1); a store test reads the GT-R's
+ranges (115 to 500 Hz, the boosts, the comb's 100 to 400 Hz, its cutoff and feedback).
+Not heard live (no sound device opened unattended).

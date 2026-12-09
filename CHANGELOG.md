@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.151.0] - 2026-12-09
+
+### Added
+
+- **The exhaust's tone and resonance heard**: all four exhaust settings now change the
+  sound. Tone tunes peaks on the exhaust at a fundamental and its odd harmonics (from
+  the car's own range, 115 to 500 Hz on the GT-R); resonance feeds the exhaust back
+  through a short delay, so it rings between 100 and 400 Hz; timbre also brightens and
+  lifts the exhaust noise. At stock the sound is unchanged.
+
 ## [0.150.0] - 2026-12-09
 
 ### Added
