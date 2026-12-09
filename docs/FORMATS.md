@@ -2990,6 +2990,54 @@ the level places.
   `Probability` (a weight: 0 to 25 on the 128i's 52 entries, 8 of them 0) and
   `IsBright`.
 
+## The road network
+
+Worked out 2026-12-09; `frostbite::roads` reads it. Heat ships its lanes in the level's
+own partition, `levels/mainlevel/mainlevel` (the `roadnetwork*` layers are empty): 6,418
+`RoadEdge`s, 4,233 `RoadNode2`s, 1,007 `RoadIntersection`s and 11,907
+`RoadEdgeSegment`s (11,331 of them listed by an edge).
+
+- **An edge** (`RoadEdge`) runs from its `Start` node to its `End` node through its
+  `Segments` in order. `StartPoints` and `EndPoints` are offsets across the road at either
+  end (`x`, metres, positive to the right driving from start to end; `y` unused); a
+  `RoadLane` lies between the point its `StartPoint` (`EndPoint`) indexes and the next.
+  `LaneType` is road (14,969), shoulder (9,974) or median (3,847); `Direction` forward
+  (driven start to end) or backward. `AccessibleDirections` (both ways, only forward, only
+  backward, none), `RoadLayer` (roads 6,146, offroad 207, illegal 52, plots 13), `Speed`
+  (slow, medium, fast) and `TrafficDensityScale` (0 to 1; 0 on 430) are the edge's.
+- **A segment** has a `Spline` along the middle, the same reversed (`ReverseSpline`, not
+  read) and one `LaneSplines` entry per lane, all from start to end whichever way the lane
+  is driven. Each is a cubic: rows 1 to 4 of `Matrix` are its constant, `t`, `t²` and `t³`
+  terms (x, y, z), `m44` its length and `m34` one over it; `T0` to `T7` are `t` at each
+  eighth of the length. `StartUpVec` and `EndUpVec` aren't read.
+- **A node** has a `Transform` (its `trans` where the middles meet), the `Intersection` it
+  is part of (or null) and, for each of its `Edges`, a `LaneConnections` entry: links from
+  `SourceLaneIndex` of that edge to `TargetLaneIndex` of `TargetEdge`. Links are listed
+  both ways. `IsContinuous` is true where both lanes are driven the same way through the
+  node: of the links out of lanes driven to a node, true on exactly those whose target
+  leaves it. Those ends meet within 0.1 m.
+- **An intersection** has its `Transform`, its `Nodes`, `UseAllWayStopRule` (false on all)
+  and `YieldToTheLeft` (true on 15). The roads across it are edges like any other.
+- **Which way is forward**: the links don't say, as they read the same reversed. Heat's
+  race paths do: on edges open one way they follow the lanes' direction at 1,320 of the
+  1,501 points sampled. Forward lanes then keep right in a right-handed space.
+
+## The race AI's ground
+
+Worked out 2026-12-09, not read by nfsh yet. `levels/mainlevel/mainlevel_racepathfindingasset`
+names two chunks (GUIDs in the order the ebx stores them).
+
+- **`RaceNavigationStreamingData`** (27,838,644 bytes, little-endian) is the drivable
+  ground as convex polygons, in arrays each after its `u32` count: 263,866 polygons (a
+  `u32` each: the corner count in the high byte, the first corner below it); a surface
+  byte each (padded to 4); their centres (4 floats); per corner, 970,150 in all, the
+  polygon across the side to the next corner (`0xFFFFFFFF` none), then the corners
+  (4 floats); 90,451 bounding tree nodes of 32 bytes. By where they lie on the map the
+  surfaces are 4 paved road, 2 dirt road, 3 lots and driveways, 1 open ground, 0 slivers
+  at edges.
+- **`PathfindingGrid`**'s chunk (53,443,864 bytes) is 4 × 4 cells of 4,096 m from
+  (-8192, -8192), big-endian, a navigation mesh library's own format; not decoded.
+
 ## Burst tyres
 
 Worked out 2026-12-07; `frostbite::rim` reads it. A spike strip bursts a tyre and the
