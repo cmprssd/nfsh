@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.159.0] - 2026-12-09
+
+### Added
+
+- **Traffic slows for bends**: each car brakes ahead of a bend or a slower road to a speed
+  that suits it, and pulls away after it.
+- **Traffic gives way at intersections**: cars on the faster road go first, then those from
+  the right (from the left where Heat says so), and one turning left lets the oncoming ones
+  by. Cars whose ways don't meet cross together, and one kept waiting gets its turn.
+
+### Fixed
+
+- A traffic car no longer joins the road right in front of a much faster one, which ran
+  into it.
+
 ## [0.158.0] - 2026-12-09
 
 ### Added

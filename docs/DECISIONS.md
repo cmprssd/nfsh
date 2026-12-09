@@ -4964,3 +4964,41 @@ other (3 of 18 looks); over 180 s every car held up was queued behind the player
 and 6 s show cars on both sides of the road, moved on between them. The pool loads in 0.9 s and
 its tick took 0.13 to 0.20 ms on average, 1.2 ms at worst, at 120 ticks a second. Not driven
 live (no window opened unattended), so joining while the player drives is covered by tests only.
+
+## 2026-12-09: Traffic slows for bends and gives way (decided by Claude, pending review)
+
+Traffic cars took every bend at full speed and could brush through each other at junctions.
+Heat isn't run: the ways across, `YieldToTheLeft` and each road's speed are its data, the rest
+is below.
+
+- **Bends**: the turn over each 8 m of the way ahead gives a radius, taken at 3 m/s² sideways,
+  and a car slows for it at 3 m/s² (the hard 5 m/s² is left for what stands in its way).
+  The same holds for a slower road ahead.
+- **One way across at a time**: a car asks for the right of way about when it must otherwise
+  start to brake, and keeps it until its tail is across. It gets it when no car whose way comes
+  within a body's width of its own has it. Cars whose ways don't meet cross together.
+  Intersections with no room for a car between them count as one, so nobody stops in the
+  middle of the first.
+- **Who goes first**: the car on the faster road, then the one from the right (from the left
+  where `YieldToTheLeft` is set, 15 of 1,007; that the others yield to the right is read from
+  its name), then the one not turning left, then its place in the pool. Only cars within 2 s
+  past their stopping distance count.
+- **Never for good**: past 5 s the one waiting longest goes next, whatever the rules, since
+  they can go round in a circle with a car at each arm. A car with something standing right
+  ahead of it doesn't ask, and loses a right of way it hasn't used.
+- **Joining**: no car joins within the distance one coming up behind needs to slow to its
+  speed, nor on a way across. Found here: one that joined at 8 m/s 30 m ahead of another at
+  27 m/s was run into.
+- **Not yet**: traffic signals. A large junction passes cars whose ways meet one after
+  another, so a car may wait 20 to 35 s there, about a red light. A car that enters a
+  junction and is then stopped by a queue past it (behind the player, say) keeps the others
+  waiting until it moves. Cars merging outside an intersection still only keep their distance.
+
+Checked: unit tests (speed in a bend, before a slower road, who goes first at each kind of
+meeting in either pool order, lanes merging, a car at each arm, 12 cars at a crossroads for
+5 minutes with no two touching and none standing for a minute). Headless in zone 496, the
+player standing in a lane: over 300 s at each of two places, looking ten times a second, no
+two traffic cars' boxes overlapped, and no pair was within 3 m at the 5 s steps printed
+(before: one pair in 3 of 18 looks). The tick took 0.23 to 0.24 ms on average and 0.5 ms at
+worst, against 0.13 to 0.20 and 1.2 before; neither was timed on an idle machine. Not driven
+live.

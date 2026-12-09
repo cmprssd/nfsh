@@ -1,8 +1,9 @@
 //! `view --drive`: Heat's traffic on its road lanes ([`frostbite::roads`]): a pool of
 //! cars around the driven one, each following its lane's curve and the links onward and
-//! keeping its distance to what is ahead; one left behind comes back on another lane, out
-//! of the player's view (`docs/DECISIONS.md`, "The first traffic car" and "Traffic
-//! around the player").
+//! keeping its distance to what is ahead, slowing for bends and giving way at
+//! intersections; one left behind comes back on another lane, out
+//! of the player's view (`docs/DECISIONS.md`, "The first traffic car", "Traffic
+//! around the player" and "Traffic slows for bends and gives way").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -63,6 +64,20 @@ const STUCK: f32 = 15.0;
 /// The tightest it turns, metres of radius: a few lanes' curves kink sharper (edge
 /// 1506's, 147° within 0.2 m), which no car could follow.
 const TIGHTEST: f32 = 4.0;
+/// How hard it slows, m/s², for what it sees coming: a bend, a slower road, its turn at an
+/// intersection; and how hard it lets a bend push it sideways (both decided by Claude,
+/// pending review: an unhurried driver's).
+const EASE: f32 = 3.0;
+const SIDEWAYS: f32 = 3.0;
+/// Seconds at its speed, past the way it needs to stop in, from which a car counts as
+/// coming to an intersection.
+const COMING: f32 = 2.0;
+/// How far, metres, before an intersection its nose waits.
+const LINE: f32 = 1.0;
+/// The room, metres, kept beside a car between two ways across an intersection.
+const BESIDE: f32 = 0.3;
+/// The longest way across intersections, metres, looked at.
+const WIDEST: usize = 300;
 /// The most lane ends passed in one step: more means the lanes go nowhere.
 const MOST_ENDS: usize = 16;
 
@@ -121,6 +136,13 @@ impl OnLane {
             e.segments.len().checked_sub(self.segment + 1)?
         };
         Some((e.segments.get(k)?.lanes.get(self.lane)?, forward))
+    }
+
+    /// Metres driven along the edge.
+    fn driven(&self, roads: &Roads) -> f32 {
+        let before = |segment| OnLane { segment, ..*self }.curve(roads);
+        let behind = (0..self.segment).filter_map(before);
+        behind.map(|(c, _)| c.length).sum::<f32>() + self.along
     }
 
     /// The point here and the unit direction driven.
@@ -183,7 +205,8 @@ pub struct Place {
 pub fn places(roads: &Roads) -> Vec<Place> {
     let mut out = Vec::new();
     for (edge, e) in roads.edges.iter().enumerate() {
-        if e.density.is_nan() || e.density <= 0.0 {
+        // Nor in the middle of an intersection, where it would have nobody's leave to be.
+        if e.density.is_nan() || e.density <= 0.0 || roads.across(edge).is_some() {
             continue;
         }
         let leads = |&l: &usize| drivable(roads, edge, l) && !ways_on(roads, edge, l).is_empty();
@@ -296,6 +319,177 @@ fn keeping(
     Some((2.0 * BRAKE * gap.max(0.0) + theirs * theirs).sqrt())
 }
 
+/// The fastest a car may go, m/s, to be down to `then` in `metres`.
+fn slowing(then: f32, metres: f32) -> f32 {
+    (then * then + 2.0 * EASE * metres.max(0.0)).sqrt()
+}
+
+/// How fast a car takes a bend that turns it from `from` to `to` in `metres`.
+fn bend(from: [f32; 3], to: [f32; 3], metres: f32) -> f32 {
+    let turned = (from[0] * to[2] - from[2] * to[0])
+        .atan2(from[0] * to[0] + from[2] * to[2])
+        .abs();
+    (SIDEWAYS * (metres / turned.max(1e-3)).max(TIGHTEST)).sqrt()
+}
+
+/// How far `b` points to the left of `a`, both unit directions: 1 for square to it.
+fn leftward(a: [f32; 3], b: [f32; 3]) -> f32 {
+    b[0] * a[2] - b[2] * a[0]
+}
+
+/// A car's way across an intersection, or across several with no room to wait between.
+#[derive(Debug, Clone)]
+struct Crossing {
+    /// Metres on to its start; negative once past it.
+    ahead: f32,
+    /// The way across from there, a point a metre.
+    path: Vec<[f32; 3]>,
+    /// The directions it is driven in and out.
+    ways: [[f32; 3]; 2],
+    /// The edge and lane it comes from, and that road's speed.
+    lane: (usize, usize),
+    from: Speed,
+    to_the_left: bool,
+    /// Whether the car has the right of way: it keeps it until it is across.
+    granted: bool,
+}
+
+impl Crossing {
+    /// The one starting at `on`, `ahead` metres on, a car `length` long on it picking its
+    /// ways on by `pick`.
+    fn at(
+        roads: &Roads,
+        mut on: OnLane,
+        (ahead, lane, length): (f32, (usize, usize), f32),
+        mut pick: impl FnMut(usize) -> usize,
+    ) -> Option<Self> {
+        let rule = roads.intersections.get(roads.across(on.edge)?)?;
+        let (mut path, mut ways, mut across) = (Vec::new(), None, 0);
+        while let Some((at, way)) = on.pose(roads) {
+            path.push(at);
+            if roads.across(on.edge).is_some() {
+                across = path.len();
+                ways = Some([ways.map_or(way, |w: [[f32; 3]; 2]| w[0]), way]);
+            } else if (path.len() - across) as f32 > length + ROOM + LINE {
+                break;
+            }
+            if path.len() >= WIDEST || !on.advance(roads, 1.0, &mut pick) {
+                break;
+            }
+        }
+        path.truncate(across);
+        Some(Self {
+            ahead,
+            path,
+            ways: ways?,
+            lane,
+            from: roads.edges.get(lane.0)?.speed,
+            to_the_left: rule.yield_to_the_left,
+            granted: false,
+        })
+    }
+
+    /// Metres on to its end.
+    fn end(&self) -> f32 {
+        self.ahead + self.path.len() as f32
+    }
+
+    /// Whether a car of `body` yet to go this way could touch one of `theirs` on `other`,
+    /// on the part of it not yet behind that one. Two from one lane follow each other.
+    fn meets(&self, body: &Body, other: &Self, theirs: &Body) -> bool {
+        if self.lane == other.lane {
+            return false;
+        }
+        // Where two lanes run into one, it follows once the other is in it.
+        if let (Some(&a), Some(&b)) = (self.path.first(), other.path.first())
+            && distance(a, b) < 1.0
+        {
+            return other.ahead + theirs.half[1] > 0.0;
+        }
+        let left =
+            |c: &Self, b: &Body| ((-c.ahead - b.half[1]).max(0.0) as usize).min(c.path.len());
+        let apart = body.half[0] + theirs.half[0] + BESIDE;
+        let (mine, others) = (
+            &self.path[left(self, body)..],
+            &other.path[left(other, theirs)..],
+        );
+        mine.iter().any(|a| {
+            (others.iter())
+                .any(|b| (a[1] - b[1]).abs() < 3.0 && (a[0] - b[0]).hypot(a[2] - b[2]) < apart)
+        })
+    }
+}
+
+/// Whether the first of two cars meeting at an intersection goes first, each its
+/// [`Crossing`], how long it has waited and its place in the pool: the one kept waiting
+/// too long, then the one on the faster road, then the one from the side Heat has the
+/// other yield to (the right, or the left where it says so), then the one not turning
+/// left across the other.
+fn goes_first(a: (&Crossing, f32, usize), b: (&Crossing, f32, usize)) -> bool {
+    if a.1.max(b.1) > PATIENCE {
+        // The rules below can go round in a circle (one at each arm); this can't.
+        return (a.1, b.2) > (b.1, a.2);
+    }
+    if a.0.from != b.0.from {
+        return a.0.from > b.0.from;
+    }
+    // One from the right drives to the left.
+    let from_right = leftward(b.0.ways[0], a.0.ways[0]);
+    if from_right.abs() > 0.5 {
+        return (from_right > 0.0) != (a.0.to_the_left || b.0.to_the_left);
+    }
+    let [left, theirs] = [a.0, b.0].map(|c| leftward(c.ways[0], c.ways[1]));
+    if (left - theirs).abs() > 0.5 {
+        return left < theirs;
+    }
+    a.2 < b.2
+}
+
+/// Gives the right of way across the intersections ahead to the cars whose turn it is: one
+/// at a time among those whose ways meet, first come where nobody else is coming.
+fn give_way(cars: &mut [Vehicle]) {
+    for v in cars.iter_mut() {
+        let (nose, blocked) = (v.d.body.half[1], v.blocked);
+        // One that can't get there leaves it to the others.
+        for c in v.crossings.iter_mut().filter(|c| c.ahead > nose) {
+            c.granted &= !blocked;
+        }
+    }
+    for k in 0..cars.len() {
+        let Some(c) = cars[k].next().filter(|_| cars[k].comes(0.0)) else {
+            continue;
+        };
+        let v = &cars[k];
+        let held_back = (cars.iter().enumerate())
+            .filter(|(i, _)| *i != k)
+            .any(|(i, o)| {
+                let meets = |q: &Crossing| c.meets(&v.d.body, q, &o.d.body);
+                if o.crossings.iter().any(|q| q.granted && meets(q)) {
+                    return true;
+                }
+                let Some(q) = o.next() else { return false };
+                if q.lane == c.lane {
+                    return q.ahead < c.ahead;
+                }
+                o.comes(COMING) && goes_first((q, o.waited, i), (c, v.waited, k)) && meets(q)
+            });
+        if !held_back && let Some(c) = cars[k].crossings.iter_mut().find(|c| !c.granted) {
+            c.granted = true;
+        }
+    }
+}
+
+/// Whether `other`, driving `car`'s way behind it, is too near to slow down to its speed.
+fn runs_into(other: &Other, car: &Car, body: &Body) -> bool {
+    let ((f, _), (way, _)) = (other.car.axes(), car.axes());
+    let d = [0, 1, 2].map(|k| car.position[k] - other.car.position[k]);
+    let along = |v: [f32; 3]| v[0] * f[0] + v[2] * f[2];
+    let speed = other.car.speed;
+    let slowing = (speed * speed - car.speed * car.speed).max(0.0) / (2.0 * EASE);
+    let room = slowing + HEADWAY * speed.max(0.0) + other.body.half[1] + body.half[1] + ROOM;
+    along(d) > 0.0 && along(way) > 0.0 && distance(car.position, other.car.position) < room
+}
+
 /// One traffic car.
 struct Vehicle {
     d: Driving,
@@ -307,6 +501,10 @@ struct Vehicle {
     turns: u8,
     /// Seconds it has been held up.
     waited: f32,
+    /// Whether something stands right ahead of it, or crawls.
+    blocked: bool,
+    /// The intersections it is on and comes to, the nearest first.
+    crossings: Vec<Crossing>,
     id: [u8; 16],
 }
 
@@ -351,14 +549,93 @@ impl Vehicle {
         most
     }
 
-    /// One [`TICK`]: up to the edge's speed, down for what is ahead of it, along its
+    /// The next intersection it hasn't the right of way across.
+    fn next(&self) -> Option<&Crossing> {
+        self.crossings.iter().find(|c| !c.granted)
+    }
+
+    /// How far on, metres, its nose waits for its turn across `c`.
+    fn line(&self, c: &Crossing) -> f32 {
+        c.ahead - self.d.body.half[1] - LINE
+    }
+
+    /// Whether it comes to its next intersection with nothing in the way: as near as it
+    /// needs to stop there, `seconds` at its speed more or less.
+    fn comes(&self, seconds: f32) -> bool {
+        let speed = self.d.car.speed;
+        let near = speed * speed / (2.0 * EASE) + seconds * speed + STEP;
+        !self.blocked && self.next().is_some_and(|c| self.line(c) <= near)
+    }
+
+    /// The fastest the road lets it go, m/s: its speed here, slowing in time for the
+    /// slower ones and the bends on the way it is going to take. Notes the intersections
+    /// it comes to.
+    fn road(&mut self, roads: &Roads) -> f32 {
+        let speed = self.d.car.speed;
+        let length = 2.0 * self.d.body.half[1];
+        let far = speed * speed / (2.0 * EASE) + COMING * speed + length + LINE + 2.0 * STEP;
+        let Some(mut on) = self.on else { return 0.0 };
+        let (mut turns, mut s, mut most) = (self.turns, 0.0, f32::INFINITY);
+        // The step before.
+        let mut last = (on, turns);
+        // The directions two steps and one step back.
+        let mut back = [None; 2];
+        while s <= far
+            && let Some((_, way)) = on.pose(roads)
+            && let Some(edge) = roads.edges.get(on.edge)
+        {
+            most = most.min(slowing(cruise(edge.speed), s));
+            if let Some(before) = back[0] {
+                most = most.min(slowing(bend(before, way, 2.0 * STEP), s - 2.0 * STEP));
+            }
+            back = [back[1], Some(way)];
+            if roads.across(on.edge).is_some() {
+                let start = s - on.driven(roads);
+                let known = self
+                    .crossings
+                    .last()
+                    .map_or(f32::NEG_INFINITY, Crossing::end);
+                if start > known - 0.5 {
+                    let first = OnLane {
+                        segment: 0,
+                        along: 0.0,
+                        ..on
+                    };
+                    let id = &self.id;
+                    let (mut lane, mut came) = last;
+                    let short = (start - (s - STEP) - 0.05).max(0.0);
+                    lane.advance(roads, short, |ways| pick(id, &mut came, ways));
+                    let about = (start, (lane.edge, lane.lane), length);
+                    let mut turns = turns;
+                    let new = Crossing::at(roads, first, about, |ways| pick(id, &mut turns, ways));
+                    self.crossings.extend(new);
+                }
+            }
+            last = (on, turns);
+            if !on.advance(roads, STEP, |ways| pick(&self.id, &mut turns, ways)) {
+                break;
+            }
+            s += STEP;
+        }
+        most
+    }
+
+    /// The fastest it may go, m/s, to stop where it waits for its turn at the next
+    /// intersection; none with the right of way.
+    fn turn(&self) -> Option<f32> {
+        self.next().map(|c| slowing(0.0, self.line(c)))
+    }
+
+    /// One [`TICK`]: up to what the road lets it go, down for what is ahead of it, along its
     /// lane, riding its springs; standing where its lane ends or the ground loaded does.
     fn tick(&mut self, me: usize, roads: &Roads, surface: &Surface, others: &[Other]) {
+        let road = self.road(roads);
         let Some(mut on) = self.on else { return };
         let most = self.most(me, roads, others);
+        self.blocked = most.is_some_and(|most| most < HELD_UP);
+        let most = [most, self.turn()].into_iter().flatten().reduce(f32::min);
         let car = &mut self.d.car;
-        let want = roads.edges.get(on.edge).map_or(0.0, |e| cruise(e.speed));
-        let want = most.map_or(want, |most| most.min(want));
+        let want = most.map_or(road, |most| most.min(road));
         let change = (want - car.speed).clamp(-BRAKE * TICK, PULL * TICK);
         car.speed += change;
         self.waited = if most.is_some() && car.speed < HELD_UP {
@@ -370,10 +647,16 @@ impl Vehicle {
             let (id, turns) = (&self.id, &mut self.turns);
             on.advance(roads, car.speed * TICK, |ways| pick(id, turns, ways))
         };
+        for c in &mut self.crossings {
+            c.ahead -= car.speed * TICK;
+        }
+        let tail = self.d.body.half[1];
+        self.crossings.retain(|c| c.end() + tail > 0.0);
         let pose = on.pose(roads).filter(|_| went);
         let here = pose.filter(|(p, _)| surface.height(p[0], p[2], p[1] + 2.0).is_some());
         let Some((p, way)) = here else {
             self.ended = true;
+            self.crossings.clear();
             car.speed = 0.0;
             return;
         };
@@ -402,16 +685,25 @@ impl Vehicle {
     }
 
     /// Joins the road at `place`, the pool's `me`th, at its edge's speed or as fast as
-    /// what is ahead lets it.
+    /// what is ahead lets it; not where one coming up behind couldn't slow for it.
     fn join(&mut self, me: usize, place: &Place, roads: &Roads, others: &[Other]) {
         let [x, y, z] = place.at;
         let heading = place.way[0].atan2(place.way[2]).to_degrees();
         self.d.put([x, y + 2.0, z], heading);
         (self.on, self.ended, self.waited) = (Some(place.on), false, 0.0);
+        (self.blocked, self.crossings) = (false, Vec::new());
+        // Looked at as far on as it needs at the edge's speed.
         let speed = (roads.edges.get(place.on.edge)).map_or(0.0, |e| cruise(e.speed));
         self.d.car.speed = speed;
-        if let Some(most) = self.most(me, roads, others) {
-            self.d.car.speed = speed.min(most);
+        let road = self.road(roads);
+        let most = [self.most(me, roads, others), self.turn()];
+        self.d.car.speed = most.into_iter().flatten().fold(road, f32::min);
+        if others
+            .iter()
+            .any(|o| runs_into(o, &self.d.car, &self.d.body))
+        {
+            self.on = None;
+            self.crossings.clear();
         }
     }
 
@@ -533,6 +825,8 @@ impl Traffic {
                     ended: false,
                     turns: 0,
                     waited: 0.0,
+                    blocked: false,
+                    crossings: Vec::new(),
                     id,
                 }),
                 Err(e) => eprintln!("  traffic: {name} not drawn ({e})"),
@@ -548,8 +842,13 @@ impl Traffic {
             look: LOOK,
             looks: 0,
         };
-        for _ in 0..wanted(&t.places, player.0.position, t.cars.len()) {
+        // A place may turn out too near before a faster car: others are tried.
+        let wanted = wanted(&t.places, player.0.position, t.cars.len());
+        for _ in 0..wanted * TRIES {
             let others = t.others(player);
+            if others.len() > wanted {
+                break;
+            }
             t.join(player.0, &others, None);
         }
         t.settle();
@@ -604,6 +903,7 @@ impl Traffic {
     /// joins it if it holds more.
     pub fn tick(&mut self, surface: &Surface, mut player: Meeting, orbit: f32) {
         let others = self.others((player.car, player.body));
+        give_way(&mut self.cars);
         for (k, v) in self.cars.iter_mut().enumerate() {
             v.tick(k, &self.roads, surface, &others);
             if v.on.is_some() {
@@ -620,6 +920,7 @@ impl Traffic {
         for v in self.cars.iter_mut().filter(|v| v.on.is_some()) {
             if v.leaves(surface, at, &view) {
                 v.on = None;
+                v.crossings.clear();
             }
         }
         let others = self.others((player.car, player.body));
@@ -935,6 +1236,8 @@ mod tests {
             ended: false,
             turns: 0,
             waited: 0.0,
+            blocked: false,
+            crossings: Vec::new(),
             id: [0; 16],
         }
     }
@@ -990,14 +1293,363 @@ mod tests {
         assert!((car.position[2] - 4.0).abs() < 0.1, "{:?}", car.position);
         let round = 8.0 - std::f32::consts::TAU;
         assert!((v.d.spin[0] - round).abs() < 0.2, "{}", v.d.spin[0]);
-        // Round the corner to its left (+x, facing +z) and facing along it.
-        drive(&mut v, 5.0);
+        // Round the corner to its left (+x, facing +z), slowly, and facing along it.
+        drive(&mut v, 6.5);
         assert_eq!(v.on.map(|o| o.edge), Some(1));
         assert!((v.d.car.heading - 90.0).abs() < 1.0, "{}", v.d.car.heading);
         assert!((v.d.car.position[2] - 30.0).abs() < 0.1);
         drive(&mut v, 5.0);
         assert!(v.ended && v.d.car.speed == 0.0, "stands at the road's end");
         assert!((v.d.car.position[0] - 20.0).abs() < 0.2);
+    }
+
+    /// Flat ground all round.
+    fn flat() -> Surface {
+        use crate::drive::tests::{ground, quads};
+        Surface::new(&quads(&[ground()]), [0.0; 2], 200.0)
+    }
+
+    /// 90° to the left at 30 m, round 20 m: 31.4 m of bend, then 60 m straight.
+    fn curved() -> Roads {
+        let round = |k: usize| {
+            let a = (k as f32 * 7.5).to_radians();
+            [20.0 - 20.0 * a.cos(), 0.0, 30.0 + 20.0 * a.sin()]
+        };
+        let mut points = vec![[0.0; 3]];
+        points.extend((0..=12).map(round));
+        points.push([80.0, 0.0, 50.0]);
+        let mut roads = corner();
+        roads.edges[0] = edge([0, 1], &points, true);
+        roads.edges[1] = edge([1, 2], &[[80.0, 0.0, 50.0], [90.0, 0.0, 50.0]], true);
+        roads
+    }
+
+    #[test]
+    fn it_brakes_ahead_of_a_bend_and_pulls_away_after_it() {
+        let (roads, surface) = (curved(), flat());
+        let mut v = vehicle(&roads, START, 11.0);
+        // On 20 m of radius, 3 m/s² sideways is 7.75 m/s.
+        let (mut before, mut fastest, mut slowest) = (0.0, 0.0f32, f32::MAX);
+        let mut after = 0.0f32;
+        for _ in 0..(14.0 / TICK) as usize {
+            v.tick(0, &roads, &surface, &[]);
+            let ([x, _, z], speed) = (v.d.car.position, v.d.car.speed);
+            if z < 10.0 {
+                before = speed;
+            } else if z > 30.0 && x < 12.0 {
+                // Short of its last 8 m, where it sees the straight and pulls away.
+                fastest = fastest.max(speed);
+                slowest = slowest.min(speed);
+            } else if (18.0..60.0).contains(&x) {
+                after = after.max(speed);
+            }
+        }
+        assert!(
+            (before - 11.0).abs() < 0.2,
+            "full speed until it must: {before}"
+        );
+        assert!((7.0..8.5).contains(&fastest), "{fastest}");
+        assert!(slowest > 7.0, "no slower than it need: {slowest}");
+        assert!(after > 10.5, "{after}");
+    }
+
+    #[test]
+    fn it_slows_before_a_slower_road() {
+        let mut roads = corner();
+        roads.edges[0] = edge([0, 1], &[[0.0; 3], [0.0, 0.0, 90.0]], true);
+        roads.edges[0].speed = Speed::Medium;
+        roads.edges[1] = edge([1, 2], &[[0.0, 0.0, 90.0], [0.0, 0.0, 190.0]], true);
+        let on = OnLane {
+            along: 30.0,
+            ..START
+        };
+        let mut v = vehicle(&roads, on, 18.0);
+        // 60 m ahead is far enough; 10 m ahead, √(11² + 2 · 3 · 10).
+        assert_eq!(v.road(&roads), 18.0);
+        let mut near = vehicle(&roads, OnLane { along: 80.0, ..on }, 18.0);
+        let most = near.road(&roads);
+        assert!((most - 14.0).abs() < 1.0, "{most}");
+        v.on = None;
+        assert_eq!(v.road(&roads), 0.0);
+    }
+
+    /// A crossroads of one lane each way at the origin, its four nodes 15 m out: roads
+    /// 100 m long come in to it and go out, on the right. Arms 0 to 3 lie to the south
+    /// (-z), west (+x, left of north), north and east; arm `k`'s way in is edge `k`, its
+    /// way out `4 + k`, and the ways across follow.
+    fn crossroads(speeds: [Speed; 4], to_the_left: bool) -> Roads {
+        let out = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0f32]];
+        // `far` metres out along arm `k`, 2 m to the right of who drives in or out.
+        let at = |k: usize, far: f32, inward: bool| {
+            let [x, z] = out[k];
+            let right = if inward { [z, -x] } else { [-z, x] };
+            [x * far + 2.0 * right[0], 0.0, z * far + 2.0 * right[1]]
+        };
+        let to = |to_edge| Link {
+            lane: 0,
+            to_edge,
+            to_lane: 0,
+            continuous: true,
+        };
+        let mut edges = Vec::new();
+        for inward in [true, false] {
+            for (k, &speed) in speeds.iter().enumerate() {
+                let ends = [at(k, 100.0, inward), at(k, 15.0, inward)];
+                edges.push(if inward {
+                    edge([4 + k, k], &ends, true)
+                } else {
+                    edge([k, 4 + k], &[ends[1], ends[0]], true)
+                });
+                edges[4 * usize::from(!inward) + k].speed = speed;
+            }
+        }
+        // Each arm's links: its way in to the ways across, those to its way out; at its
+        // far end out leads back in, so nobody runs out of road.
+        let mut links: Vec<Vec<(usize, Vec<Link>)>> = (0..8).map(|_| Vec::new()).collect();
+        for k in 0..4 {
+            links[k].push((k, Vec::new()));
+            links[4 + k].push((4 + k, vec![to(k)]));
+        }
+        for a in 0..4 {
+            for b in (0..4).filter(|&b| b != a) {
+                let n = edges.len();
+                let (p, q) = (at(a, 15.0, true), at(b, 15.0, false));
+                // A bend through the middle of the straight lines in and out.
+                let mid = if (a + 2) % 4 == b {
+                    [(p[0] + q[0]) / 2.0, 0.0, (p[2] + q[2]) / 2.0]
+                } else if out[a][0] == 0.0 {
+                    [p[0], 0.0, q[2]]
+                } else {
+                    [q[0], 0.0, p[2]]
+                };
+                let bent = |k: usize| {
+                    let t = k as f32 / 8.0;
+                    [0, 1, 2].map(|i| {
+                        (1.0 - t).powi(2) * p[i] + 2.0 * t * (1.0 - t) * mid[i] + t * t * q[i]
+                    })
+                };
+                edges.push(edge([a, b], &(0..=8).map(bent).collect::<Vec<_>>(), true));
+                links[a][0].1.push(to(n));
+                links[b].push((n, vec![to(4 + b)]));
+            }
+        }
+        Roads {
+            edges,
+            nodes: (links.into_iter().enumerate())
+                .map(|(k, edges)| Node {
+                    transform: Transform::IDENTITY,
+                    intersection: (k < 4).then_some(0),
+                    edges,
+                })
+                .collect(),
+            intersections: vec![frostbite::roads::Intersection {
+                transform: Transform::IDENTITY,
+                nodes: vec![0, 1, 2, 3],
+                yield_to_the_left: to_the_left,
+            }],
+        }
+    }
+
+    /// A car on arm `arm`'s way in, `before` metres before the intersection, that goes
+    /// on across to arm `out`.
+    fn coming(roads: &Roads, arm: usize, out: usize, before: f32, speed: f32) -> Vehicle {
+        let along = 85.0 - before;
+        let on = OnLane {
+            edge: arm,
+            along,
+            ..START
+        };
+        let mut v = vehicle(roads, on, speed);
+        let nth = (0..4).filter(|&b| b != arm).position(|b| b == out).unwrap();
+        v.id = (0..u128::MAX)
+            .map(u128::to_le_bytes)
+            .find(|id| pick(id, &mut 0, 3) == nth)
+            .unwrap();
+        v
+    }
+
+    /// Ticks `cars` together for `seconds`; the nearest any two's middles came.
+    fn together(cars: &mut [Vehicle], roads: &Roads, surface: &Surface, seconds: f32) -> f32 {
+        let mut nearest = f32::MAX;
+        for _ in 0..(seconds / TICK) as usize {
+            let all: Vec<Other> = (cars.iter().enumerate())
+                .map(|(k, v)| Other {
+                    car: v.d.car,
+                    body: v.d.body,
+                    k: Some(k),
+                })
+                .collect();
+            give_way(cars);
+            for (k, v) in cars.iter_mut().enumerate() {
+                v.tick(k, roads, surface, &all);
+            }
+            for (k, a) in cars.iter().enumerate() {
+                for b in &cars[k + 1..] {
+                    nearest = nearest.min(distance(a.d.car.position, b.d.car.position));
+                }
+            }
+        }
+        nearest
+    }
+
+    /// Which of two cars coming to a crossroads together is across first, the first from
+    /// the south: each an arm to come from and one to leave by.
+    fn first(roads: &Roads, a: [usize; 2], b: [usize; 2]) -> usize {
+        let surface = flat();
+        // Either way round in the pool.
+        let run = |swap: bool| {
+            let mut cars = [a, b].map(|[arm, out]| coming(roads, arm, out, 50.0, 11.0));
+            if swap {
+                cars.reverse();
+            }
+            for _ in 0..200 {
+                let nearest = together(&mut cars, roads, &surface, 0.1);
+                assert!(nearest > 2.0 * BODY.half[0], "they touch: {nearest}");
+                let across = |v: &Vehicle| (4..8).contains(&v.on.unwrap().edge);
+                if let Some(k) = cars.iter().position(across) {
+                    return k ^ usize::from(swap);
+                }
+            }
+            panic!("neither got across");
+        };
+        let who = run(false);
+        assert_eq!(who, run(true), "whatever their places in the pool");
+        who
+    }
+
+    #[test]
+    fn a_car_never_joins_right_before_a_faster_one() {
+        let mut roads = round();
+        roads.edges[0] = edge([0, 1], &[[0.0, 0.0, -100.0], [0.0, 0.0, 30.0]], true);
+        let mut v = vehicle(&roads, START, 0.0);
+        let mut joins = |speed, heading| {
+            let on = OnLane {
+                along: 60.0,
+                ..START
+            };
+            let (at, way) = on.pose(&roads).unwrap();
+            let place = Place {
+                on,
+                at,
+                way,
+                density: 1.0,
+            };
+            // 30 m behind; it joins at the slow road's 11 m/s.
+            let behind = other([0.0, 0.0, -70.0], heading, speed, Some(0));
+            v.join(1, &place, &roads, &[behind]);
+            v.on.is_some()
+        };
+        assert!(joins(11.0, 0.0));
+        assert!(!joins(27.0, 0.0), "101 m to slow down in");
+        assert!(joins(27.0, 180.0), "driving away");
+    }
+
+    #[test]
+    fn who_goes_first_at_an_intersection() {
+        use Speed::{Medium, Slow};
+        let plain = crossroads([Slow; 4], false);
+        // Straight on from the south; arm 3 is on its right, arm 1 on its left.
+        assert_eq!(first(&plain, [0, 2], [3, 1]), 1, "the one from the right");
+        assert_eq!(first(&plain, [0, 2], [1, 3]), 0);
+        let left = crossroads([Slow; 4], true);
+        assert_eq!(first(&left, [0, 2], [3, 1]), 0, "yielding to the left");
+        assert_eq!(first(&left, [0, 2], [1, 3]), 1);
+        let main = crossroads([Medium, Slow, Medium, Slow], false);
+        assert_eq!(first(&main, [0, 2], [3, 1]), 0, "the faster road");
+        // The one turning left lets the oncoming one by.
+        assert_eq!(first(&plain, [0, 1], [2, 0]), 1);
+    }
+
+    #[test]
+    fn where_two_lanes_run_into_one_they_take_turns() {
+        // Arm 1's way in comes to arm 0's line from beside it.
+        let mut roads = crossroads([Speed::Slow; 4], false);
+        let line = roads.edges[0].segments[0].lanes[0].point(1.0);
+        roads.edges[1] = edge([5, 0], &[[-40.0, 0.0, -80.0], line], true);
+        let links = roads.nodes[0].edges[0].1.clone();
+        roads.nodes[0].edges.push((1, links));
+        let surface = flat();
+        let mut cars = [0, 1].map(|arm| {
+            let mut v = coming(&roads, 0, 2, 30.0, 11.0);
+            let length = roads.edges[arm].length;
+            v.on = v.on.map(|on| OnLane {
+                edge: arm,
+                along: length - 30.0,
+                ..on
+            });
+            let (at, way) = v.on.unwrap().pose(&roads).unwrap();
+            v.d.car = Car::new(at, way[0].atan2(way[2]).to_degrees());
+            v.d.car.speed = 11.0;
+            v
+        });
+        let nearest = together(&mut cars, &roads, &surface, 10.0);
+        assert!(nearest > 2.0 * BODY.half[1], "{nearest}");
+        assert!(cars.iter().all(|v| v.turns >= 2), "both across");
+    }
+
+    #[test]
+    fn cars_whose_ways_dont_meet_dont_wait() {
+        let (roads, surface) = (crossroads([Speed::Slow; 4], false), flat());
+        // Oncoming, both straight on.
+        let mut cars = [
+            coming(&roads, 0, 2, 50.0, 11.0),
+            coming(&roads, 2, 0, 50.0, 11.0),
+        ];
+        for _ in 0..50 {
+            together(&mut cars, &roads, &surface, 0.1);
+            assert!(cars.iter().all(|v| v.d.car.speed > 10.9));
+        }
+    }
+
+    #[test]
+    fn a_car_waits_only_while_others_come_and_never_for_good() {
+        let (roads, surface) = (crossroads([Speed::Slow; 4], false), flat());
+        // One at each arm, straight on: each has one on its right.
+        let mut cars: Vec<Vehicle> = (0..4)
+            .map(|k| coming(&roads, k, (k + 2) % 4, 40.0, 11.0))
+            .collect();
+        let nearest = together(&mut cars, &roads, &surface, 30.0);
+        assert!(nearest > 2.0 * BODY.half[0], "{nearest}");
+        assert!(cars.iter().all(|v| v.turns >= 2), "all across");
+        // One held up by what stands in its way leaves the others to go.
+        let mut stuck = coming(&roads, 3, 1, 5.0, 0.0);
+        stuck.road(&roads);
+        stuck.crossings[0].granted = true;
+        stuck.blocked = true;
+        let mut v = coming(&roads, 0, 2, 5.0, 0.0);
+        v.road(&roads);
+        let mut cars = [stuck, v];
+        give_way(&mut cars);
+        assert_eq!(cars.map(|v| v.crossings[0].granted), [false, true]);
+    }
+
+    #[test]
+    fn a_busy_crossroads_keeps_moving_and_nobody_touches() {
+        let (roads, surface) = (crossroads([Speed::Slow; 4], false), flat());
+        let mut cars: Vec<Vehicle> = (0..12)
+            .map(|k| {
+                let mut v = coming(
+                    &roads,
+                    k % 4,
+                    (k + 1) % 4,
+                    20.0 + 25.0 * (k / 4) as f32,
+                    0.0,
+                );
+                v.id = (k as u128 + 1).to_le_bytes();
+                v
+            })
+            .collect();
+        for minute in 0..5 {
+            let before: Vec<u8> = cars.iter().map(|v| v.turns).collect();
+            let nearest = together(&mut cars, &roads, &surface, 60.0);
+            assert!(nearest > 2.0 * BODY.half[0], "minute {minute}: {nearest}");
+            for (k, (v, before)) in cars.iter().zip(before).enumerate() {
+                assert!(
+                    v.turns.wrapping_sub(before) > 1,
+                    "car {k} stands, minute {minute}"
+                );
+            }
+        }
     }
 
     #[test]

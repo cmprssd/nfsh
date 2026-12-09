@@ -84,7 +84,8 @@ pub enum Layer {
     Plots,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The slower the less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Speed {
     Slow,
     Medium,
@@ -157,6 +158,14 @@ impl Roads {
     pub fn read(store: &Store) -> Result<Self> {
         let data = ebx(store, LEVEL)?;
         parse(&Partition::parse(&data)?)
+    }
+
+    /// The intersection `edge` is a way across: every two of an intersection's nodes have
+    /// such an edge between them.
+    pub fn across(&self, edge: usize) -> Option<usize> {
+        let e = self.edges.get(edge)?;
+        let at = |node: usize| self.nodes.get(node)?.intersection;
+        at(e.start).filter(|_| at(e.start) == at(e.end))
     }
 
     /// Where a car at the end of `lane` of `edge` may drive on: the links at the node it

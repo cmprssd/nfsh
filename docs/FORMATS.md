@@ -3021,7 +3021,9 @@ own partition, `levels/mainlevel/mainlevel` (the `roadnetwork*` layers are empty
   node: of the links out of lanes driven to a node, true on exactly those whose target
   leaves it. Those ends meet within 0.1 m.
 - **An intersection** has its `Transform`, its `Nodes`, `UseAllWayStopRule` (false on all)
-  and `YieldToTheLeft` (true on 15). The roads across it are edges like any other.
+  and `YieldToTheLeft` (true on 15). The roads across it are edges like any other:
+  every two of its nodes have one between them (2 nodes and 1 edge on 39, 3 and 3 on 668, 4
+  and 6 on 296, 5 and 10 on 4), so each way across is one edge (`Roads::across`).
 - **Which way is forward**: the links don't say, as they read the same reversed. Heat's
   race paths do: on edges open one way they follow the lanes' direction at 1,320 of the
   1,501 points sampled. Forward lanes then keep right in a right-handed space.
