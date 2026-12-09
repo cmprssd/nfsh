@@ -64,7 +64,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`; `meet_held`, a car that holds its way.
 - `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`; `OnLane`: `pose`,
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
-  their spacing: `Vehicle::most`, `keeping`; `cruise`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
+  their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
   level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car; its rotors and their blurred discs turning, `Rotor`), held by `drive.rs`'s `Cops`.
@@ -163,7 +163,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `camera_shake.rs`: the chase camera's burst-tyre shake prefab (`BurstShake::read`: noise, hold, damper).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
 - `roads.rs`: the road network (`Roads::read`: `Edge`s with their `Lane`s and each lane's `Curve`, `Node`s
-  with the `Link`s between lanes, `Intersection`s; `onward`, where a lane may be driven on to).
+  with the `Link`s between lanes, `Intersection`s; `onward`, where a lane may be driven on to; `across`, the intersection an edge crosses).
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab), each
   spot's heat group from the providers' wiring (`groups`, `Group`), and each escalation
   level's chance per kind and the groups it raises, by day and night (`Chances`, `raises`).
