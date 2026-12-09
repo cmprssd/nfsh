@@ -158,6 +158,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `camera_shake.rs`: the chase camera's burst-tyre shake prefab (`BurstShake::read`: noise, hold, damper).
 - `rim.rs`: a burst tyre's rim on the asphalt, the material grid's tyre relation (`Rim::read`: grip, rolling, drag).
+- `roads.rs`: the road network (`Roads::read`: `Edge`s with their `Lane`s and each lane's `Curve`, `Node`s
+  with the `Link`s between lanes, `Intersection`s; `onward`, where a lane may be driven on to).
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab), each
   spot's heat group from the providers' wiring (`groups`, `Group`), and each escalation
   level's chance per kind and the groups it raises, by day and night (`Chances`, `raises`).

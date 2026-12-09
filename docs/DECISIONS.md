@@ -4835,3 +4835,29 @@ spot's car, spread the untagged over all ten, pick colours at their weights, kee
 nearest 32 within reach, and stop a car against a parked one that holds. Seen headless
 (`--drive --shot`, zone 496, `--camera 4335,100,3890,25,-30`): 8 cars of 4 models in a
 lot's bays, square to their lines, red, blue and white.
+
+## 2026-12-09: Heat's road lanes (decided by Claude, pending review)
+
+Moving traffic needs the lanes. They ship whole, in the level's own partition (FORMATS
+"The road network"), which "Parked cars" had not searched: a scan of every partition's
+type table found them. Nothing is derived from the road meshes.
+
+- **Read as Heat has it**: edges, nodes and intersections by index, every lane's own
+  curve. An index out of range or a value with no name fails the read, so traffic never
+  follows a broken link. Reading takes 0.9 s in a release build; traffic will read it off
+  the main thread or bake what it needs.
+- **Only continuous links lead on** (`Roads::onward`): the others join lanes driven
+  against each other. 94 of the 14,547 road lanes have no way on; traffic ends there.
+- **The race AI's ground is left for later**: its polygons say where paved road, dirt and
+  open ground are, which cops and rivals could use; traffic doesn't need it.
+- **Found: nfsh draws the whole world mirrored.** Forward lanes keep right only in a
+  right-handed space, and nfsh's camera takes the space as left-handed, so roads would
+  drive on the left. Its own renders agree: the speedway pylon's "GAS" boards read
+  backwards (gallery `track-low`). This answers the check left open in "The car's parts and wheels";
+  the cars' own mirror (`drive::drawn`) then hid it for cars alone. The fix is its own
+  PR, before moving traffic: the camera's right, steering, the sky, `drawn`, and the
+  radio's compass, which was argued from a left-handed world.
+
+Checked by a store test: the counts, the curves meeting their nodes and each other, the
+lanes at their offsets, and every way on starting within 0.1 m of where its lane ends.
+No change to what nfsh shows, so no release.
