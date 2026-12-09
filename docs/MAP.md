@@ -60,6 +60,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `roadblock.rs`: `view --drive --cop`: Heat's roadblocks raised ahead (`Roadblocks`: placed up
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances; each called in on the radio, `Call`, `event`, `take_calls`), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
+- `parked.rs`: `view --drive`: Heat's parked cars near the start (`Parked`: `near`, `place`, each
+  painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
   level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car; its rotors and their blurred discs turning, `Rotor`), held by `drive.rs`'s `Cops`.
@@ -159,6 +161,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `roadblock.rs`: the level's roadblock spots (`spots`, `Spot`, `Kind` and its prefab), each
   spot's heat group from the providers' wiring (`groups`, `Group`), and each escalation
   level's chance per kind and the groups it raises, by day and night (`Chances`, `raises`).
+- `parked.rs`: the level's parked car spots (`spots`, `Spot`, the car a tag names `car_of_tag`),
+  each traffic car's colour palette (`palette`, `Paint`) and the picks by a spot's id (`car_of`, `paint_of`).
 - `damage.rs`: a car's health (`health`, each cop car's profile `cop_health_profile`) and the damage a blow does by kind and closing speed (`Graph`, `Curve`, `Blow`).
 - `heat.rs`: heat levels by heat score, the score a second of chase adds, the rep an escape
   banks and the heat converted, the fine by heat, a cop collision's and a takedown's heat and rep, the night's bonus by heat when banked (`Heat::read`, `level`, `chase`, `collision`, `takedown`, `fine`, `banked`);

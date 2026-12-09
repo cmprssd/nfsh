@@ -44,6 +44,21 @@ pub const COP_CORVETTE: (&str, &str) = (
     "car_chevrolet_corvettegscop_2017",
 );
 /// The half track of a car whose wheels aren't known, metres: a road car's.
+/// Heat's traffic cars: those with an item (`items/trafficcars/traffic<car>`) and a
+/// vehicle under `vehicles/traffic/<car>/`, which the parked cars are drawn from.
+pub const TRAFFIC_CARS: [&str; 10] = [
+    "car_bmw_128i_2009",
+    "car_bmw_e46328i_1999",
+    "car_chevrolet_express_2003",
+    "car_dodge_caliber_2007",
+    "car_ford_f150_2009",
+    "car_generic_flatbedtruck_2003",
+    "car_gmc_topkick_2003",
+    "car_gmc_topkickambulance_2003",
+    "car_gmc_yukondenali_2015",
+    "car_infinity_g35coupe_2003",
+];
+
 pub const HALF_TRACK: f32 = 0.8;
 
 /// What driving takes from a car's tuning.
@@ -507,8 +522,12 @@ fn blueprint_mesh(store: &Store, name: &str, guid: &[u8; 16]) -> Result<Mesh> {
 /// The ebx `vehicles/player/<folder>/<car><suffix>`, else the folder's own
 /// (`<folder>/<folder><suffix>`): a variant (`car_porsche_9912gts_2018` in
 /// `car_porsche_carreras_2014`) keeps its own mesh, blueprint and config in its model's
-/// folder where it has them.
+/// folder where it has them. A traffic car ([`TRAFFIC_CARS`]) is under
+/// `vehicles/traffic/` instead.
 fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8>> {
+    if TRAFFIC_CARS.contains(&car) {
+        return ebx(store, &format!("vehicles/traffic/{car}/{car}{suffix}"));
+    }
     let own = ebx(store, &format!("vehicles/player/{folder}/{car}{suffix}"));
     if own.is_ok() || folder == car {
         return own;
@@ -522,6 +541,9 @@ fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8
 /// (`items/car_ford_crownvictoriapoliceinterceptor_2008/car_ford_crownvictoria_2008_cop`),
 /// and the cop one is taken, else the first the folder holds.
 fn item_name(store: &Store, folder: &str, car: &str) -> String {
+    if TRAFFIC_CARS.contains(&car) {
+        return format!("items/trafficcars/traffic{car}");
+    }
     let own = format!("items/{folder}/{car}");
     if store.ebx(&own).is_some() {
         return own;
