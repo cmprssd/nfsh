@@ -4,6 +4,7 @@
 
 pub mod audio;
 pub mod burst_sound;
+pub mod camera_shake;
 pub mod carshaders;
 pub mod cas;
 pub mod cop_radio;

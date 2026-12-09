@@ -268,7 +268,7 @@ fn start_camera(
     if let Some(d) = driving
         && o.camera.is_none()
     {
-        d.car.chase(&mut camera, d.orbit);
+        d.chase(&mut camera);
     }
     camera
 }
@@ -2305,7 +2305,7 @@ impl View {
                     for (i, light) in d.lights() {
                         self.renderer.zone.move_light(i, &light);
                     }
-                    d.car.chase(&mut self.camera, d.orbit);
+                    d.chase(&mut self.camera);
                 }
                 None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
             },

@@ -4689,3 +4689,37 @@ unit tests (each blow kind's call; busting, its failing, busting again; busted a
 busting; a level up once; a car lost behind once until back; a hit inside the gap not
 called and one after it called by its blow; health low once; the second wreck taken
 out). Not heard live (no sound device opened unattended).
+
+## 2026-12-09: A burst tyre shakes the chase camera (decided by Claude, pending review)
+
+A tyre bursting while driving now shakes the chase camera, as Heat's
+`ChaseCamera_BurstTiresShake` prefab wires it (`frostbite::camera_shake`, `shake.rs`,
+`Driving::chase`; FORMATS "The chase camera's shake"). Heat isn't run: the wiring was
+read from the prefab and from the race chase camera that places it, and every number
+is read from the store.
+
+- **When**: any of the driven car's four wheels bursting (Heat wires all four
+  `OnBurstTire`s to the prefab), each burst restarting the 0.1 s hold, so the rear
+  tyres meeting a strip after the front keep it on. A car started with burst tyres
+  (`--burst`) isn't shaken: that's a start state, not a burst. Cops' and rivals'
+  bursts don't shake the player's camera.
+- **How**: the hold's flag, as 0 or 1, is eased by the damper's 0.05 s as an
+  exponential approach (the damper's curve isn't in the data); its
+  `DeadZoneTimeThreshold` (0.1333) and the unnamed event the gate sends it are not
+  modelled. The noise is a smooth 1D gradient noise per axis at the prefab's 30 Hz, one
+  octave (roughness weighs further octaves), peak 0.2 taken as metres on the camera's
+  target; the target's move across the view turns the camera (yaw and pitch, the
+  target at the chase camera's 7.4 m), along the view it changes nothing. About 1.5
+  degrees at most; the shake lasts about a quarter of a second.
+- **Still otherwise**: the scale is set to exactly 0 once settled, so a drive without
+  a burst puts the camera exactly where the car's chase does.
+- **Not done**: the burst's effect (`fx_spikestrip_hit`, the rim sparks): nfsh has no
+  particle system yet; left in the later file.
+
+Checked: a store test reads the prefab's values (0.2 m on each axis, 30 Hz, 1 octave,
+roughness 0.01, hold 0.1 s, damp 0.05 s); unit tests (a burst shakes near full scale
+within its 0.2 m and is still again within a second; a second burst holds it on;
+the noise smooth, within -1 to 1 and repeating; the camera turned toward the moved
+target by under 2 degrees; a drive's camera shaken after a burst, not for one before
+it, and exactly the car's chase once settled). Headless: the `--burst` shot is
+unchanged by this (no burst while driving), checked by comparing it against 0.152.0's.

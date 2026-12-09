@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.153.0] - 2026-12-09
+
+### Added
+
+- **A burst tyre shakes the chase camera**: when one of the car's tyres bursts, the
+  camera jolts for about a quarter of a second, as Heat's chase camera does: held a
+  tenth of a second after the last burst, eased in and out over 0.05 s, its aim
+  wandering by up to 0.2 m at 30 Hz. Every number is read from the game's own camera
+  prefab.
+
 ## [0.152.0] - 2026-12-09
 
 ### Added
