@@ -12,7 +12,9 @@ use frostbite::vehicle::{self, Handling};
 use nfsh_render::cull;
 use nfsh_render::scene::{self, Scene};
 
-use crate::drive::{Body, Car, Meeting, Surface, collide_cars, drawn, grounded};
+use crate::drive::{
+    Body, Car, Meeting, Surface, baked_wheels, collide_cars, drawn, grounded, place_part,
+};
 
 /// How far from the start, metres, the parked cars are placed.
 pub const PLACED_WITHIN: f32 = 400.0;
@@ -91,19 +93,24 @@ impl Parked {
             let f = s.transform.forward;
             let heading = f[0].atan2(f[2]).to_degrees();
             let state = Car::new(grounded(surface, s.transform.trans), heading);
-            let ride = car.ride_height();
-            let world = drawn(&state, ride);
             let model = crate::drive::dressed(&mut meshes, &car.mesh, shaders.as_mut(), &car);
-            let model = match model {
+            let mut model = match model {
                 Ok(m) => m,
                 Err(e) => {
                     eprintln!("  parked cars: {name}: {e}");
                     continue;
                 }
             };
+            let wheels = baked_wheels(&mut model, &mut car);
+            let ride = car.ride_height();
+            let world = drawn(&state, ride);
             let Some(instance) = scene::place(scene, &car.mesh.name, model, &world) else {
                 continue;
             };
+            for (part, model) in wheels {
+                let at = place_part(&part, &car.wheels, 0.0, &[]).then(&world);
+                scene::place(scene, &car.mesh.name, model, &at);
+            }
             let Some(mut local) = cull::local_bounds(scene, instance) else {
                 continue;
             };
@@ -129,42 +136,40 @@ impl Parked {
 
     /// The driven car meeting the parked ones: pushed out of each it touches, as off a
     /// wall, the parked car holding where it stands. How many it touched.
-    pub fn meet(&mut self, player: Meeting) -> usize {
-        let Meeting {
+    pub fn meet(&mut self, mut player: Meeting) -> usize {
+        (self.cars.iter_mut())
+            .filter_map(|s| meet_held(&mut player, &mut s.car, &s.body).then_some(()))
+            .count()
+    }
+}
+
+/// `player` meeting `car`, which holds where it is and how it moves: whether they
+/// touched.
+pub(crate) fn meet_held(player: &mut Meeting, car: &mut Car, body: &Body) -> bool {
+    // Only one near enough to touch is tried.
+    let reach = player.body.half[1] + body.half[1] + 2.0;
+    if crate::pursuit::distance(player.car.position, car.position) > reach {
+        return false;
+    }
+    let held = Handling {
+        mass: HELD_MASS,
+        ..*player.handling
+    };
+    let state = *car;
+    let met = collide_cars(
+        Meeting {
+            car: player.car,
+            body: player.body,
+            handling: player.handling,
+        },
+        Meeting {
             car,
             body,
-            handling,
-        } = player;
-        let held = Handling {
-            mass: HELD_MASS,
-            ..*handling
-        };
-        let mut touched = 0;
-        for s in &mut self.cars {
-            // Only those near enough to touch are tried.
-            let reach = body.half[1] + s.body.half[1] + 2.0;
-            if crate::pursuit::distance(car.position, s.car.position) > reach {
-                continue;
-            }
-            let held_state = s.car;
-            let met = collide_cars(
-                Meeting {
-                    car,
-                    body,
-                    handling,
-                },
-                Meeting {
-                    car: &mut s.car,
-                    body: &s.body,
-                    handling: &held,
-                },
-            );
-            // It holds where it stands.
-            s.car = held_state;
-            touched += usize::from(met.is_some());
-        }
-        touched
-    }
+            handling: &held,
+        },
+    );
+    *car = state;
+    met.is_some()
 }
 
 #[cfg(test)]

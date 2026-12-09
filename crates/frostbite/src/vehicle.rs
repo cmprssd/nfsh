@@ -144,6 +144,21 @@ pub struct Wheel {
 /// The rolling radius taken for a wheel whose tyre isn't found: a road car's.
 pub const DEFAULT_RADIUS: f32 = 0.33;
 
+/// The wheel (an index into `wheels`) a traffic car's mesh part is: parts 1 to 4 are
+/// its front left, front right, rear left and rear right, each modelled about its own
+/// centre (the order of the blueprints' wheels by `ClientIndex`; a car mesh's +x is its
+/// left). `None` for the body, part 0, or a corner with no wheel.
+pub fn wheel_of_part(part: u16, wheels: &[Wheel]) -> Option<usize> {
+    let (front, left) = match part {
+        1 => (true, true),
+        2 => (true, false),
+        3 => (false, true),
+        4 => (false, false),
+        _ => return None,
+    };
+    (wheels.iter()).position(|w| w.front == front && (w.centre[0] > 0.0) == left)
+}
+
 impl Car {
     /// How far above the ground the car's origin stands: its wheels' radius less
     /// their centres' height, on average; none for a car without wheels.
@@ -1086,6 +1101,21 @@ mod tests {
                 fields.iter().map(|&(_, v)| V::F32(v)).collect(),
             )
             .build(name, [2; 16])
+    }
+
+    #[test]
+    fn a_traffic_cars_parts_are_its_wheels_front_then_rear_left_then_right() {
+        // The BMW 128i's wheels, in its blueprint's order.
+        let wheels =
+            [[0.72, -1.34], [-0.72, 1.33], [-0.72, -1.34], [0.72, 1.33]].map(|[x, z]| Wheel {
+                centre: [x, 0.12, z],
+                front: z > 0.0,
+                radius: DEFAULT_RADIUS,
+                rim: 0.0,
+            });
+        let of = [0, 1, 2, 3, 4, 5].map(|p| wheel_of_part(p, &wheels));
+        assert_eq!(of, [None, Some(3), Some(1), Some(0), Some(2), None]);
+        assert_eq!(wheel_of_part(1, &wheels[..2]), None);
     }
 
     #[test]

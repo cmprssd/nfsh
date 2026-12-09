@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.157.0] - 2026-12-09
+
+### Added
+
+- **The first moving traffic**: driving, one of Heat's ten traffic cars starts on the lane
+  nearest you and drives it on Heat's own roads, on the right, round the bends and through
+  the junctions onto the roads beyond, its wheels turning and steering. It slows and stops
+  behind your car, and is solid: you bounce off it, it holds its way. One car for now.
+- **`--after SECONDS`** lets a drive run that long, no pedal held, before its `--shot`.
+
+### Fixed
+
+- **Parked cars stand on their wheels**: all four were drawn heaped inside the middle of the
+  car, and tall ones (vans, pickups, trucks) stood too low.
+
 ## [0.156.1] - 2026-12-09
 
 ### Fixed
