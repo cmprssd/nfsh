@@ -32,6 +32,7 @@ mod replay;
 mod roadblock;
 mod rotor;
 mod setup;
+mod shake;
 mod shots;
 mod sirens;
 mod sizes;

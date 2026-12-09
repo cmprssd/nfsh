@@ -3004,9 +3004,36 @@ wheel rolls on its rim until the tyre reinflates.
   between them, the data giving no flat tyre's shape.
 - **Elsewhere**: each car's `FxComponentData` names a `TireBurstEffect`
   (`fx/nfs16/car/collisions/fx_spikestrip_hit`) and
-  `SpeedScalarForFrontWheelTireBurstEffects` (0.8); the chase camera has
-  `race/cameras/subbehaviours/chasecamera_bursttiresshake`; the spike strip prop
+  `SpeedScalarForFrontWheelTireBurstEffects` (0.8); the chase camera shakes (see
+  "The chase camera's shake"); the spike strip prop
   (`prop_metalspikes_01`) is a static mesh, about 0.97 m wide and 0.28 m high.
+
+## The chase camera's shake
+
+Worked out 2026-12-09; `frostbite::camera_shake` reads it. The race chase camera
+(`race/cameras/racechasecameraprefabplb`) places the logic prefab
+`race/cameras/subbehaviours/chasecamera_bursttiresshake`, wiring its four
+`RaceWheelComponentProxyData`s' `OnBurstTire` events to the prefab's one input event
+(also `OnBurstTire`) and its camera mode to the prefab's input link `Noise`. Field and
+event ids are name hashes (see "Ebx"); these were matched: `Output` −1399230854, `Input`
+214522259, `Scale` 231223453, `Value` 225375086, `Condition` 1800624758, `DeltaTime`
+−87597624, `Noise` 215807163, `Out` 193453899, `In` 5862146, `Restart` 1303794898,
+`SetTrue` −1541066415, `SetFalse` 668205626, `OnBurstTire` 81655212.
+
+- **The wiring**: the input event goes into an `EventGateEntityData` (open by default,
+  closed by nothing); its `Out` sets a `BoolEntityData` true, restarts a
+  `DelayEntityData` (`Delay` 0.1 s, `RemoveDuplicateEvents`) whose `Out` sets it false,
+  and sends one more event, 1407708511 (unnamed), to the damper. The bool's `Value` is
+  a `ConditionalFloatEntityData`'s `Condition` (1 if true, 0 if false); its `Output` is
+  a `CinebotDamperEntityData`'s `Input` (`DampTime` 0.05 s,
+  `DeadZoneTimeThreshold` 0.1333, `MaxVelocity` 0), fed the interface's `DeltaTime`; the
+  damper's `Output` is the `Scale` of a `NoiseControllerEntityData` on
+  `CINEBOT_NOISE_PARAM_TARGET`: `Magnitude` 0.2, 0.2, 0.2, `Frequency` 30, `Octaves` 1,
+  `Roughness` 0.01, `Delay` 0, `Duration` 0, `CurveDampingTime` 0.
+- **What it does**, as nfsh reads it: a burst holds the shake on for 0.1 s after the
+  last burst, its scale eased to 1 and back by the damper's 0.05 s; the noise moves the
+  camera's target by up to 0.2 m on each axis at 30 Hz. Neither the noise's shape nor
+  its units are in the data: nfsh takes a smooth gradient noise and metres.
 
 ## The cops' radio
 

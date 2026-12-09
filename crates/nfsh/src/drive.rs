@@ -189,6 +189,9 @@ pub struct Driving {
     pub pacer: Option<crate::race::Pacer>,
     /// The career a race finished or a pursuit ended pays into, if one is kept.
     pub career: Option<crate::career::Career>,
+    /// The chase camera's shake on a burst tyre ([`Driving::chase`]): the driven car's
+    /// alone, none for any other or with no shake read.
+    pub shake: Option<crate::shake::Shake>,
 }
 
 /// The police cars chasing the driven car, each driven by [`pursuit::chase`], and the
@@ -786,7 +789,12 @@ impl Driving {
         heading: f32,
     ) -> Result<Self, String> {
         let car = vehicle::read_in(store, folder, model).map_err(|e| e.to_string())?;
-        Self::placed(store, scene, &car, surface, start, heading)
+        let mut d = Self::placed(store, scene, &car, surface, start, heading)?;
+        d.shake = (frostbite::camera_shake::BurstShake::read(store))
+            .inspect_err(|e| eprintln!("  no camera shake on a burst ({e})"))
+            .ok()
+            .map(crate::shake::Shake::new);
+        Ok(d)
     }
 
     /// Places `car` as [`Driving::of`] does.
@@ -933,6 +941,7 @@ impl Driving {
             rivals: Vec::new(),
             pacer: None,
             career: None,
+            shake: None,
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
         // of sight.
@@ -964,6 +973,7 @@ impl Driving {
         };
         while self.lag >= TICK {
             self.lag -= TICK;
+            let whole = self.car.burst.map(|b| b == 0.0);
             self.tick(input);
             if let Some(cops) = &mut self.cops {
                 let player = Meeting {
@@ -975,6 +985,14 @@ impl Driving {
             }
             if !self.rivals.is_empty() {
                 self.tick_rivals();
+            }
+            if let Some(shake) = &mut self.shake {
+                // Any of its wheels bursting shakes the camera (the prefab's four
+                // `OnBurstTire`s on its one input).
+                if newly_burst(whole, self.car.burst) {
+                    shake.burst();
+                }
+                shake.step(TICK);
             }
         }
         self.world = drawn(&self.car, self.ride);
@@ -1024,6 +1042,15 @@ impl Driving {
             if w.radius > 0.0 {
                 *a = (*a + rolled / w.radius).rem_euclid(std::f32::consts::TAU);
             }
+        }
+    }
+
+    /// Places `camera` behind the car as [`Car::chase`] does, swung [`Driving::orbit`],
+    /// shaken while a tyre has just burst.
+    pub fn chase(&self, camera: &mut Camera) {
+        self.car.chase(camera, self.orbit);
+        if let Some(shake) = &self.shake {
+            shake.aim(camera, CHASE_BACK.hypot(CHASE_UP));
         }
     }
 
@@ -1685,6 +1712,11 @@ pub struct Blows {
     pub scrape: f32,
     pub bursts: u32,
     pub reinflated: u32,
+}
+
+/// Whether a tyre `whole` before is now `burst` (seconds to reinflate, 0 whole).
+fn newly_burst(whole: [bool; 4], burst: [f32; 4]) -> bool {
+    whole.iter().zip(burst).any(|(&w, b)| w && b > 0.0)
 }
 
 /// `x`'s sign, 0 for 0 (where `signum` gives 1).
@@ -3342,6 +3374,50 @@ pub(crate) mod tests {
         assert_eq!(shown(&d), [false, false, true], "blue");
     }
 
+    /// The chase camera shakes when a tyre bursts while driving, not for one burst
+    /// before (`--burst`'s start) nor one reinflating, and is otherwise exactly where
+    /// the car's chase puts it.
+    #[test]
+    fn a_tyre_bursting_shakes_the_chase_camera() {
+        assert!(newly_burst([true; 4], [0.0, REINFLATE, 0.0, 0.0]));
+        assert!(!newly_burst(
+            [true, false, true, true],
+            [0.0, REINFLATE - TICK, 0.0, 0.0]
+        ));
+        assert!(!newly_burst([true; 4], [0.0; 4]));
+        let mut d = still();
+        d.shake = Some(crate::shake::Shake::new(
+            frostbite::camera_shake::BurstShake {
+                magnitude: [0.2; 3],
+                frequency: 30.0,
+                octaves: 1,
+                roughness: 0.01,
+                hold: 0.1,
+                damp: 0.05,
+            },
+        ));
+        let camera = |d: &Driving| {
+            let mut c = Camera::new([0.0; 3], 0.0, 0.0, 64, 64);
+            d.chase(&mut c);
+            (c.origin, c.yaw, c.pitch)
+        };
+        let plain = |d: &Driving| {
+            let mut c = Camera::new([0.0; 3], 0.0, 0.0, 64, 64);
+            d.car.chase(&mut c, d.orbit);
+            (c.origin, c.yaw, c.pitch)
+        };
+        d.car.burst_tyre(0);
+        d.step(Input::default(), 0.1);
+        assert_eq!(camera(&d), plain(&d), "burst before, not shaken");
+        d.shake.as_mut().unwrap().burst();
+        d.step(Input::default(), 0.05);
+        assert_ne!(camera(&d), plain(&d), "shaken");
+        d.step(Input::default(), 1.0 / 4.0);
+        d.step(Input::default(), 1.0 / 4.0);
+        d.step(Input::default(), 1.0 / 4.0);
+        assert_eq!(camera(&d), plain(&d), "still again");
+    }
+
     /// A test car standing at the origin on flat ground, facing +z.
     fn still() -> Driving {
         Driving {
@@ -3364,6 +3440,7 @@ pub(crate) mod tests {
             rivals: Vec::new(),
             pacer: None,
             career: None,
+            shake: None,
         }
     }
 
@@ -4028,6 +4105,7 @@ pub(crate) mod tests {
             rivals: Vec::new(),
             pacer: None,
             career: None,
+            shake: None,
         };
         d.car.speed = 10.0;
         d.step(Input::default(), 0.01);
