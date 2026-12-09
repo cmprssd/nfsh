@@ -195,12 +195,12 @@ fn where_the_mask_is_dark_the_gradient_shows_above_the_horizon_too() {
 
 #[test]
 fn the_rotation_turns_the_panorama_around_the_horizon() {
-    // Looking along +z (bearing 0), u is minus the rotation: a quarter turn shows
-    // the panorama's right half, three quarters its left.
+    // Looking along +z (bearing 0), u is the rotation: a quarter turn shows the
+    // panorama's left half, three quarters its right.
     let blue = draw(
         &[],
         Look {
-            rotation: 0.25,
+            rotation: 0.75,
             ..LOOK
         },
         textures(RED_THEN_BLUE, GREEN, WHITE),
@@ -213,7 +213,7 @@ fn the_rotation_turns_the_panorama_around_the_horizon() {
     let red = draw(
         &[],
         Look {
-            rotation: 0.75,
+            rotation: 0.25,
             ..LOOK
         },
         textures(RED_THEN_BLUE, GREEN, WHITE),
@@ -223,6 +223,18 @@ fn the_rotation_turns_the_panorama_around_the_horizon() {
         "{:?}",
         pixel(&red, W / 2, 4)
     );
+    // It runs to the right: where its halves meet ahead, red is on the left.
+    let both = draw(
+        &[],
+        Look {
+            rotation: 0.5,
+            ..LOOK
+        },
+        textures(RED_THEN_BLUE, GREEN, WHITE),
+    );
+    let (left, right) = (pixel(&both, 2, 4), pixel(&both, W - 3, 4));
+    assert!(left[0] > left[2] + 50, "{left:?}");
+    assert!(right[2] > right[0] + 50, "{right:?}");
 }
 
 #[test]

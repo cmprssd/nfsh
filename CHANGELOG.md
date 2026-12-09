@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.156.1] - 2026-12-09
+
+### Fixed
+
+- **Palm City is no longer mirrored**: the whole world was drawn left for right, so signs
+  read backwards and roads were laid out for driving on the left. Boards now read the
+  right way, every turn goes the way it does in Heat, and the sky's photographed
+  panorama runs the right way too. Steering, the mouse and the camera still turn the way
+  you push them; a camera path or `--camera` looks the same way as before.
+- **The cops name the right compass point** for where you are heading: north, east, south
+  and west now match Heat's own freeway signs.
+
 ## [0.156.0] - 2026-12-09
 
 ### Added

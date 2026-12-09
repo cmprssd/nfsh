@@ -71,7 +71,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`),
-  the car's parts and wheels placed each frame (`place_part`; drawn mirrored in x, a car mesh's +x its left, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
+  the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
 - `shake.rs`: the chase camera's shake on a burst tyre (`Shake`: held, eased, a gradient noise turning the camera).

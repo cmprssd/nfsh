@@ -1914,7 +1914,7 @@ The other fields read:
 
 | field | midday | night | read as |
 |-------|-------:|------:|---------|
-| `PanoramicRotation` | 0.44 | 0.719 | turns: the bearing of the panorama's left edge (u = 0), bearings as the sun's. Midday's panorama is brightest at u ≈ 0.01 near the horizon, which puts its glow at a bearing of 158°, 5° from the sun's 153° |
+| `PanoramicRotation` | 0.44 | 0.719 | turns: the bearing of the panorama's left edge (u = 0), bearings as the sun's; u runs to the right, against the bearing (u = rotation - bearing). The sun's glow (the brightest 200 to 100,000 texels) is at u 0.010 to 0.030 at midday and 0.500 to 0.506 at the low sun, where the suns' bearings put it at 0.015 and 0.507; run with the bearing, they would be at 0.985 and 0.493 |
 | `PanoramicUVMinX`, `…MinY`, `…MaxX`, `…MaxY` | 0, -0.02, 1, 1 | the same | the part of the panorama laid over the dome, left to right and zenith to horizon |
 | `DrawSunDisc`, `SunSize`, `SunScale` | true, 0.001, 10⁷ | true, 0.002, 50 | the disc's angular radius (radians) and luminance (cd/m², times the sun's colour) |
 | `Enable` | true | true | |
@@ -2122,7 +2122,8 @@ teal, 02 black and white.
   Vic: `roof_setf` before `_setd`, `_sete`; `bumperf_setb` before `_seta`, `_setc`,
   `_setg`; `doorrl_setf` before `_seta`).
 - **Handedness**: a car mesh's +x is its left (the Crown Vic's steering wheel is at
-  +0.4 m), so the livery's lettering reads backwards on a car drawn with +x to its right.
+  +0.4 m), as everything in Heat's right-handed space has it (at bearing 0, looking along
+  +z, +x is on the left), so the livery's lettering reads right.
 
 ### Car materials
 
@@ -3238,10 +3239,15 @@ Worked out 2026-12-09 from the data (Heat isn't run); `frostbite::places` reads 
   `WorldPositionToDistrictEntityData`s to every district's. The map's labels (`MapBasicPoiEntityData`, `ID_DOWNTOWN_PALM_CITY`) sit
   inside their districts. nfsh takes a point inside an outline, else within its
   perimeter of the nearest, as in it.
-- **The compass**: Heat's world has east at +z and north at -x: Westside's label lies
-  1600 m -z of Downtown's, Cape Castille (the cape) and Port Murphy furthest +z, the
-  Mendoza Keys furthest +x (south), and a left-handed world turned a quarter keeps the
-  map unmirrored. No compass or map transform was found in the data to confirm it.
+- **The compass** (corrected 2026-12-09): north is -z, east +x, south +z, west -x, by
+  the freeway signs. `worldassets_hashtag/common/freeway/directions/sgn_brk_fw_i18_north_ahead`
+  and its like (I-18 and I-34, each way, `_ahead`, `_left`, `_right`) show their front on
+  their own +x (the posts stand at -x), so traffic meets them driving along their -x. Over
+  the 106 `_ahead` signs the zones place, that is on average a bearing (from +z towards +x)
+  of 170° for north, 88° for east, 328° for south and 276° for west. The 168 `_left` and
+  `_right` signs agree within 26° once turned a quarter, in a right-handed space only.
+  It was first read as east at +z and north at -x, from the districts' names and a world
+  taken as left-handed.
 
 ## The car the radio names
 

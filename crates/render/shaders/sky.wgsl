@@ -86,7 +86,8 @@ fn fs_sky(in: Out) -> @location(0) vec4<f32> {
     // The bearing turns from +z towards +x, as the sun's does (lighting.rs).
     let bearing = atan2(dir.x, dir.z) / (2.0 * PI);
     let elevation = asin(clamp(dir.y, -1.0, 1.0));
-    let u = fract(bearing - push.scale.y);
+    // The panorama runs to the right, against the bearing.
+    let u = fract(push.scale.y - bearing);
     // The panorama runs from the zenith (v at its top) down to the horizon; the
     // gradient from the zenith to the nadir.
     let pano = vec2(mix(push.uv.x, push.uv.z, u), mix(push.uv.y, push.uv.w, 1.0 - elevation / (0.5 * PI)));

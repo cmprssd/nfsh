@@ -163,15 +163,15 @@ pub fn at(places: &[Place], x: f32, z: f32) -> Option<&Place> {
 
 /// The compass point (`direction_of_travel`'s [`NORTH`] to [`WEST`]) nearest the way
 /// a car heading `heading` degrees (from +z towards +x) goes, moving forward or, with
-/// `reverse`, backward. Heat's world has east at +z and north at -x (FORMATS "Where
-/// the radio says the player is"): heading 0 is east, 90 south.
+/// `reverse`, backward. Heat's freeway signs have north at -z and east at +x
+/// (FORMATS "Where the radio says the player is"): heading 0 is south, 90 east.
 pub fn direction(heading: f32, reverse: bool) -> u32 {
     let travel = if reverse { heading + 180.0 } else { heading };
     if !travel.is_finite() {
         return 0;
     }
     let quarter = (travel / 90.0).round().rem_euclid(4.0) as u32;
-    [EAST, SOUTH, WEST, NORTH][quarter as usize]
+    [SOUTH, EAST, NORTH, WEST][quarter as usize]
 }
 
 /// The outline of the shape `o`: its points on the ground, closed.
@@ -283,15 +283,15 @@ mod tests {
 
     #[test]
     fn the_heading_is_named_by_the_nearest_compass_point() {
-        // East is +z (heading 0), south +x (90), west -z, north -x.
-        assert_eq!(direction(0.0, false), EAST);
-        assert_eq!(direction(30.0, false), EAST);
-        assert_eq!(direction(60.0, false), SOUTH);
-        assert_eq!(direction(180.0, false), WEST);
-        assert_eq!(direction(-90.0, false), NORTH);
-        assert_eq!(direction(630.0, false), NORTH);
-        // Reversing heading east goes west.
-        assert_eq!(direction(0.0, true), WEST);
+        // South is +z (heading 0), east +x (90), north -z, west -x.
+        assert_eq!(direction(0.0, false), SOUTH);
+        assert_eq!(direction(30.0, false), SOUTH);
+        assert_eq!(direction(60.0, false), EAST);
+        assert_eq!(direction(180.0, false), NORTH);
+        assert_eq!(direction(-90.0, false), WEST);
+        assert_eq!(direction(630.0, false), WEST);
+        // Reversing heading south goes north.
+        assert_eq!(direction(0.0, true), NORTH);
         assert_eq!(direction(f32::NAN, false), 0);
     }
 

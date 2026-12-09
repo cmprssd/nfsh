@@ -247,7 +247,8 @@ pub struct Sky {
     /// `LuminanceScale`: what the textures' values are multiplied by to give
     /// luminance in cd/m² (983 at midday, 30 at night).
     pub luminance_scale: f32,
-    /// `PanoramicRotation`, in turns: the bearing of the panorama's left edge.
+    /// `PanoramicRotation`, in turns: the bearing of the panorama's left edge, from which
+    /// it runs against the bearing.
     pub rotation: f32,
     /// `PanoramicUVMinX`, `…MinY`, `…MaxX`, `…MaxY`: the part of the panorama laid
     /// over the dome, left to right and zenith to horizon.

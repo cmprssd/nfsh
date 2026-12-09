@@ -53,9 +53,10 @@ pub fn chase(cop: &Car, h: &Handling, target: &Car) -> Input {
 /// The cops' controller ([`chase`]), and the rivals' ([`crate::race::Follower`]).
 pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
     let (dx, dz) = (point[0] - car.position[0], point[2] - car.position[2]);
-    // As the heading: degrees from +z towards +x; steering right turns that way.
+    // As the heading: degrees from +z towards +x, to the left; steering right turns
+    // the other way.
     let off = wrapped(dx.atan2(dz).to_degrees() - car.heading);
-    let steer = (off / FULL_LOCK_AT).clamp(-1.0, 1.0);
+    let steer = (-off / FULL_LOCK_AT).clamp(-1.0, 1.0);
     let mut wanted = wanted.clamp(0.0, h.top_speed);
     if off.abs() > WIDE {
         wanted = wanted.min(TURNING);
@@ -374,8 +375,8 @@ pub(crate) mod tests {
         assert_eq!(i.brake, 0.0);
         let far = Car::new([500.0, 0.0, 0.0], 0.0);
         let i = chase(&cop, &h, &far);
-        // Off to its right: full lock, and off at no more than turning speed.
-        assert_eq!((i.throttle, i.steer), (1.0, 1.0));
+        // Off to its left: full lock, and off at no more than turning speed.
+        assert_eq!((i.throttle, i.steer), (1.0, -1.0));
         let mut nan = Car::new([f32::NAN, 0.0, 0.0], 0.0);
         nan.speed = f32::NAN;
         assert_eq!(chase(&cop, &h, &nan), Input::default());
