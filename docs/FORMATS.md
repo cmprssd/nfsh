@@ -2982,7 +2982,10 @@ the level places.
   `vehicles/traffic/<car>/`: `<car>` (the `RaceVehicleBlueprint`), `<car>_mesh`,
   `<car>_racevehicleconfig` (linking the tuning, `vehicles/tuning/traffic/<car>/` and
   the shared `generictraffictuning`) and `<car>_colorpalette`. Their wheels are in the
-  body mesh (the item names no parts). Their item's `DefaultPaint` is black but for the
+  body mesh (the item names no parts): parts 1 to 4 (front left, front right, rear left,
+  rear right), each modelled about its own centre. The blueprint's `PartComponentData`s
+  leave them at the origin; they go at its `RaceWheelComponentData`s, whose `ClientIndex`
+  rises in that same order on all ten cars. Their item's `DefaultPaint` is black but for the
   ambulance's white.
 - **The palette** (`<car>_colorpalette`): a `LogicPrefabBlueprint` holding a
   `TrafficColorPaletteEntityData` whose `PaletteEntries` are `TrafficColorPaletteEntry`s:

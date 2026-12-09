@@ -4898,3 +4898,38 @@ the speedway pylon's "GAS" and "LAP" boards read right (`track-low`); the Crown 
 livery (a local patch, not committed) reads "POLICE" on both sides; two freeway signs
 stand on the right of their road, facing the traffic that comes up to them. Not driven
 live (no window opened unattended).
+
+## 2026-12-09: The first traffic car (decided by Claude, pending review)
+
+One traffic car drives Heat's lanes near the driven car's start, from the network read in
+"Heat's road lanes". Heat isn't run: the lanes and links are its data, the rest is below.
+
+- **On rails, riding its springs.** The car's place and heading come from its lane's curve,
+  not from its tyres: traffic must hold its lane at any frame rate and cost little, as many
+  more cars follow. Its body still rides its springs over the road, its wheels roll by the
+  distance driven and the front ones turn by the bend. It turns no tighter than a 4 m
+  radius: a few lanes' curves kink (edges 1506 and 4814 among 200 routes tried).
+- **Where it starts and goes**: the nearest place 25 to 400 m from the start, on a road lane
+  open that way, of an edge with a density over 0, with ground loaded under it. At a node
+  it rolls for a way on, each as likely; ways onto dirt (`RoadLayer_Offroad`) aren't taken,
+  nor stubs ending at one while another leads on. Where the way or the loaded ground ends,
+  the car goes out of sight for good: cars coming and going around the player are next.
+- **Speed**: 11, 18 and 27 m/s (25, 40 and 60 mph) for slow, medium and fast edges, pulling
+  away at 2 m/s² and braking at 5. Heat's aren't in its data: `TrafficManager2EntityData`
+  holds a global density alone and the `TrafficTrait`s a chance of using the horn. It
+  doesn't slow for bends or junctions yet.
+- **It meets the driven car**: it stops 3 m short of one ahead in its way, and is solid as
+  a parked car is, holding its way. Cops and rivals pass through it, as through parked
+  cars, until traffic can be shoved.
+- **The roads are read beside the zones**, on a thread of their own while the scene loads.
+- **The traffic cars' wheels** are parts of their body mesh modelled at the origin (FORMATS
+  "Parked cars"), so 0.156.0's parked cars had all four heaped in their middle. Both now
+  take them out and place them; a wheel's radius is its mesh's, which also sets the car's
+  height (a pickup's is 0.39 m, not the 0.33 m assumed).
+
+Checked: unit tests (through segments and a node onto a lane driven against its curve,
+closed lanes, dead ends, starts, stopping, a car's speed, wheels and corner); a store test
+drives 200 cars 600 m each over 1,469 nodes: no jump, 6 ran out of road. Headless
+(`--drive --after N --shot`, zone 496): a van crosses a junction in its right-hand lane
+between 1 and 4 s, an ambulance turns through it, a hatchback steers into its bend; the
+parked cars stand on their wheels. Not driven live (no window opened unattended).

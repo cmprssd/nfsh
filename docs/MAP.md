@@ -61,7 +61,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances; each called in on the radio, `Call`, `event`, `take_calls`), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `parked.rs`: `view --drive`: Heat's parked cars near the start (`Parked`: `near`, `place`, each
-  painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`.
+  painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`; `meet_held`, a car that holds its way.
+- `traffic.rs`: `view --drive`: a traffic car on Heat's lanes (`Traffic`: `place`, `tick`; `OnLane`: `pose`, `advance`
+  through segments and nodes, `ways_on`; `starts`, `cruise`, `stopping`), held by `Driving::add_traffic`.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
   level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car; its rotors and their blurred discs turning, `Rotor`), held by `drive.rs`'s `Cops`.
@@ -121,6 +123,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   its tuning through its RaceVehicleConfig (`tuning`), stock parts and wheels (`fit`: item
   sub-items matched to the blueprint's slots; a cop's bare body slots their first mesh), paint;
   the cops' liveries (`police_livery`, `template_paint`); the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
+  a traffic car's wheels among its mesh's parts (`wheel_of_part`; taken out by `drive.rs`'s `baked_wheels`);
   `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`); the voice-over label the radio names it by (`voice_label`).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).

@@ -15,6 +15,7 @@ use frostbite::heat::Escalation;
 use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
 use frostbite::powertrain::{LB_FT, MPH};
+use frostbite::roads::Roads;
 use frostbite::store::Store;
 use frostbite::vehicle::{self, Handling, Part, Wheel};
 use nfsh_render::Camera;
@@ -197,6 +198,8 @@ pub struct Driving {
     /// Heat's parked cars near the start, solid to the driven car
     /// ([`Driving::add_parked`]); none for any other car, or with none read.
     pub parked: Option<crate::parked::Parked>,
+    /// Heat's traffic on the roads near the start ([`Driving::add_traffic`]), as `parked`.
+    pub traffic: Option<crate::traffic::Traffic>,
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
@@ -665,6 +668,17 @@ impl Driving {
         }
     }
 
+    /// Places Heat's traffic on `roads` near the driven car's start
+    /// ([`crate::traffic::Traffic`]); with none placed, the roads stay empty (said on
+    /// stderr).
+    pub fn add_traffic(&mut self, store: &Store, scene: &mut Scene, roads: Roads) {
+        let start = self.car.position;
+        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, start) {
+            Ok(t) => self.traffic = Some(t),
+            Err(e) => eprintln!("  traffic: none ({e})"),
+        }
+    }
+
     /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
     /// `models` (folder and model) in turn, each read once; one that can't be read
     /// is left out. Each runs the race as the player does, on the same countdown.
@@ -831,7 +845,7 @@ impl Driving {
     }
 
     /// Places `car` as [`Driving::of`] does.
-    fn placed(
+    pub(crate) fn placed(
         store: &Store,
         scene: &mut Scene,
         car: &vehicle::Car,
@@ -839,8 +853,15 @@ impl Driving {
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let car = car.clone();
+        let mut car = car.clone();
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
+        // Without the cars' shaders the car is drawn as its materials name it alone.
+        let mut shaders = carshaders::Shaders::read(store)
+            .inspect_err(|e| eprintln!("  car shaders: {e}"))
+            .ok();
+        let mut painted = dressed(&mut meshes, &car.mesh, shaders.as_mut(), &car)
+            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
+        let baked = baked_wheels(&mut painted, &mut car);
         let gathering = std::time::Instant::now();
         let surface =
             surface.unwrap_or_else(|| Arc::new(Surface::new(scene, [start[0], start[2]], REACH)));
@@ -852,17 +873,11 @@ impl Driving {
         let world = drawn(&state, ride);
         let spin = vec![0.0; car.wheels.len()];
         let mut pieces = Vec::new();
-        // Without the cars' shaders the car is drawn as its materials name it alone.
-        let mut shaders = carshaders::Shaders::read(store)
-            .inspect_err(|e| eprintln!("  car shaders: {e}"))
-            .ok();
         let mut put = |name: &str,
-                       mesh: &frostbite::level::Mesh,
+                       model: scene::Model,
                        transform: &Transform,
                        part: Option<usize>|
          -> Result<(), String> {
-            let model = dressed(&mut meshes, mesh, shaders.as_mut(), &car)
-                .map_err(|e| format!("{name}: {e}"))?;
             // A light bar's bulbs are placed apart, once per phase: the sections
             // whose vertex colours say which colour each bulb takes (not the
             // unnamed ones, positions alone, that share their material).
@@ -904,13 +919,21 @@ impl Driving {
             }
             Ok(())
         };
-        put(&car.mesh.name, &car.mesh, &world, None)?;
+        put(&car.mesh.name, painted, &world, None)?;
         for (k, p) in car.parts.iter().enumerate() {
             let t = place_part(p, &car.wheels, 0.0, &spin).then(&world);
             // A part that can't be drawn is left off, not the car.
-            if let Err(e) = put(&p.mesh.name, &p.mesh, &t, Some(k)) {
+            let drawn = dressed(&mut meshes, &p.mesh, shaders.as_mut(), &car)
+                .map_err(|e| format!("{}: {e}", p.mesh.name))
+                .and_then(|model| put(&p.mesh.name, model, &t, Some(k)));
+            if let Err(e) = drawn {
                 eprintln!("  car part left off: {e}");
             }
+        }
+        for (p, model) in baked {
+            let t = place_part(&p, &car.wheels, 0.0, &spin).then(&world);
+            put(&p.mesh.name, model, &t, Some(car.parts.len()))?;
+            car.parts.push(p);
         }
         // The body and its parts, wheels and all, as fitted: what hits a wall.
         let mut reach = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
@@ -976,6 +999,7 @@ impl Driving {
             career: None,
             shake: None,
             parked: None,
+            traffic: None,
             voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -1034,6 +1058,9 @@ impl Driving {
         for r in &mut self.rivals {
             r.d.world = drawn(&r.d.car, r.d.ride);
         }
+        if let Some(traffic) = &mut self.traffic {
+            traffic.settle();
+        }
         if let Some(cops) = &mut self.cops {
             for (_, d) in &mut cops.cars[..cops.chasing] {
                 d.world = drawn(&d.car, d.ride);
@@ -1054,6 +1081,14 @@ impl Driving {
                 body: &self.body,
                 handling: &self.handling,
             });
+        }
+        if let Some(traffic) = &mut self.traffic {
+            let player = Meeting {
+                car: &mut self.car,
+                body: &self.body,
+                handling: &self.handling,
+            };
+            traffic.tick(&self.surface, player);
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race
@@ -1079,6 +1114,11 @@ impl Driving {
                 }
             }
         }
+        self.roll_wheels();
+    }
+
+    /// Turns the wheels by as far as the car rolled in a [`TICK`].
+    pub(crate) fn roll_wheels(&mut self) {
         let rolled = self.car.speed * TICK;
         for (a, w) in self.spin.iter_mut().zip(&self.wheels) {
             if w.radius > 0.0 {
@@ -1148,6 +1188,9 @@ impl Driving {
         }
         for r in &self.rivals {
             out.extend(r.d.instances());
+        }
+        if let Some(traffic) = &self.traffic {
+            out.extend(traffic.instances());
         }
         out
     }
@@ -1655,6 +1698,42 @@ pub(crate) fn dressed(
         }
     }
     scene::decode(plan, &mut store.entries()?, store, None)
+}
+
+/// Takes a traffic car's wheels out of its body's `model`, whose mesh holds them heaped
+/// at its origin ([`vehicle::wheel_of_part`]): each as a part of `car` that goes round
+/// with its wheel, and its model. Their wheels take the radii they are modelled at.
+/// None for any other car.
+pub(crate) fn baked_wheels(
+    model: &mut scene::Model,
+    car: &mut vehicle::Car,
+) -> Vec<(Part, scene::Model)> {
+    if !vehicle::TRAFFIC_CARS.contains(&car.name.as_str()) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for part in 1..=4 {
+        let Some(w) = vehicle::wheel_of_part(part, &car.wheels) else {
+            continue;
+        };
+        let taken = model.take_parts(|p| p == part);
+        let radius = (taken.sections.iter())
+            .flat_map(|s| &s.geometry.positions)
+            .map(|p| p[1].abs())
+            .fold(0.0, f32::max);
+        if radius <= 0.0 || !radius.is_finite() {
+            continue;
+        }
+        car.wheels[w].radius = radius;
+        let part = Part {
+            mesh: car.mesh.clone(),
+            transform: Transform::IDENTITY,
+            wheel: Some(w),
+            spins: true,
+        };
+        out.push((part, taken));
+    }
+    out
 }
 
 /// Which of [`Car::travel`]'s corners `wheel` is at: front left, front right, rear
@@ -3512,7 +3591,7 @@ pub(crate) mod tests {
     }
 
     /// A test car standing at the origin on flat ground, facing +z.
-    fn still() -> Driving {
+    pub(crate) fn still() -> Driving {
         Driving {
             name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
@@ -3535,6 +3614,7 @@ pub(crate) mod tests {
             career: None,
             shake: None,
             parked: None,
+            traffic: None,
             voice: 0,
         }
     }
@@ -3544,7 +3624,7 @@ pub(crate) mod tests {
     }
 
     /// A scene of quads (corners in order, world space), each drawn as given.
-    fn quads(list: &[([[f32; 3]; 4], Shading)]) -> Scene {
+    pub(crate) fn quads(list: &[([[f32; 3]; 4], Shading)]) -> Scene {
         let mut s = Scene {
             instances: vec![[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
             lods: vec![Lods::ONE],
@@ -3571,7 +3651,7 @@ pub(crate) mod tests {
     }
 
     /// Flat ground 200 m square at height 0.
-    fn ground() -> ([[f32; 3]; 4], Shading) {
+    pub(crate) fn ground() -> ([[f32; 3]; 4], Shading) {
         let e = 100.0;
         (
             [[-e, 0.0, -e], [e, 0.0, -e], [e, 0.0, e], [-e, 0.0, e]],
@@ -4198,6 +4278,7 @@ pub(crate) mod tests {
             career: None,
             shake: None,
             parked: None,
+            traffic: None,
             voice: 0,
         };
         d.car.speed = 10.0;
