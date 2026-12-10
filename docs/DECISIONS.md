@@ -5190,8 +5190,8 @@ by hand). Not in `bench/results.tsv`, whose frame times are one zone's alone.
 | by zone, compact draws | 23.51 to 23.57 | 31.4 to 31.7 | not measured |
 
 - **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
-  draw in each, and every draw, seen or not, is gone over each frame: some 150 bytes of it
-  copied, and a list of its runs allocated. A part now keeps only what recording reads
+  draw in each, and every draw, seen or not, is gone over each frame: the whole `Draw`
+  copied, its shading too, and a list of its runs allocated. A part now keeps only what recording reads
   (`PartDraw`, 32 bytes) and the runs are walked without a list (`cull::runs`).
 - **Drawing the nearest zone first was tried and not kept**: 24.3 to 24.5 ms, against 24.2
   in the zones' order in the same build.
