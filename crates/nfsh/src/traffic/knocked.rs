@@ -320,6 +320,8 @@ mod tests {
         d.surface = flat().into();
         d.car = Car::new([0.0, 0.0, 60.0], 0.0);
         d.traffic = Some(Traffic {
+            all: Vec::new(),
+            kept_at: None,
             places: Vec::new(),
             roads,
             cars: vec![v],
@@ -626,6 +628,8 @@ mod tests {
         v.knock(5.0);
         v.ended = true;
         let mut traffic = Traffic {
+            all: Vec::new(),
+            kept_at: None,
             places: places(&roads),
             roads,
             cars: vec![v],

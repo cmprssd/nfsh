@@ -61,11 +61,11 @@ use crate::sound::Speaker;
 const SIZE: (u32, u32) = (1280, 720);
 /// How far beyond the zone's own placements its drivable surfaces are taken from,
 /// in metres: a road piece's origin can sit this far from the art over it.
-const ROAD_MARGIN: f32 = 150.0;
+pub(crate) const ROAD_MARGIN: f32 = 150.0;
 /// The ground is drawn under the zone's placements and this far beyond them, in
 /// metres, with a vertex every `GROUND_SPACING` metres (its tiles have one a metre).
 const GROUND_MARGIN: f32 = ROAD_MARGIN;
-const GROUND_SPACING: f32 = 2.0;
+pub(crate) const GROUND_SPACING: f32 = 2.0;
 /// How often the title's frame rate is updated.
 const TITLE_EVERY: Duration = Duration::from_millis(500);
 /// The path time between two frames drawn with `--headless`, in seconds: every run
@@ -1009,7 +1009,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let name = zone_bundle(&o.zone);
     let opening = Instant::now();
-    let store = Store::open(&o.store).map_err(|e| e.to_string())?;
+    let store = Arc::new(Store::open(&o.store).map_err(|e| e.to_string())?);
     eprintln!("store opened in {:.2} s", opening.elapsed().as_secs_f64());
     let race = match &o.race {
         Some(n) => Some(Race::read(&store, n).map_err(|e| e.to_string())?),
@@ -1090,6 +1090,10 @@ pub fn run(o: &Options) -> Result<String, String> {
                 eprintln!("{line}");
             }
             d.career = Some(c);
+        }
+        // A free drive in a window may go anywhere; a race's road is loaded whole.
+        if d.race.is_none() && o.shot.is_none() && path.is_none() {
+            d.stream(&store, &zones_drawn(&store, &name, o.rings));
         }
         Some(d)
     } else {
@@ -1502,7 +1506,7 @@ fn load(
             (detail, ground, times)
         });
         let noise = scene::texture_partition(store, scene::ASPHALT_NOISE);
-        let mut scene = build(store, &zone, &mut meshes, noise);
+        let mut scene = build(store, &zone, &mut meshes, noise, decode_workers());
         drop(meshes);
         parts.done("meshes built");
         let (detail, ground, times) = joined(ground).unwrap_or_else(|e| {
@@ -1602,6 +1606,14 @@ fn zones_along(level: &mut Level, route: &[[f32; 3]]) -> (Vec<String>, Vec<Outli
     }
 }
 
+/// The zones [`load`] drew around `name`, as [`zones_around`] gives them.
+fn zones_drawn(store: &Store, name: &str, rings: usize) -> Vec<String> {
+    match Level::new(store, SUPERBUNDLE) {
+        Ok(mut level) => zones_around(&mut level, name, rings),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// The art zone `name` and the zones up to `rings` borders away, nearest first, from
 /// the art zones' streamer; `name` alone when it has none (a drivable-surface zone,
 /// say) or can't be read, which is printed.
@@ -1625,10 +1637,16 @@ fn zones_around(level: &mut Level, name: &str, rings: usize) -> Vec<String> {
 }
 
 /// The scene of `zone`'s meshes: each planned here from `meshes` ([`scene::plan`]),
-/// decompressed and decoded on [`decode_workers`] threads in that order
+/// decompressed and decoded on `workers` threads in that order
 /// ([`scene::decode`]), and added to the scene here as each is done, in order. A mesh
 /// left undecoded by a panicking thread is listed as not drawn.
-fn build(store: &Store, zone: &Zone, meshes: &mut Meshes, noise: Option<[u8; 16]>) -> Scene {
+pub(crate) fn build(
+    store: &Store,
+    zone: &Zone,
+    meshes: &mut Meshes,
+    noise: Option<[u8; 16]>,
+    workers: usize,
+) -> Scene {
     let order = scene::drawn_meshes(zone);
     let plans: Vec<Mutex<Option<_>>> = order
         .iter()
@@ -1637,7 +1655,7 @@ fn build(store: &Store, zone: &Zone, meshes: &mut Meshes, noise: Option<[u8; 16]
     let (plans, next) = (&plans, &AtomicUsize::new(0));
     let (done, models) = mpsc::channel();
     std::thread::scope(|s| {
-        let workers: Vec<_> = (0..decode_workers())
+        let workers: Vec<_> = (0..workers.max(1))
             .map(|_| {
                 let done = done.clone();
                 s.spawn(move || {
@@ -2662,6 +2680,61 @@ mod tests {
         }
         assert!(d.place().is_some_and(|(_, of)| of == 4));
         eprintln!("peak memory: {}", peak_memory());
+    }
+
+    /// A free drive from zone 495 with Heat's traffic, from the store `NFSH_STORE` points
+    /// at: the player, set 100 m further on along the roads every second, leaves the zones
+    /// it started in, 1.5 km off, with ground under it all the way and traffic around it
+    /// there. Prints the longest step, what a zone's coming or going costs a frame.
+    #[test]
+    fn a_free_drive_leaves_the_zones_it_started_in() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let name = zone_bundle("495");
+        let roads = frostbite::roads::Roads::read(&store).unwrap();
+        let mut scene = load(&store, &name, 1, None, None).unwrap();
+        let (lo, hi) = scene.bounds.unwrap();
+        let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
+        let places = crate::traffic::places(&roads);
+        // The place on the roads nearest to a point, in plan.
+        let nearest = |x: f32, z: f32| {
+            let gap = |p: &crate::traffic::Place| (p.at[0] - x).hypot(p.at[2] - z);
+            (places.iter())
+                .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+                .unwrap()
+                .at
+        };
+        let car = (
+            frostbite::vehicle::DEFAULT_CAR,
+            frostbite::vehicle::DEFAULT_CAR,
+        );
+        let start = nearest(middle[0], middle[2]);
+        let mut d = Driving::new(&store, &mut scene, car, start, 90.0).unwrap();
+        d.add_traffic(&store, &mut scene, roads.clone());
+        d.stream(&store, &zones_drawn(&store, &name, 1));
+        let (mut under, mut longest, mut around) = (0, Duration::ZERO, 0);
+        const STEPS: usize = 20;
+        for k in 1..=STEPS {
+            let at = nearest(start[0] + 100.0 * k as f32, start[2]);
+            d.put(at, 90.0);
+            for _ in 0..60 {
+                let (_, took) = timed(|| d.step(Input::default(), 1.0 / 60.0));
+                longest = longest.max(took);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            under += usize::from(d.surface.height(at[0], at[2], at[1] + 2.0).is_some());
+            around = d.traffic.as_ref().unwrap().near(d.car.position, 300.0);
+        }
+        eprintln!(
+            "ground under {under} of {STEPS}, {around} traffic cars within 300 m at the end, longest step {:.2} ms, peak memory {}",
+            longest.as_secs_f64() * 1000.0,
+            peak_memory()
+        );
+        assert_eq!(under, STEPS);
+        assert!(around > 0);
     }
 
     /// This process's peak resident memory, as Linux reports it.

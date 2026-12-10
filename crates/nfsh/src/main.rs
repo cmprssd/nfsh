@@ -38,6 +38,7 @@ mod shots;
 mod sirens;
 mod sizes;
 mod sound;
+mod streaming;
 mod texture;
 mod traffic;
 mod udf;

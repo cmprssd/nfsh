@@ -162,6 +162,9 @@ pub struct Driving {
     pub handling: Handling,
     /// Shared with the cop, which drives on the same ground.
     pub surface: Arc<Surface>,
+    /// What brings the zones ahead into `surface` and drops those behind, for a free
+    /// drive ([`Driving::stream`]); none, it stays as gathered.
+    pub streaming: Option<crate::streaming::Streaming>,
     pub parts: Vec<Part>,
     pub wheels: Vec<Wheel>,
     /// Each wheel's turn about its axle, in radians.
@@ -683,6 +686,45 @@ impl Driving {
         }
     }
 
+    /// Streams the zones round the car from `store`, its surface so far gathered
+    /// [`REACH`] round it from the zones `drawn` ([`crate::streaming`]); when they can't
+    /// be, it stays on that (said on stderr).
+    pub fn stream(&mut self, store: &Arc<Store>, drawn: &[String]) {
+        let [x, _, z] = self.car.position;
+        match crate::streaming::palm_city(store, &self.surface, drawn, [x, z], REACH) {
+            Ok(s) => self.streaming = Some(s),
+            Err(e) => eprintln!("  the zones round the car not streamed ({e})"),
+        }
+    }
+
+    /// Takes the zones streamed in since the last call and drops those left behind,
+    /// under the car and every other; never waits for one.
+    fn stream_on(&mut self) {
+        let Some(streaming) = &mut self.streaming else {
+            return;
+        };
+        let [x, _, z] = self.car.position;
+        let Some(surface) = streaming.tick([x, z], self.car.motion().0) else {
+            return;
+        };
+        let surface = Arc::new(surface);
+        // All of them, or the patches dropped stay in memory.
+        for d in (self.cops.iter_mut()).flat_map(|c| c.cars.iter_mut().map(|(_, d)| d)) {
+            d.surface = surface.clone();
+        }
+        for r in &mut self.rivals {
+            r.d.surface = surface.clone();
+        }
+        if let Some(parked) = &mut self.parked {
+            parked.stand_on(&surface);
+        }
+        if let Some(traffic) = &mut self.traffic {
+            traffic.stand_on(&surface, self.car.position);
+        }
+        let left = std::mem::replace(&mut self.surface, surface);
+        streaming.free(left);
+    }
+
     /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
     /// `models` (folder and model) in turn, each read once; one that can't be read
     /// is left out. Each runs the race as the player does, on the same countdown.
@@ -1010,6 +1052,7 @@ impl Driving {
             car: state,
             handling: h,
             surface,
+            streaming: None,
             parts: car.parts,
             wheels: car.wheels,
             spin,
@@ -1053,6 +1096,7 @@ impl Driving {
     /// over waits for the next frame): it moves, and its wheels turn by as far as it
     /// rolled.
     pub fn step(&mut self, input: Input, dt: f32) {
+        self.stream_on();
         self.lag += if dt.is_finite() {
             dt.clamp(0.0, 0.25)
         } else {
@@ -2731,7 +2775,76 @@ const CELL: f32 = 8.0;
 /// its [`SOLID_LOD`]. Those not near vertical are driven on, for their heights
 /// (roads, ground, kerbs, pavements), and the near vertical ones are walls the car
 /// hits ([`Car::collide`]). Leaves, far trees, decals and the car are not solid.
+/// Held in patches, each gathered whole: a free drive's come and go by zone as the car
+/// moves ([`crate::streaming`]), in a new surface that shares those that stay.
+#[derive(Default)]
 pub struct Surface {
+    patches: Vec<Arc<Patch>>,
+}
+
+impl Surface {
+    /// The surfaces of `scene` within `reach` metres (along x and z) of `centre`.
+    pub fn new(scene: &Scene, centre: [f32; 2], reach: f32) -> Self {
+        Self::along(scene, &[centre], reach)
+    }
+
+    /// The surfaces of `scene` along `route`, as [`Patch::along`] gathers them.
+    pub fn along(scene: &Scene, route: &[[f32; 2]], reach: f32) -> Self {
+        Self::of(vec![Arc::new(Patch::along(scene, route, reach))])
+    }
+
+    /// The surface `patches` make together; where they overlap, all of them count.
+    pub fn of(patches: Vec<Arc<Patch>>) -> Self {
+        Self { patches }
+    }
+
+    /// Its patches.
+    pub fn patches(&self) -> &[Arc<Patch>] {
+        &self.patches
+    }
+
+    /// The walls over the cells that the square from `lo` to `hi` (x, z) touches,
+    /// each once a patch.
+    pub fn walls_in(&self, lo: [f32; 2], hi: [f32; 2]) -> Vec<&[[f32; 3]; 3]> {
+        (self.patches.iter())
+            .flat_map(|p| p.walls_in(lo, hi))
+            .collect()
+    }
+
+    /// Whether no wall it holds (they reach [`HEADROOM`] over the ground) stands
+    /// between `from` and `to`.
+    pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.patches.iter().all(|p| p.sees(from, to))
+    }
+
+    /// Whether it holds any ground in the cell ([`CELL`]) of (`x`, `z`): a quick look,
+    /// for many places at once, before [`Surface::height`] says where.
+    pub fn covers(&self, x: f32, z: f32) -> bool {
+        let held = |p: &Arc<Patch>| p.cell(x, z).is_some_and(|c| !p.cells[c].is_empty());
+        self.patches.iter().any(held)
+    }
+
+    /// How many walls it holds.
+    pub fn wall_count(&self) -> usize {
+        self.patches.iter().map(|p| p.walls.len()).sum()
+    }
+
+    /// The highest surface at (`x`, `z`) no higher than `ceiling`, if any.
+    pub fn height(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
+        (self.patches.iter())
+            .filter_map(|p| p.highest(x, z, ceiling, usize::MAX))
+            .reduce(f32::max)
+    }
+
+    /// How many triangles it holds.
+    pub fn len(&self) -> usize {
+        self.patches.iter().map(|p| p.triangles.len()).sum()
+    }
+}
+
+/// One patch of a [`Surface`]: what a scene holds near a point, along a route or in a
+/// rectangle.
+pub struct Patch {
     /// The rectangle's corner (x, z), and its columns (along x) and rows of cells.
     min: [f32; 2],
     cols: usize,
@@ -2744,15 +2857,10 @@ pub struct Surface {
     wall_cells: Vec<Vec<u32>>,
 }
 
-/// The side of the blocks [`Surface::along`] tells near the route by, in metres.
+/// The side of the blocks [`Patch::along`] tells near the route by, in metres.
 const BLOCK: f32 = 64.0;
 
-impl Surface {
-    /// The surfaces of `scene` within `reach` metres (along x and z) of `centre`.
-    pub fn new(scene: &Scene, centre: [f32; 2], reach: f32) -> Self {
-        Self::along(scene, &[centre], reach)
-    }
-
+impl Patch {
     /// The surfaces of `scene` within about `reach` metres (along x and z) of the
     /// route through the points `route` (x, z): a placement is kept when its box
     /// touches a [`BLOCK`] within `reach` of a point on the route. None for no route.
@@ -2777,7 +2885,6 @@ impl Surface {
             let count = |k: usize| (((hi[k] - lo[k] + 2.0 * reach) / CELL).ceil() as usize).max(1);
             ([lo[0] - reach, lo[1] - reach], count(0), count(1))
         };
-        let max = [min[0] + cols as f32 * CELL, min[1] + rows as f32 * CELL];
         // The blocks near the route: every point on it, a block apart at most, marks
         // the blocks within `reach` of it.
         let (bcols, brows) = (
@@ -2805,7 +2912,32 @@ impl Surface {
                 mark([p[0] + t * (next[0] - p[0]), p[1] + t * (next[1] - p[1])]);
             }
         }
-        let mut s = Self {
+        let s = Self::empty(min, cols, rows);
+        if route.is_empty() {
+            return s;
+        }
+        s.gathered(scene, |b| {
+            (block(b[0][2], 1, brows)..=block(b[1][2], 1, brows)).any(|row| {
+                (block(b[0][0], 0, bcols)..=block(b[1][0], 0, bcols))
+                    .any(|col| marked[row * bcols + col])
+            })
+        })
+    }
+
+    /// The surfaces of `scene` over the rectangle `lo`..`hi` (x, z): a zone's. None for
+    /// one that is empty or not finite.
+    pub fn over(scene: &Scene, lo: [f32; 2], hi: [f32; 2]) -> Self {
+        let side = [0, 1].map(|k| hi[k] - lo[k]);
+        if !side.iter().all(|s| s.is_finite() && *s > 0.0) {
+            return Self::empty([0.0; 2], 1, 1);
+        }
+        let [cols, rows] = side.map(|s| ((s / CELL).ceil() as usize).max(1));
+        Self::empty(lo, cols, rows).gathered(scene, |_| true)
+    }
+
+    /// A patch of `cols` by `rows` cells from `min`, with nothing in it.
+    fn empty(min: [f32; 2], cols: usize, rows: usize) -> Self {
+        Self {
             min,
             cols,
             rows,
@@ -2813,10 +2945,14 @@ impl Surface {
             cells: vec![Vec::new(); cols * rows],
             walls: Vec::new(),
             wall_cells: vec![Vec::new(); cols * rows],
-        };
-        if route.is_empty() {
-            return s;
         }
+    }
+
+    /// It with what `scene` places over it in boxes that `keep` keeps.
+    fn gathered(mut self, scene: &Scene, keep: impl Fn(&cull::Bounds) -> bool) -> Self {
+        let s = &mut self;
+        let min = s.min;
+        let max = [min[0] + s.cols as f32 * CELL, min[1] + s.rows as f32 * CELL];
         let boxes = cull::instance_bounds(scene);
         let near = |i: usize| {
             boxes.get(i).copied().flatten().is_some_and(|b| {
@@ -2824,11 +2960,7 @@ impl Surface {
                     && b[1][0] >= min[0]
                     && b[0][2] <= max[1]
                     && b[1][2] >= min[1];
-                inside
-                    && (block(b[0][2], 1, brows)..=block(b[1][2], 1, brows)).any(|row| {
-                        (block(b[0][0], 0, bcols)..=block(b[1][0], 0, bcols))
-                            .any(|col| marked[row * bcols + col])
-                    })
+                inside && keep(&b)
             })
         };
         // Roads, drivable plots and the ground first, then what stands on them, as far as the car
@@ -2895,7 +3027,13 @@ impl Surface {
             }
             ground = s.triangles.len();
         }
-        s
+        // It is kept as it is now: not the room left to grow, up to as much again.
+        s.triangles.shrink_to_fit();
+        s.walls.shrink_to_fit();
+        for cell in s.cells.iter_mut().chain(&mut s.wall_cells) {
+            cell.shrink_to_fit();
+        }
+        self
     }
 
     /// Adds triangle `t` (in world space) to the cells under it, as a wall if it is
@@ -2971,34 +3109,34 @@ impl Surface {
         })
     }
 
-    /// How many walls it holds.
-    pub fn wall_count(&self) -> usize {
-        self.walls.len()
+    /// About how many bytes it holds.
+    pub fn bytes(&self) -> usize {
+        let cells = self.cells.iter().chain(&self.wall_cells);
+        let lists: usize = cells.map(|c| 24 + 4 * c.capacity()).sum();
+        36 * (self.triangles.capacity() + self.walls.capacity()) + lists
     }
 
-    /// The highest surface at (`x`, `z`) no higher than `ceiling`, if any.
-    pub fn height(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
-        self.highest(x, z, ceiling, usize::MAX)
+    /// Whether (`x`, `z`) is over its rectangle.
+    pub fn holds(&self, x: f32, z: f32) -> bool {
+        self.cell(x, z).is_some()
+    }
+
+    /// The cell (`x`, `z`) is in; none off the patch.
+    fn cell(&self, x: f32, z: f32) -> Option<usize> {
+        let column = ((x - self.min[0]) / CELL).floor();
+        let row = ((z - self.min[1]) / CELL).floor();
+        ((0.0..self.cols as f32).contains(&column) && (0.0..self.rows as f32).contains(&row))
+            .then(|| row as usize * self.cols + column as usize)
     }
 
     /// As [`Surface::height`], of the first `count` triangles only.
     fn highest(&self, x: f32, z: f32, ceiling: f32, count: usize) -> Option<f32> {
-        let column = ((x - self.min[0]) / CELL).floor();
-        let row = ((z - self.min[1]) / CELL).floor();
-        if !(0.0..self.cols as f32).contains(&column) || !(0.0..self.rows as f32).contains(&row) {
-            return None;
-        }
-        let cell = &self.cells[row as usize * self.cols + column as usize];
+        let cell = &self.cells[self.cell(x, z)?];
         cell.iter()
             .filter(|&&i| (i as usize) < count)
             .filter_map(|&i| on(&self.triangles[i as usize], x, z))
             .filter(|&y| y <= ceiling)
             .reduce(f32::max)
-    }
-
-    /// How many triangles it holds.
-    pub fn len(&self) -> usize {
-        self.triangles.len()
     }
 }
 
@@ -3685,6 +3823,7 @@ pub(crate) mod tests {
     /// A test car standing at the origin on flat ground, facing +z.
     pub(crate) fn still() -> Driving {
         Driving {
+            streaming: None,
             name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
@@ -3837,6 +3976,35 @@ pub(crate) mod tests {
         assert!(!nfsh_render::scene::driven(
             "worldassets_roboto/palmerabeach/infrastructure/plot_drv_pbh_infra_drawbridge/brdg_pbh_infra_drawbridge_02_mesh"
         ));
+    }
+
+    #[test]
+    fn a_surface_of_patches_is_all_of_them_together() {
+        let wall = |x: f32| {
+            let quad = [[x, 0.0, -5.0], [x, 2.0, -5.0], [x, 2.0, 5.0], [x, 0.0, 5.0]];
+            (quad, Shading::Colour)
+        };
+        let deck = [
+            [-9.0, 1.0, -9.0],
+            [9.0, 1.0, -9.0],
+            [9.0, 1.0, 9.0],
+            [-9.0, 1.0, 9.0],
+        ];
+        let low = quads(&[ground(), wall(20.0)]);
+        let high = quads(&[(deck, Shading::Ground)]);
+        let patch = |s: &Scene, e: f32| Arc::new(Patch::over(s, [-e; 2], [e; 2]));
+        let s = Surface::of(vec![patch(&low, 40.0), patch(&high, 16.0)]);
+        // The highest under the ceiling, whichever patch it is in.
+        assert_eq!(s.height(0.0, 0.0, 5.0), Some(1.0));
+        assert_eq!(s.height(0.0, 0.0, 0.5), Some(0.0));
+        assert_eq!(s.height(30.0, 0.0, 5.0), Some(0.0));
+        assert!(s.covers(30.0, 0.0) && !s.covers(50.0, 0.0));
+        assert!(!s.sees([10.0, 1.0, 0.0], [30.0, 1.0, 0.0]), "the wall");
+        assert_eq!((s.len(), s.wall_count()), (4, 2));
+        // Nothing to cover, nothing held.
+        let none = Patch::over(&low, [0.0; 2], [f32::NAN, 10.0]);
+        assert_eq!(Surface::of(vec![Arc::new(none)]).len(), 0);
+        assert_eq!(Surface::default().height(0.0, 0.0, 5.0), None);
     }
 
     #[test]
@@ -4388,6 +4556,7 @@ pub(crate) mod tests {
         assert!(close(caliper.up, [0.0, 1.0, 0.0]));
         // Driving turns each wheel by the distance over its radius.
         let mut d = Driving {
+            streaming: None,
             name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
