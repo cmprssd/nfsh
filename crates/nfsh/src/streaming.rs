@@ -14,7 +14,7 @@ use frostbite::mesh::Meshes;
 use frostbite::store::Store;
 use frostbite::terrain::{Chunks, GroundWalk, Tree};
 use frostbite::zonegrid::Outline;
-use nfsh_render::scene;
+use nfsh_render::scene::{self, Scene};
 
 use crate::drive::{Patch, Surface};
 use crate::level::SUPERBUNDLE;
@@ -41,9 +41,9 @@ enum Ask {
     Free(Arc<Surface>),
 }
 
-/// A patch held, and the zones it covers.
+/// A zone held, and its patch.
 struct Held {
-    zones: Vec<usize>,
+    zone: usize,
     patch: Arc<Patch>,
 }
 
@@ -64,9 +64,8 @@ pub struct Streaming {
 
 impl Streaming {
     /// Streams the zones of `outlines` with `load` on a thread of its own, starting with
-    /// what `surface` holds, which covers the zones `home` (dropped once the car is off it and
-    /// they are all behind). The
-    /// thread ends with the `Streaming`, once the zone it is on is read.
+    /// `surface`'s patches, of the zones `home` in their order ([`start`]). The thread
+    /// ends with the `Streaming`, once the zone it is on is read.
     pub fn new(
         outlines: Vec<Outline>,
         surface: &Surface,
@@ -87,10 +86,10 @@ impl Streaming {
                 }
             }
         });
-        let held = (surface.patches().iter())
-            .map(|p| Held {
-                zones: home.to_vec(),
-                patch: p.clone(),
+        let held = (home.iter().zip(surface.patches()))
+            .map(|(&zone, patch)| Held {
+                zone,
+                patch: patch.clone(),
             })
             .collect();
         Self {
@@ -119,7 +118,7 @@ impl Streaming {
                 match read {
                     Ok(patch) => {
                         self.held.push(Held {
-                            zones: vec![zone],
+                            zone,
                             patch: Arc::new(patch),
                         });
                         changed = true;
@@ -144,10 +143,7 @@ impl Streaming {
             .map(|o| o.distance(at[0], at[1]).min(o.distance(ahead[0], ahead[1])))
             .collect();
         let before = self.held.len();
-        self.held.retain(|h| {
-            let near = |z: &usize| gaps.get(*z).is_some_and(|g| *g <= BEHIND);
-            h.patch.holds(at[0], at[1]) || h.zones.iter().any(near)
-        });
+        (self.held).retain(|h| gaps.get(h.zone).is_some_and(|g| *g <= BEHIND));
         changed |= self.held.len() != before;
         if self.asked.is_none()
             && let Some(zone) = self.next(&gaps)
@@ -175,43 +171,111 @@ impl Streaming {
     fn next(&self, gaps: &[f32]) -> Option<usize> {
         (gaps.iter().copied().enumerate())
             .filter(|&(z, gap)| {
-                gap <= AHEAD
-                    && !self.lost.contains(&z)
-                    && !self.held.iter().any(|h| h.zones.contains(&z))
+                gap <= AHEAD && !self.lost.contains(&z) && !self.held.iter().any(|h| h.zone == z)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(z, _)| z)
     }
 }
 
-/// Streams Palm City's art zones from `store` under a car whose `surface` was gathered
-/// `reach` metres round `start` from the zones `loaded` (their bundles): those of them
-/// wholly within it are its own, the rest are read again whole.
-pub fn palm_city(
-    store: &Arc<Store>,
-    surface: &Surface,
-    loaded: &[String],
-    start: [f32; 2],
-    reach: f32,
-) -> Result<Streaming, String> {
+/// Palm City's art zones and their outlines, from `store`.
+pub fn zones(store: &Store) -> Result<Streamer, String> {
     let streamer = Level::new(store, SUPERBUNDLE)
         .and_then(|mut l| l.streamer(WORLD_ART, ART_ZONE))
         .map_err(|e| e.to_string())?;
     if streamer.outlines.is_empty() {
         return Err("the zones' outlines not read".into());
     }
-    let within =
-        |o: &Outline| (o.edges.iter()).all(|e| (0..2).all(|k| (e[k] - start[k]).abs() <= reach));
-    let home: Vec<usize> = (streamer.zones.iter().zip(&streamer.outlines))
-        .enumerate()
-        .filter(|(_, (name, o))| loaded.contains(name) && within(o))
-        .map(|(z, _)| z)
-        .collect();
+    Ok(streamer)
+}
+
+/// Streams the zones of `streamer` from `store` under a car on `surface`, the patches of
+/// the zones `home` ([`start`]).
+pub fn palm_city(
+    store: &Arc<Store>,
+    streamer: Streamer,
+    surface: &Surface,
+    home: &[usize],
+) -> Streaming {
     let (store, outlines) = (store.clone(), streamer.outlines.clone());
     let roads = OnceLock::new();
-    Ok(Streaming::new(outlines, surface, &home, move |zone| {
+    Streaming::new(outlines, surface, home, move |zone| {
         load(&store, &streamer, &roads, zone)
-    }))
+    })
+}
+
+/// In [`Scene::zones`], beside a zone's number in the streamer: the roads and ground by
+/// the start's edge that are a zone's not loaded with it, to be drawn until it comes.
+pub const EDGE: u32 = 1 << 31;
+
+/// The zone whose outline (`x`, `z`) is in or nearest to, the first of those as near: the
+/// one that draws a road placed there or a block of ground about it, though its
+/// neighbours' patches hold them too.
+fn owner(outlines: &[Outline], [x, z]: [f32; 2]) -> u32 {
+    let gaps = outlines.iter().map(|o| o.distance(x, z)).zip(0..);
+    gaps.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |g| g.1)
+}
+
+/// The zone that draws each of `scene`'s instances ([`Scene::zones`]), `scene` being built
+/// of `zone` and its ground: of the placements the first are of the zones' own bundles, `bundles`
+/// each one's; the rest, roads, and the ground's blocks go to their [`owner`], as
+/// [`EDGE`] where none of `bundles` is its.
+pub fn owners(scene: &Scene, zone: &Zone, bundles: &[u32], outlines: &[Outline]) -> Vec<u32> {
+    let mut home = bundles.to_vec();
+    home.sort_unstable();
+    home.dedup();
+    let shared = |at: [f32; 2]| {
+        let z = owner(outlines, at);
+        match home.binary_search(&z) {
+            Ok(_) => z,
+            Err(_) => z | EDGE,
+        }
+    };
+    let placed = scene.placed.iter().map(|&p| {
+        let at = |p: usize| zone.placements.get(p).map(|p| p.transform.trans);
+        let p = p as usize;
+        (bundles.get(p).copied()).unwrap_or_else(|| {
+            let [x, _, z] = at(p).unwrap_or_default();
+            shared([x, z])
+        })
+    });
+    let boxes = nfsh_render::cull::instance_bounds(scene);
+    // A block's middle, not its triangles': those of one cut by the edge lie off it.
+    let blocks = boxes.iter().skip(scene.placed.len()).map(|b| {
+        let [lo, hi] = b.unwrap_or_default();
+        shared([0, 2].map(|k| {
+            let block = ((lo[k] + hi[k]) / 2.0 / scene::GROUND_BLOCK).floor();
+            (block + 0.5) * scene::GROUND_BLOCK
+        }))
+    });
+    placed.chain(blocks).collect()
+}
+
+/// The zones `scene` was loaded with, by their [`Scene::zones`], and a patch of each, with
+/// what `scene` has of its neighbours by it.
+pub fn start(scene: &Scene, outlines: &[Outline]) -> (Vec<usize>, Surface) {
+    let home: Vec<usize> = (scene::zones(scene).into_iter())
+        .filter(|z| z & EDGE == 0)
+        .map(|z| z as usize)
+        .collect();
+    let patches = std::thread::scope(|s| {
+        let made: Vec<_> = (home.iter())
+            .map(|&z| s.spawn(move || over(scene, outlines.get(z)?)))
+            .collect();
+        (made.into_iter().zip(&home))
+            .filter_map(|(p, &z)| Some((z, Arc::new(p.join().ok()??))))
+            .collect::<Vec<_>>()
+    });
+    let (home, patches) = patches.into_iter().unzip();
+    (home, Surface::of(patches))
+}
+
+/// `scene`'s patch over `outline`'s rectangle and [`ROAD_MARGIN`] round it.
+fn over(scene: &Scene, outline: &Outline) -> Option<Patch> {
+    let [lo, hi] = square(outline)?;
+    let grown = |v: [f32; 2], by: f32| v.map(|v| v + by);
+    let (lo, hi) = (grown(lo, -ROAD_MARGIN), grown(hi, ROAD_MARGIN));
+    Some(Patch::over(scene, lo, hi))
 }
 
 /// The ground and walls of `streamer`'s zone `zone`: what its bundle places, the roads
@@ -278,8 +342,7 @@ fn load(
     let ground = walk.finish(|id| chunks.read(id));
     scene::add_ground(&mut scene, &ground, Vec::new());
     let grounded = started.elapsed();
-    let grown = |v: [f32; 2], by: f32| v.map(|v| v + by);
-    let patch = Patch::over(&scene, grown(lo, -ROAD_MARGIN), grown(hi, ROAD_MARGIN));
+    let patch = over(&scene, outline).ok_or("no outline")?;
     eprintln!(
         "  {}'s ground: {} placements, {} MiB, in {:.1} s (walk {:.1}, meshes {:.1}, terrain {:.1}, gathered {:.1})",
         name.strip_prefix(ART_ZONE).unwrap_or(name),
@@ -389,20 +452,45 @@ mod tests {
         );
     }
 
+    /// Two zones side by side, the first loaded: what its bundle places is its own wherever
+    /// it stands; a road and a block of ground go with the zone they are in, so that the
+    /// second, when it comes, takes over its own.
     #[test]
-    fn the_first_patch_stays_under_the_car_though_it_covers_no_zone_whole() {
-        let home = Surface::of(vec![Arc::new(flat(0))]);
-        let (go, wait) = mpsc::channel::<()>();
-        let mut s = Streaming::new(row(8), &home, &[], move |z| {
-            wait.recv().map_err(|e| e.to_string())?;
-            Ok(flat(z))
-        });
-        // Nothing read yet: still on it.
-        assert!(s.tick([200.0, 200.0], [0.0; 2]).is_none());
-        assert_eq!(s.held.len(), 1);
-        drop(go);
-        assert!(s.tick([600.0, 200.0], [0.0; 2]).is_some(), "off it");
-        assert!(s.held.is_empty());
+    fn a_road_or_a_block_of_ground_is_drawn_by_one_zone() {
+        let placed = |x: f32| {
+            let mut p = frostbite::level::Placement {
+                mesh: 0,
+                transform: frostbite::level::Transform::IDENTITY,
+            };
+            p.transform.trans = [x, 0.0, 200.0];
+            p
+        };
+        let zone = Zone {
+            placements: [500.0, 300.0, 500.0].map(placed).to_vec(),
+            ..Zone::default()
+        };
+        // Instances in another order than the placements, then two blocks: their triangles
+        // are in 256..384 and 384..512 along x, the second's at its near edge.
+        let block = |x: f32| {
+            let quad = [
+                [x, 0.0, 140.0],
+                [x + 8.0, 0.0, 140.0],
+                [x + 8.0, 0.0, 148.0],
+                [x, 0.0, 148.0],
+            ];
+            (quad, Shading::Ground)
+        };
+        let mut scene = quads(&[block(300.0), block(385.0)]);
+        for (i, d) in (3u32..).zip(&mut scene.draws) {
+            d.first_instance = i;
+        }
+        scene.instances = vec![scene.instances[0]; 5];
+        scene.placed = vec![2, 0, 1];
+        let owned = owners(&scene, &zone, &[0], &row(2));
+        assert_eq!(owned, [1 | EDGE, 0, 0, 0, 1 | EDGE]);
+        // The zones loaded, without those only at the edge.
+        scene.zones = owned;
+        assert_eq!(start(&scene, &row(2)).0, [0]);
     }
 
     #[test]
@@ -463,14 +551,12 @@ mod tests {
             return;
         };
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
-        let outlines = Level::new(&store, SUPERBUNDLE)
-            .and_then(|mut l| l.streamer(WORLD_ART, ART_ZONE))
-            .unwrap();
+        let outlines = zones(&store).unwrap();
         let name = crate::level::zone_bundle("495");
         let zone = outlines.zones.iter().position(|z| *z == name).unwrap();
         let [lo, hi] = square(&outlines.outlines[zone]).unwrap();
         let start = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        let mut s = palm_city(&store, &Surface::default(), &[], start, 0.0).unwrap();
+        let mut s = palm_city(&store, outlines, &Surface::default(), &[]);
         let mut surface = settled(&mut s, start, [60.0, 0.0]).unwrap();
         let (mut under, mut most) = (0, 0);
         const STEPS: usize = 30;

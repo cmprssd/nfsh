@@ -5180,15 +5180,15 @@ read and the file cache: 4.6 GiB, **about 13 zones drawn at once**, an estimate 
 counts textures by zone. Step 2 caps the zones drawn at 12, the farthest dropped first.
 
 **Frame time**, the speedway path with the zones one border away (`RINGS=1`, headless, midday,
-HD 630; autopilot jobs 2026-12-10-012 two rounds of three runs each, and 014 for the
-last row, one round of three: its other timed 0.163.0 again, from a build left stale. 0.163.0
-took 23.53 to 23.54 there; two runs by hand gave the last row 23.51 and 23.57). Not in `bench/results.tsv`, whose frame times are one zone's alone.
+HD 630; autopilot jobs 2026-12-10-012 for the first two rows and 016 for the last, each two
+rounds of three runs; 0.163.0 took 23.52 to 23.55 in 016, so the last row gains no more than
+0.1 ms on it). Not in `bench/results.tsv`, whose frame times are one zone's alone.
 
 | | Mean (ms) | p99 | Recording a frame, CPU |
 |---|---|---|---|
 | drawn whole (0.163.0) | 23.57 | 32.0 to 32.1 | 1.75 |
 | by zone, as first written | 24.13 to 24.14 | 32.2 to 32.3 | 2.2 |
-| by zone, compact draws | 23.49 | 31.5 | not measured |
+| by zone, compact draws | 23.45 to 23.47 | 31.4 to 31.5 | not measured |
 
 - **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
   draw in each, and every draw, seen or not, is gone over each frame: the whole `Draw`
@@ -5227,3 +5227,43 @@ and 80 MiB, one run each. Tests: a zone with a 32 MiB texture and a lamp, coming
 isn't seen until it is whole, then looks as loaded with the rest; dropped and come again;
 a maker whose renderer is gone fails rather than waits. How long recording a piece takes
 isn't measured yet.
+
+Drawing as before costs nothing more: the speedway path with one ring took 23.47 to 23.49 ms
+(p99 31.4 to 31.6), against 23.45 to 23.47 before (job 2026-12-10-016, two rounds of three
+runs each, the builds' hashes checked to differ).
+
+## 2026-12-10: Each road and block of ground is drawn by one zone (decided by Claude, pending review)
+
+Step 2 of "The world streams round the car", before the frame loop takes zones in. Zones are
+read with the roads and ground round them, so neighbours overlap; drawn so, a road's blended
+asphalt would be laid twice, and a zone come back would double what the start gave its
+neighbour. Who draws what is now the same whether a zone is loaded at the start or streamed:
+
+- **What a zone's bundle places is that zone's**, wherever it stands (it was by where its
+  middle lay). **A road goes to the zone whose outline its origin is in or nearest to, a 128 m
+  block of ground to its middle's**, among all 232 zones, not only those loaded.
+- **The start's roads and ground that are a zone's not loaded** are parts of their own
+  (`streaming::EDGE` and the zone's number), to be drawn until that zone comes: 18 of them
+  round zone 495, 0.6 to 24 MiB each.
+- **Zones are numbered as in the streamer**, at the start too.
+- **The start's one 1 km patch is gone**: each of its zones has its own, over the same
+  rectangle as a streamed one's, dropped like any other. No zone is read again at the start.
+- **Only a free drive is split by zone.** What else is drawn (a path, a fly-through, a race)
+  never drops a zone, so it is drawn whole again, without the split's load time.
+
+Checked on the HD 630: a drive from zone 495, the same by night with a cop, and its plain view,
+one ring each: not a pixel differs from the build before. Memory without textures: 767 MiB in
+the drive, 773 before; 581 in the plain view. One run each, not on the idle queue: the plain
+view 13.5 s, 14.8 before; the drive 20.1 s, 19.4 before (25 parts to split off, not 7). The
+store's drives: ground under all 30 and all 20 points, the longest step 7.9 ms.
+
+**Next, the frame loop's half**, as designed:
+
+- The thread sends a zone's patch first, then makes its drawing with the `ZoneMaker`, which waits
+  for frames. Its scene to draw is what `owners` gives it, so its terrain is read 91 m (half a
+  block's diagonal) further than its patch needs, or a block by its edge would lack tiles.
+- When a zone comes, the start's `EDGE` part of it is dropped in the same frame.
+- The start's lights go by bundle too, counted as `load` merges the zones; the roads' by the
+  nearest outline.
+- `Streaming`'s drop stops and joins its thread, after the renderer is dropped: a `make` waiting
+  for frames would never end otherwise, and the GPU must outlive it.

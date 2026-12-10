@@ -12,7 +12,7 @@ use frostbite::carshaders;
 use frostbite::cop_radio;
 use frostbite::damage::{self, Blow, Graph};
 use frostbite::heat::Escalation;
-use frostbite::level::Transform;
+use frostbite::level::{Streamer, Transform};
 use frostbite::mesh::Meshes;
 use frostbite::powertrain::{LB_FT, MPH};
 use frostbite::roads::Roads;
@@ -490,6 +490,18 @@ impl Driving {
         Self::of(store, scene, (folder, model), None, start, heading)
     }
 
+    /// As [`Driving::new`], on `surface` ([`crate::streaming::start`]).
+    pub fn on(
+        store: &Store,
+        scene: &mut Scene,
+        car: (&str, &str),
+        surface: Surface,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Result<Self, String> {
+        Self::of(store, scene, car, Some(Arc::new(surface)), start, heading)
+    }
+
     /// As [`Driving::new`], on the surfaces along `route` (a race's road, from its
     /// grid on) as far as [`ROUTE_REACH`] either side, besides those around `start`.
     pub fn on_route(
@@ -686,15 +698,11 @@ impl Driving {
         }
     }
 
-    /// Streams the zones round the car from `store`, its surface so far gathered
-    /// [`REACH`] round it from the zones `drawn` ([`crate::streaming`]); when they can't
-    /// be, it stays on that (said on stderr).
-    pub fn stream(&mut self, store: &Arc<Store>, drawn: &[String]) {
-        let [x, _, z] = self.car.position;
-        match crate::streaming::palm_city(store, &self.surface, drawn, [x, z], REACH) {
-            Ok(s) => self.streaming = Some(s),
-            Err(e) => eprintln!("  the zones round the car not streamed ({e})"),
-        }
+    /// Streams the zones of `streamer` round the car from `store`, its surface so far the
+    /// patches of the zones `home` ([`crate::streaming`]).
+    pub fn stream(&mut self, store: &Arc<Store>, streamer: Streamer, home: &[usize]) {
+        let streaming = crate::streaming::palm_city(store, streamer, &self.surface, home);
+        self.streaming = Some(streaming);
     }
 
     /// Takes the zones streamed in since the last call and drops those left behind,
@@ -3114,11 +3122,6 @@ impl Patch {
         let cells = self.cells.iter().chain(&self.wall_cells);
         let lists: usize = cells.map(|c| 24 + 4 * c.capacity()).sum();
         36 * (self.triangles.capacity() + self.walls.capacity()) + lists
-    }
-
-    /// Whether (`x`, `z`) is over its rectangle.
-    pub fn holds(&self, x: f32, z: f32) -> bool {
-        self.cell(x, z).is_some()
     }
 
     /// The cell (`x`, `z`) is in; none off the patch.
