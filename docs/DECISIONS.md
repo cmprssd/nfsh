@@ -5089,3 +5089,51 @@ player stopping against it, seen in the shots before and after; into its side it
 0.3 m, rocked 14 degrees onto two wheels and settled. Eight untouched cars and the player
 took 0.06 us a tick (one run, not on the idle queue). Not driven live (no window opened
 unattended); a cop and a rival hitting one were not seen in a real zone.
+
+## 2026-12-10: The world streams round the car (decided by Claude, pending review)
+
+A free drive held one zone and its ring and ran off the world past them. Palm City's 232
+art zones are to come and go round the car. The design, and its first step, 0.163.0:
+
+- **The unit is the art zone**, near by its outline in the streamer's grid, as for a
+  sprint. With it come the drivable surfaces within 150 m of the outline and the terrain
+  tiles that touch it, so neighbours overlap a little and no seam is left open.
+- **The frame loop never waits on a read.** One thread reads and decodes one zone at a
+  time; the loop asks for the nearest one missing and takes it when it is done. Nothing
+  is cancelled: a zone left behind meanwhile is dropped when it comes.
+- **Asked for within 500 m** of the car or of where it will be in 5 s, so a fast car gets
+  what it is heading for first; **dropped past 750 m** of both, so turning about on a
+  border doesn't read a zone twice. The slowest zone took 2.1 s, 210 m at 100 m/s.
+- **The car's surface is a set of patches**, one a zone, never changed once gathered. A
+  zone coming or going makes a new set sharing the rest, given to every car (player, cops,
+  traffic, parked), so nothing is locked. The old set is freed on the streaming thread:
+  freeing it on the frame loop took up to 8 ms.
+- **The zones drawn at the start keep their one patch**, 1 km round the start, dropped
+  when the car is off it and all the zones wholly in it are behind. A zone partly in it is read again whole.
+  This goes once the drawn world streams too.
+- **A car that outruns the thread** keeps its height, as off any surface, and nothing
+  stops it at walls until the zone comes. A zone that can't be read is said once and left out.
+- **Races are as before**: loaded whole along their route.
+
+What is left, each a step of its own, in this order:
+
+1. `ZoneRenderer` draws several zones, each with its own vertex, index, instance and lamp
+   buffers and ground map, sharing pipelines and textures; the zones around the start
+   loaded so, nothing looking different.
+2. The streaming thread keeps the scene it already builds for the surface, with its ground
+   detail, and the loop uploads it a bounded number of bytes a frame; dropped once no
+   frame in flight uses it. The first patch goes.
+3. Textures shared by the zones that use them, counted, uploaded smallest mips first.
+4. Parked cars come and go with their zones; then sprints stream too, for their memory.
+
+**Memory**, the limit on 7.6 GiB shared with the HD 630: the patches of a 3 km drive from
+zone 495 took 371 MiB at most (489 before their spare room was given back). What a drawn
+zone takes isn't measured yet; step 1 measures it and sets how many are drawn.
+
+Checked on the devbox with the owner's store, one run each, not on the idle queue: 26
+zones read in 0.1 to 2.1 s each, ground under all 30 points of that drive; a free drive
+moved 2 km along the roads from zone 495, ground under all 20 points and 7 traffic cars
+within 300 m at the end. A zone coming or going cost the frame 0.7 to 1.2 ms, down from up
+to 29. The longest steps, 6.6 to 8.9 ms over three runs, were in the driving tick itself, their cause not looked into.
+Unit tests: zones coming ahead and dropped behind, a fast car's, one that can't be read, a
+slow and a panicking thread. Not driven live: no window is opened unattended.

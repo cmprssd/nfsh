@@ -218,6 +218,13 @@ impl Parked {
         }
     }
 
+    /// The ground under them is now `surface`'s.
+    pub fn stand_on(&mut self, surface: &Arc<Surface>) {
+        for s in &mut self.cars {
+            s.d.surface = surface.clone();
+        }
+    }
+
     /// `other` shoving each parked car it touches, by both masses.
     pub fn meet(&mut self, other: &mut Meeting) {
         for s in &mut self.cars {

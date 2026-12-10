@@ -62,7 +62,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances; each called in on the radio, `Call`, `event`, `take_calls`), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `parked.rs`: `view --drive`: Heat's parked cars near the start (`Parked`: `near`, `place`, each
   painted from its palette), shoved by what hits them and sliding to rest (`tick`, `meet`, `Standing::slide`; those moved, `shoved`), held by `drive.rs`'s `Driving::add_parked`.
-- `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`; `OnLane`: `pose`,
+- `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`, `stand_on` a streamed surface; `OnLane`: `pose`,
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
   their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into, the player, cops and rivals (`free`) included: `drive`, `meet`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
 - `traffic/knocked.rs`: a traffic car hit off its lane (`Knocked`, `Vehicle::knock`): sliding to rest (`slide`), back to a lane (`way_back`, `drive_back`) or left standing.
@@ -74,10 +74,11 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or along a race's route (`Surface`, `along`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`),
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or along a race's route (`Surface` of `Patch`es, `along`, `over`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`),
   the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
+- `streaming.rs`: `view --drive` without a race: the ground and walls streamed by art zone (`Streaming`: `tick` asks for the nearest zone, takes what is read, drops those behind; `free`; a zone read on its thread into a `Patch`, `load`, set up by `palm_city`), held by `Driving::stream`, handed to every car by `stream_on`.
 - `shake.rs`: the chase camera's shake on a burst tyre (`Shake`: held, eased, a gradient noise turning the camera).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.

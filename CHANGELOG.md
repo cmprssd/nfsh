@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.163.0] - 2026-12-10
+
+### Added
+
+- **A free drive has ground all the way**: in `view --drive` without a race, the roads,
+  ground and walls of the zones ahead are read while you drive and those behind dropped,
+  so the car no longer leaves the world at the edge of what was loaded. Traffic comes
+  along. The zones past the first ones are **not drawn yet**: that is the next step.
+
 ## [0.162.0] - 2026-12-10
 
 ### Added

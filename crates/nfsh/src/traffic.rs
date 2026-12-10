@@ -53,6 +53,9 @@ const TRIES: usize = 8;
 const SIGHT: f32 = 60.0;
 /// How far apart, metres, the places looked at along a lane for a start are.
 const LOOK_EVERY: f32 = 10.0;
+/// How far round the player the places to join at are kept, in metres, once the ground
+/// streams: past [`UNNOTICED`], so they last a while.
+const KEPT: f32 = 800.0;
 /// How hard it pulls away and brakes, m/s² (decided by Claude, pending review: an
 /// unhurried road car's; Heat's traffic speeds aren't in its data).
 const PULL: f32 = 2.0;
@@ -825,7 +828,7 @@ fn drive(
 
 /// Where the next car joins around `player`: one of `places` in reach and clear of
 /// `others`, rolled by `roll` (0 to 1, given the try), the denser roads, the nearer and
-/// those `player` drives towards the likelier; out of `view`, or too far to notice.
+/// those `player` drives towards the likelier; on ground and out of `view`, or too far to notice.
 /// With no view (nothing drawn yet) any in [`JOINS`] will do. None when no try finds one.
 fn joins<'a>(
     places: &'a [Place],
@@ -858,20 +861,30 @@ fn joins<'a>(
         };
         // A far one that isn't seen would leave again at once.
         let near = distance(p.at, player.position) <= JOINS[1];
-        (view.sees(surface, p.at) != near).then_some(*p)
+        (grounded(p, surface) && view.sees(surface, p.at) != near).then_some(*p)
     })
 }
 
 /// The traffic of a drive.
 pub struct Traffic {
     roads: Roads,
-    /// The places cars join at with ground loaded under them.
+    /// The places cars join at.
+    all: Vec<Place>,
+    /// Those with ground loaded under them; once the ground streams, of those within
+    /// [`KEPT`] of where the player was then.
     places: Vec<Place>,
+    /// Where that was; none while the ground is as first gathered.
+    kept_at: Option<[f32; 3]>,
     cars: Vec<Vehicle>,
     /// Seconds to the next look at who leaves and who joins.
     look: f32,
     /// How many looks for a place there were: each rolls anew.
     looks: u64,
+}
+
+/// Whether `p` has ground under it in `surface`.
+fn grounded(p: &Place, surface: &Surface) -> bool {
+    (surface.height(p.at[0], p.at[2], p.at[1] + 2.0)).is_some()
 }
 
 impl Traffic {
@@ -888,8 +901,10 @@ impl Traffic {
         free: &[(&Car, &Body)],
     ) -> Result<Self, String> {
         let started = std::time::Instant::now();
-        let mut places = places(&roads);
-        places.retain(|p| surface.height(p.at[0], p.at[2], p.at[1] + 2.0).is_some());
+        let all = places(&roads);
+        let places: Vec<Place> = (all.iter().copied())
+            .filter(|p| grounded(p, surface))
+            .collect();
         if places.is_empty() {
             return Err("no lane on the ground loaded".into());
         }
@@ -948,7 +963,9 @@ impl Traffic {
         }
         let mut t = Self {
             roads,
+            all,
             places,
+            kept_at: None,
             cars,
             look: LOOK,
             looks: 0,
@@ -978,6 +995,36 @@ impl Traffic {
             started.elapsed().as_secs_f64()
         );
         Ok(t)
+    }
+
+    /// The ground under the cars, the player at `player`, is now `surface`'s: they join
+    /// where it has some.
+    pub fn stand_on(&mut self, surface: &Arc<Surface>, player: [f32; 3]) {
+        self.keep(surface, player);
+        for v in &mut self.cars {
+            v.d.surface = surface.clone();
+        }
+    }
+
+    /// How many of the cars on the road are within `reach` metres of `at`.
+    #[cfg(test)]
+    pub(crate) fn near(&self, at: [f32; 3], reach: f32) -> usize {
+        (self.cars.iter())
+            .filter(|v| v.on.is_some())
+            .filter(|v| crate::pursuit::distance(v.d.car.position, at) <= reach)
+            .count()
+    }
+
+    /// Keeps the places round `player` over ground in `surface`: between two frames, so
+    /// only whether there is any; a car joining looks closer ([`joins`]).
+    fn keep(&mut self, surface: &Surface, player: [f32; 3]) {
+        self.kept_at = Some(player);
+        self.places.clear();
+        self.places.extend(
+            (self.all.iter())
+                .filter(|p| distance(p.at, player) <= KEPT)
+                .filter(|p| surface.covers(p.at[0], p.at[2])),
+        );
     }
 
     /// How many of the cars are on the road.
@@ -1021,6 +1068,9 @@ impl Traffic {
         };
         let view = View::of(&player, orbit);
         let at = player.position;
+        if (self.kept_at).is_some_and(|k| distance(k, at) > KEPT - UNNOTICED[1]) {
+            self.keep(surface, at);
+        }
         for v in self.cars.iter_mut().filter(|v| v.on.is_some()) {
             if v.leaves(surface, at, &view) {
                 (v.on, v.knocked) = (None, None);
@@ -1283,9 +1333,16 @@ mod tests {
 
     #[test]
     fn a_car_comes_back_out_of_the_players_view() {
-        use crate::drive::tests::{ground, quads};
+        use crate::drive::tests::quads;
         use nfsh_render::scene::Shading;
-        // The player at the origin facing +z, a wall across the road 40 m ahead.
+        // The player at the origin facing +z, a wall across the road 40 m ahead; the
+        // ground ends 100 m behind.
+        let ground = [
+            [-300.0, 0.0, -100.0],
+            [300.0, 0.0, -100.0],
+            [300.0, 0.0, 300.0],
+            [-300.0, 0.0, 300.0],
+        ];
         let wall = [
             [-30.0, 0.0, 40.0],
             [30.0, 0.0, 40.0],
@@ -1293,7 +1350,7 @@ mod tests {
             [-30.0, 5.0, 40.0],
         ];
         let surface = Surface::new(
-            &quads(&[ground(), (wall, Shading::Colour)]),
+            &quads(&[(ground, Shading::Ground), (wall, Shading::Colour)]),
             [0.0; 2],
             400.0,
         );
@@ -1306,6 +1363,7 @@ mod tests {
         assert_eq!(one(0.0, 35.0), None, "ahead, in plain view");
         assert!(one(0.0, 80.0).is_some(), "behind the wall");
         assert!(one(0.0, -60.0).is_some(), "behind the camera");
+        assert_eq!(one(0.0, -150.0), None, "no ground there");
         assert_eq!(one(0.0, -20.0), None, "too near");
         assert_eq!(one(0.0, -260.0), None, "too far behind");
         assert!(one(200.0, 250.0).is_some(), "in view, too far to notice");
