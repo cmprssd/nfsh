@@ -6,6 +6,7 @@
 //! the same physics ([`crate::pursuit`]), more of them as the heat climbs (Heat's
 //! escalation tables, [`frostbite::heat::Escalation`]).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use frostbite::carshaders;
@@ -699,9 +700,16 @@ impl Driving {
     }
 
     /// Streams the zones of `streamer` round the car from `store`, its surface so far the
-    /// patches of the zones `home` ([`crate::streaming`]).
-    pub fn stream(&mut self, store: &Arc<Store>, streamer: Streamer, home: &[usize]) {
-        let streaming = crate::streaming::palm_city(store, streamer, &self.surface, home);
+    /// patches of the zones `home`, drawn with the ground layers' `detail`
+    /// ([`crate::streaming`]).
+    pub fn stream(
+        &mut self,
+        store: &Arc<Store>,
+        streamer: Streamer,
+        home: &[usize],
+        detail: BTreeMap<u16, scene::Detail>,
+    ) {
+        let streaming = crate::streaming::palm_city(store, streamer, &self.surface, home, detail);
         self.streaming = Some(streaming);
     }
 

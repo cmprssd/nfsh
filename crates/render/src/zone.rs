@@ -547,6 +547,17 @@ pub struct Trash {
     _lamps: Option<Lamps>,
 }
 
+/// A zone made ([`ZoneMaker::make`]): what was drawn grey, with why, and what it takes in
+/// the GPU's memory, in bytes: without textures, those no zone drawn had, and its ground
+/// detail's, 0 when a zone drawn has the same.
+#[derive(Debug, Default, PartialEq)]
+pub struct Made {
+    pub missing: Vec<(String, String)>,
+    pub bytes: u64,
+    pub texture_bytes: u64,
+    pub detail_bytes: u64,
+}
+
 /// Makes zones for a [`ZoneRenderer`] on a thread of its own: their textures and buffers
 /// go up a piece a frame ([`crate::pieces`]), then the zone is drawn.
 pub struct ZoneMaker {
@@ -1163,7 +1174,7 @@ impl ZoneMaker {
     /// all of it in, beside the zones `held` (the others' lights go out). `load` reads a
     /// texture no zone drawn has, in `order` first as for [`ZoneRenderer::new`]; `detail`
     /// the ground detail's ([`Scene::detail`], [`crate::scene::far_maps`]), if none drawn
-    /// has the same. What was drawn grey is returned. Waits for the frames to take its
+    /// has the same. Waits for the frames to take its
     /// pieces; on failure the zone never comes, and another may be made.
     pub fn make(
         &mut self,
@@ -1173,10 +1184,15 @@ impl ZoneMaker {
         load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
         order: &[usize],
         detail: impl FnOnce() -> (Vec<DetailTextures>, Vec<frostbite::Result<Loaded>>),
-    ) -> Result<Vec<(String, String)>> {
-        let made = self.arrival(zone, scene, held, load, order, detail);
+    ) -> Result<Made> {
+        self.maker.texture_bytes = 0;
+        let mut sizes = Made::default();
+        let made = self.arrival(zone, scene, held, load, order, detail, &mut sizes);
         match made.and_then(|a| self.pieces.finish(a)) {
-            Ok(()) => Ok(std::mem::take(&mut self.maker.missing)),
+            Ok(()) => Ok(Made {
+                missing: std::mem::take(&mut self.maker.missing),
+                ..sizes
+            }),
             Err(e) => {
                 self.pieces.abandon();
                 self.maker.missing.clear();
@@ -1185,6 +1201,7 @@ impl ZoneMaker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arrival(
         &mut self,
         zone: u32,
@@ -1193,6 +1210,7 @@ impl ZoneMaker {
         load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
         order: &[usize],
         detail: impl FnOnce() -> (Vec<DetailTextures>, Vec<frostbite::Result<Loaded>>),
+        sizes: &mut Made,
     ) -> Result<Arrival> {
         self.textures.retain(|_, t| t.strong_count() > 0);
         self.details.retain(|(_, d)| d.strong_count() > 0);
@@ -1208,8 +1226,11 @@ impl ZoneMaker {
                 made
             }
         };
+        sizes.detail_bytes = maker.texture_bytes;
         let textures = maker.textures(fill, &scene.textures, order, &mut self.textures, load);
+        sizes.texture_bytes = maker.texture_bytes - sizes.detail_bytes;
         let part = maker.part(fill, scene, &textures, ground)?;
+        sizes.bytes = part.bytes();
         self.lights.retain(|(z, _)| *z != zone && held.contains(z));
         self.lights.push((zone, scene.lights.clone()));
         let all: Vec<_> = (self.lights.iter().flat_map(|(_, l)| l)).copied().collect();

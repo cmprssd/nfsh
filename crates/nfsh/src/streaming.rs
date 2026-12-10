@@ -1,24 +1,30 @@
-//! `view --drive` without a race: the ground and walls under the car, streamed by zone.
-//! The art zones near the car, and near where it is heading, are read and decoded on a
-//! thread of their own, one at a time, nearest first, each into a [`Patch`]; those left
-//! behind are dropped. The frame loop only asks and takes what is done
-//! ([`Streaming::tick`]): it never waits on a read. What is drawn doesn't stream yet:
-//! DECISIONS "The world streams round the car".
+//! `view --drive` without a race: the world round the car, streamed by zone. The art zones
+//! near the car, and near where it is heading, are read and decoded on a thread of their
+//! own, one at a time, nearest first, each into a [`Patch`] to drive on and then, once a
+//! window draws them ([`Streaming::draw_with`]), what draws it; those left behind are
+//! dropped. The frame loop only asks and takes what is done ([`Streaming::tick`],
+//! [`Streaming::draw`]): it never waits on a read. DECISIONS "The world streams round the
+//! car".
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use frostbite::level::{ART_ZONE, Level, Streamer, WORLD_ART, Zone, add_within};
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
 use frostbite::terrain::{Chunks, GroundWalk, Tree};
+use frostbite::texture::{Asset, Textures};
 use frostbite::zonegrid::Outline;
 use nfsh_render::scene::{self, Scene};
+use nfsh_render::zone::{DetailTextures, Loaded, Trash, ZoneMaker, ZoneRenderer};
 
 use crate::drive::{Patch, Surface};
 use crate::level::SUPERBUNDLE;
-use crate::view::{GROUND_SPACING, ROAD_MARGIN, build};
+use crate::view::{GROUND_SPACING, ROAD_MARGIN, build, pack_order};
 
 /// How near a zone's outline comes to the car, or to where it will be in [`LOOK`]
 /// seconds, for its ground to be asked for, in metres.
@@ -33,12 +39,43 @@ const LOOK_EVERY: f32 = 16.0;
 /// The threads that decode a streamed zone's meshes: one, the game needing the rest.
 const WORKERS: usize = 1;
 
+/// The most zones held, the farthest dropped first: what 7.6 GiB shared with the GPU has
+/// room for (DECISIONS "The zones round the start are drawn each from its own buffers").
+const MOST: usize = 12;
+/// How much nearer than the farthest of [`MOST`] held a zone is to take its place, in
+/// metres, so that two as far don't take turns.
+const NEARER: f32 = 100.0;
+
 /// What the frame loop asks of the thread.
 enum Ask {
-    /// To read this zone.
-    Zone(usize),
-    /// To drop this: freeing a zone's patch takes milliseconds.
+    /// To read this zone, and to draw it beside those held, with a maker.
+    Zone(usize, Vec<u32>),
+    /// To make what draws the zones from now on.
+    Draw(Box<ZoneMaker>),
+    /// To drop this: freeing a zone's patch, or what drew it, takes milliseconds.
     Free(Arc<Surface>),
+    Trash(Vec<Trash>),
+}
+
+/// What the thread tells of the zone asked for.
+enum Done {
+    Ground(Result<Patch, String>),
+    /// No more comes of it: drawn, or why not.
+    Over(Result<(), String>),
+}
+
+/// Reads zones, and makes what draws them, on the [`Streaming`]'s thread.
+pub trait Zones: Send + 'static {
+    /// The zone's patch, and what it draws when it is to be `drawn`.
+    fn read(&mut self, zone: usize, drawn: bool) -> Result<(Patch, Option<Scene>), String>;
+    /// Hands what `scene` draws to the renderer, beside the zones `held`.
+    fn draw(
+        &mut self,
+        maker: &mut ZoneMaker,
+        zone: usize,
+        scene: Scene,
+        held: &[u32],
+    ) -> Result<(), String>;
 }
 
 /// A zone held, and its patch.
@@ -47,42 +84,65 @@ struct Held {
     patch: Arc<Patch>,
 }
 
-/// The zones' patches round the car.
+/// The zones round the car.
 pub struct Streaming {
     /// Every zone's outline, by its index in the streamer.
     outlines: Vec<Outline>,
+    /// The zones bordering each ([`Streamer::borders`]): as near as [`AHEAD`] from within
+    /// it, however far, as a drive's start draws them.
+    borders: Vec<Vec<usize>>,
+    /// Those the drive started with, and those held now.
+    home: Vec<usize>,
     held: Vec<Held>,
     /// The zones that couldn't be read: not asked for again.
     lost: Vec<usize>,
-    /// The zone being read.
+    /// The zone being read or made.
     asked: Option<usize>,
     /// Where the last look was from.
     looked: Option<[f32; 2]>,
+    /// Whether the zones are drawn as they come ([`Streaming::draw_with`]), and the
+    /// start's [`EDGE`] parts still drawn.
+    drawing: bool,
+    edges: Vec<u32>,
     ask: Sender<Ask>,
-    done: Receiver<(usize, Result<Patch, String>)>,
+    done: Receiver<Done>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Streaming {
-    /// Streams the zones of `outlines` with `load` on a thread of its own, starting with
-    /// `surface`'s patches, of the zones `home` in their order ([`start`]). The thread
-    /// ends with the `Streaming`, once the zone it is on is read.
+    /// Streams the zones of `outlines`, bordering each other as `borders` says, read by `zones` on a thread of its own, starting
+    /// with `surface`'s patches, of the zones `home` in their order ([`start`]). Dropped,
+    /// it waits for the thread to be done with the zone it is on: drop the renderer
+    /// first, which a zone being made would otherwise wait for.
     pub fn new(
         outlines: Vec<Outline>,
+        borders: Vec<Vec<usize>>,
         surface: &Surface,
         home: &[usize],
-        mut load: impl FnMut(usize) -> Result<Patch, String> + Send + 'static,
+        mut zones: impl Zones,
     ) -> Self {
         let (ask, asked) = mpsc::channel::<Ask>();
         let (tell, done) = mpsc::channel();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
+            let mut maker = None;
             for ask in asked {
                 match ask {
-                    Ask::Zone(zone) => {
-                        if tell.send((zone, load(zone))).is_err() {
-                            break;
-                        }
+                    Ask::Zone(zone, held) => {
+                        let (patch, scene) = match zones.read(zone, maker.is_some()) {
+                            Ok((patch, scene)) => (Ok(patch), scene),
+                            Err(e) => (Err(e), None),
+                        };
+                        // Driven on before it is drawn.
+                        let _ = tell.send(Done::Ground(patch));
+                        let drawn = match (&mut maker, scene) {
+                            (Some(m), Some(scene)) => zones.draw(m, zone, scene, &held),
+                            _ => Ok(()),
+                        };
+                        let _ = tell.send(Done::Over(drawn));
                     }
+                    Ask::Draw(m) => maker = Some(*m),
                     Ask::Free(surface) => drop(surface),
+                    Ask::Trash(trash) => drop(trash),
                 }
             }
         });
@@ -94,13 +154,56 @@ impl Streaming {
             .collect();
         Self {
             outlines,
+            borders,
+            home: home.to_vec(),
             held,
             lost: Vec::new(),
             asked: None,
             looked: None,
+            drawing: false,
+            edges: Vec::new(),
             ask,
             done,
+            thread: Some(thread),
         }
+    }
+
+    /// Draws the zones that come from now on in `renderer`, which draws `scene`, the one
+    /// the drive started with: before the first [`Streaming::tick`].
+    pub fn draw_with(
+        &mut self,
+        renderer: &mut ZoneRenderer,
+        scene: &Scene,
+    ) -> nfsh_render::Result<()> {
+        let maker = renderer.zone_maker(scene, scene::lights_by_zone(scene))?;
+        self.edges = renderer.zones().filter(|z| z & EDGE != 0).collect();
+        self.drawing = self.ask.send(Ask::Draw(Box::new(maker))).is_ok();
+        Ok(())
+    }
+
+    /// Once a frame, after the tick and before the frame's moves are taken: `renderer`
+    /// takes in a piece of the zone that is coming and draws no more those left behind.
+    /// The zone drawn from this frame on, if one came.
+    pub fn draw(&mut self, renderer: &mut ZoneRenderer) -> Option<u32> {
+        if !self.drawing {
+            return None;
+        }
+        let (came, trash) = renderer.advance();
+        if let Some(zone) = came {
+            // The start's share of it, which it draws itself.
+            self.edges.retain(|&e| e != zone | EDGE);
+        }
+        let gone: Vec<u32> = (renderer.zones())
+            .filter(|z| !self.edges.contains(z) && !self.held.iter().any(|h| h.zone as u32 == *z))
+            .collect();
+        for zone in gone {
+            renderer.drop_zone(zone);
+        }
+        if !trash.is_empty() {
+            // With the thread gone it is dropped here.
+            let _ = self.ask.send(Ask::Trash(trash));
+        }
+        came
     }
 
     /// The car is at `at` (x, z), moving at `velocity` m/s: takes the zone that has been
@@ -111,27 +214,30 @@ impl Streaming {
             return None;
         }
         let mut changed = false;
-        match self.done.try_recv() {
-            Ok((zone, read)) => {
-                self.asked = None;
-                self.looked = None;
-                match read {
-                    Ok(patch) => {
-                        self.held.push(Held {
-                            zone,
-                            patch: Arc::new(patch),
-                        });
-                        changed = true;
-                    }
-                    Err(e) => {
-                        eprintln!("  zone {zone}'s ground left out: {e}");
-                        self.lost.push(zone);
-                    }
+        loop {
+            match (self.done.try_recv(), self.asked) {
+                (Ok(Done::Ground(Ok(patch))), Some(zone)) => {
+                    let patch = Arc::new(patch);
+                    self.held.push(Held { zone, patch });
+                    self.looked = None;
+                    changed = true;
                 }
+                (Ok(Done::Ground(Err(e))), Some(zone)) => {
+                    eprintln!("  zone {zone} left out: {e}");
+                    self.lost.push(zone);
+                }
+                (Ok(Done::Over(drawn)), Some(zone)) => {
+                    if let Err(e) = drawn {
+                        eprintln!("  zone {zone} not drawn: {e}");
+                    }
+                    self.asked = None;
+                    self.looked = None;
+                }
+                (Ok(_), None) => {}
+                // The thread panicked on it: no more come.
+                (Err(TryRecvError::Disconnected), _) if !changed => return None,
+                (Err(_), _) => break,
             }
-            // The thread panicked on it: no more come.
-            Err(TryRecvError::Disconnected) => return None,
-            Err(TryRecvError::Empty) => {}
         }
         let moved = |from: [f32; 2]| (at[0] - from[0]).hypot(at[1] - from[1]);
         if self.looked.is_some_and(|l| moved(l) < LOOK_EVERY) {
@@ -139,19 +245,52 @@ impl Streaming {
         }
         self.looked = Some(at);
         let ahead = [0, 1].map(|k| at[k] + velocity[k] * LOOK);
-        let gaps: Vec<f32> = (self.outlines.iter())
+        let own: Vec<f32> = (self.outlines.iter())
             .map(|o| o.distance(at[0], at[1]).min(o.distance(ahead[0], ahead[1])))
             .collect();
+        let mut gaps = own.clone();
+        for (gap, borders) in own.iter().zip(&self.borders) {
+            for &b in borders {
+                if let Some(g) = gaps.get_mut(b) {
+                    *g = g.min(gap + AHEAD);
+                }
+            }
+        }
+        let gap = |zone: usize| gaps.get(zone).copied().unwrap_or(f32::INFINITY);
         let before = self.held.len();
-        (self.held).retain(|h| gaps.get(h.zone).is_some_and(|g| *g <= BEHIND));
-        changed |= self.held.len() != before;
+        self.held.retain(|h| gap(h.zone) <= BEHIND);
+        // The start's edges go with the last of its zones.
+        if !(self.held.iter()).any(|h| self.home.contains(&h.zone)) {
+            self.edges.clear();
+        }
         if self.asked.is_none()
             && let Some(zone) = self.next(&gaps)
-            && self.ask.send(Ask::Zone(zone)).is_ok()
+            && self.room(&gap, gap(zone))
         {
-            self.asked = Some(zone);
+            let edges = self.edges.iter().copied();
+            let held = (self.held.iter().map(|h| h.zone as u32))
+                .chain(edges.filter(|e| *e != zone as u32 | EDGE))
+                .collect();
+            if self.ask.send(Ask::Zone(zone, held)).is_ok() {
+                self.asked = Some(zone);
+            }
         }
+        changed |= self.held.len() != before;
         changed.then(|| Surface::of(self.held.iter().map(|h| h.patch.clone()).collect()))
+    }
+
+    /// Whether there is room among [`MOST`] for a zone `near` metres away, the farthest
+    /// by `gap` dropped for it if it is [`NEARER`].
+    fn room(&mut self, gap: &impl Fn(usize) -> f32, near: f32) -> bool {
+        while self.held.len() >= MOST {
+            let far = (self.held.iter().map(|h| gap(h.zone)).enumerate())
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            match far {
+                Some((i, far)) if far >= near + NEARER => _ = self.held.remove(i),
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Whether a zone asked for hasn't come yet.
@@ -178,6 +317,16 @@ impl Streaming {
     }
 }
 
+impl Drop for Streaming {
+    fn drop(&mut self) {
+        // The thread ends once nothing more can be asked of it.
+        self.ask = mpsc::channel().0;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// Palm City's art zones and their outlines, from `store`.
 pub fn zones(store: &Store) -> Result<Streamer, String> {
     let streamer = Level::new(store, SUPERBUNDLE)
@@ -190,18 +339,23 @@ pub fn zones(store: &Store) -> Result<Streamer, String> {
 }
 
 /// Streams the zones of `streamer` from `store` under a car on `surface`, the patches of
-/// the zones `home` ([`start`]).
+/// the zones `home` ([`start`]), their ground in each layer's `detail`.
 pub fn palm_city(
     store: &Arc<Store>,
     streamer: Streamer,
     surface: &Surface,
     home: &[usize],
+    detail: BTreeMap<u16, scene::Detail>,
 ) -> Streaming {
-    let (store, outlines) = (store.clone(), streamer.outlines.clone());
-    let roads = OnceLock::new();
-    Streaming::new(outlines, surface, home, move |zone| {
-        load(&store, &streamer, &roads, zone)
-    })
+    let zones = PalmCity {
+        store: store.clone(),
+        streamer: streamer.clone(),
+        roads: None,
+        detail,
+        noise: None,
+    };
+    let borders = streamer.borders();
+    Streaming::new(streamer.outlines, borders, surface, home, zones)
 }
 
 /// In [`Scene::zones`], beside a zone's number in the streamer: the roads and ground by
@@ -216,21 +370,31 @@ fn owner(outlines: &[Outline], [x, z]: [f32; 2]) -> u32 {
     gaps.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |g| g.1)
 }
 
+/// The [`owner`] of what stands at `at`, as [`EDGE`] where none of `bundles` is its.
+fn shared(bundles: &[u32], outlines: &[Outline], at: [f32; 2]) -> u32 {
+    let z = owner(outlines, at);
+    if bundles.contains(&z) { z } else { z | EDGE }
+}
+
+/// The zone each of `zone`'s lights goes with ([`Scene::light_zones`]): the first are of
+/// the zones' own bundles, `of` each one's, the rest the roads', their [`owner`]'s among the
+/// zones loaded, `home`.
+pub fn light_owners(zone: &Zone, of: &[u32], home: &[u32], outlines: &[Outline]) -> Vec<u32> {
+    let lights = zone.lights.iter().enumerate();
+    lights
+        .map(|(i, l)| {
+            let [x, _, z] = l.position;
+            (of.get(i).copied()).unwrap_or_else(|| shared(home, outlines, [x, z]))
+        })
+        .collect()
+}
+
 /// The zone that draws each of `scene`'s instances ([`Scene::zones`]), `scene` being built
 /// of `zone` and its ground: of the placements the first are of the zones' own bundles, `bundles`
 /// each one's; the rest, roads, and the ground's blocks go to their [`owner`], as
 /// [`EDGE`] where none of `bundles` is its.
 pub fn owners(scene: &Scene, zone: &Zone, bundles: &[u32], outlines: &[Outline]) -> Vec<u32> {
-    let mut home = bundles.to_vec();
-    home.sort_unstable();
-    home.dedup();
-    let shared = |at: [f32; 2]| {
-        let z = owner(outlines, at);
-        match home.binary_search(&z) {
-            Ok(_) => z,
-            Err(_) => z | EDGE,
-        }
-    };
+    let shared = |at: [f32; 2]| shared(bundles, outlines, at);
     let placed = scene.placed.iter().map(|&p| {
         let at = |p: usize| zone.placements.get(p).map(|p| p.transform.trans);
         let p = p as usize;
@@ -278,83 +442,184 @@ fn over(scene: &Scene, outline: &Outline) -> Option<Patch> {
     Some(Patch::over(scene, lo, hi))
 }
 
-/// The ground and walls of `streamer`'s zone `zone`: what its bundle places, the roads
-/// within [`ROAD_MARGIN`] of its outline and the terrain under it, over its outline's
-/// rectangle and that margin. `roads` keeps every drivable surface's place, read once.
-fn load(
-    store: &Store,
-    streamer: &Streamer,
-    roads: &OnceLock<Zone>,
-    zone: usize,
-) -> Result<Patch, String> {
-    let started = Instant::now();
-    let (name, outline) = (streamer.zones.get(zone))
-        .zip(streamer.outlines.get(zone))
-        .ok_or("no such zone")?;
-    let [lo, hi] = square(outline).ok_or("no outline")?;
-    let text = |e: frostbite::Error| e.to_string();
-    // Each zone's readers are its own: they keep what they read ahead.
-    let mut level = Level::new(store, SUPERBUNDLE).map_err(text)?;
-    let roads = match roads.get() {
-        Some(r) => r,
-        None => {
-            let names = level.drivable_zones();
-            level.prefetch(&names);
-            let mut all = Zone::default();
-            for n in &names {
-                let z = level.zone(n).map_err(text)?;
-                add_within(&mut all, &z, [f32::MIN; 2], [f32::MAX; 2]);
+/// How much further than the outline the ground is read, in metres: half a
+/// [`scene::GROUND_BLOCK`]'s diagonal, so that a block drawn is whole.
+const BLOCK_REACH: f32 = scene::GROUND_BLOCK * std::f32::consts::FRAC_1_SQRT_2;
+
+/// Palm City's zones, read from the store.
+struct PalmCity {
+    store: Arc<Store>,
+    streamer: Streamer,
+    /// Every drivable surface's place, read once.
+    roads: Option<Zone>,
+    /// Each ground layer's detail.
+    detail: BTreeMap<u16, scene::Detail>,
+    /// The asphalt's noise, looked up once.
+    noise: Option<Option<[u8; 16]>>,
+}
+
+impl Zones for PalmCity {
+    /// The ground and walls of the zone: what its bundle places, the roads within
+    /// [`ROAD_MARGIN`] of its outline and the terrain under it, over its outline's
+    /// rectangle and that margin. Drawn, what of it is its own ([`owners`]).
+    fn read(&mut self, zone: usize, drawn: bool) -> Result<(Patch, Option<Scene>), String> {
+        let started = Instant::now();
+        let (store, streamer) = (&*self.store, &self.streamer);
+        let (name, outline) = (streamer.zones.get(zone))
+            .zip(streamer.outlines.get(zone))
+            .ok_or("no such zone")?;
+        let [lo, hi] = square(outline).ok_or("no outline")?;
+        let text = |e: frostbite::Error| e.to_string();
+        // Each zone's readers are its own: they keep what they read ahead.
+        let mut level = Level::new(store, SUPERBUNDLE).map_err(text)?;
+        let roads = match &mut self.roads {
+            Some(r) => r,
+            none => {
+                let names = level.drivable_zones();
+                level.prefetch(&names);
+                let mut all = Zone::default();
+                for n in &names {
+                    let z = level.zone(n).map_err(text)?;
+                    add_within(&mut all, &z, [f32::MIN; 2], [f32::MAX; 2]);
+                }
+                none.insert(all)
             }
-            roads.get_or_init(|| all)
+        };
+        level.prefetch(std::slice::from_ref(name));
+        let mut placed = level.zone(name).map_err(text)?;
+        drop(level);
+        let own = zone as u32;
+        let bundles = vec![own; placed.placements.len()];
+        let by_it = |[x, _, z]: [f32; 3]| outline.distance(x, z) <= ROAD_MARGIN;
+        let near = Zone {
+            meshes: roads.meshes.clone(),
+            placements: (roads.placements.iter())
+                .filter(|p| by_it(p.transform.trans))
+                .cloned()
+                .collect(),
+            lights: (roads.lights.iter())
+                .filter(|l| by_it(l.position))
+                .filter(|l| owner(&streamer.outlines, [l.position[0], l.position[2]]) == own)
+                .copied()
+                .collect(),
+            ..Zone::default()
+        };
+        add_within(&mut placed, &near, [f32::MIN; 2], [f32::MAX; 2]);
+        let walked = started.elapsed();
+        let mut meshes = Meshes::new(store).map_err(text)?;
+        let partitions: Vec<[u8; 16]> = placed.meshes.iter().map(|m| m.partition).collect();
+        meshes.prefetch(&partitions);
+        let noise = *(self.noise)
+            .get_or_insert_with(|| scene::texture_partition(store, scene::ASPHALT_NOISE));
+        let mut scene = build(store, &placed, &mut meshes, noise, WORKERS);
+        drop(meshes);
+        let built = started.elapsed();
+        let tree = Tree::read(store).map_err(text)?;
+        // The tiles that may be under a block of its own.
+        let keep = |min: [f32; 2], size: f32| {
+            let reach = size * std::f32::consts::FRAC_1_SQRT_2 + BLOCK_REACH;
+            outline.distance(min[0] + size / 2.0, min[1] + size / 2.0) <= reach
+        };
+        let (lo, hi) = (lo.map(|v| v - BLOCK_REACH), hi.map(|v| v + BLOCK_REACH));
+        let mut walk = GroundWalk::new_where(&tree, lo, hi, GROUND_SPACING, &keep);
+        if drawn {
+            walk.detail(&self.detail.keys().copied().collect::<Vec<u16>>());
         }
-    };
-    level.prefetch(std::slice::from_ref(name));
-    let mut placed = level.zone(name).map_err(text)?;
-    drop(level);
-    let near = Zone {
-        meshes: roads.meshes.clone(),
-        placements: (roads.placements.iter())
-            .filter(|p| {
-                let [x, _, z] = p.transform.trans;
-                outline.distance(x, z) <= ROAD_MARGIN
-            })
-            .cloned()
-            .collect(),
-        ..Zone::default()
-    };
-    add_within(&mut placed, &near, [f32::MIN; 2], [f32::MAX; 2]);
-    let walked = started.elapsed();
-    let mut meshes = Meshes::new(store).map_err(text)?;
-    let partitions: Vec<[u8; 16]> = placed.meshes.iter().map(|m| m.partition).collect();
-    meshes.prefetch(&partitions);
-    let mut scene = build(store, &placed, &mut meshes, None, WORKERS);
-    drop(meshes);
-    let built = started.elapsed();
-    let tree = Tree::read(store).map_err(text)?;
-    // The tiles that may touch the outline.
-    let keep = |min: [f32; 2], size: f32| {
-        let reach = size * std::f32::consts::FRAC_1_SQRT_2;
-        outline.distance(min[0] + size / 2.0, min[1] + size / 2.0) <= reach
-    };
-    let walk = GroundWalk::new_where(&tree, lo, hi, GROUND_SPACING, &keep);
-    let mut chunks = Chunks::new(store).map_err(text)?;
-    chunks.prefetch(&walk.chunks());
-    let ground = walk.finish(|id| chunks.read(id));
-    scene::add_ground(&mut scene, &ground, Vec::new());
-    let grounded = started.elapsed();
-    let patch = over(&scene, outline).ok_or("no outline")?;
-    eprintln!(
-        "  {}'s ground: {} placements, {} MiB, in {:.1} s (walk {:.1}, meshes {:.1}, terrain {:.1}, gathered {:.1})",
-        name.strip_prefix(ART_ZONE).unwrap_or(name),
-        placed.placements.len(),
-        patch.bytes() >> 20,
-        started.elapsed().as_secs_f64(),
-        walked.as_secs_f64(),
-        (built - walked).as_secs_f64(),
-        (grounded - built).as_secs_f64(),
-        (started.elapsed() - grounded).as_secs_f64(),
-    );
-    Ok(patch)
+        let mut chunks = Chunks::new(store).map_err(text)?;
+        chunks.prefetch(&walk.chunks());
+        let ground = walk.finish(|id| chunks.read(id));
+        let slots = (ground.detail.iter())
+            .filter_map(|l| self.detail.get(l).cloned())
+            .collect();
+        scene::add_ground(&mut scene, &ground, slots);
+        let grounded = started.elapsed();
+        let patch = over(&scene, outline).ok_or("no outline")?;
+        let gathered = started.elapsed();
+        let shown = drawn.then(|| {
+            scene.zones = owners(&scene, &placed, &bundles, &streamer.outlines);
+            // Its own roads and ground, its bundle placing nothing.
+            for z in scene.zones.iter_mut().filter(|z| **z == own | EDGE) {
+                *z = own;
+            }
+            let mut part = scene::part(&scene, Some(own));
+            scene::only_used(&mut part);
+            part.detail = std::mem::take(&mut scene.detail);
+            part.lights = std::mem::take(&mut scene.lights);
+            part
+        });
+        eprintln!(
+            "  {}'s ground: {} placements, {} MiB, in {:.1} s (walk {:.1}, meshes {:.1}, terrain {:.1}, gathered {:.1}, its own {:.1})",
+            short(name),
+            placed.placements.len(),
+            patch.bytes() >> 20,
+            started.elapsed().as_secs_f64(),
+            walked.as_secs_f64(),
+            (built - walked).as_secs_f64(),
+            (grounded - built).as_secs_f64(),
+            (gathered - grounded).as_secs_f64(),
+            (started.elapsed() - gathered).as_secs_f64(),
+        );
+        Ok((patch, shown))
+    }
+
+    fn draw(
+        &mut self,
+        maker: &mut ZoneMaker,
+        zone: usize,
+        scene: Scene,
+        held: &[u32],
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let text = |e: frostbite::Error| e.to_string();
+        let mut textures = Textures::new(&self.store).map_err(text)?;
+        // In the packs' order, for a disk's sake.
+        let assets: Vec<Asset> = scene.textures.iter().map(Asset::Partition).collect();
+        let order = pack_order(&textures.locate(&assets));
+        let found = started.elapsed();
+        let textures = RefCell::new(textures);
+        let by_name = |name: &str| -> frostbite::Result<Loaded> {
+            let mut t = textures.borrow_mut();
+            let texture = t.by_name(name)?;
+            let (texture, pixels) = t.pixels(&texture)?;
+            Ok((name.to_owned(), texture, pixels))
+        };
+        let load = |guid: &[u8; 16]| -> frostbite::Result<Loaded> {
+            let mut t = textures.borrow_mut();
+            let (name, texture) = t.by_partition(guid)?;
+            let (texture, pixels) =
+                (t.pixels(&texture)).map_err(|e| frostbite::Error(format!("{name}: {e}")))?;
+            Ok((name, texture, pixels))
+        };
+        let detail = || {
+            let layers = scene.detail.iter().map(|d| DetailTextures {
+                diffuse: by_name(&d.texture),
+                normal: d.normal.as_deref().map(by_name),
+            });
+            let far = scene::far_maps(&scene.detail);
+            (layers.collect(), far.iter().map(|n| by_name(n)).collect())
+        };
+        let made = (maker.make(zone as u32, &scene, held, load, &order, detail))
+            .map_err(|e| e.to_string())?;
+        let name = self.streamer.zones.get(zone).map_or("", |n| short(n));
+        for (texture, why) in &made.missing {
+            eprintln!("  {name} drawn grey: {texture}: {why}");
+        }
+        let mib = |b: u64| b as f64 / f64::from(1 << 20);
+        eprintln!(
+            "  {name} made to draw in {:.1} s ({:.1} finding its textures): {:.0} MiB, {:.0} of new textures, {:.0} of ground detail",
+            started.elapsed().as_secs_f64(),
+            found.as_secs_f64(),
+            mib(made.bytes),
+            mib(made.texture_bytes),
+            mib(made.detail_bytes),
+        );
+        Ok(())
+    }
+}
+
+/// A zone bundle's own part of its name.
+fn short(name: &str) -> &str {
+    name.strip_prefix(ART_ZONE).unwrap_or(name)
 }
 
 /// The least and greatest x and z of `outline`'s edges; none without any.
@@ -375,6 +640,17 @@ mod tests {
     use crate::drive::tests::quads;
     use nfsh_render::scene::Shading;
     use std::time::Duration;
+
+    /// Zones that are only driven on.
+    impl<F: FnMut(usize) -> Result<Patch, String> + Send + 'static> Zones for F {
+        fn read(&mut self, zone: usize, _: bool) -> Result<(Patch, Option<Scene>), String> {
+            Ok((self(zone)?, None))
+        }
+
+        fn draw(&mut self, _: &mut ZoneMaker, _: usize, _: Scene, _: &[u32]) -> Result<(), String> {
+            Ok(())
+        }
+    }
 
     /// A row of zones 400 m square along x, the first's corner at the origin.
     fn row(n: usize) -> Vec<Outline> {
@@ -430,7 +706,7 @@ mod tests {
     #[test]
     fn zones_come_ahead_of_the_car_and_go_behind_it() {
         let home = Surface::of(vec![Arc::new(flat(0))]);
-        let mut s = Streaming::new(row(8), &home, &[0], |z| Ok(flat(z)));
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
         // Zone 1's outline is 200 m away, zone 2's 600.
         let near = settled(&mut s, [200.0, 200.0], [0.0; 2]).unwrap();
         assert_eq!(
@@ -493,10 +769,152 @@ mod tests {
         assert_eq!(start(&scene, &row(2)).0, [0]);
     }
 
+    /// [`row`]'s zones, each drawn as its flat ground.
+    struct Drawn;
+
+    impl Zones for Drawn {
+        fn read(&mut self, zone: usize, drawn: bool) -> Result<(Patch, Option<Scene>), String> {
+            Ok((flat(zone), drawn.then(|| ground(&[zone]))))
+        }
+
+        fn draw(
+            &mut self,
+            maker: &mut ZoneMaker,
+            zone: usize,
+            scene: Scene,
+            held: &[u32],
+        ) -> Result<(), String> {
+            let load = |_: &[u8; 16]| Err(frostbite::Error("no textures".into()));
+            let detail = || (Vec::new(), Vec::new());
+            let made = maker.make(zone as u32, &scene, held, load, &[], detail);
+            made.map(|_| ()).map_err(|e| e.to_string())
+        }
+    }
+
+    /// The ground of [`row`]'s `zones`, each an instance and a draw.
+    fn ground(zones: &[usize]) -> Scene {
+        let quad = |&zone: &usize| {
+            let x = 400.0 * zone as f32;
+            let far = x + 400.0;
+            let q = [
+                [x, 0.0, 0.0],
+                [far, 0.0, 0.0],
+                [far, 0.0, 400.0],
+                [x, 0.0, 400.0],
+            ];
+            (q, Shading::Ground)
+        };
+        let mut scene = quads(&zones.iter().map(quad).collect::<Vec<_>>());
+        for (i, d) in (0u32..).zip(&mut scene.draws) {
+            d.first_instance = i;
+        }
+        scene.instances = vec![scene.instances[0]; zones.len()];
+        scene.lods = vec![scene.lods[0]; zones.len()];
+        scene
+    }
+
+    /// The zones drawn follow the car as its ground does: the start's share of a zone goes
+    /// when the zone comes, what is left behind is dropped, and dropping it all while a
+    /// zone is being made ends.
+    #[test]
+    fn the_zones_drawn_come_and_go_with_the_car() {
+        use nfsh_render::resource::Target;
+        let gpu = nfsh_render::gpu::Gpu::new_headless().unwrap();
+        let mut scene = ground(&[0, 1, 2]);
+        scene.zones = vec![0, 1 | EDGE, 2 | EDGE];
+        let load = |_: &[u8; 16]| Err(frostbite::Error("no textures".into()));
+        let format = Target::COLOR_FORMAT;
+        let (detail, far) = (Vec::new(), Vec::new());
+        let mut r = ZoneRenderer::new(&gpu, &scene, format, load, &[], detail, far).unwrap();
+        let mut target = Target::new(&gpu, 16, 16).unwrap();
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], Drawn);
+        s.draw_with(&mut r, &scene).unwrap();
+        let mut drawn_at = |s: &mut Streaming, r: &mut ZoneRenderer, x: f32| {
+            let started = Instant::now();
+            // Some frames more for what came last to be taken in.
+            let mut left = 10;
+            while left > 0 {
+                s.tick([x, 200.0], [0.0; 2]);
+                s.draw(r);
+                let moves = r.take_moves();
+                let r = &*r;
+                (target.render_layered(|cmd| r.upload_moves(cmd, &moves), |_| {}, |_, _| {}))
+                    .unwrap();
+                left = if s.reading() { 10 } else { left - 1 };
+                assert!(started.elapsed() < Duration::from_secs(300), "stuck");
+            }
+            let mut zones: Vec<u32> = r.zones().collect();
+            zones.sort_unstable();
+            zones
+        };
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, 2 | EDGE]);
+        // The start's share of zone 2 stays as long as zone 0, the start's.
+        assert_eq!(drawn_at(&mut s, &mut r, 1800.0), [3, 4, 5]);
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1]);
+        s.tick([1800.0, 200.0], [0.0; 2]);
+        assert!(s.reading());
+        drop(r);
+        drop(s);
+    }
+
+    /// Past [`MOST`] zones the farthest goes for one much nearer, and for no other.
+    #[test]
+    fn no_more_than_the_most_zones_are_held() {
+        // Zones 20 m wide: 25 are within 500 m ahead of the first.
+        let narrow = |n: usize| -> Vec<Outline> {
+            let mut zones = row(n);
+            for (k, o) in zones.iter_mut().enumerate() {
+                let x = 20.0 * k as f32;
+                o.edges = vec![
+                    [x, 0.0, 20.0, 0.0],
+                    [x + 20.0, 0.0, 0.0, 400.0],
+                    [x + 20.0, 400.0, -20.0, 0.0],
+                    [x, 400.0, 0.0, -400.0],
+                ];
+            }
+            zones
+        };
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(narrow(60), Vec::new(), &home, &[0], |z| Ok(flat(z)));
+        let mut held = |x: f32| {
+            settled(&mut s, [x, 200.0], [0.0; 2]);
+            let mut zones: Vec<usize> = s.held.iter().map(|h| h.zone).collect();
+            zones.sort_unstable();
+            zones
+        };
+        assert_eq!(held(10.0), (0..MOST).collect::<Vec<_>>());
+        let on = held(410.0);
+        assert!(
+            on.len() == MOST && on.contains(&20) && !on.contains(&0),
+            "{on:?}"
+        );
+    }
+
+    /// A zone bordering the car's comes however far its outline is, as at a drive's start,
+    /// and stays until the car is well out of the one it borders.
+    #[test]
+    fn a_zone_bordering_the_cars_is_held() {
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut borders = vec![Vec::new(); 8];
+        borders[0] = vec![4];
+        let mut s = Streaming::new(row(8), borders, &home, &[0], |z| Ok(flat(z)));
+        let mut held = |x: f32| {
+            settled(&mut s, [x, 200.0], [0.0; 2]);
+            let mut zones: Vec<usize> = s.held.iter().map(|h| h.zone).collect();
+            zones.sort_unstable();
+            zones
+        };
+        assert_eq!(held(200.0), [0, 1, 4]);
+        // Zone 4's outline is 1,000 m from here, zone 0's 200; then 800 and 400.
+        assert_eq!(held(600.0), [0, 1, 2, 4]);
+        assert_eq!(held(800.0), [0, 1, 2, 3]);
+    }
+
     #[test]
     fn a_fast_car_gets_the_zones_it_is_heading_for() {
         let home = Surface::of(vec![Arc::new(flat(0))]);
-        let mut s = Streaming::new(row(8), &home, &[0], |z| Ok(flat(z)));
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
         // At 80 m/s it is in zone 1 in five seconds, 600 m on: zone 2 is 200 m from there.
         let got = settled(&mut s, [200.0, 200.0], [80.0, 0.0]).unwrap();
         assert_eq!(
@@ -510,7 +928,7 @@ mod tests {
         let home = Surface::of(vec![Arc::new(flat(0))]);
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = asked.clone();
-        let mut s = Streaming::new(row(2), &home, &[0], move |_| {
+        let mut s = Streaming::new(row(2), Vec::new(), &home, &[0], move |_| {
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Err("torn".into())
         });
@@ -524,7 +942,7 @@ mod tests {
     fn the_frame_loop_goes_on_while_a_zone_is_read_or_its_thread_is_gone() {
         let home = Surface::of(vec![Arc::new(flat(0))]);
         let (go, wait) = mpsc::channel::<()>();
-        let mut s = Streaming::new(row(2), &home, &[0], move |z| {
+        let mut s = Streaming::new(row(2), Vec::new(), &home, &[0], move |z| {
             wait.recv().map_err(|e| e.to_string())?;
             Ok(flat(z))
         });
@@ -533,7 +951,9 @@ mod tests {
         }
         go.send(()).unwrap();
         assert!(settled(&mut s, [99.0, 200.0], [0.0; 2]).is_some());
-        let mut s = Streaming::new(row(2), &home, &[0], |_| panic!("a bug in a reader"));
+        let mut s = Streaming::new(row(2), Vec::new(), &home, &[0], |_| {
+            panic!("a bug in a reader")
+        });
         s.tick([200.0, 200.0], [0.0; 2]);
         for x in 0..20 {
             std::thread::sleep(Duration::from_millis(1));
@@ -556,7 +976,7 @@ mod tests {
         let zone = outlines.zones.iter().position(|z| *z == name).unwrap();
         let [lo, hi] = square(&outlines.outlines[zone]).unwrap();
         let start = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        let mut s = palm_city(&store, outlines, &Surface::default(), &[]);
+        let mut s = palm_city(&store, outlines, &Surface::default(), &[], BTreeMap::new());
         let mut surface = settled(&mut s, start, [60.0, 0.0]).unwrap();
         let (mut under, mut most) = (0, 0);
         const STEPS: usize = 30;

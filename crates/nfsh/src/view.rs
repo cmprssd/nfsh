@@ -1038,7 +1038,7 @@ pub fn run(o: &Options) -> Result<String, String> {
         );
         (scene, roads.map(std::thread::ScopedJoinHandle::join))
     });
-    let mut scene = scene.map_err(|e| e.to_string())?;
+    let (mut scene, detail) = scene.map_err(|e| e.to_string())?;
     let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
@@ -1126,7 +1126,7 @@ pub fn run(o: &Options) -> Result<String, String> {
             && o.shot.is_none()
             && path.is_none()
         {
-            d.stream(&store, s, &home);
+            d.stream(&store, s, &home, detail);
         }
         Some(d)
     } else {
@@ -1455,7 +1455,7 @@ fn plan_textures<'scope>(
 }
 
 /// The indices of `chunks` in the packs' order, those not found last.
-fn pack_order(chunks: &[Option<frostbite::Location>]) -> Vec<usize> {
+pub(crate) fn pack_order(chunks: &[Option<frostbite::Location>]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..chunks.len()).collect();
     order.sort_by_key(|&i| (chunks[i].is_none(), chunks[i]));
     order
@@ -1481,7 +1481,8 @@ fn disk_line(bytes: u64, reads: u64) -> String {
 /// names a partition whose blueprint's placements are drawn too (a race's checkpoints).
 /// Given a race's `route`, its zones are those along it instead ([`zones_along`]), the
 /// first where it starts, so that it can be driven to its finish. Given a `streamer`, each
-/// instance is drawn with its zone there ([`crate::streaming::owners`]).
+/// instance is drawn with its zone there ([`crate::streaming::owners`]). With the scene,
+/// the ground layers' detail, for the zones that stream in after it.
 ///
 /// The disk and the processor take turns: the ground's layers, mostly decoding and
 /// independent of the zone, are worked out on a thread from the start, and the ground
@@ -1495,7 +1496,7 @@ fn load(
     route: Option<&[[f32; 3]]>,
     props: Option<&str>,
     streamer: Option<&Streamer>,
-) -> frostbite::Result<Scene> {
+) -> frostbite::Result<(Scene, BTreeMap<u16, scene::Detail>)> {
     let start = Instant::now();
     let disk = frostbite::cas::read_so_far();
     std::thread::scope(|s| {
@@ -1521,12 +1522,14 @@ fn load(
             at.map_or(0, |at| at as u32)
         };
         let mut bundles = vec![number(name); zone.placements.len()];
+        let mut lit = vec![number(name); zone.lights.len()];
         for other in &zones[1..] {
             match level.zone(other) {
                 // All of it: the placements' origins are finite, each zone's own.
                 Ok(z) => {
                     add_within(&mut zone, &z, [f32::MIN; 2], [f32::MAX; 2]);
                     bundles.resize(zone.placements.len(), number(other));
+                    lit.resize(zone.lights.len(), number(other));
                     drawn.push(short(other));
                 }
                 Err(e) => eprintln!("  zone {other} left out: {e}"),
@@ -1599,6 +1602,8 @@ fn load(
         }
         if let Some(s) = streamer {
             scene.zones = crate::streaming::owners(&scene, &zone, &bundles, &s.outlines);
+            let home: Vec<u32> = zones.iter().map(|z| number(z)).collect();
+            scene.light_zones = crate::streaming::light_owners(&zone, &lit, &home, &s.outlines);
         }
         eprintln!(
             "{name}: {} placements ({roads} of them drivable surfaces) of {} meshes; {} vertices, {} triangles, {} draws; read in {:.1} s; {}",
@@ -1627,7 +1632,7 @@ fn load(
                 scene.placements_left_out
             );
         }
-        Ok(scene)
+        Ok((scene, detail))
     })
 }
 
@@ -2290,7 +2295,7 @@ impl App<'_> {
         if self.scene.indices.is_empty() && !self.scene.draws.is_empty() {
             return Err("the window reopened after its scene was uploaded and freed".into());
         }
-        let renderer = renderer(
+        let mut renderer = renderer(
             &gpu,
             self.store,
             &self.scene,
@@ -2298,6 +2303,10 @@ impl App<'_> {
             self.times,
             wanted,
         )?;
+        if let Some(s) = self.driving.as_mut().and_then(|d| d.streaming.as_mut()) {
+            s.draw_with(&mut renderer.zone, &self.scene)
+                .unwrap_or_else(|e| eprintln!("  the zones that come not drawn: {e}"));
+        }
         let freed = scene::shed_geometry(&mut self.scene);
         eprintln!(
             "  uploaded: {:.0} MiB of vertices and indices freed",
@@ -2399,6 +2408,9 @@ impl View {
                     }
                     for (i, light) in d.lights() {
                         self.renderer.zone.move_light(i, &light);
+                    }
+                    if let Some(s) = &mut d.streaming {
+                        s.draw(&mut self.renderer.zone);
                     }
                     d.chase(&mut self.camera);
                 }
@@ -2680,7 +2692,8 @@ mod tests {
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
         let race = Race::read(&store, "d7_circuitrace_01").unwrap();
         let props = frostbite::race::partition(&race.name);
-        let mut scene = load(&store, &zone_bundle("544"), 1, None, Some(&props), None).unwrap();
+        let (mut scene, _) =
+            load(&store, &zone_bundle("544"), 1, None, Some(&props), None).unwrap();
         let start = race.start();
         let car = (
             frostbite::vehicle::DEFAULT_CAR,
@@ -2751,7 +2764,7 @@ mod tests {
         let name = zone_bundle("495");
         let roads = frostbite::roads::Roads::read(&store).unwrap();
         let streamer = crate::streaming::zones(&store).unwrap();
-        let mut scene = load(&store, &name, 1, None, None, Some(&streamer)).unwrap();
+        let (mut scene, detail) = load(&store, &name, 1, None, None, Some(&streamer)).unwrap();
         let (lo, hi) = scene.bounds.unwrap();
         let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
         let places = crate::traffic::places(&roads);
@@ -2772,7 +2785,7 @@ mod tests {
         assert_eq!(home.len(), 7, "{home:?}");
         let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
         d.add_traffic(&store, &mut scene, roads.clone());
-        d.stream(&store, streamer, &home);
+        d.stream(&store, streamer, &home, detail);
         let (mut under, mut longest, mut around) = (0, Duration::ZERO, 0);
         const STEPS: usize = 20;
         for k in 1..=STEPS {
@@ -2797,6 +2810,166 @@ mod tests {
         );
         assert_eq!(under, STEPS);
         assert!(around > 0);
+    }
+
+    /// A free drive from zone 495 as the window draws it, without one, from the store
+    /// `NFSH_STORE` points at: the player, set 100 m further on along the roads once the
+    /// zones round it are in, has the zones it reaches drawn and those behind dropped. Some
+    /// of its frames, and the last place as loaded afresh, go to the folder `NFSH_SHOTS`.
+    /// Prints what the frame loop's part took at most. It takes 4 GiB and some minutes, so
+    /// it is run on its own: `cargo test --release -- --ignored --nocapture draws_the_zones`.
+    #[test]
+    #[ignore = "draws Palm City: 4 GiB, minutes"]
+    fn a_free_drive_draws_the_zones_it_reaches() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let shots = std::env::var_os("NFSH_SHOTS").map(PathBuf::from);
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let gpu = Gpu::new_headless().unwrap();
+        let mut target = Target::new(&gpu, SIZE.0, SIZE.1).unwrap();
+        let streamer = crate::streaming::zones(&store).unwrap();
+        let first = zone_bundle("495");
+        let times = Times::read(&store, &first, None);
+        let now = times.at(Clock::new(13.0), 0.0);
+        let open = |name: &str| {
+            let (mut scene, detail) = load(&store, name, 1, None, None, Some(&streamer)).unwrap();
+            scene.grades = times.grades.concat();
+            (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+            (scene, detail)
+        };
+        let drawn = |scene: &Scene| {
+            let wanted = std::array::from_fn(|_| true);
+            renderer(&gpu, &store, scene, Target::COLOR_FORMAT, &times, wanted).unwrap()
+        };
+        let save = |name: &str, pixels: &[u8]| {
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                write_png(&dir.join(name), SIZE, pixels).unwrap();
+            }
+        };
+        let (mut scene, detail) = open(&first);
+        let (lo, hi) = scene.bounds.unwrap();
+        let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
+        let nearest = |x: f32, z: f32| {
+            let gap = |p: &crate::traffic::Place| (p.at[0] - x).hypot(p.at[2] - z);
+            let by = |a: &&_, b: &&_| gap(a).total_cmp(&gap(b));
+            places.iter().min_by(by).unwrap().at
+        };
+        let start = nearest((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0);
+        let car = "car_nissan_gtr_2017";
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        let car = (car, car);
+        let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
+        d.stream(&store, streamer.clone(), &home, detail);
+        let mut r = drawn(&scene);
+        (d.streaming.as_mut().unwrap())
+            .draw_with(&mut r.zone, &scene)
+            .unwrap();
+        scene::shed_geometry(&mut scene);
+        let mut camera = Camera::new([0.0; 3], 0.0, 0.0, SIZE.0, SIZE.1);
+        // The longest tick, taking in or dropping a zone, and recording a piece.
+        let mut longest = [Duration::ZERO; 3];
+        let (mut came, mut most) = (Vec::new(), 0);
+        const STEPS: usize = 20;
+        for k in 0..=STEPS {
+            let at = nearest(start[0] + 100.0 * k as f32, start[2]);
+            d.put(at, 90.0);
+            let (mut left, put) = (30, Instant::now());
+            let mut pixels = Vec::new();
+            while left > 0 {
+                assert!(put.elapsed() < Duration::from_secs(300), "stuck at {at:?}");
+                let (_, ticked) = timed(|| d.step(Input::default(), 1.0 / 60.0));
+                for (i, instance, local) in d.instances() {
+                    r.zone.move_instance(i, instance, &local);
+                }
+                d.chase(&mut camera);
+                let streaming = d.streaming.as_mut().unwrap();
+                let (zone, taken) = timed(|| streaming.draw(&mut r.zone));
+                came.extend(zone);
+                let moves = r.zone.take_moves();
+                let mut recorded = Duration::ZERO;
+                let extent = target.color.extent;
+                pixels = target
+                    .render_layered(
+                        |cmd| recorded = timed(|| r.zone.upload_moves(cmd, &moves)).1,
+                        |cmd| r.zone.record(cmd, &camera, extent, &now.light),
+                        |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                    )
+                    .unwrap();
+                for (l, t) in longest.iter_mut().zip([ticked, taken, recorded]) {
+                    *l = (*l).max(t);
+                }
+                left = if streaming.reading() { 30 } else { left - 1 };
+            }
+            let edge = |z: &u32| z & crate::streaming::EDGE != 0;
+            let edges = r.zone.zones().filter(edge).count();
+            let zones = r.zone.zones().count() - edges;
+            let bytes: u64 = r.zone.part_bytes().iter().sum();
+            most = most.max(zones);
+            eprintln!(
+                "{k}: {zones} zones and {edges} edges drawn, {} MiB without textures, after {:.1} s",
+                bytes >> 20,
+                put.elapsed().as_secs_f64()
+            );
+            if k % 5 == 0 {
+                save(&format!("drive-{k:02}.png"), &pixels);
+            }
+        }
+        let [ticked, taken, recorded] = longest.map(|l| l.as_secs_f64() * 1000.0);
+        eprintln!(
+            "{} zones came, {most} held at most; longest tick {ticked:.2} ms, taking in {taken:.2} ms, recording a piece {recorded:.2} ms; peak memory {}",
+            came.len(),
+            peak_memory()
+        );
+        let [x, _, z] = d.car.position;
+        let here = (streamer.outlines.iter())
+            .position(|o| o.distance(x, z) == 0.0)
+            .unwrap();
+        let drawn_now: Vec<u32> = r.zone.zones().collect();
+        assert!(drawn_now.contains(&(here as u32)), "{here}: {drawn_now:?}");
+        assert!(!drawn_now.contains(&(home[0] as u32)), "{drawn_now:?}");
+        // Without the car, 10 km down.
+        for (i, mut instance, local) in d.instances() {
+            instance[7] -= 10_000.0;
+            r.zone.move_instance(i, instance, &local);
+        }
+        let moves = r.zone.take_moves();
+        let extent = target.color.extent;
+        let streamed = target
+            .render_layered(
+                |cmd| r.zone.upload_moves(cmd, &moves),
+                |cmd| r.zone.record(cmd, &camera, extent, &now.light),
+                |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+            )
+            .unwrap();
+        save("streamed.png", &streamed);
+        drop(r);
+        drop(d);
+        // The same place, loaded as a drive starts there; then without the roads and ground
+        // of the zones two borders away, which a streamed zone doesn't bring.
+        let (scene, _) = open(&streamer.zones[here]);
+        let mut r = drawn(&scene);
+        let whole = r.render(&mut target, &camera, &now, &[]).unwrap();
+        save("fresh.png", &whole);
+        let edges = scene::zones(&scene).into_iter();
+        for edge in edges.filter(|z| z & crate::streaming::EDGE != 0) {
+            r.zone.drop_zone(edge);
+        }
+        let fresh = r.render(&mut target, &camera, &now, &[]).unwrap();
+        save("fresh-own.png", &fresh);
+        let off: Vec<u8> = (streamed.as_chunks::<4>().0.iter())
+            .zip(fresh.as_chunks::<4>().0)
+            .map(|(a, b)| (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap_or(0))
+            .filter(|&o| o > 0)
+            .collect();
+        eprintln!(
+            "{} pixels not as loaded afresh, by {} at most",
+            off.len(),
+            off.iter().max().unwrap_or(&0)
+        );
+        assert!(off.iter().filter(|&&o| o > 8).count() < 1000);
     }
 
     /// This process's peak resident memory, as Linux reports it.
@@ -2825,7 +2998,7 @@ mod tests {
         assert_eq!(race.laps, 1);
         let props = frostbite::race::partition(&race.name);
         let route = race.route();
-        let mut scene = load(&store, "", 1, Some(&route), Some(&props), None).unwrap();
+        let (mut scene, _) = load(&store, "", 1, Some(&route), Some(&props), None).unwrap();
         let start = race.start();
         let car = (
             frostbite::vehicle::DEFAULT_CAR,
