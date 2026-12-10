@@ -5180,14 +5180,15 @@ read and the file cache: 4.6 GiB, **about 13 zones drawn at once**, an estimate 
 counts textures by zone. Step 2 caps the zones drawn at 12, the farthest dropped first.
 
 **Frame time**, the speedway path with the zones one border away (`RINGS=1`, headless, midday,
-HD 630; autopilot jobs 2026-12-10-012 and, for the last row, 014, two rounds of three runs
-each; in 014 0.163.0 took 23.53 to 23.54). Not in `bench/results.tsv`, whose frame times are one zone's alone.
+HD 630; autopilot jobs 2026-12-10-012 two rounds of three runs each, and 014 for the
+last row, one round of three: its other timed 0.163.0 again, from a build left stale. 0.163.0
+took 23.53 to 23.54 there; two runs by hand gave the last row 23.51 and 23.57). Not in `bench/results.tsv`, whose frame times are one zone's alone.
 
 | | Mean (ms) | p99 | Recording a frame, CPU |
 |---|---|---|---|
 | drawn whole (0.163.0) | 23.57 | 32.0 to 32.1 | 1.75 |
 | by zone, as first written | 24.13 to 24.14 | 32.2 to 32.3 | 2.2 |
-| by zone, compact draws | 23.49 to 23.52 | 31.5 to 32.1 | not measured |
+| by zone, compact draws | 23.49 | 31.5 | not measured |
 
 - **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
   draw in each, and every draw, seen or not, is gone over each frame: the whole `Draw`
