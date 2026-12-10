@@ -256,7 +256,8 @@ mod tests {
     use super::super::tests::{BODY, START, coming, corner, crossroads, edge, flat, vehicle};
     use super::super::{Traffic, drive, places};
     use super::*;
-    use crate::drive::tests::{ground, gtr, quads};
+    use crate::drive::Driving;
+    use crate::drive::tests::{chased_by, ground, gtr, quads, still};
     use frostbite::roads::Speed;
     use nfsh_render::scene::Shading;
 
@@ -283,12 +284,12 @@ mod tests {
         let handling = gtr();
         let mut far = Car::new([0.0, 500.0, 0.0], 0.0);
         for _ in 0..(seconds / TICK) as usize {
-            let mut player = Meeting {
+            let player = Meeting {
                 car: &mut far,
                 body: &BODY,
                 handling: &handling,
             };
-            drive(cars, (roads, places), surface, &mut player, None);
+            drive(cars, (roads, places), surface, &mut [player], None);
             seen(cars);
         }
     }
@@ -301,17 +302,127 @@ mod tests {
         // Nose to tail, 1 cm into it, at 15 m/s.
         let mut car = Car::new([0.0, 0.0, -3.99], 0.0);
         car.speed = 15.0;
-        let mut player = Meeting {
+        let player = Meeting {
             car: &mut car,
             body: &BODY,
             handling: &handling,
         };
-        drive(&mut cars, (&roads, &[]), &surface, &mut player, None);
+        drive(&mut cars, (&roads, &[]), &surface, &mut [player], None);
         // Twice its mass: (15 · 2 ∓ 0.125 · 15 · (1, 2)) / 3.
         let hit = cars[0].d.car.speed;
         assert!((car.speed - 9.375).abs() < 0.1, "{}", car.speed);
         assert!((hit - 11.25).abs() < 0.1, "{hit}");
         assert!(cars[0].knocked.is_some());
+    }
+
+    /// The player 60 m up the road, a traffic car of `mass` kg standing on it.
+    fn ahead_of_traffic(mass: f32) -> Driving {
+        let roads = road();
+        let mut v = vehicle(&roads, at(50.0), 0.0);
+        v.d.handling.mass = mass;
+        let mut d = still();
+        d.surface = flat().into();
+        d.car = Car::new([0.0, 0.0, 60.0], 0.0);
+        d.traffic = Some(Traffic {
+            places: Vec::new(),
+            roads,
+            cars: vec![v],
+            look: f32::MAX,
+            looks: 0,
+        });
+        d
+    }
+
+    /// One coming up behind that traffic car at 15 m/s.
+    fn rammer() -> Driving {
+        let mut d = still();
+        d.surface = flat().into();
+        d.car = Car::new([0.0, 0.0, -6.0], 0.0);
+        d.car.speed = 15.0;
+        d
+    }
+
+    /// The speeds of the rammer (`whose`) and the traffic car, right before they touch and
+    /// right after.
+    fn rammed(mut d: Driving, whose: impl Fn(&Driving) -> f32) -> [[f32; 2]; 2] {
+        let speeds = |d: &Driving| [whose(d), d.traffic.as_ref().unwrap().cars[0].d.car.speed];
+        for _ in 0..(1.0 / TICK) as usize {
+            let before = speeds(&d);
+            d.step(Input::default(), TICK);
+            if d.traffic.as_ref().unwrap().cars[0].knocked.is_some() {
+                return [before, speeds(&d)];
+            }
+        }
+        panic!("they never touched");
+    }
+
+    #[test]
+    fn a_chasing_cop_shoves_it_and_is_slowed_by_its_mass() {
+        let hit = |mass| {
+            let mut d = ahead_of_traffic(mass);
+            d.cops = Some(Box::new(chased_by(rammer())));
+            rammed(d, |d| d.cops.as_ref().unwrap().cars[0].1.car.speed)
+        };
+        shoved_by_mass(hit(1490.0), hit(3000.0));
+    }
+
+    #[test]
+    fn a_rival_shoves_it_and_is_slowed_by_its_mass() {
+        let hit = |mass| {
+            let mut d = ahead_of_traffic(mass);
+            let race = crate::race::tests::sprint();
+            d.rivals.push(crate::race::Rival {
+                d: rammer(),
+                follow: crate::race::Follower::new(&race),
+                run: crate::race::Run::new(race),
+                unstick: Default::default(),
+                recover: Default::default(),
+            });
+            rammed(d, |d| d.rivals[0].d.car.speed)
+        };
+        shoved_by_mass(hit(1490.0), hit(3000.0));
+    }
+
+    /// A GT-R's 1,740 kg into a car of 1,490 kg and a van of 3,000: each blow keeps the
+    /// momentum and gives an eighth of the closing speed back, so the van slows it more.
+    fn shoved_by_mass(car: [[f32; 2]; 2], van: [[f32; 2]; 2]) {
+        for ([[a, b], after], mass) in [(car, 1490.0), (van, 3000.0)] {
+            let (both, closing) = (1740.0 + mass, a - b);
+            assert!(closing > 14.0, "{closing}");
+            let together = (1740.0 * a + mass * b) / both;
+            let expected = [
+                together - closing / 8.0 * mass / both,
+                together + closing / 8.0 * 1740.0 / both,
+            ];
+            for k in 0..2 {
+                assert!(
+                    (after[k] - expected[k]).abs() < 0.2,
+                    "{after:?}, {expected:?}"
+                );
+            }
+        }
+        assert!(van[1][0] < car[1][0] - 2.0, "{van:?}, {car:?}");
+    }
+
+    #[test]
+    fn it_stops_behind_a_cop_or_rival_standing_in_its_lane() {
+        let (roads, surface, handling) = (road(), flat(), gtr());
+        let mut cars = [vehicle(&roads, at(10.0), 11.0)];
+        // The player far off, the other standing 50 m on.
+        let mut far = Car::new([0.0, 500.0, 0.0], 0.0);
+        let mut other = Car::new([0.0, 0.0, 10.0], 0.0);
+        for _ in 0..(15.0 / TICK) as usize {
+            let mut free = [&mut far, &mut other].map(|car| Meeting {
+                car,
+                body: &BODY,
+                handling: &handling,
+            });
+            drive(&mut cars, (&roads, &[]), &surface, &mut free, None);
+        }
+        // Two half cars and 3 m of room short of it.
+        let z = cars[0].d.car.position[2];
+        assert!(cars[0].knocked.is_none() && (z - 3.0).abs() < 0.5, "{z}");
+        assert_eq!(other.position, [0.0, 0.0, 10.0]);
     }
 
     #[test]
@@ -497,7 +608,7 @@ mod tests {
             body: &BODY,
             handling: &handling,
         };
-        traffic.tick(&surface, player, None, 0.0);
+        traffic.tick(&surface, player, [], None, 0.0);
         assert!(traffic.cars[0].knocked.is_none());
     }
 }

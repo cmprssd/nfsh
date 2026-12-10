@@ -668,12 +668,16 @@ impl Driving {
         }
     }
 
-    /// Places Heat's traffic on `roads` near the driven car's start
-    /// ([`crate::traffic::Traffic`]); with none placed, the roads stay empty (said on
+    /// Places Heat's traffic on `roads` near the driven car's start, clear of the rivals and
+    /// cops already placed ([`crate::traffic::Traffic`]); with none placed, the roads stay empty (said on
     /// stderr).
     pub fn add_traffic(&mut self, store: &Store, scene: &mut Scene, roads: Roads) {
         let player = (&self.car, &self.body);
-        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, player) {
+        let cops = (self.cops.iter()).flat_map(|c| c.cars[..c.chasing].iter().map(|(_, d)| d));
+        let free: Vec<_> = (self.rivals.iter().map(|r| &r.d).chain(cops))
+            .map(|d| (&d.car, &d.body))
+            .collect();
+        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, player, &free) {
             Ok(t) => self.traffic = Some(t),
             Err(e) => eprintln!("  traffic: none ({e})"),
         }
@@ -1092,6 +1096,15 @@ impl Driving {
         }
     }
 
+    /// It and what it collides by.
+    pub(crate) fn meeting(&mut self) -> Meeting<'_> {
+        Meeting {
+            car: &mut self.car,
+            body: &self.body,
+            handling: &self.handling,
+        }
+    }
+
     /// One [`TICK`] with `input` held (the pedals out before a race's GO): the car
     /// moves, meets the walls, rides its springs, the race is timed, and its wheels turn by as far as it rolled.
     fn tick(&mut self, input: Input) {
@@ -1112,7 +1125,17 @@ impl Driving {
                 body: &self.body,
                 handling: &self.handling,
             };
-            traffic.tick(&self.surface, player, self.parked.as_mut(), self.orbit);
+            let cops = (self.cops.iter_mut())
+                .flat_map(|c| c.cars[..c.chasing].iter_mut().map(|(_, d)| d.meeting()));
+            let rivals = self.rivals.iter_mut().map(|r| r.d.meeting());
+            let free = cops.chain(rivals);
+            traffic.tick(
+                &self.surface,
+                player,
+                free,
+                self.parked.as_mut(),
+                self.orbit,
+            );
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race
@@ -3673,6 +3696,30 @@ pub(crate) mod tests {
             parked: None,
             traffic: None,
             voice: 0,
+        }
+    }
+
+    /// `cop` alone chasing.
+    pub(crate) fn chased_by(cop: Driving) -> Cops {
+        Cops {
+            cars: vec![("t".to_string(), cop)],
+            chasing: 1,
+            pursuit: Pursuit::default(),
+            escalation: None,
+            night: false,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            calls: Vec::new(),
+            quiet: f32::INFINITY,
+            places: None,
+            vehicle: 0,
+            player: None,
+            roadblocks: None,
+            helicopter: None,
         }
     }
 

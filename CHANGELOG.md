@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.161.0] - 2026-12-10
+
+### Added
+
+- **Cops and rivals hit traffic as you do**: a chasing cop or a rival that runs into a
+  traffic car shoves it off its lane and is slowed by its weight, instead of driving
+  through it.
+- Traffic keeps its distance to the cops and rivals on the road, and joins clear of them.
+
 ## [0.160.0] - 2026-12-10
 
 ### Added

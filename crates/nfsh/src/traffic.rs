@@ -295,7 +295,7 @@ impl View {
 struct Other {
     car: Car,
     body: Body,
-    /// Its place in the pool; none for the driven car.
+    /// Its place in the pool; none for one driven freely: the player's, a cop's, a rival's.
     k: Option<usize>,
     /// Whether it keeps to no lane or turn: a car knocked off its lane, or one stuck on an
     /// intersection. Nobody drives through it.
@@ -735,15 +735,6 @@ impl Vehicle {
         }
     }
 
-    /// It and what it collides by.
-    fn meeting(&mut self) -> Meeting<'_> {
-        Meeting {
-            car: &mut self.d.car,
-            body: &self.d.body,
-            handling: &self.d.handling,
-        }
-    }
-
     /// Whether it leaves the road, the driven car at `player` seeing `view`.
     fn leaves(&self, surface: &Surface, player: [f32; 3], view: &View) -> bool {
         let at = self.d.car.position;
@@ -760,8 +751,8 @@ fn meet(a: Meeting, b: Meeting) -> Option<Contact> {
     near.then(|| collide_cars(a, b)).flatten()
 }
 
-/// The driven car and the traffic on the road, as they are now.
-fn others(cars: &[Vehicle], (car, body): (&Car, &Body)) -> Vec<Other> {
+/// The cars driven freely (`free`) and the traffic on the road, as they are now.
+fn others<'a>(cars: &[Vehicle], free: impl IntoIterator<Item = (&'a Car, &'a Body)>) -> Vec<Other> {
     let on = (cars.iter().enumerate()).filter(|(_, v)| v.on.is_some());
     let traffic = on.map(|(k, v)| Other {
         car: v.d.car,
@@ -769,26 +760,31 @@ fn others(cars: &[Vehicle], (car, body): (&Car, &Body)) -> Vec<Other> {
         k: Some(k),
         loose: v.knocked.is_some() || v.stuck_across(),
     });
-    let player = Other {
+    let free = free.into_iter().map(|(car, body)| Other {
         car: *car,
         body: *body,
         k: None,
         loose: false,
-    };
-    std::iter::once(player).chain(traffic).collect()
+    });
+    free.chain(traffic).collect()
+}
+
+/// What traffic sees of the cars driven `free`ly.
+fn seen<'a>(free: &'a [Meeting]) -> impl Iterator<Item = (&'a Car, &'a Body)> {
+    free.iter().map(|m| (&*m.car, m.body))
 }
 
 /// One [`TICK`] of the `cars` on the road: each drives on along its lane or slides off it;
-/// `player`, the driven car, and those off their lanes shove the ones they touch, each by
-/// its mass.
+/// those driven `free`ly (the player, the cops, the rivals) and those off their lanes shove
+/// the ones they touch, each by its mass.
 fn drive(
     cars: &mut [Vehicle],
     (roads, places): (&Roads, &[Place]),
     surface: &Surface,
-    player: &mut Meeting,
+    free: &mut [Meeting],
     mut parked: Option<&mut Parked>,
 ) {
-    let others = others(cars, (player.car, player.body));
+    let others = others(cars, seen(free));
     give_way(cars);
     for (k, v) in cars.iter_mut().enumerate().filter(|(_, v)| v.on.is_some()) {
         if v.knocked.is_some() {
@@ -796,13 +792,15 @@ fn drive(
         } else {
             v.tick(k, roads, surface, &others);
         }
-        let player = Meeting {
-            car: player.car,
-            body: player.body,
-            handling: player.handling,
-        };
-        if let Some(hit) = meet(player, v.meeting()) {
-            v.knock(hit.closing);
+        for m in free.iter_mut() {
+            let m = Meeting {
+                car: m.car,
+                body: m.body,
+                handling: m.handling,
+            };
+            if let Some(hit) = meet(m, v.d.meeting()) {
+                v.knock(hit.closing);
+            }
         }
     }
     // Two on their lanes keep their distance; only one off it runs into others.
@@ -815,7 +813,7 @@ fn drive(
             if a.knocked.is_none() && b.knocked.is_none() {
                 continue;
             }
-            if let Some(hit) = meet(a.meeting(), b.meeting()) {
+            if let Some(hit) = meet(a.d.meeting(), b.d.meeting()) {
                 a.knock(hit.closing);
                 b.knock(hit.closing);
             }
@@ -876,7 +874,8 @@ pub struct Traffic {
 
 impl Traffic {
     /// Places the pool in `scene`, cars of Heat's ten in their palettes' colours, as many
-    /// as the roads around `player` hold on the lanes there and the rest out of sight;
+    /// as the roads around `player` hold on the lanes there, clear of it and the `free` cars
+    /// (the cops, the rivals), and the rest out of sight;
     /// `Err` when no lane has ground under it in `surface` or no car can be read.
     pub fn place(
         store: &Store,
@@ -884,6 +883,7 @@ impl Traffic {
         roads: Roads,
         surface: &Arc<Surface>,
         player: (&Car, &Body),
+        free: &[(&Car, &Body)],
     ) -> Result<Self, String> {
         let started = std::time::Instant::now();
         let mut places = places(&roads);
@@ -954,10 +954,11 @@ impl Traffic {
         // A place may turn out too near before a faster car: others are tried.
         let wanted = wanted(&t.places, player.0.position, t.cars.len());
         for _ in 0..wanted * TRIES {
-            let others = others(&t.cars, player);
-            if others.len() > wanted {
+            if t.on_the_road() >= wanted {
                 break;
             }
+            let free = std::iter::once(player).chain(free.iter().copied());
+            let others = others(&t.cars, free);
             t.join(player.0, &others, None);
         }
         t.settle();
@@ -969,12 +970,17 @@ impl Traffic {
         }
         eprintln!(
             "  traffic: {} of {} cars on the road, {} places to join, placed in {:.2} s",
-            t.cars.iter().filter(|v| v.on.is_some()).count(),
+            t.on_the_road(),
             t.cars.len(),
             t.places.len(),
             started.elapsed().as_secs_f64()
         );
         Ok(t)
+    }
+
+    /// How many of the cars are on the road.
+    fn on_the_road(&self) -> usize {
+        self.cars.iter().filter(|v| v.on.is_some()).count()
     }
 
     /// The first car off the road joins it where [`joins`] says, if it finds a place.
@@ -990,35 +996,38 @@ impl Traffic {
         }
     }
 
-    /// One [`TICK`] of the cars on the road ([`drive`]), `player` the driven car and
-    /// `parked` what stands beside the roads. Every [`LOOK`], those left behind leave the
+    /// One [`TICK`] of the cars on the road ([`drive`]), `player` the driven car,
+    /// `free` the cops and rivals, and `parked` what stands beside the roads. Every [`LOOK`], those left behind leave the
     /// road, out of the view of the camera swung `orbit` round the driven car, and one
     /// joins it if it holds more.
-    pub fn tick(
+    pub fn tick<'a>(
         &mut self,
         surface: &Surface,
-        mut player: Meeting,
+        player: Meeting<'a>,
+        free: impl IntoIterator<Item = Meeting<'a>>,
         parked: Option<&mut Parked>,
         orbit: f32,
     ) {
         let ways = (&self.roads, &self.places[..]);
-        drive(&mut self.cars, ways, surface, &mut player, parked);
+        let mut free: Vec<Meeting> = std::iter::once(player).chain(free).collect();
+        drive(&mut self.cars, ways, surface, &mut free, parked);
         self.look -= TICK;
         if self.look > 0.0 {
             return;
         }
         self.look = LOOK;
-        let view = View::of(player.car, orbit);
-        let at = player.car.position;
+        let player = *free[0].car;
+        let view = View::of(&player, orbit);
+        let at = player.position;
         for v in self.cars.iter_mut().filter(|v| v.on.is_some()) {
             if v.leaves(surface, at, &view) {
                 (v.on, v.knocked) = (None, None);
                 v.crossings.clear();
             }
         }
-        let others = others(&self.cars, (player.car, player.body));
-        if others.len() - 1 < wanted(&self.places, at, self.cars.len()) {
-            self.join(player.car, &others, Some((&view, surface)));
+        if self.on_the_road() < wanted(&self.places, at, self.cars.len()) {
+            let others = others(&self.cars, seen(&free));
+            self.join(&player, &others, Some((&view, surface)));
         }
     }
 
