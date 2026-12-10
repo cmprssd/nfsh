@@ -202,11 +202,8 @@ pub struct Streamer {
 }
 
 impl Streamer {
-    /// `name` and the zones up to `rings` borders away from it, nearest first, each
-    /// once; `None` when the streamer has no zone `name`. A ring is every zone
-    /// bordering the one before (either way: a few neighbour lists are one-sided).
-    pub fn around(&self, name: &str, rings: usize) -> Option<Vec<&str>> {
-        let start = self.zones.iter().position(|z| z == name)?;
+    /// The zones bordering each, either way: a few neighbour lists are one-sided.
+    pub fn borders(&self) -> Vec<Vec<usize>> {
         let mut borders: Vec<Vec<usize>> = vec![Vec::new(); self.zones.len()];
         for (a, list) in self.neighbours.iter().enumerate() {
             for &b in list {
@@ -214,6 +211,15 @@ impl Streamer {
                 borders[b].push(a);
             }
         }
+        borders
+    }
+
+    /// `name` and the zones up to `rings` borders away from it, nearest first, each
+    /// once; `None` when the streamer has no zone `name`. A ring is every zone
+    /// bordering the one before ([`Streamer::borders`]).
+    pub fn around(&self, name: &str, rings: usize) -> Option<Vec<&str>> {
+        let start = self.zones.iter().position(|z| z == name)?;
+        let borders = self.borders();
         let mut seen = vec![false; self.zones.len()];
         seen[start] = true;
         let (mut out, mut ring) = (vec![start], vec![start]);

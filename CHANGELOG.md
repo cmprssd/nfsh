@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.164.0] - 2026-12-10
+
+### Added
+
+- **Palm City is drawn as you drive**: in `view --drive` without a race, the zones ahead
+  appear with their buildings, roads, ground and lamps as you come near, and those behind
+  are dropped, so a free drive goes on past the zones it started in. At most 12 zones are
+  held at once. A bridge's deck far off may show only once its own zone is within 500 m.
+
 ## [0.163.0] - 2026-12-10
 
 ### Added

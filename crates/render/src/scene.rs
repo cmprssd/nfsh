@@ -665,6 +665,9 @@ pub struct Scene {
     pub placements_left_out: usize,
     /// The lights the zone places ([`crate::lamps`]).
     pub lights: Vec<frostbite::lights::Light>,
+    /// The zone each of `lights` goes with, numbered as `zones` ([`lights_by_zone`]);
+    /// empty when the scene is drawn whole.
+    pub light_zones: Vec<u32>,
     /// The lights that move (the police helicopter's searchlight), where they start:
     /// each lights all it reaches, not listed in the lamps' grid, and is moved with
     /// [`crate::zone::ZoneRenderer::move_light`] by its index here.
@@ -1106,6 +1109,34 @@ pub fn zones(scene: &Scene) -> Vec<u32> {
     zones.sort_unstable();
     zones.dedup();
     zones
+}
+
+/// `scene`'s lights by the zone they go with ([`Scene::light_zones`]), in their order.
+pub fn lights_by_zone(scene: &Scene) -> Vec<(u32, Vec<frostbite::lights::Light>)> {
+    let mut by: std::collections::BTreeMap<u32, Vec<_>> = Default::default();
+    for (&zone, &light) in scene.light_zones.iter().zip(&scene.lights) {
+        by.entry(zone).or_default().push(light);
+    }
+    by.into_iter().collect()
+}
+
+/// Leaves out of `scene`'s textures those none of its draws use: a [`part`] keeps the
+/// whole scene's, and drawn on its own would load them all.
+pub fn only_used(scene: &mut Scene) {
+    let all = std::mem::take(&mut scene.textures);
+    let mut new: Vec<Option<u32>> = vec![None; all.len()];
+    for d in &mut scene.draws {
+        let used = [&mut d.texture, &mut d.normal_map];
+        for index in used.into_iter().chain(&mut d.layers) {
+            *index = index.and_then(|i| {
+                let guid = all.get(i as usize)?;
+                Some(*new[i as usize].get_or_insert_with(|| {
+                    scene.textures.push(*guid);
+                    scene.textures.len() as u32 - 1
+                }))
+            });
+        }
+    }
 }
 
 /// What of `scene` stands in `zone`, as a scene of its own to draw: its draws with the

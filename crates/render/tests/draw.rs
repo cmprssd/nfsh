@@ -701,8 +701,8 @@ fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
                 load(guid)
             };
             let detail = || (Vec::new(), Vec::new());
-            let missing = maker.make(7, &own, &[0], load, &[], detail).unwrap();
-            (maker, missing, read)
+            let made = maker.make(7, &own, &[0], load, &[], detail).unwrap();
+            (maker, made, read)
         });
         let mut frames = 0;
         let drawn = loop {
@@ -717,9 +717,10 @@ fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
         };
         assert!(drawn == both, "not as loaded whole");
         assert!(frames >= 4, "32 MiB in {frames} frames");
-        let (back, missing, read) = made.join().unwrap();
+        let (back, made, read) = made.join().unwrap();
         maker = back;
-        assert_eq!((missing, read), (vec![], vec![OWN]));
+        assert_eq!((made.missing, read), (vec![], vec![OWN]));
+        assert!(made.texture_bytes >= 32 << 20 && made.bytes > 0);
         assert_eq!(r.zones().collect::<Vec<_>>(), [0, 7]);
         r.drop_zone(7);
         assert_eq!(r.zones().collect::<Vec<_>>(), [0]);

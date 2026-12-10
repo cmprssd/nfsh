@@ -5267,3 +5267,55 @@ store's drives: ground under all 30 and all 20 points, the longest step 7.9 ms.
   nearest outline.
 - `Streaming`'s drop stops and joins its thread, after the renderer is dropped: a `make` waiting
   for frames would never end otherwise, and the GPU must outlive it.
+
+## 2026-12-10: The zones are drawn as the car drives (decided by Claude, pending review)
+
+Step 2 of "The world streams round the car", its last part, 0.164.0: a free drive in a window
+draws the zones it reaches and drops those behind. As designed above, with these settled on
+the way:
+
+- **A zone bordering the one the car is in counts as 500 m away at most**, however far its
+  outline, and so is held until the car is 250 m out of it. By distance alone the first
+  tick dropped zones the start had drawn, and a zone bordering the car's was left out.
+- **The start's edge parts stay until their zone comes or the last of the start's zones
+  goes**, not by distance, so the first frames look as the start does.
+- **At most 12 zones are held**, patch and drawing together; a full set gives up its farthest
+  for a zone 100 m nearer or more, so that two as far don't take turns. The drive below
+  reached 12 for a third of its way, and held 8 at the least.
+- **The ground layers' detail comes from the start's load**: worked out again on the thread,
+  it held the first zone up 8 s.
+- **The thread is joined when the drive ends**, after the renderer and window are gone: up to
+  the 2 s a zone takes to read.
+
+**Checked** on the HD 630 without a window, by a test run on its own
+(`a_free_drive_draws_the_zones_it_reaches`, ignored by default: it takes 4 GiB): a car set on
+every 100 m along the roads, 2 km from zone 495. Four runs, not on the idle queue:
+
+- 13 zones came, and the start's zone 495 was dropped. In the last place the picture is that
+  of a load made there, less its edge parts: 10,757 of 921,600 pixels differ, by 15 levels
+  of 255 at most, all but a few along one strip where asphalt gives way to the ground.
+- **No frame waits on a read or a whole upload.** At the longest, taking a zone in or dropping
+  it took 0.05 to 0.3 ms, recording a piece 1.8 to 2.3 ms, the driving tick 2.8 to 6.6 ms
+  (no traffic in it).
+- A zone took 0.6 to 2.3 s to read and 0.5 to 1.3 s more to be made.
+- **Each zone's ground detail takes 32 to 59 MiB**, nothing where a zone drawn has the same
+  layers (1 of 13). Sharing the maps one by one would save most of it; not done.
+- The machine had 5.9 GiB free before and never less than 1.5 on the way (one run). The
+  patches alone take up to 522 MiB on the 3 km drive, 371 before: more zones are held, and
+  each has its ground 91 m further.
+- The start looks as before: a drive from zone 495 by day, and by night with a cop, differ
+  in no pixel from the build before.
+
+**Not driven live**: no window is opened unattended.
+
+**What still shows:** a road is drawn by the zone its origin is nearest to, so a bridge seen
+from a zone two borders away has its piers and no deck until that zone comes. A start draws
+it, as an edge part.
+
+**The start's load.** The split by zone cost a drive's shot 0.7 s (20.1 s, 19.4 before). That
+is the 18 edge parts' upload: each takes 41 ms or more however small, 0.6 MiB as long as 10.
+Not won back yet: they should go up together. This build takes 0.7 s more again (20.4 to
+20.7 s, 19.7 to 20.0 before, 4 runs each), all in working out the ground's layers (8.1 s,
+7.4 before), whose code is unchanged. The same sources give the same binary and the same
+time from either folder, so it comes with how this program is compiled; which change brings
+it wasn't found. That stage is over a third of the load and the one to shorten.
