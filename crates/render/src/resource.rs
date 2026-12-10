@@ -303,7 +303,7 @@ impl Image {
     }
 
     /// An empty image for [`Image::record_fill`] to fill: `layers` layers of `mips`.
-    fn for_sampling(
+    pub(crate) fn for_sampling(
         gpu: &Arc<Gpu>,
         format: vk::Format,
         mips: &[Mip],
@@ -469,7 +469,7 @@ pub fn staging_ring(gpu: &Arc<Gpu>, size: u64) -> Result<Option<Arc<Ring>>> {
 
 /// Where each texture's bytes start in a staging half: a multiple of every block size
 /// and of the copy alignment devices prefer.
-const STAGING_ALIGN: u64 = 256;
+pub(crate) const STAGING_ALIGN: u64 = 256;
 
 /// Fills many sampled images through one reused staging buffer in two halves, each
 /// with its own command buffer and fence: textures are copied into one half while the
@@ -545,6 +545,10 @@ impl Uploader {
             });
         }
         Ok(u)
+    }
+
+    pub(crate) fn gpu(&self) -> &Arc<Gpu> {
+        &self.gpu
     }
 
     /// [`Image::sampled`], filled once [`Uploader::finish`] returns: from the ring

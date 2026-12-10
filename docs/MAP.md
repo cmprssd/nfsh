@@ -201,7 +201,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
 - `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
   `place` adds one more model (the car); `zones`, `part`: a scene split by zone (`Scene::zones`, set by `view.rs`'s `in_zones`); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; the helicopter's rotor blurs `Blend`, its slow-motion blades not drawn, `rotor_slow_motion_blur`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row and its flakes, `CAR_PAINT_FLAKES`; zone.wgsl `car_paint`, `flakes`).
-- `src/zone.rs`: draws a `Scene`, a `Part` a zone with its own buffers (`part`, `part_bytes`), what is in none (the cars) first in `parts` and drawn last; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`); the pass after it (`post`).
+- `src/zone.rs`: draws a `Scene`, a `Part` a zone with its own buffers (`part`, `part_bytes`), what is in none (the cars) first in `parts` and drawn last; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`); the pass after it (`post`);
+  zones that come and go: made on a thread (`ZoneMaker::make`), taken in a piece a frame (`advance`, `upload_moves`), dropped (`drop_zone`, `Trash`).
+- `src/pieces.rs`: a coming zone's upload cut into pieces of staging memory (`Pieces`, `Piece`, `PIECE`); `Fill`, what fills buffers and images, at the load or streamed.
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
 - `src/sky.rs`: sky upload and the one-triangle draw.

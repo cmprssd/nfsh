@@ -5,9 +5,12 @@
 //! ([`Scene::zones`]) is drawn as a [`Part`] for each, with what they share once.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ffi::CStr;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use ash::vk;
@@ -19,9 +22,10 @@ use frostbite::texture::{Kind, Texture, bc1_mean};
 use crate::cull::{self, Bounds, Frustum};
 
 use crate::Camera;
-use crate::frame::Inputs;
+use crate::frame::{FRAMES_IN_FLIGHT, Inputs};
 use crate::gpu::{Error, Gpu, Result, lock};
 use crate::lamps::Lamp;
+use crate::pieces::{Fill, Piece, Pieces};
 use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
 use crate::scene::{self, Instance, Lods, Scene, Shading};
 
@@ -416,40 +420,146 @@ pub struct ZoneRenderer {
     /// One per [`Pass`], in its order.
     pipelines: [vk::Pipeline; 6],
     layout: vk::PipelineLayout,
-    set_layout: vk::DescriptorSetLayout,
-    /// The looks' set: one dynamic uniform buffer.
-    look_layout: vk::DescriptorSetLayout,
-    /// The lamps' set: their lights and their grid ([`crate::lamps`]), two storage
-    /// buffers.
-    lamp_layout: vk::DescriptorSetLayout,
-    lamp_set: vk::DescriptorSet,
-    lamp_buffers: Option<[Buffer; 4]>,
+    /// What makes its parts, and the layouts all is drawn with.
+    maker: Maker,
+    lamps: Option<Lamps>,
     /// The pass after the scene ([`ZoneRenderer::post`]): its pipeline, and its set
     /// (the scene's light and depth), with the views it was last written with.
     post_pipeline: vk::Pipeline,
-    post_layout: vk::DescriptorSetLayout,
     post_set: vk::DescriptorSet,
     post_inputs: Mutex<Option<Inputs>>,
-    sampler: vk::Sampler,
     pool: vk::DescriptorPool,
-    /// The grey one first, then each texture that uploaded, then the ground's detail
-    /// layers' diffuse, normal and far detail maps (texture arrays), the grading and
-    /// the fogs' gradients.
-    images: Vec<Image>,
     /// The scene's zones' ([`Scene::zones`]), after one for what is in none (the cars),
     /// whose instances are those that move; that one alone when none is in a zone.
-    parts: Vec<Part>,
+    /// With them those that came since ([`ZoneMaker`]), each with its zone.
+    parts: Vec<(Option<u32>, Part)>,
+    /// The parts' textures, by partition, and ground details, for a [`ZoneMaker`].
+    textures: HashMap<[u8; 16], Weak<Image>>,
+    details: Vec<(Vec<scene::Detail>, Weak<GroundDetail>)>,
+    /// The zones coming, with a [`ZoneMaker`].
+    coming: Option<Coming>,
+    /// The frames recorded so far, and what was last drawn at each, kept until no frame
+    /// in flight reads it.
+    frame: AtomicU64,
+    retired: Vec<(u64, Trash)>,
     /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
     moved: Vec<(usize, Instance)>,
-    /// Where the moving lights start in the lamps buffer, how many there are, and
-    /// those moved since the last upload, by their index among them.
-    moving: (usize, usize),
+    /// The moving lights moved since the last upload, by their index among them.
     moved_lights: Vec<(usize, Lamp)>,
     /// Textures drawn grey, with why.
     pub missing: Vec<(String, String)>,
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
     pub texture_bytes: u64,
     pub texture_upload: Duration,
+}
+
+/// The sets' layouts, shared with the thread that makes the zones that stream.
+struct Layouts {
+    gpu: Arc<Gpu>,
+    sampler: vk::Sampler,
+    /// A draw's images ([`ImageSet`]).
+    set: vk::DescriptorSetLayout,
+    /// The looks' set: one dynamic uniform buffer.
+    look: vk::DescriptorSetLayout,
+    /// The lamps' set ([`Lamps`]).
+    lamp: vk::DescriptorSetLayout,
+    post: vk::DescriptorSetLayout,
+}
+
+impl Drop for Layouts {
+    fn drop(&mut self) {
+        // Destroying a null handle does nothing, so half-made ones are fine.
+        let d = &self.gpu.device;
+        unsafe {
+            for l in [self.set, self.look, self.lamp, self.post] {
+                d.destroy_descriptor_set_layout(l, None);
+            }
+            d.destroy_sampler(self.sampler, None);
+        }
+    }
+}
+
+/// What the lamps' set binds besides the lamps: the times of day's fogs and local light,
+/// their grading and the fogs' gradients.
+struct TimesOfDay {
+    buffers: [Arc<Buffer>; 2],
+    grades: Image,
+    gradients: Image,
+}
+
+/// The zones' lights as one, their grid ([`crate::lamps`]) and their set.
+struct Lamps {
+    gpu: Arc<Gpu>,
+    pool: vk::DescriptorPool,
+    set: vk::DescriptorSet,
+    buffers: [Arc<Buffer>; 2],
+    /// Where the moving lights start in the lamps buffer, and how many there are.
+    moving: (usize, usize),
+    times: Arc<TimesOfDay>,
+}
+
+impl Drop for Lamps {
+    fn drop(&mut self) {
+        unsafe { self.gpu.device.destroy_descriptor_pool(self.pool, None) };
+    }
+}
+
+/// The ground's detail layers' diffuse, normal and far detail maps (texture arrays), and
+/// how they are drawn.
+struct GroundDetail {
+    images: [Arc<Image>; 3],
+    look: DetailLook,
+}
+
+/// What makes parts: the layouts their sets are of, the grey image for what has no
+/// texture, and what its uploads came to.
+struct Maker {
+    layouts: Arc<Layouts>,
+    grey: Option<Arc<Image>>,
+    missing: Vec<(String, String)>,
+    texture_bytes: u64,
+    texture_upload: Duration,
+}
+
+/// The renderer's end of a [`ZoneMaker`].
+struct Coming {
+    pieces: Receiver<Piece<Arrival>>,
+    /// Gives the pieces' staging memory back.
+    back: SyncSender<Buffer>,
+    /// The next piece, and whether a frame has recorded it.
+    next: Option<Piece<Arrival>>,
+    recorded: AtomicBool,
+    /// Those recorded, each with the last frame that may be copying from it.
+    flying: Vec<(u64, Piece<Arrival>)>,
+}
+
+/// A zone whose last piece this is, and the lamps with its own.
+struct Arrival {
+    zone: u32,
+    part: Part,
+    lamps: Lamps,
+}
+
+/// What no frame draws any more: to be dropped off the frame loop's thread, which freeing
+/// a zone would hold up.
+pub struct Trash {
+    _part: Option<Part>,
+    _lamps: Option<Lamps>,
+}
+
+/// Makes zones for a [`ZoneRenderer`] on a thread of its own: their textures and buffers
+/// go up a piece a frame ([`crate::pieces`]), then the zone is drawn.
+pub struct ZoneMaker {
+    maker: Maker,
+    pieces: Pieces<Arrival>,
+    /// The textures of the zones drawn, by partition: a zone takes those that are there.
+    textures: HashMap<[u8; 16], Weak<Image>>,
+    /// The ground details of the zones drawn.
+    details: Vec<(Vec<scene::Detail>, Weak<GroundDetail>)>,
+    /// Each zone's lights, and those that move.
+    lights: Vec<(u32, Vec<frostbite::lights::Light>)>,
+    moving: Vec<frostbite::lights::Light>,
+    times: Arc<TimesOfDay>,
 }
 
 /// What draws one zone of the scene, or what is in none: all that comes and goes with
@@ -471,12 +581,15 @@ struct Part {
     /// Each instance's LODs ([`Scene::lods`]), as many as its boxes.
     lods: Vec<Lods>,
     /// `None` when it draws nothing (Vulkan has no empty buffers to bind).
-    buffers: Option<[Buffer; 10]>,
+    buffers: Option<[Arc<Buffer>; 10]>,
     /// The looks, each at a multiple of [`LOOK_STRIDE`].
-    looks: Option<Buffer>,
+    looks: Option<Arc<Buffer>>,
     /// The ground's map (a texture array), and its size in bytes.
-    map: Image,
+    map: Arc<Image>,
     map_bytes: u64,
+    /// The images its sets bind, shared with the other zones that draw them.
+    images: Vec<Arc<Image>>,
+    detail: Arc<GroundDetail>,
 }
 
 /// What recording a [`scene::Draw`] reads of it, every frame and for every draw in the part,
@@ -512,7 +625,7 @@ impl Drop for Part {
 /// this goes up on its own.
 const UPLOAD_HALF: u64 = 32 << 20;
 
-/// A draw's images, as indices into [`ZoneRenderer`]'s: its colour (binding 0),
+/// A draw's images, as indices into those its part is made with: its colour (binding 0),
 /// asphalt's other layers (bindings 2 to 7) and its normal map (10), grey (a flat
 /// normal) where it has none. Every set also binds the ground's map (8) and detail
 /// layers' diffuse (9), normal (11) and far detail maps (12).
@@ -544,51 +657,17 @@ fn load_order(order: &[usize], count: usize) -> Vec<usize> {
     out
 }
 
-impl ZoneRenderer {
-    /// Uploads `scene` and its textures, each from `load` (by `TextureAsset`
-    /// partition), and the ground's detail layers' textures `detail` (one per
-    /// [`Scene::detail`]) and their far detail maps `far` (one per
-    /// [`crate::scene::far_maps`]), and makes the pipelines for drawing into
-    /// `color_format` (the scene's draws into [`LIGHT_FORMAT`], the pass after them
-    /// into `color_format`). The scene's textures load in the order of their indices in
-    /// `order` (the packs' order, for a disk's sake), then those it leaves out in the
-    /// scene's order. A texture that can't be loaded or sampled is drawn grey, a
-    /// detail layer's left out, and listed in `missing`.
-    pub fn new(
-        gpu: &Arc<Gpu>,
-        scene: &Scene,
-        color_format: vk::Format,
-        mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
-        order: &[usize],
-        detail: Vec<DetailTextures>,
-        far: Vec<frostbite::Result<Loaded>>,
-    ) -> Result<Self> {
+impl Layouts {
+    fn new(gpu: &Arc<Gpu>) -> Result<Self> {
         let d = &gpu.device;
-        // Everything is made into `r`, so whatever was made is destroyed by its Drop
-        // if a later step fails.
+        // As the renderer: whatever was made is destroyed by its Drop on failure.
         let mut r = Self {
             gpu: gpu.clone(),
-            pipelines: [vk::Pipeline::null(); 6],
-            layout: vk::PipelineLayout::null(),
-            set_layout: vk::DescriptorSetLayout::null(),
-            look_layout: vk::DescriptorSetLayout::null(),
-            lamp_layout: vk::DescriptorSetLayout::null(),
-            lamp_set: vk::DescriptorSet::null(),
-            lamp_buffers: None,
-            post_pipeline: vk::Pipeline::null(),
-            post_layout: vk::DescriptorSetLayout::null(),
-            post_set: vk::DescriptorSet::null(),
-            post_inputs: Mutex::new(None),
             sampler: vk::Sampler::null(),
-            pool: vk::DescriptorPool::null(),
-            images: Vec::new(),
-            parts: Vec::new(),
-            moved: Vec::new(),
-            moving: (0, 0),
-            moved_lights: Vec::new(),
-            missing: Vec::new(),
-            texture_bytes: 0,
-            texture_upload: Duration::ZERO,
+            set: vk::DescriptorSetLayout::null(),
+            look: vk::DescriptorSetLayout::null(),
+            lamp: vk::DescriptorSetLayout::null(),
+            post: vk::DescriptorSetLayout::null(),
         };
         let mut sampler = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -630,23 +709,18 @@ impl ZoneRenderer {
             image(11),
             image(12),
         ];
-        r.set_layout = unsafe {
+        r.set = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
                 None,
             )?
         };
-        let ranges = [vk::PushConstantRange {
-            stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-            offset: 0,
-            size: size_of::<Push>() as u32,
-        }];
         let look_bindings = [vk::DescriptorSetLayoutBinding::default()
             .binding(0)
             .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
             .descriptor_count(1)
             .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
-        r.look_layout = unsafe {
+        r.look = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&look_bindings),
                 None,
@@ -674,20 +748,80 @@ impl ZoneRenderer {
             image(2),
             image(4),
         ];
-        r.lamp_layout = unsafe {
+        r.lamp = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&lamp_bindings),
                 None,
             )?
         };
         let post_bindings = [image(0), image(1)];
-        r.post_layout = unsafe {
+        r.post = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&post_bindings),
                 None,
             )?
         };
-        let set_layouts = [r.set_layout, r.look_layout, r.lamp_layout, r.post_layout];
+        Ok(r)
+    }
+}
+
+impl ZoneRenderer {
+    /// Uploads `scene` and its textures, each from `load` (by `TextureAsset`
+    /// partition), and the ground's detail layers' textures `detail` (one per
+    /// [`Scene::detail`]) and their far detail maps `far` (one per
+    /// [`crate::scene::far_maps`]), and makes the pipelines for drawing into
+    /// `color_format` (the scene's draws into [`LIGHT_FORMAT`], the pass after them
+    /// into `color_format`). The scene's textures load in the order of their indices in
+    /// `order` (the packs' order, for a disk's sake), then those it leaves out in the
+    /// scene's order. A texture that can't be loaded or sampled is drawn grey, a
+    /// detail layer's left out, and listed in `missing`.
+    pub fn new(
+        gpu: &Arc<Gpu>,
+        scene: &Scene,
+        color_format: vk::Format,
+        mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+        order: &[usize],
+        detail: Vec<DetailTextures>,
+        far: Vec<frostbite::Result<Loaded>>,
+    ) -> Result<Self> {
+        let d = &gpu.device;
+        // Everything is made into `r`, so whatever was made is destroyed by its Drop
+        // if a later step fails.
+        let mut r = Self {
+            gpu: gpu.clone(),
+            pipelines: [vk::Pipeline::null(); 6],
+            layout: vk::PipelineLayout::null(),
+            maker: Maker {
+                layouts: Arc::new(Layouts::new(gpu)?),
+                grey: None,
+                missing: Vec::new(),
+                texture_bytes: 0,
+                texture_upload: Duration::ZERO,
+            },
+            lamps: None,
+            post_pipeline: vk::Pipeline::null(),
+            post_set: vk::DescriptorSet::null(),
+            post_inputs: Mutex::new(None),
+            pool: vk::DescriptorPool::null(),
+            parts: Vec::new(),
+            textures: HashMap::new(),
+            details: Vec::new(),
+            coming: None,
+            frame: AtomicU64::new(0),
+            retired: Vec::new(),
+            moved: Vec::new(),
+            moved_lights: Vec::new(),
+            missing: Vec::new(),
+            texture_bytes: 0,
+            texture_upload: Duration::ZERO,
+        };
+        let ranges = [vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+            offset: 0,
+            size: size_of::<Push>() as u32,
+        }];
+        let l = r.maker.layouts.clone();
+        let set_layouts = [l.set, l.look, l.lamp, l.post];
         r.layout = unsafe {
             d.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -723,95 +857,62 @@ impl ZoneRenderer {
             &[grey],
             &[128, 128, 128, 255],
         )?;
-        r.images.push(grey);
+        r.maker.grey = Some(Arc::new(grey));
         // Declared after `r`, so dropped first on failure: it waits for its copies
         // before their images go.
         let mut uploader = Uploader::new(gpu, UPLOAD_HALF)?;
         // The ground's detail first: read first, it would otherwise hold the start of
         // the staging ring (`Bytes::Staged`) while the scene's textures go up.
-        let ([ground, ground_normals, ground_far], detail_look) =
-            r.upload_detail(&mut uploader, scene, detail, far)?;
-        // Each of the scene's textures' image; the grey one for those that failed.
-        // Loaded in `order`, they are numbered and listed in the scene's: the draws are
-        // sorted by their images, and the order of draws that tie in depth shows.
-        let mut uploaded: Vec<Option<_>> = scene.textures.iter().map(|_| None).collect();
-        for i in load_order(order, scene.textures.len()) {
-            uploaded[i] = Some(r.upload(&mut uploader, load(&scene.textures[i])));
-        }
-        let mut texture_images = Vec::with_capacity(uploaded.len());
-        for (guid, upload) in scene.textures.iter().zip(uploaded) {
-            match upload {
-                Some(Ok(image)) => {
-                    texture_images.push(r.images.len());
-                    r.images.push(image);
-                }
-                Some(Err((name, why))) => {
-                    let name = name.unwrap_or_else(|| hex(guid));
-                    r.missing.push((name, why));
-                    texture_images.push(0);
-                }
-                None => texture_images.push(0),
-            }
-        }
-        let ground_image = r.images.len();
-        r.images.push(ground);
-        r.images.push(ground_normals);
-        r.images.push(ground_far);
+        let detail =
+            Arc::new((r.maker).upload_detail(&mut uploader, &scene.detail, detail, far)?);
+        let maker = &mut r.maker;
+        let textures = maker.textures(
+            &mut uploader,
+            &scene.textures,
+            order,
+            &mut r.textures,
+            &mut load,
+        );
+        (r.details).push((scene.detail.clone(), Arc::downgrade(&detail)));
         // Each part's own copy of its share of the scene, made on a thread one ahead of
         // the upload, goes once it is uploaded.
         std::thread::scope(|s| -> Result<()> {
             let (made, parts) = std::sync::mpsc::sync_channel(0);
             s.spawn(move || {
                 if scene.zones.is_empty() {
-                    let _ = made.send(Cow::Borrowed(scene));
+                    let _ = made.send((None, Cow::Borrowed(scene)));
                     return;
                 }
                 let zones = scene::zones(scene).into_iter().map(Some);
                 for zone in std::iter::once(None).chain(zones) {
                     // The upload failed: no more are wanted.
-                    if made.send(Cow::Owned(scene::part(scene, zone))).is_err() {
+                    if made
+                        .send((zone, Cow::Owned(scene::part(scene, zone))))
+                        .is_err()
+                    {
                         return;
                     }
                 }
             });
-            for own in parts {
-                let map = r.upload_ground_map(&mut uploader, own.ground_map.as_ref())?;
-                let part = r.part(&own, map, &texture_images, ground_image, &detail_look)?;
-                r.parts.push(part);
+            for (zone, own) in parts {
+                let part = (r.maker).part(&mut uploader, &own, &textures, detail.clone())?;
+                r.parts.push((zone, part));
             }
             Ok(())
         })?;
         let start = Instant::now();
         uploader.finish()?;
-        r.texture_upload += start.elapsed();
+        r.maker.texture_upload += start.elapsed();
 
-        let sizes = [
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::SAMPLED_IMAGE,
-                // The grading's and the fogs' gradients, and the scene's light and
-                // depth for the pass after.
-                descriptor_count: 4,
-            },
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::STORAGE_BUFFER,
-                descriptor_count: 4,
-            },
-        ];
-        r.pool = unsafe {
-            d.create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(2)
-                    .pool_sizes(&sizes),
-                None,
-            )?
-        };
+        // The scene's light and depth for the pass after.
+        let sizes = [vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::SAMPLED_IMAGE,
+            descriptor_count: 2,
+        }];
+        (r.pool, r.post_set) = set_of(gpu, l.post, &sizes)?;
 
         // The lamps: always a set, with one dark light where the zone has none; and
         // the times' fogs beside them, with no fog where there are none.
-        let (mut lamps, mut grid) = crate::lamps::grid(&scene.lights);
-        crate::lamps::with_moving(&mut lamps, &mut grid, &scene.moving_lights);
-        let n = scene.moving_lights.len().min(crate::lamps::MOST_MOVING);
-        r.moving = (lamps.len() - n, n);
         let mut fogs = if scene.fogs.is_empty() {
             vec![crate::fog::Fog::NONE]
         } else {
@@ -824,11 +925,11 @@ impl ZoneRenderer {
                 let guid = scene.fog_gradients.get(i).copied().flatten()?;
                 fogs[i].sky[2].gt(&0.0).then_some(())?;
                 load(&guid)
-                    .map_err(|e| r.missing.push(("fog gradient".into(), e.0)))
+                    .map_err(|e| r.maker.missing.push(("fog gradient".into(), e.0)))
                     .ok()
             })
             .collect();
-        let (gradients, made) = crate::fog::gradients(gpu, &loaded, &mut r.missing)?;
+        let (gradients, made) = crate::fog::gradients(gpu, &loaded, &mut r.maker.missing)?;
         for (fog, made) in fogs.iter_mut().zip(made) {
             if !made {
                 fog.sky[2] = 0.0;
@@ -841,65 +942,333 @@ impl ZoneRenderer {
             &scene.local_light
         };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
-        let buffers = [
-            Buffer::upload(gpu, usage, bytemuck::cast_slice(&lamps))?,
-            Buffer::upload(gpu, usage, bytemuck::cast_slice(&grid))?,
-            Buffer::upload(gpu, usage, bytemuck::cast_slice(&fogs))?,
-            Buffer::upload(gpu, usage, bytemuck::cast_slice(local))?,
-        ];
-        let layouts = [r.lamp_layout, r.post_layout];
-        [r.lamp_set, r.post_set] = unsafe {
-            let sets = d.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(r.pool)
-                    .set_layouts(&layouts),
-            )?;
-            [sets[0], sets[1]]
+        let buffers = Buffer::upload_all(
+            gpu,
+            [
+                (usage, bytemuck::cast_slice(&fogs)),
+                (usage, bytemuck::cast_slice(local)),
+            ],
+        )?;
+        let times = TimesOfDay {
+            buffers: buffers.map(Arc::new),
+            grades: crate::grade::image(gpu, &scene.grades)?,
+            gradients,
         };
-        for (binding, b) in [0, 1, 3, 5].into_iter().zip(&buffers) {
+        let lit = crate::lamps::grid(&scene.lights);
+        let lamps = Lamps::new(&l, lit, &scene.moving_lights, Arc::new(times), |data| {
+            Ok(Buffer::upload_all(gpu, data)?.map(Arc::new))
+        })?;
+        r.lamps = Some(lamps);
+        r.missing = std::mem::take(&mut r.maker.missing);
+        (r.texture_bytes, r.texture_upload) = (r.maker.texture_bytes, r.maker.texture_upload);
+        Ok(r)
+    }
+
+    /// What makes zones to draw beside `scene`'s, on a thread of its own, each then taken
+    /// in by [`Self::advance`]. `lights` are `scene`'s, by the zone they go with
+    /// ([`Scene::zones`]). One maker a renderer: a second takes the first's place.
+    pub fn zone_maker(
+        &mut self,
+        scene: &Scene,
+        lights: Vec<(u32, Vec<frostbite::lights::Light>)>,
+    ) -> Result<ZoneMaker> {
+        let lamps = (self.lamps.as_ref()).ok_or_else(|| Error("no lamps".into()))?;
+        // One piece waits while the last is in flight; the thread fills the next.
+        let (send, pieces) = sync_channel(1);
+        let (back, returned) = sync_channel(crate::pieces::STAGINGS);
+        self.coming = Some(Coming {
+            pieces,
+            back,
+            next: None,
+            recorded: AtomicBool::new(false),
+            flying: Vec::new(),
+        });
+        Ok(ZoneMaker {
+            maker: Maker {
+                layouts: self.maker.layouts.clone(),
+                grey: self.maker.grey.clone(),
+                missing: Vec::new(),
+                texture_bytes: 0,
+                texture_upload: Duration::ZERO,
+            },
+            pieces: Pieces::new(&self.gpu, send, returned),
+            textures: self.textures.clone(),
+            details: self.details.clone(),
+            lights,
+            moving: scene.moving_lights.clone(),
+            times: lamps.times.clone(),
+        })
+    }
+
+    /// Goes on with the zone that is coming, once a frame before it is recorded: the next
+    /// piece is taken for [`Self::upload_moves`] to record, and a zone whose last was
+    /// recorded is drawn from this frame on. Never waits. The zone that came, if one did,
+    /// and what no frame in flight reads any more, to be dropped on another thread.
+    pub fn advance(&mut self) -> (Option<u32>, Vec<Trash>) {
+        let frame = *self.frame.get_mut();
+        let mut came = None;
+        if let Some(c) = &mut self.coming {
+            if *c.recorded.get_mut()
+                && let Some(mut piece) = c.next.take()
+            {
+                *c.recorded.get_mut() = false;
+                if let Some(Arrival { zone, part, lamps }) = piece.done.take() {
+                    self.parts.push((Some(zone), part));
+                    let before = self.lamps.replace(lamps);
+                    self.retired.push((frame, Trash::of(None, before)));
+                    came = Some(zone);
+                }
+                c.flying.push((frame, piece));
+            }
+            while let Some(i) = c.flying.iter().position(|(at, _)| done(*at, frame)) {
+                // The maker is gone: its memory goes here.
+                let _ = c.back.try_send(c.flying.swap_remove(i).1.into_staging());
+            }
+            if c.next.is_none() {
+                c.next = c.pieces.try_recv().ok();
+            }
+        }
+        let mut trash = Vec::new();
+        while let Some(i) = self.retired.iter().position(|(at, _)| done(*at, frame)) {
+            trash.push(self.retired.swap_remove(i).1);
+        }
+        (came, trash)
+    }
+
+    /// Draws the zone `zone` no more ([`Scene::zones`], or one that came): its memory
+    /// comes back from [`Self::advance`] once no frame in flight reads it. Its lights go
+    /// with the next zone's coming, which makes their grid again.
+    pub fn drop_zone(&mut self, zone: u32) {
+        let frame = *self.frame.get_mut();
+        while let Some(i) = self.parts.iter().position(|(z, _)| *z == Some(zone)) {
+            let (_, part) = self.parts.remove(i);
+            self.retired.push((frame, Trash::of(Some(part), None)));
+        }
+    }
+
+    /// The zones drawn, in the order they are.
+    pub fn zones(&self) -> impl Iterator<Item = u32> {
+        self.parts.iter().filter_map(|(z, _)| *z)
+    }
+}
+
+/// Whether no frame in flight reads what the `at`th was the last to, the `frame`th being
+/// the last recorded: it waited for the one [`FRAMES_IN_FLIGHT`] before it to be done.
+fn done(at: u64, frame: u64) -> bool {
+    frame >= at + FRAMES_IN_FLIGHT as u64
+}
+
+/// A descriptor set of `layout` and the pool of `sizes` it is alone in.
+fn set_of(
+    gpu: &Gpu,
+    layout: vk::DescriptorSetLayout,
+    sizes: &[vk::DescriptorPoolSize],
+) -> Result<(vk::DescriptorPool, vk::DescriptorSet)> {
+    let d = &gpu.device;
+    let info = vk::DescriptorPoolCreateInfo::default()
+        .max_sets(1)
+        .pool_sizes(sizes);
+    let layouts = [layout];
+    unsafe {
+        let pool = d.create_descriptor_pool(&info, None)?;
+        let info = vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(pool)
+            .set_layouts(&layouts);
+        match d.allocate_descriptor_sets(&info) {
+            Ok(sets) => Ok((pool, sets[0])),
+            Err(e) => {
+                d.destroy_descriptor_pool(pool, None);
+                Err(e.into())
+            }
+        }
+    }
+}
+
+impl Trash {
+    fn of(part: Option<Part>, lamps: Option<Lamps>) -> Self {
+        Self {
+            _part: part,
+            _lamps: lamps,
+        }
+    }
+}
+
+impl Lamps {
+    /// The lights `lit` ([`crate::lamps::grid`]) and those that move after them, their
+    /// buffers made by `upload`, with what `times` binds beside them.
+    fn new(
+        layouts: &Layouts,
+        (mut lamps, mut grid): (Vec<Lamp>, Vec<u32>),
+        moving: &[frostbite::lights::Light],
+        times: Arc<TimesOfDay>,
+        upload: impl FnOnce([(vk::BufferUsageFlags, &[u8]); 2]) -> Result<[Arc<Buffer>; 2]>,
+    ) -> Result<Self> {
+        let (gpu, d) = (&layouts.gpu, &layouts.gpu.device);
+        crate::lamps::with_moving(&mut lamps, &mut grid, moving);
+        let n = moving.len().min(crate::lamps::MOST_MOVING);
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let buffers = upload([
+            (usage, bytemuck::cast_slice(&lamps)),
+            (usage, bytemuck::cast_slice(&grid)),
+        ])?;
+        let size = |ty, count| vk::DescriptorPoolSize {
+            ty,
+            descriptor_count: count,
+        };
+        let sizes = [
+            size(vk::DescriptorType::SAMPLED_IMAGE, 2),
+            size(vk::DescriptorType::STORAGE_BUFFER, 4),
+        ];
+        let (pool, set) = set_of(gpu, layouts.lamp, &sizes)?;
+        for (binding, b) in [0, 1, 3, 5]
+            .into_iter()
+            .zip(buffers.iter().chain(&times.buffers))
+        {
             let info = [vk::DescriptorBufferInfo::default()
                 .buffer(b.buffer)
                 .offset(0)
                 .range(vk::WHOLE_SIZE)];
             let write = vk::WriteDescriptorSet::default()
-                .dst_set(r.lamp_set)
+                .dst_set(set)
                 .dst_binding(binding)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
-        r.lamp_buffers = Some(buffers);
         // The grading's LUTs and the fogs' gradients, beside the lamps.
-        r.images.push(crate::grade::image(gpu, &scene.grades)?);
-        r.images.push(gradients);
-        let n = r.images.len();
-        for (binding, image) in [(2, n - 2), (4, n - 1)] {
+        for (binding, image) in [(2, &times.grades), (4, &times.gradients)] {
             let info = [vk::DescriptorImageInfo::default()
-                .image_view(r.images[image].view)
+                .image_view(image.view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let write = vk::WriteDescriptorSet::default()
-                .dst_set(r.lamp_set)
+                .dst_set(set)
                 .dst_binding(binding)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
-        Ok(r)
+        Ok(Self {
+            gpu: gpu.clone(),
+            pool,
+            set,
+            buffers,
+            moving: (lamps.len() - n, n),
+            times,
+        })
+    }
+}
+
+impl ZoneMaker {
+    /// Makes `scene`, a zone's alone, to be drawn as `zone` once the frame loop has taken
+    /// all of it in, beside the zones `held` (the others' lights go out). `load` reads a
+    /// texture no zone drawn has, in `order` first as for [`ZoneRenderer::new`]; `detail`
+    /// the ground detail's ([`Scene::detail`], [`crate::scene::far_maps`]), if none drawn
+    /// has the same. What was drawn grey is returned. Waits for the frames to take its
+    /// pieces; on failure the zone never comes, and another may be made.
+    pub fn make(
+        &mut self,
+        zone: u32,
+        scene: &Scene,
+        held: &[u32],
+        load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+        order: &[usize],
+        detail: impl FnOnce() -> (Vec<DetailTextures>, Vec<frostbite::Result<Loaded>>),
+    ) -> Result<Vec<(String, String)>> {
+        let made = self.arrival(zone, scene, held, load, order, detail);
+        match made.and_then(|a| self.pieces.finish(a)) {
+            Ok(()) => Ok(std::mem::take(&mut self.maker.missing)),
+            Err(e) => {
+                self.pieces.abandon();
+                self.maker.missing.clear();
+                Err(e)
+            }
+        }
     }
 
-    /// Uploads what draws `scene`, a share of the renderer's: its ground map `map`
-    /// already (with its look and bytes, [`Self::upload_ground_map`]), its textures'
-    /// images `texture_images` by their index in [`Scene::textures`], the ground
-    /// detail's three from `ground_image` on, drawn as `detail_look` has it.
-    fn part(
-        &self,
+    fn arrival(
+        &mut self,
+        zone: u32,
         scene: &Scene,
-        (map, map_look, map_bytes): (Image, [f32; 4], u64),
-        texture_images: &[usize],
-        ground_image: usize,
-        detail_look: &DetailLook,
+        held: &[u32],
+        load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+        order: &[usize],
+        detail: impl FnOnce() -> (Vec<DetailTextures>, Vec<frostbite::Result<Loaded>>),
+    ) -> Result<Arrival> {
+        self.textures.retain(|_, t| t.strong_count() > 0);
+        self.details.retain(|(_, d)| d.strong_count() > 0);
+        let (maker, fill) = (&mut self.maker, &mut self.pieces);
+        let same = (self.details.iter()).find(|(layers, _)| *layers == scene.detail);
+        let ground = match same.and_then(|(_, d)| d.upgrade()) {
+            Some(d) => d,
+            None => {
+                let (textures, far) = detail();
+                let made = maker.upload_detail(fill, &scene.detail, textures, far)?;
+                let made = Arc::new(made);
+                (self.details).push((scene.detail.clone(), Arc::downgrade(&made)));
+                made
+            }
+        };
+        let textures = maker.textures(fill, &scene.textures, order, &mut self.textures, load);
+        let part = maker.part(fill, scene, &textures, ground)?;
+        self.lights.retain(|(z, _)| *z != zone && held.contains(z));
+        self.lights.push((zone, scene.lights.clone()));
+        let all: Vec<_> = (self.lights.iter().flat_map(|(_, l)| l)).copied().collect();
+        let lit = crate::lamps::grid(&all);
+        let times = self.times.clone();
+        let lamps = Lamps::new(&maker.layouts, lit, &self.moving, times, |data| {
+            fill.buffers(data)
+        })?;
+        Ok(Arrival { zone, part, lamps })
+    }
+}
+
+impl Maker {
+    /// The image of each of `guids`: the one in `have`, or `load`ed and uploaded, those in
+    /// `order` first, and added there; none for those that failed, listed in `missing`.
+    fn textures(
+        &mut self,
+        fill: &mut impl Fill,
+        guids: &[[u8; 16]],
+        order: &[usize],
+        have: &mut HashMap<[u8; 16], Weak<Image>>,
+        mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+    ) -> Vec<Option<Arc<Image>>> {
+        let mut images: Vec<Option<Arc<Image>>> = vec![None; guids.len()];
+        let mut failed = Vec::new();
+        for i in load_order(order, guids.len()) {
+            let guid = &guids[i];
+            images[i] = have.get(guid).and_then(Weak::upgrade);
+            if images[i].is_some() {
+                continue;
+            }
+            match self.upload(fill, load(guid)) {
+                Ok(image) => {
+                    have.insert(*guid, Arc::downgrade(&image));
+                    images[i] = Some(image);
+                }
+                Err((name, why)) => failed.push((i, name.unwrap_or_else(|| hex(guid)), why)),
+            }
+        }
+        // Listed in the scene's order.
+        failed.sort_by_key(|f| f.0);
+        (self.missing).extend(failed.into_iter().map(|(_, name, why)| (name, why)));
+        images
+    }
+
+    /// What draws `scene`, a share of the renderer's, filled by `fill`: its textures'
+    /// images `textures` by their index in [`Scene::textures`] (grey for none), over the
+    /// ground's `detail`.
+    fn part(
+        &mut self,
+        fill: &mut impl Fill,
+        scene: &Scene,
+        textures: &[Option<Arc<Image>>],
+        detail: Arc<GroundDetail>,
     ) -> Result<Part> {
-        let (gpu, d) = (&self.gpu, &self.gpu.device);
+        let (map, map_look, map_bytes) = self.upload_ground_map(fill, scene.ground_map.as_ref())?;
+        let layouts = self.layouts.clone();
+        let (gpu, d) = (&layouts.gpu, &layouts.gpu.device);
+        let grey = (self.grey.as_ref()).ok_or_else(|| Error("no grey image".into()))?;
         let mut lods = scene.lods.clone();
         lods.resize(scene.instances.len(), Lods::ONE);
         // As the renderer: whatever was made is destroyed by its Drop on failure.
@@ -916,31 +1285,32 @@ impl ZoneRenderer {
             looks: None,
             map,
             map_bytes,
+            images: Vec::new(),
+            detail,
         };
         if scene.draws.is_empty() {
             return Ok(part);
         }
         let vertex = vk::BufferUsageFlags::VERTEX_BUFFER;
         let index = vk::BufferUsageFlags::INDEX_BUFFER;
-        part.buffers = Some(Buffer::upload_all(
-            gpu,
-            [
-                (vertex, bytemuck::cast_slice(&scene.positions)),
-                (vertex, bytemuck::cast_slice(&scene.instances)),
-                (vertex, bytemuck::cast_slice(&scene.uvs)),
-                (vertex, bytemuck::cast_slice(&scene.colours)),
-                (vertex, bytemuck::cast_slice(&scene.uvs2)),
-                (vertex, bytemuck::cast_slice(&scene.colours2)),
-                (vertex, bytemuck::cast_slice(&scene.uvs3)),
-                (vertex, bytemuck::cast_slice(&scene.normals)),
-                (vertex, bytemuck::cast_slice(&scene.tangents)),
-                (index, bytemuck::cast_slice(&scene.indices)),
-            ],
-        )?);
+        part.buffers = Some(fill.buffers([
+            (vertex, bytemuck::cast_slice(&scene.positions)),
+            (vertex, bytemuck::cast_slice(&scene.instances)),
+            (vertex, bytemuck::cast_slice(&scene.uvs)),
+            (vertex, bytemuck::cast_slice(&scene.colours)),
+            (vertex, bytemuck::cast_slice(&scene.uvs2)),
+            (vertex, bytemuck::cast_slice(&scene.colours2)),
+            (vertex, bytemuck::cast_slice(&scene.uvs3)),
+            (vertex, bytemuck::cast_slice(&scene.normals)),
+            (vertex, bytemuck::cast_slice(&scene.tangents)),
+            (index, bytemuck::cast_slice(&scene.indices)),
+        ])?);
 
         let image_of = |t: Option<u32>| {
-            t.and_then(|t| texture_images.get(t as usize).copied())
-                .unwrap_or(0)
+            // Numbered as the scene has them, after the grey one: the draws are sorted
+            // by their images, and the order of draws that tie in depth shows.
+            t.filter(|&t| matches!(textures.get(t as usize), Some(Some(_))))
+                .map_or(0, |t| t as usize + 1)
         };
         let image_sets: Vec<ImageSet> = scene
             .draws
@@ -982,22 +1352,30 @@ impl ZoneRenderer {
                 None,
             )?
         };
-        let layouts = vec![self.set_layout; distinct.len()];
+        let set_layouts = vec![layouts.set; distinct.len()];
         part.sets = unsafe {
             d.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(part.pool)
-                    .set_layouts(&layouts),
+                    .set_layouts(&set_layouts),
             )?
         };
+        let image = |i: usize| match i.checked_sub(1).and_then(|t| textures.get(t)) {
+            Some(Some(image)) => image,
+            _ => grey,
+        };
+        let mut used: Vec<usize> = distinct.iter().flatten().copied().collect();
+        used.sort_unstable();
+        used.dedup();
+        part.images = used.into_iter().map(|i| image(i).clone()).collect();
         for (set, images) in part.sets.iter().zip(&distinct) {
             let shared = [
                 (8, &part.map),
-                (9, &self.images[ground_image]),
-                (11, &self.images[ground_image + 1]),
-                (12, &self.images[ground_image + 2]),
+                (9, &part.detail.images[0]),
+                (11, &part.detail.images[1]),
+                (12, &part.detail.images[2]),
             ];
-            let own = images.iter().map(|&i| &self.images[i]);
+            let own = images.iter().map(|&i| image(i));
             for (binding, image) in SET_BINDINGS.into_iter().zip(own).chain(shared) {
                 let info = [vk::DescriptorImageInfo::default()
                     .image_view(image.view)
@@ -1023,7 +1401,7 @@ impl ZoneRenderer {
                 // The ground, and asphalt where it gives way to it, draw its detail.
                 let edge = matches!(draw.shading, Shading::Asphalt(a) if a.edge.is_some());
                 if draw.shading == Shading::Ground || edge {
-                    (look.scale, look.inverse_mean, look.far, look.far_channel) = *detail_look;
+                    (look.scale, look.inverse_mean, look.far, look.far_channel) = part.detail.look;
                 }
                 if edge {
                     look.ground_map = map_look;
@@ -1056,13 +1434,13 @@ impl ZoneRenderer {
         for (look, at) in looks.iter().zip(bytes.chunks_mut(LOOK_STRIDE)) {
             at[..size_of::<Look>()].copy_from_slice(bytemuck::bytes_of(look));
         }
-        let buffer = Buffer::upload(gpu, vk::BufferUsageFlags::UNIFORM_BUFFER, &bytes)?;
-        let layouts = [self.look_layout];
+        let [buffer] = fill.buffers([(vk::BufferUsageFlags::UNIFORM_BUFFER, &bytes)])?;
+        let set_layouts = [layouts.look];
         part.look_set = unsafe {
             d.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(part.pool)
-                    .set_layouts(&layouts),
+                    .set_layouts(&set_layouts),
             )?[0]
         };
         let info = [vk::DescriptorBufferInfo::default()
@@ -1079,15 +1457,9 @@ impl ZoneRenderer {
         Ok(part)
     }
 
-    /// What each part takes in the GPU's memory, in bytes, without the textures they
-    /// share: first what is in no zone, then each of [`scene::zones`].
-    pub fn part_bytes(&self) -> Vec<u64> {
-        self.parts.iter().map(Part::bytes).collect()
-    }
-
     /// The Vulkan format `texture` is sampled in, if this device can filter it.
     fn sampled_format(&self, texture: &Texture) -> std::result::Result<vk::Format, String> {
-        sampled_format(&self.gpu, texture)
+        sampled_format(&self.layouts.gpu, texture)
     }
 
     /// Uploads the ground's detail layers' diffuse maps as one array and their normal
@@ -1099,14 +1471,13 @@ impl ZoneRenderer {
     /// one; each is listed in `missing`.
     fn upload_detail(
         &mut self,
-        uploader: &mut Uploader,
-        scene: &Scene,
+        uploader: &mut impl Fill,
+        layers: &[scene::Detail],
         detail: Vec<DetailTextures>,
         far: Vec<frostbite::Result<Loaded>>,
-    ) -> Result<([Image; 3], DetailLook)> {
+    ) -> Result<GroundDetail> {
         let mut look: DetailLook = ([[0.0; 4]; 2], [[0.0; 4]; 8], [[0.0; 4]; 8], [[0.0; 4]; 8]);
-        let (diffuse, normals): (Vec<_>, Vec<_>) = scene
-            .detail
+        let (diffuse, normals): (Vec<_>, Vec<_>) = layers
             .iter()
             .zip(detail)
             .take(8)
@@ -1129,13 +1500,13 @@ impl ZoneRenderer {
                 .map(|(n, &drawn)| n.filter(|_| drawn)),
             |_, _, _| Ok(()),
         )?;
-        let maps = crate::scene::far_maps(&scene.detail);
+        let maps = crate::scene::far_maps(layers);
         let (far, far_drawn) = self.upload_layers(
             uploader,
             maps.iter().cloned().zip(far).map(Some),
             |_, _, _| Ok(()),
         )?;
-        for (slot, (d, mean)) in scene.detail.iter().zip(means).enumerate() {
+        for (slot, (d, mean)) in layers.iter().zip(means).enumerate() {
             if let Some(mean) = mean.filter(|_| drawn[slot]) {
                 look.0[slot / 4][slot % 4] = d.scale;
                 let [r, g, b] = mean.map(|m| 1.0 / m.max(1e-3));
@@ -1154,7 +1525,10 @@ impl ZoneRenderer {
                 }
             }
         }
-        Ok(([diffuse, normals, far], look))
+        Ok(GroundDetail {
+            images: [diffuse, normals, far],
+            look,
+        })
     }
 
     /// Uploads `slots` as one texture array, a layer per slot, each checked by
@@ -1163,10 +1537,10 @@ impl ZoneRenderer {
     /// or one that fails (listed in `missing`), is zeros. With none, one grey layer.
     fn upload_layers(
         &mut self,
-        uploader: &mut Uploader,
+        uploader: &mut impl Fill,
         slots: impl Iterator<Item = Option<(String, frostbite::Result<Loaded>)>>,
         mut check: impl FnMut(usize, &Texture, &[u8]) -> std::result::Result<(), String>,
-    ) -> Result<(Image, Vec<bool>)> {
+    ) -> Result<(Arc<Image>, Vec<bool>)> {
         // The first usable layer's format, mips and size; then every slot's bytes.
         let mut like: Option<(vk::Format, Vec<Mip>, usize)> = None;
         let mut layers: Vec<Option<Bytes>> = Vec::new();
@@ -1203,7 +1577,7 @@ impl ZoneRenderer {
                 height: 1,
             }];
             let data = [128, 128, 128, 255];
-            let image = uploader.sampled_array(vk::Format::R8G8B8A8_UNORM, &grey, (1, 4), &data)?;
+            let image = uploader.array(vk::Format::R8G8B8A8_UNORM, &grey, (1, 4), &data)?;
             return Ok((image, uploaded));
         };
         let mut data = Vec::with_capacity(size * layers.len());
@@ -1215,7 +1589,7 @@ impl ZoneRenderer {
         }
         let count = (data.len() / size) as u32;
         let start = Instant::now();
-        let image = uploader.sampled_array(format, &mips, (count, size as u64), &data)?;
+        let image = uploader.array(format, &mips, (count, size as u64), &data)?;
         self.texture_upload += start.elapsed();
         self.texture_bytes += data.len() as u64;
         Ok((image, uploaded))
@@ -1226,9 +1600,9 @@ impl ZoneRenderer {
     /// over its size; and its bytes. Without a map, one grey texel without weights or a normal.
     fn upload_ground_map(
         &mut self,
-        uploader: &mut Uploader,
+        uploader: &mut impl Fill,
         map: Option<&GroundMap>,
-    ) -> Result<(Image, [f32; 4], u64)> {
+    ) -> Result<(Arc<Image>, [f32; 4], u64)> {
         let format = vk::Format::R8G8B8A8_UNORM;
         let Some(m) = map.filter(|m| m.width > 0 && m.height > 0) else {
             let one = [Mip {
@@ -1238,7 +1612,7 @@ impl ZoneRenderer {
             }];
             let data = [128, 128, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
             return Ok((
-                uploader.sampled_array(format, &one, (4, 4), &data)?,
+                uploader.array(format, &one, (4, 4), &data)?,
                 [0.0; 4],
                 data.len() as u64,
             ));
@@ -1258,7 +1632,7 @@ impl ZoneRenderer {
             width: m.width as u32,
             height: m.height as u32,
         }];
-        let image = uploader.sampled_array(format, &mip, (4, texels as u64 * 4), &data)?;
+        let image = uploader.array(format, &mip, (4, texels as u64 * 4), &data)?;
         let bytes = data.len() as u64;
         self.texture_bytes += bytes;
         let size = [m.width, m.height].map(|n| n as f32 * m.texel);
@@ -1269,9 +1643,9 @@ impl ZoneRenderer {
     /// Uploads one loaded texture; on failure, its name if known and why.
     fn upload(
         &mut self,
-        uploader: &mut Uploader,
+        uploader: &mut impl Fill,
         loaded: frostbite::Result<Loaded>,
-    ) -> std::result::Result<Image, (Option<String>, String)> {
+    ) -> std::result::Result<Arc<Image>, (Option<String>, String)> {
         let (name, mut texture, mut data) = loaded.map_err(|e| (None, e.0))?;
         let fail = |why: String| (Some(name.clone()), why);
         // An array draws as its first layer: the paint's flakes, of which every car
@@ -1285,21 +1659,32 @@ impl ZoneRenderer {
         let mips = mips(&texture, data.len()).map_err(fail)?;
         let (start, bytes) = (Instant::now(), data.len() as u64);
         let image = uploader
-            .sampled(format, &mips, data)
+            .texture(format, &mips, data)
             .map_err(|e| fail(e.0))?;
         self.texture_upload += start.elapsed();
         self.texture_bytes += bytes;
         Ok(image)
     }
+}
 
-    /// Records the zone's draws, inside rendering begun at `extent`.
+impl ZoneRenderer {
+    /// What each part takes in the GPU's memory, in bytes, without the textures they
+    /// share: first what is in no zone, then each of [`scene::zones`].
+    pub fn part_bytes(&self) -> Vec<u64> {
+        self.parts.iter().map(|(_, p)| p.bytes()).collect()
+    }
+
     /// Moves instance `i` (a car) to `instance`, its box `local` in its own space
     /// ([`cull::local_bounds`]): culled there from the next frame, and drawn there
     /// once [`Self::take_moves`] and [`Self::upload_moves`] have recorded the change.
     /// One past the scene's instances is passed over, as is one in a zone
     /// ([`Scene::zones`]): zones' stay put.
     pub fn move_instance(&mut self, i: usize, instance: Instance, local: &Bounds) {
-        let Some(b) = self.parts.first_mut().and_then(|p| p.bounds.get_mut(i)) else {
+        let Some(b) = self
+            .parts
+            .first_mut()
+            .and_then(|(_, p)| p.bounds.get_mut(i))
+        else {
             return;
         };
         *b = Some(cull::place(local, &instance));
@@ -1310,7 +1695,7 @@ impl ZoneRenderer {
     /// Moves the scene's moving light `i` ([`Scene::moving_lights`]) to `light`; one
     /// it doesn't have is ignored.
     pub fn move_light(&mut self, i: usize, light: &frostbite::lights::Light) {
-        if i >= self.moving.1 {
+        if self.lamps.as_ref().is_none_or(|l| i >= l.moving.1) {
             return;
         }
         self.moved_lights.retain(|&(at, _)| at != i);
@@ -1328,10 +1713,19 @@ impl ZoneRenderer {
     /// Records `moves` into the instance buffer, in the command stream's order: frames
     /// still in flight draw the instances where they were, the frames after where
     /// they are. Outside rendering (a buffer update can't be made inside it).
+    /// With them goes the next piece of a zone that is coming ([`ZoneRenderer::advance`]).
     pub fn upload_moves(&self, cmd: vk::CommandBuffer, moves: &Moves) {
+        self.frame.fetch_add(1, Ordering::Relaxed);
+        if let Some(c) = &self.coming
+            && let Some(piece) = &c.next
+            && !c.recorded.swap(true, Ordering::Relaxed)
+        {
+            piece.record(cmd);
+        }
         self.upload_lights(cmd, &moves.lights);
         let moves = &moves.instances;
-        let Some([_, instances, ..]) = self.parts.first().and_then(|p| p.buffers.as_ref()) else {
+        let Some([_, instances, ..]) = self.parts.first().and_then(|(_, p)| p.buffers.as_ref())
+        else {
             return;
         };
         if moves.is_empty() {
@@ -1380,7 +1774,7 @@ impl ZoneRenderer {
     /// Records the moved lights into the lamps buffer, as [`Self::upload_moves`] does
     /// the instances: the frames before read them where they were.
     fn upload_lights(&self, cmd: vk::CommandBuffer, moved: &[(usize, Lamp)]) {
-        let Some([lamps, ..]) = &self.lamp_buffers else {
+        let Some((lamps, moving)) = self.lamps.as_ref().map(|l| (&l.buffers[0], l.moving)) else {
             return;
         };
         if moved.is_empty() {
@@ -1408,8 +1802,8 @@ impl ZoneRenderer {
             let before = barrier(read, transfer);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
             for (i, lamp) in moved {
-                let offset = (self.moving.0 + i) as u64 * size;
-                if *i < self.moving.1 && offset + size <= lamps.size {
+                let offset = (moving.0 + i) as u64 * size;
+                if *i < moving.1 && offset + size <= lamps.size {
                     d.cmd_update_buffer(cmd, lamps.buffer, offset, bytemuck::bytes_of(lamp));
                 }
             }
@@ -1427,6 +1821,9 @@ impl ZoneRenderer {
         extent: vk::Extent2D,
         light: &Light,
     ) {
+        let Some(lamps) = &self.lamps else {
+            return;
+        };
         let d = &self.gpu.device;
         let push = push(camera.view_proj(), camera, light);
         unsafe {
@@ -1443,7 +1840,7 @@ impl ZoneRenderer {
                 vk::PipelineBindPoint::GRAPHICS,
                 self.layout,
                 2,
-                &[self.lamp_set],
+                &[lamps.set],
                 &[],
             );
             // Each placement's LOD, or none: out of view or too small. The part in no
@@ -1452,7 +1849,7 @@ impl ZoneRenderer {
             let tangents = camera.tangents();
             let parts: Vec<(&Part, Vec<Option<u8>>)> = (self.parts.iter().skip(1))
                 .chain(self.parts.first())
-                .map(|part| {
+                .map(|(_, part)| {
                     let chosen = (part.bounds.iter().zip(&part.lods))
                         .map(|(b, lods)| match b {
                             Some(b) if !frustum.sees(b) => None,
@@ -1551,8 +1948,11 @@ impl ZoneRenderer {
         // Nothing to draw: every pixel is the sky's. Its sets 0 and 1 are needed too:
         // it reads none of theirs, but Intel's driver reads every set its layout has
         // when it draws, and crashes on one never bound.
-        let any = |p: &Part| p.sets.first().map(|&images| (images, p.look_set));
+        let any = |(_, p): &(Option<u32>, Part)| p.sets.first().map(|&images| (images, p.look_set));
         let Some((images, look_set)) = self.parts.iter().find_map(any) else {
+            return;
+        };
+        let Some(lamps) = &self.lamps else {
             return;
         };
         let d = &self.gpu.device;
@@ -1611,7 +2011,7 @@ impl ZoneRenderer {
                 vk::PipelineBindPoint::GRAPHICS,
                 self.layout,
                 0,
-                &[images, look_set, self.lamp_set, self.post_set],
+                &[images, look_set, lamps.set, self.post_set],
                 &[0],
             );
             d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -1679,13 +2079,7 @@ impl Drop for ZoneRenderer {
                 d.destroy_pipeline(p, None);
             }
             d.destroy_pipeline_layout(self.layout, None);
-            d.destroy_descriptor_set_layout(self.set_layout, None);
-            d.destroy_descriptor_set_layout(self.look_layout, None);
-            d.destroy_descriptor_set_layout(self.lamp_layout, None);
             d.destroy_pipeline(self.post_pipeline, None);
-
-            d.destroy_descriptor_set_layout(self.post_layout, None);
-            d.destroy_sampler(self.sampler, None);
         }
     }
 }
