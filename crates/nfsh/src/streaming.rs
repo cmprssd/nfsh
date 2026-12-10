@@ -158,6 +158,12 @@ impl Streaming {
         changed.then(|| Surface::of(self.held.iter().map(|h| h.patch.clone()).collect()))
     }
 
+    /// Whether a zone asked for hasn't come yet.
+    #[cfg(test)]
+    pub fn reading(&self) -> bool {
+        self.asked.is_some()
+    }
+
     /// Drops the surface the cars stood on before the last [`Streaming::tick`]'s, off the
     /// frame loop's thread.
     pub fn free(&self, surface: Arc<Surface>) {

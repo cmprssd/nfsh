@@ -2683,9 +2683,10 @@ mod tests {
     }
 
     /// A free drive from zone 495 with Heat's traffic, from the store `NFSH_STORE` points
-    /// at: the player, set 100 m further on along the roads every second, leaves the zones
-    /// it started in, 1.5 km off, with ground under it all the way and traffic around it
-    /// there. Prints the longest step, what a zone's coming or going costs a frame.
+    /// at: the player, set 100 m further on along the roads once the zones round it are
+    /// in, leaves the zones it started in, 1.5 km off, with ground under it all the way
+    /// and traffic around it there. Prints the longest step, what a zone's coming or going
+    /// costs a frame.
     #[test]
     fn a_free_drive_leaves_the_zones_it_started_in() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
@@ -2720,9 +2721,13 @@ mod tests {
         for k in 1..=STEPS {
             let at = nearest(start[0] + 100.0 * k as f32, start[2]);
             d.put(at, 90.0);
-            for _ in 0..60 {
+            // Until its zones are in: an unoptimized build takes 5 to 15 s over each.
+            let (mut steps, put) = (0, Instant::now());
+            while steps < 60 || d.streaming.as_ref().is_some_and(|s| s.reading()) {
+                assert!(put.elapsed() < Duration::from_secs(300), "stuck at {at:?}");
                 let (_, took) = timed(|| d.step(Input::default(), 1.0 / 60.0));
                 longest = longest.max(took);
+                steps += 1;
                 std::thread::sleep(Duration::from_millis(16));
             }
             under += usize::from(d.surface.height(at[0], at[2], at[1] + 2.0).is_some());
