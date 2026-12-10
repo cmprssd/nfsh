@@ -595,6 +595,172 @@ fn a_scene_drawn_by_zone_looks_as_it_does_whole() {
     assert_eq!(draw(&[1, 0], 3), whole);
 }
 
+/// A BC1 texture `size` texels square, its one mip red above its middle row and blue
+/// below.
+fn red_over_blue(size: u16) -> Loaded {
+    let (_, mut texture, _) = bc1(0x37, RED);
+    let half = (usize::from(size) / 4).pow(2) / 2;
+    let mut blocks = RED.repeat(half);
+    blocks.extend(solid(0, 0, 31).repeat(half));
+    (texture.width, texture.height) = (size, size);
+    texture.mip_sizes = vec![blocks.len() as u32];
+    ("red over blue".into(), texture, blocks.into())
+}
+
+/// A zone made on another thread and taken in a piece a frame: not drawn until all of it
+/// is there, then as if loaded with the rest, its lamp too; dropped, as if it had never
+/// been. Its texture is larger than a piece, and one the first zone has isn't read again.
+#[test]
+fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
+    let gpu = Gpu::new_headless().unwrap();
+    const SHARED: [u8; 16] = [1; 16];
+    const OWN: [u8; 16] = [2; 16];
+    // A small square ahead of a larger one, each a mesh of its own.
+    let scene_of = |meshes: &[([u8; 16], f32)]| {
+        let (mut zone, square) = square_zone(&meshes.iter().map(|m| m.1).collect::<Vec<_>>());
+        zone.meshes = vec![zone.meshes[0].clone(); meshes.len()];
+        for (i, p) in zone.placements.iter_mut().enumerate() {
+            p.mesh = i;
+        }
+        let mut next = meshes.iter();
+        scene::build(&zone, |_| {
+            let (texture, _) = next.next().unwrap();
+            let mut section = textured(0, Shading::Colour)(&square);
+            section.texture = Some(*texture);
+            let mut shared = section.clone();
+            shared.texture = Some(SHARED);
+            for p in &mut shared.geometry.positions {
+                p[0] += 2.0;
+            }
+            Ok(Model::whole(vec![section, shared]))
+        })
+    };
+    let lamp = frostbite::lights::Light {
+        position: [0.0, 0.0, 2.0],
+        direction: [0.0, 0.0, 1.0],
+        colour: [1.0; 3],
+        candela: 3.0,
+        radius: 20.0,
+        cos_inner: -1.0,
+        cos_outer: -1.0,
+    };
+    let lit = Light {
+        sun_light: [0.2; 3],
+        lamps: 0.5,
+        ..LIGHT
+    };
+    let load = |guid: &[u8; 16]| match *guid {
+        OWN => Ok(red_over_blue(8192)),
+        _ => Ok(bc1(0x37, solid(0, 63, 0))),
+    };
+    let renderer = |scene: &scene::Scene| {
+        let (detail, far) = (Vec::new(), Vec::new());
+        ZoneRenderer::new(&gpu, scene, Target::COLOR_FORMAT, load, &[], detail, far).unwrap()
+    };
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let mut frame = |r: &mut ZoneRenderer| {
+        let came = r.advance();
+        let moves = r.take_moves();
+        let r = &*r;
+        let drawn = target
+            .render_layered(
+                |cmd| r.upload_moves(cmd, &moves),
+                |cmd| r.record(cmd, &camera, extent, &lit),
+                |cmd, inputs| r.post(cmd, &camera, extent, &lit, inputs),
+            )
+            .unwrap();
+        (came, drawn)
+    };
+
+    let first = scene_of(&[(SHARED, 8.0)]);
+    let mut own = scene_of(&[(OWN, 5.0)]);
+    own.lights = vec![lamp];
+    let mut whole = scene_of(&[(SHARED, 8.0), (OWN, 5.0)]);
+    whole.lights = vec![lamp];
+    let (_, alone) = frame(&mut renderer(&first));
+    let (_, both) = frame(&mut renderer(&whole));
+    let [above, below] = [H / 2 - 2, H / 2 + 2].map(|y| pixel(&both, W / 2, y));
+    assert!(above[0] > above[2] + 50 && below[2] > below[0] + 50);
+
+    let mut first = first;
+    first.zones = vec![0];
+    let mut r = renderer(&first);
+    let mut maker = r.zone_maker(&first, vec![(0, Vec::new())]).unwrap();
+    let own = std::sync::Arc::new(own);
+    // What is drawn before it comes: the second time, still lit by its lamp.
+    let mut before = alone.clone();
+    for _ in 0..2 {
+        // Not in a scope, which would wait for it for ever if a check below failed.
+        let own = own.clone();
+        let made = std::thread::spawn(move || {
+            let mut read = Vec::new();
+            let load = |guid: &[u8; 16]| {
+                read.push(*guid);
+                load(guid)
+            };
+            let detail = || (Vec::new(), Vec::new());
+            let missing = maker.make(7, &own, &[0], load, &[], detail).unwrap();
+            (maker, missing, read)
+        });
+        let mut frames = 0;
+        let drawn = loop {
+            let ((came, _), drawn) = frame(&mut r);
+            if came.is_some() {
+                assert_eq!(came, Some(7));
+                break drawn;
+            }
+            assert!(drawn == before, "drawn before all of it was there");
+            frames += 1;
+            assert!(frames < 100_000, "it never came");
+        };
+        assert!(drawn == both, "not as loaded whole");
+        assert!(frames >= 4, "32 MiB in {frames} frames");
+        let (back, missing, read) = made.join().unwrap();
+        maker = back;
+        assert_eq!((missing, read), (vec![], vec![OWN]));
+        assert_eq!(r.zones().collect::<Vec<_>>(), [0, 7]);
+        r.drop_zone(7);
+        assert_eq!(r.zones().collect::<Vec<_>>(), [0]);
+        // Its memory comes back once the frames that may read it are done.
+        let mut trash = Vec::new();
+        for _ in 0..4 {
+            let ((_, freed), drawn) = frame(&mut r);
+            trash.extend(freed);
+            before = drawn;
+        }
+        assert_eq!(trash.len(), 2, "the zone, and the lamps before it");
+    }
+    assert!(before != alone, "its lamp goes with the next zone's coming");
+    let made = std::thread::spawn(move || {
+        let detail = || (Vec::new(), Vec::new());
+        maker.make(8, &scene::Scene::default(), &[0], load, &[], detail)
+    });
+    while frame(&mut r).0.0.is_none() {}
+    made.join().unwrap().unwrap();
+    assert!(frame(&mut r).1 == alone, "not as before it came");
+}
+
+/// A maker whose renderer is gone fails instead of waiting for it.
+#[test]
+fn a_zone_made_for_a_renderer_that_is_gone_fails() {
+    let gpu = Gpu::new_headless().unwrap();
+    let scene = scene::Scene::default();
+    let (detail, far) = (Vec::new(), Vec::new());
+    let load = |_: &[u8; 16]| Ok(red_over_blue(8192));
+    let mut r =
+        ZoneRenderer::new(&gpu, &scene, Target::COLOR_FORMAT, load, &[], detail, far).unwrap();
+    let mut maker = r.zone_maker(&scene, Vec::new()).unwrap();
+    drop(r);
+    let scene = scene::Scene {
+        textures: vec![[2; 16]],
+        ..scene
+    };
+    let detail = || (Vec::new(), Vec::new());
+    assert!(maker.make(1, &scene, &[], load, &[], detail).is_err());
+}
+
 #[test]
 fn a_moving_light_lights_what_its_beam_reaches_where_it_is_moved() {
     let gpu = Gpu::new_headless().unwrap();

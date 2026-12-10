@@ -5180,14 +5180,14 @@ read and the file cache: 4.6 GiB, **about 13 zones drawn at once**, an estimate 
 counts textures by zone. Step 2 caps the zones drawn at 12, the farthest dropped first.
 
 **Frame time**, the speedway path with the zones one border away (`RINGS=1`, headless, midday,
-HD 630; autopilot job 2026-12-10-012, two rounds of three runs each; the last row two runs
-by hand). Not in `bench/results.tsv`, whose frame times are one zone's alone.
+HD 630; autopilot jobs 2026-12-10-012 and, for the last row, 014, two rounds of three runs
+each; in 014 0.163.0 took 23.53 to 23.54). Not in `bench/results.tsv`, whose frame times are one zone's alone.
 
 | | Mean (ms) | p99 | Recording a frame, CPU |
 |---|---|---|---|
 | drawn whole (0.163.0) | 23.57 | 32.0 to 32.1 | 1.75 |
 | by zone, as first written | 24.13 to 24.14 | 32.2 to 32.3 | 2.2 |
-| by zone, compact draws | 23.51 to 23.57 | 31.4 to 31.7 | not measured |
+| by zone, compact draws | 23.49 to 23.52 | 31.5 to 32.1 | not measured |
 
 - **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
   draw in each, and every draw, seen or not, is gone over each frame: the whole `Draw`
@@ -5195,3 +5195,34 @@ by hand). Not in `bench/results.tsv`, whose frame times are one zone's alone.
   (`PartDraw`, 32 bytes) and the runs are walked without a list (`cull::runs`).
 - **Drawing the nearest zone first was tried and not kept**: 24.3 to 24.5 ms, against 24.2
   in the zones' order in the same build.
+
+## 2026-12-10: A zone comes in pieces (decided by Claude, pending review)
+
+Step 2 of "The world streams round the car", its renderer half: `ZoneRenderer` takes in a
+zone made on another thread and drops one, while frames go on. Nothing uses it yet, so
+nothing changes to play; `view --drive` takes it up next.
+
+- **The thread does all but the recording.** A `ZoneMaker` makes the zone's buffers, images
+  and sets and fills staging memory; the frame loop records one piece's copies a frame, at
+  most 8 MiB, and draws the zone from the frame after its last. It never waits: a frame
+  without a piece ready goes on without.
+- **Pieces reuse four staging buffers**, 32 MiB in all, however big the zone: the thread
+  waits for one to come back, not the frame. A texture larger than a piece is cut by rows.
+- **Textures are counted now, not in step 3.** Each part holds those it draws, a coming zone
+  takes those a drawn one has, and the last to let go frees them. Without it every zone
+  passed would have left its textures behind, 1.5 GiB for seven. Step 3 keeps only
+  uploading the smallest mips first.
+- **Each zone has its own ground detail**, the same one shared where two zones' layers are
+  the same. What that costs in memory is to be measured with the streaming itself.
+- **The lamps' grid comes with the zone**, over all the zones held when it was asked for. A
+  dropped zone's lamps stay lit until the next zone comes: they stand far behind by then.
+- **What is dropped is handed back** once no frame in flight reads it, to be freed on the
+  streaming thread.
+
+Checked on the HD 630: six shots by this build and by the one before are the same in every
+pixel (zone 495's overview, pipe and barrels by night, zone 494's overview, a drive, a
+drive by night with a cop), each with one ring of zones; loads and peak memory within 0.3 s
+and 80 MiB, one run each. Tests: a zone with a 32 MiB texture and a lamp, coming in pieces,
+isn't seen until it is whole, then looks as loaded with the rest; dropped and come again;
+a maker whose renderer is gone fails rather than waits. How long recording a piece takes
+isn't measured yet.
