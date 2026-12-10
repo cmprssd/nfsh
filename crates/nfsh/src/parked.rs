@@ -1,11 +1,14 @@
 //! `view --drive`: Heat's parked cars along the streets near the start, each the
 //! traffic car its spot names or one picked for it, painted from its palette, shoved by
-//! what hits it (`docs/DECISIONS.md`, "Parked cars", "Parked cars are shoved").
+//! what hits it; in a drive that streams the world, stood again on the spots the player
+//! reaches (`docs/DECISIONS.md`, "Parked cars", "Parked cars are shoved", "Parked cars come
+//! and go").
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use frostbite::carshaders;
+use frostbite::level::Transform;
 use frostbite::mesh::Meshes;
 use frostbite::parked::{self, Spot};
 use frostbite::store::Store;
@@ -13,8 +16,10 @@ use frostbite::vehicle;
 use nfsh_render::cull::Bounds;
 use nfsh_render::scene::{Instance, Scene};
 
-use crate::drive::{Body, Car, Driving, Input, Meeting, STOPPED, Surface, TICK, drawn};
-use crate::traffic::{self, TURNS};
+use crate::drive::{
+    Body, Car, Driving, Input, Meeting, PARKED_DEPTH, STOPPED, Surface, TICK, drawn,
+};
+use crate::traffic::{self, TURNS, UNNOTICED, View};
 
 /// How far from the start, metres, the parked cars are placed.
 pub const PLACED_WITHIN: f32 = 400.0;
@@ -22,6 +27,21 @@ pub const PLACED_WITHIN: f32 = 400.0;
 /// How many parked cars are placed at most, the nearest first: each is a car's
 /// meshes drawn, read once a spot.
 pub const MOST: usize = 32;
+
+/// How many parked cars a drive that streams the world has, at least: those the start
+/// leaves over wait out of sight for a spot.
+pub const POOL: usize = 24;
+
+/// How far from the player, metres, a parked car is taken away: past [`PLACED_WITHIN`], so
+/// turning about doesn't move it twice.
+const LEFT: f32 = 450.0;
+
+/// Seconds between two looks for a spot to stand a car on, one a look.
+const LOOK: f32 = 0.1;
+
+/// How near a spot, metres, a car driven or shoved there keeps it empty (one in the next bay,
+/// 3 m off, doesn't).
+const TAKEN: f32 = 6.0;
 
 /// Seconds a shoved car has been at rest, its springs settling, before it is left alone.
 const SETTLES: f32 = 1.0;
@@ -32,24 +52,66 @@ const NUDGE: f32 = 0.1;
 /// One parked car.
 struct Standing {
     d: Driving,
-    /// Whether it was ever shoved: only then is it somewhere else than first drawn.
+    /// Which traffic car it is.
+    name: &'static str,
+    /// The spot it was parked on, by its index; none for one out of sight, which nothing meets.
+    spot: Option<usize>,
+    /// Whether it was shoved off where it was parked.
     shoved: bool,
+    /// Whether it is somewhere else than first drawn.
+    moved: bool,
     /// Seconds it has been at rest; moved no more from [`SETTLES`] on.
     still: f32,
 }
 
 impl Standing {
-    /// `d` as it was parked, its springs at rest on the ground under it.
-    fn new(mut d: Driving, surface: &Surface) -> Self {
+    /// `d`, a `name`, as it was parked on `spot`, its springs at rest on the ground under it.
+    fn new(d: Driving, name: &'static str, spot: Option<usize>, surface: &Surface) -> Self {
+        let mut s = Self {
+            d,
+            name,
+            spot,
+            shoved: false,
+            moved: false,
+            still: SETTLES,
+        };
+        s.rest(surface);
+        s
+    }
+
+    /// Lets its springs come to rest on the ground under it.
+    fn rest(&mut self, surface: &Surface) {
+        let d = &mut self.d;
         for _ in 0..(SETTLES / TICK) as usize {
             d.car.suspend(surface, &d.handling, d.ride, TICK);
         }
         d.world = drawn(&d.car, d.ride);
-        Self {
-            d,
-            shoved: false,
-            still: SETTLES,
+    }
+
+    /// Parks it on the spot `k`, at `at`.
+    fn park(&mut self, k: usize, at: &Transform, surface: &Surface) {
+        self.d.put(at.trans, heading(at));
+        (self.spot, self.shoved, self.moved) = (Some(k), false, true);
+        self.still = SETTLES;
+        self.rest(surface);
+    }
+
+    /// Takes it out of sight, for another spot.
+    fn leave(&mut self) {
+        (self.spot, self.shoved, self.moved) = (None, false, true);
+        self.still = SETTLES;
+    }
+
+    /// Its instances where it is now, or out of sight.
+    fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
+        let mut own = self.d.instances();
+        if self.spot.is_none() {
+            for (_, instance, _) in &mut own {
+                // The translation's y.
+                instance[7] -= PARKED_DEPTH;
+            }
         }
+        own
     }
 
     /// Whether it still moves.
@@ -95,7 +157,7 @@ impl Standing {
         let car = self.d.car;
         let moved = crate::pursuit::distance(car.position, before.position);
         if car.speed.hypot(car.slide) > NUDGE || moved > NUDGE * TICK {
-            (self.shoved, self.still) = (true, 0.0);
+            (self.shoved, self.moved, self.still) = (true, true, 0.0);
         } else if !self.moves() {
             self.d.car = *before;
         }
@@ -105,45 +167,50 @@ impl Standing {
 /// The parked cars placed for a drive.
 pub struct Parked {
     cars: Vec<Standing>,
+    /// Every spot of the level, the nearest to the start first; none in a drive that doesn't
+    /// stream the world, whose cars stay where they were placed.
+    spots: Vec<Spot>,
+    /// Seconds to the next look for a spot.
+    look: f32,
 }
 
-/// The spots within [`PLACED_WITHIN`] of `start` (in plan), nearest first, at most
-/// [`MOST`].
-pub fn near(spots: Vec<Spot>, start: [f32; 3]) -> Vec<Spot> {
+/// The way a car on a spot at `at` faces, degrees.
+fn heading(at: &Transform) -> f32 {
+    at.forward[0].atan2(at.forward[2]).to_degrees()
+}
+
+/// Of `spots`, nearest to `start` first, those within [`PLACED_WITHIN`] of it (in plan), at
+/// most [`MOST`].
+fn near(spots: &[Spot], start: [f32; 3]) -> &[Spot] {
     let gap = |s: &Spot| crate::pursuit::distance(s.transform.trans, start);
-    let mut near: Vec<Spot> = (spots.into_iter())
-        .filter(|s| gap(s) <= PLACED_WITHIN)
-        .collect();
-    near.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
-    near.truncate(MOST);
-    near
+    let within = spots.partition_point(|s| gap(s) <= PLACED_WITHIN);
+    &spots[..within.min(MOST)]
 }
 
 impl Parked {
     /// Reads Heat's parked car spots and places a car on each one [`near`] `start` that
     /// has ground under it in `surface`; none read, `Err`. A car or spot that can't be
-    /// drawn is left out (said on stderr).
+    /// drawn is left out (said on stderr). A drive that `streams` the world gets [`POOL`]
+    /// cars at least, for the spots it reaches ([`Parked::follow`]).
     pub fn place(
         store: &Store,
         scene: &mut Scene,
         surface: &Arc<Surface>,
         start: [f32; 3],
+        streams: bool,
     ) -> Result<Self, String> {
         let started = std::time::Instant::now();
-        let spots = near(parked::spots(store).map_err(|e| e.to_string())?, start);
+        let mut all = parked::spots(store).map_err(|e| e.to_string())?;
+        let gap = |s: &Spot| crate::pursuit::distance(s.transform.trans, start);
+        all.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
+        let spots = near(&all, start);
         let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
         let mut shaders = carshaders::Shaders::read(store)
             .inspect_err(|e| eprintln!("  parked cars: no car shaders ({e})"))
             .ok();
         let mut models: HashMap<&str, Option<(vehicle::Car, Vec<parked::Paint>)>> = HashMap::new();
-        let mut cars = Vec::new();
-        for s in &spots {
-            let [x, y, z] = s.transform.trans;
-            // A spot over no ground loaded (past the zones) is left empty.
-            if surface.height(x, z, y + 2.0).is_none() {
-                continue;
-            }
-            let name = parked::car_of(s);
+        // A `name` painted by `id` on the spot `k` at `at`, or waiting out of sight there.
+        let mut add = |scene: &mut Scene, name, id: &[u8; 16], k, at: &Transform| {
             let model = models.entry(name).or_insert_with(|| {
                 let car = vehicle::read(store, name)
                     .inspect_err(|e| eprintln!("  parked cars: {name} not drawn ({e})"))
@@ -154,45 +221,116 @@ impl Parked {
                 });
                 Some((car, palette))
             });
-            let Some((car, palette)) = model else {
-                continue;
-            };
+            let (car, palette) = model.as_ref()?;
             let mut car = car.clone();
-            car.paint = parked::paint_of(&s.id, palette).or(car.paint);
-            let f = s.transform.forward;
-            let heading = f[0].atan2(f[2]).to_degrees();
+            car.paint = parked::paint_of(id, palette).or(car.paint);
             let d = Driving::placed_with(
                 &mut meshes,
                 shaders.as_mut(),
                 scene,
                 &car,
                 surface.clone(),
-                s.transform.trans,
-                heading,
-            );
-            let standing = match d {
-                Ok(d) => Standing::new(d, surface),
-                Err(e) => {
-                    eprintln!("  parked cars: {name} not drawn ({e})");
-                    continue;
-                }
-            };
-            // Drawn as it stands from the first frame: it is moved only once shoved.
-            for (i, instance, _) in standing.d.instances() {
+                at.trans,
+                heading(at),
+            )
+            .inspect_err(|e| eprintln!("  parked cars: {name} not drawn ({e})"))
+            .ok()?;
+            let standing = Standing::new(d, name, k, surface);
+            // Drawn as it stands from the first frame: it is moved only once shoved or
+            // parked elsewhere.
+            for (i, instance, _) in standing.instances() {
                 if let Some(at) = scene.instances.get_mut(i) {
                     *at = instance;
                 }
             }
-            cars.push(standing);
+            Some(standing)
+        };
+        let mut cars = Vec::new();
+        for (k, s) in spots.iter().enumerate() {
+            let [x, y, z] = s.transform.trans;
+            // A spot over no ground loaded (past the zones) is left empty.
+            if surface.height(x, z, y + 2.0).is_some() {
+                cars.extend(add(scene, parked::car_of(s), &s.id, Some(k), &s.transform));
+            }
+        }
+        let parked = cars.len();
+        if streams {
+            let waiting = Transform {
+                trans: start,
+                ..Transform::IDENTITY
+            };
+            let names = vehicle::TRAFFIC_CARS.into_iter().cycle();
+            for (k, name) in (parked..POOL).zip(names) {
+                let id = (k as u128 + 1).to_le_bytes();
+                cars.extend(add(scene, name, &id, None, &waiting));
+            }
         }
         let kinds = models.values().filter(|m| m.is_some()).count();
         eprintln!(
-            "  parked cars: {} of {} spots within {PLACED_WITHIN:.0} m, {kinds} models, placed in {:.2} s",
-            cars.len(),
+            "  parked cars: {parked} of {} spots within {PLACED_WITHIN:.0} m, {} waiting, {kinds} models, placed in {:.2} s",
             spots.len(),
+            cars.len() - parked,
             started.elapsed().as_secs_f64()
         );
-        Ok(Self { cars })
+        Ok(Self {
+            cars,
+            spots: if streams { all } else { Vec::new() },
+            look: 0.0,
+        })
+    }
+
+    /// One [`TICK`] of the spots round the player, the first of the cars driven `free`ly, its
+    /// camera swung `orbit` round it. Every [`LOOK`], the cars it left behind are taken away
+    /// and the nearest empty spot in reach that has ground under it in `surface` gets one,
+    /// out of its view or too far to notice.
+    pub fn follow(&mut self, surface: &Surface, free: &[Meeting], orbit: f32) {
+        self.look -= TICK;
+        if self.spots.is_empty() || self.look > 0.0 {
+            return;
+        }
+        self.look = LOOK;
+        let Some(player) = free.first().map(|m| &*m.car) else {
+            return;
+        };
+        let gap = |at: [f32; 3]| crate::pursuit::distance(at, player.position);
+        for s in self.cars.iter_mut().filter(|s| s.spot.is_some()) {
+            if gap(s.d.car.position) > LEFT {
+                s.leave();
+            }
+        }
+        let standing = || self.cars.iter().filter(|s| s.spot.is_some());
+        let clear = |at: [f32; 3]| {
+            (free.iter().map(|m| &*m.car))
+                .chain(self.shoved().map(|(car, _)| car))
+                .all(|c| crate::pursuit::distance(c.position, at) >= TAKEN)
+        };
+        let mut open: Vec<(f32, usize)> = (self.spots.iter().enumerate())
+            .map(|(k, s)| (gap(s.transform.trans), k))
+            .filter(|&(gap, k)| gap <= PLACED_WITHIN && standing().all(|s| s.spot != Some(k)))
+            .collect();
+        open.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let view = View::of(player, orbit);
+        let found = open.into_iter().find_map(|(gap, k)| {
+            let spot = &self.spots[k];
+            let at = spot.transform.trans;
+            let car = self.waiting(spot)?;
+            let fits = clear(at)
+                && surface.height(at[0], at[2], at[1] + 2.0).is_some()
+                && (gap >= UNNOTICED[0] || !view.sees(surface, at));
+            fits.then_some((car, k))
+        });
+        if let Some((car, k)) = found {
+            self.cars[car].park(k, &self.spots[k].transform, surface);
+        }
+    }
+
+    /// The car out of sight that `spot` gets: the one picked for it, or any if it names none.
+    fn waiting(&self, spot: &Spot) -> Option<usize> {
+        let name = parked::car_of(spot);
+        let mut waiting = (self.cars.iter().enumerate()).filter(|(_, s)| s.spot.is_none());
+        let own = waiting.clone().find(|(_, s)| s.name == name);
+        let any = || waiting.next().filter(|_| spot.car.is_none());
+        own.or_else(any).map(|(k, _)| k)
     }
 
     /// One [`TICK`]: the shoved ones slide on and shove those they run into, then each
@@ -207,7 +345,8 @@ impl Parked {
                 let a = &mut rest[0];
                 for b in before {
                     let before = a.d.car;
-                    if (a.moves() || b.moves()) && b.meet(a.d.meeting()).is_some() {
+                    let both = a.spot.is_some() && b.spot.is_some();
+                    if both && (a.moves() || b.moves()) && b.meet(a.d.meeting()).is_some() {
                         a.shove(&before);
                     }
                 }
@@ -227,7 +366,7 @@ impl Parked {
 
     /// `other` shoving each parked car it touches, by both masses.
     pub fn meet(&mut self, other: &mut Meeting) {
-        for s in &mut self.cars {
+        for s in self.cars.iter_mut().filter(|s| s.spot.is_some()) {
             s.meet(other.again());
         }
     }
@@ -252,17 +391,23 @@ impl Parked {
         }
     }
 
-    /// Each shoved car's instances where it is now; the others stand as first drawn.
+    /// The instances, where they are now, of each car no longer as first drawn.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
-        let shoved = self.cars.iter().filter(|s| s.shoved);
-        shoved.flat_map(|s| s.d.instances()).collect()
+        let moved = self.cars.iter().filter(|s| s.moved);
+        moved.flat_map(Standing::instances).collect()
+    }
+
+    /// Those in sight.
+    #[cfg(test)]
+    pub(crate) fn standing(&self) -> impl Iterator<Item = &Car> {
+        let standing = self.cars.iter().filter(|s| s.spot.is_some());
+        standing.map(|s| &s.d.car)
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use frostbite::level::Transform;
 
     fn spot(x: f32, z: f32) -> Spot {
         Spot {
@@ -277,20 +422,20 @@ pub(crate) mod tests {
 
     #[test]
     fn the_nearest_spots_within_reach_are_placed() {
-        let spots = vec![
-            spot(300.0, 0.0),
+        let spots = [
             spot(10.0, 0.0),
-            spot(0.0, 500.0),
             spot(0.0, -50.0),
+            spot(300.0, 0.0),
+            spot(0.0, 500.0),
         ];
-        let near = near(spots, [0.0, 0.0, 0.0]);
+        let near = near(&spots, [0.0, 0.0, 0.0]);
         let at: Vec<[f32; 3]> = near.iter().map(|s| s.transform.trans).collect();
         assert_eq!(
             at,
             vec![[10.0, 0.0, 0.0], [0.0, 0.0, -50.0], [300.0, 0.0, 0.0]]
         );
         let many: Vec<Spot> = (0..100).map(|k| spot(k as f32, 0.0)).collect();
-        assert_eq!(super::near(many, [0.0; 3]).len(), MOST);
+        assert_eq!(super::near(&many, [0.0; 3]).len(), MOST);
     }
 
     use crate::drive::tests::{chased_by, ground, quads, still};
@@ -318,13 +463,15 @@ pub(crate) mod tests {
 
     /// Cars of `mass` kg parked at each of `at` metres on.
     pub(crate) fn parked(surface: &Arc<Surface>, mass: f32, at: &[f32]) -> Parked {
-        let standing = |z: &f32| {
+        let standing = |(k, z): (usize, &f32)| {
             let mut d = car(surface, *z, 0.0);
             d.handling.mass = mass;
-            Standing::new(d, surface)
+            Standing::new(d, vehicle::TRAFFIC_CARS[0], Some(k), surface)
         };
         Parked {
-            cars: at.iter().map(standing).collect(),
+            cars: at.iter().enumerate().map(standing).collect(),
+            spots: Vec::new(),
+            look: 0.0,
         }
     }
 
@@ -434,6 +581,120 @@ pub(crate) mod tests {
             assert!(z(&p, 0) < 12.1, "{}", z(&p, 0));
         }
         assert!(!p.cars[0].moves());
+    }
+
+    /// Spots at each of `at` metres on, `waiting` cars out of sight for them.
+    fn street_of(surface: &Arc<Surface>, at: &[f32], waiting: usize) -> Parked {
+        let mut p = parked(surface, 1490.0, &vec![0.0; waiting]);
+        p.cars.iter_mut().for_each(Standing::leave);
+        let spot = |(k, z): (usize, &f32)| Spot {
+            id: [k as u8; 16],
+            ..spot(0.0, *z)
+        };
+        p.spots = at.iter().enumerate().map(spot).collect();
+        p
+    }
+
+    /// `p` after a second with the player at `z` facing +z.
+    fn second(p: &mut Parked, surface: &Arc<Surface>, z: f32) {
+        let mut player = car(surface, z, 0.0);
+        for _ in 0..(1.0 / TICK) as usize {
+            p.follow(surface, &[player.meeting()], 0.0);
+        }
+    }
+
+    fn on(p: &Parked) -> Vec<f32> {
+        let mut on: Vec<f32> = p.standing().map(|c| c.position[2]).collect();
+        on.sort_by(f32::total_cmp);
+        on
+    }
+
+    /// Ground 2 km long.
+    fn long() -> Arc<Surface> {
+        let quad = [
+            [-9.0, 0.0, -1000.0],
+            [9.0, 0.0, -1000.0],
+            [9.0, 0.0, 1000.0],
+            [-9.0, 0.0, 1000.0],
+        ];
+        Surface::new(&quads(&[(quad, Shading::Ground)]), [0.0; 2], 1000.0).into()
+    }
+
+    #[test]
+    fn the_spots_the_player_reaches_get_the_cars_it_left() {
+        let surface = long();
+        // Behind it, in plain view close by, far enough ahead, and out of reach.
+        let mut p = street_of(&surface, &[-50.0, 100.0, 350.0, 600.0], 2);
+        second(&mut p, &surface, 0.0);
+        assert_eq!(on(&p), vec![-50.0, 350.0]);
+        // Both are used: the one further on waits until the first is left behind.
+        second(&mut p, &surface, 250.0);
+        assert_eq!(on(&p), vec![-50.0, 350.0]);
+        second(&mut p, &surface, 401.0);
+        assert_eq!(on(&p), vec![100.0, 350.0], "the nearest, now behind it");
+        assert!(p.cars.iter().all(|s| s.moved && !s.shoved && !s.moves()));
+    }
+
+    #[test]
+    fn a_car_is_stood_only_where_there_is_ground_and_room() {
+        let surface = long();
+        let mut p = street_of(&surface, &[-1050.0, -703.0, -720.0], 3);
+        second(&mut p, &surface, -700.0);
+        assert_eq!(on(&p), vec![-720.0]);
+    }
+
+    #[test]
+    fn bays_side_by_side_are_all_filled_but_for_a_shoved_cars() {
+        let surface = long();
+        let mut p = street_of(&surface, &[-50.0, -53.0, -56.0], 3);
+        second(&mut p, &surface, 0.0);
+        assert_eq!(on(&p), vec![-56.0, -53.0, -50.0]);
+        let mut p = street_of(&surface, &[-50.0, -53.0], 2);
+        p.cars[0].park(0, &spot(0.0, -50.0).transform, &surface);
+        p.cars[0].shoved = true;
+        second(&mut p, &surface, 0.0);
+        assert_eq!(on(&p), vec![-50.0]);
+    }
+
+    #[test]
+    fn a_shoved_car_stays_while_near_and_is_whole_again_on_its_next_spot() {
+        let surface = long();
+        let mut p = street_of(&surface, &[-50.0, 600.0], 1);
+        second(&mut p, &surface, 0.0);
+        let mut hitter = car(&surface, -53.99, 15.0);
+        for _ in 0..(5.0 / TICK) as usize {
+            p.tick(&surface, [hitter.meeting()]);
+            hitter.car = Car::new([0.0, 0.0, 900.0], 0.0);
+        }
+        let rest = on(&p)[0];
+        assert!(rest > -48.0, "{rest}");
+        second(&mut p, &surface, 300.0);
+        assert_eq!(on(&p), vec![rest]);
+        // It left the first spot empty, and nothing meets it out of sight.
+        second(&mut p, &surface, 500.0);
+        assert!(on(&p).is_empty(), "600 m is in plain view");
+        assert_eq!(p.shoved().count(), 0);
+        let mut there = car(&surface, rest, 5.0);
+        p.tick(&surface, [there.meeting()]);
+        assert_eq!(there.car.speed, 5.0);
+        let drawn = p.instances();
+        assert!(drawn.iter().all(|(_, i, _)| i[7] < -PARKED_DEPTH / 2.0));
+        second(&mut p, &surface, 650.0);
+        assert_eq!(on(&p), vec![600.0]);
+    }
+
+    #[test]
+    fn a_spot_naming_a_car_gets_that_one_or_none() {
+        let surface = long();
+        let mut p = street_of(&surface, &[-50.0], 2);
+        p.cars[1].name = vehicle::TRAFFIC_CARS[4];
+        p.spots[0].car = Some(vehicle::TRAFFIC_CARS[4]);
+        second(&mut p, &surface, 0.0);
+        assert_eq!(p.cars[1].spot, Some(0));
+        let mut p = street_of(&surface, &[-50.0], 2);
+        p.spots[0].car = Some(vehicle::TRAFFIC_CARS[4]);
+        second(&mut p, &surface, 0.0);
+        assert!(on(&p).is_empty());
     }
 
     /// The player far off with a car parked at 10 m, `with` given what hits it.

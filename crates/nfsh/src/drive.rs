@@ -676,9 +676,11 @@ impl Driving {
     }
 
     /// Places Heat's parked cars near the driven car's start ([`crate::parked::Parked`]);
-    /// with none read, the streets stay empty (said on stderr).
-    pub fn add_parked(&mut self, store: &Store, scene: &mut Scene) {
-        match crate::parked::Parked::place(store, scene, &self.surface, self.car.position) {
+    /// with none read, the streets stay empty (said on stderr). In a drive that `streams` the
+    /// world they come and go with the player.
+    pub fn add_parked(&mut self, store: &Store, scene: &mut Scene, streams: bool) {
+        let at = self.car.position;
+        match crate::parked::Parked::place(store, scene, &self.surface, at, streams) {
             Ok(p) => self.parked = Some(p),
             Err(e) => eprintln!("  parked cars: none ({e})"),
         }
@@ -1189,6 +1191,7 @@ impl Driving {
                 std::iter::once(player).chain(cops).chain(rivals).collect();
             if let Some(parked) = &mut self.parked {
                 parked.tick(&self.surface, free.iter_mut().map(Meeting::again));
+                parked.follow(&self.surface, &free, self.orbit);
             }
             if let Some(traffic) = &mut self.traffic {
                 let parked = self.parked.as_mut();

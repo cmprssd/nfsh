@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.165.0] - 2026-12-11
+
+### Added
+
+- **Parked cars on every street you reach**: in `view --drive` without a race, Heat's parked
+  cars come and go as you drive, where the level parks them within 400 m, instead of only
+  near the start. None appears in plain view closer than 300 m. One you shoved stays where
+  it stopped until you are 450 m away. They take 97 MiB of memory.
+
 ## [0.164.0] - 2026-12-10
 
 ### Added
