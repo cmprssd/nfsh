@@ -195,7 +195,7 @@ pub struct Driving {
     /// The chase camera's shake on a burst tyre ([`Driving::chase`]): the driven car's
     /// alone, none for any other or with no shake read.
     pub shake: Option<crate::shake::Shake>,
-    /// Heat's parked cars near the start, solid to the driven car
+    /// Heat's parked cars near the start, shoved by what hits them
     /// ([`Driving::add_parked`]); none for any other car, or with none read.
     pub parked: Option<crate::parked::Parked>,
     /// Heat's traffic on the roads near the start ([`Driving::add_traffic`]), as `parked`.
@@ -1086,6 +1086,9 @@ impl Driving {
         for r in &mut self.rivals {
             r.d.world = drawn(&r.d.car, r.d.ride);
         }
+        if let Some(parked) = &mut self.parked {
+            parked.settle();
+        }
         if let Some(traffic) = &mut self.traffic {
             traffic.settle();
         }
@@ -1112,14 +1115,7 @@ impl Driving {
         let input = self.race.as_ref().map_or(input, |r| r.held(input));
         self.car.step(&self.handling, input, TICK);
         self.car.collide(&self.surface, &self.body, &self.handling);
-        if let Some(parked) = &mut self.parked {
-            parked.meet(Meeting {
-                car: &mut self.car,
-                body: &self.body,
-                handling: &self.handling,
-            });
-        }
-        if let Some(traffic) = &mut self.traffic {
+        if self.parked.is_some() || self.traffic.is_some() {
             let player = Meeting {
                 car: &mut self.car,
                 body: &self.body,
@@ -1128,14 +1124,16 @@ impl Driving {
             let cops = (self.cops.iter_mut())
                 .flat_map(|c| c.cars[..c.chasing].iter_mut().map(|(_, d)| d.meeting()));
             let rivals = self.rivals.iter_mut().map(|r| r.d.meeting());
-            let free = cops.chain(rivals);
-            traffic.tick(
-                &self.surface,
-                player,
-                free,
-                self.parked.as_mut(),
-                self.orbit,
-            );
+            // The player first.
+            let mut free: Vec<Meeting> =
+                std::iter::once(player).chain(cops).chain(rivals).collect();
+            if let Some(parked) = &mut self.parked {
+                parked.tick(&self.surface, free.iter_mut().map(Meeting::again));
+            }
+            if let Some(traffic) = &mut self.traffic {
+                let parked = self.parked.as_mut();
+                traffic.tick(&self.surface, &mut free, parked, self.orbit);
+            }
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race
@@ -1235,6 +1233,9 @@ impl Driving {
         }
         for r in &self.rivals {
             out.extend(r.d.instances());
+        }
+        if let Some(parked) = &self.parked {
+            out.extend(parked.instances());
         }
         if let Some(traffic) = &self.traffic {
             out.extend(traffic.instances());
@@ -2446,6 +2447,17 @@ pub struct Meeting<'a> {
     pub car: &'a mut Car,
     pub body: &'a Body,
     pub handling: &'a Handling,
+}
+
+impl Meeting<'_> {
+    /// The same car, to meet one more.
+    pub fn again(&mut self) -> Meeting<'_> {
+        Meeting {
+            car: self.car,
+            body: self.body,
+            handling: self.handling,
+        }
+    }
 }
 
 /// Where `car`'s box is in plan: its centre and its forward and right axes.

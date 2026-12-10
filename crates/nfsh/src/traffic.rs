@@ -27,6 +27,7 @@ use crate::pursuit::distance;
 
 mod knocked;
 use knocked::Knocked;
+pub(crate) use knocked::TURNS;
 
 /// How many traffic cars there are at most: the scene is fixed once drawn, so each is
 /// placed up front and used again.
@@ -745,7 +746,7 @@ impl Vehicle {
 }
 
 /// Two cars meeting as [`collide_cars`] has them, only those near enough to touch tried.
-fn meet(a: Meeting, b: Meeting) -> Option<Contact> {
+pub(crate) fn meet(a: Meeting, b: Meeting) -> Option<Contact> {
     let reach = a.body.half[1] + b.body.half[1] + 2.0;
     let near = distance(a.car.position, b.car.position) <= reach;
     near.then(|| collide_cars(a, b)).flatten()
@@ -784,21 +785,22 @@ fn drive(
     free: &mut [Meeting],
     mut parked: Option<&mut Parked>,
 ) {
-    let others = others(cars, seen(free));
+    let shoved = parked.iter().flat_map(|p| p.shoved());
+    let others = others(cars, seen(free).chain(shoved));
     give_way(cars);
     for (k, v) in cars.iter_mut().enumerate().filter(|(_, v)| v.on.is_some()) {
         if v.knocked.is_some() {
             v.slide(k, (roads, places), surface, &others, parked.as_deref_mut());
         } else {
             v.tick(k, roads, surface, &others);
+            // Those still parked stand clear of the lanes.
+            let parked = parked.as_deref_mut();
+            if let Some(closing) = parked.and_then(|p| p.meet_shoved(&mut v.d.meeting())) {
+                v.knock(closing);
+            }
         }
         for m in free.iter_mut() {
-            let m = Meeting {
-                car: m.car,
-                body: m.body,
-                handling: m.handling,
-            };
-            if let Some(hit) = meet(m, v.d.meeting()) {
+            if let Some(hit) = meet(m.again(), v.d.meeting()) {
                 v.knock(hit.closing);
             }
         }
@@ -996,27 +998,27 @@ impl Traffic {
         }
     }
 
-    /// One [`TICK`] of the cars on the road ([`drive`]), `player` the driven car,
-    /// `free` the cops and rivals, and `parked` what stands beside the roads. Every [`LOOK`], those left behind leave the
-    /// road, out of the view of the camera swung `orbit` round the driven car, and one
+    /// One [`TICK`] of the cars on the road ([`drive`]), `free` the driven car, then the cops
+    /// and rivals, and `parked` what stands beside the roads. Every [`LOOK`], those left behind
+    /// leave the road, out of the view of the camera swung `orbit` round the driven car, and one
     /// joins it if it holds more.
-    pub fn tick<'a>(
+    pub fn tick(
         &mut self,
         surface: &Surface,
-        player: Meeting<'a>,
-        free: impl IntoIterator<Item = Meeting<'a>>,
-        parked: Option<&mut Parked>,
+        free: &mut [Meeting],
+        mut parked: Option<&mut Parked>,
         orbit: f32,
     ) {
         let ways = (&self.roads, &self.places[..]);
-        let mut free: Vec<Meeting> = std::iter::once(player).chain(free).collect();
-        drive(&mut self.cars, ways, surface, &mut free, parked);
+        drive(&mut self.cars, ways, surface, free, parked.as_deref_mut());
         self.look -= TICK;
         if self.look > 0.0 {
             return;
         }
         self.look = LOOK;
-        let player = *free[0].car;
+        let Some(player) = free.first().map(|m| *m.car) else {
+            return;
+        };
         let view = View::of(&player, orbit);
         let at = player.position;
         for v in self.cars.iter_mut().filter(|v| v.on.is_some()) {
@@ -1026,7 +1028,8 @@ impl Traffic {
             }
         }
         if self.on_the_road() < wanted(&self.places, at, self.cars.len()) {
-            let others = others(&self.cars, seen(&free));
+            let shoved = parked.iter().flat_map(|p| p.shoved());
+            let others = others(&self.cars, seen(free).chain(shoved));
             self.join(&player, &others, Some((&view, surface)));
         }
     }

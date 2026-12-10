@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.162.0] - 2026-12-10
+
+### Added
+
+- **Parked cars are shoved when hit**: by you, a chasing cop, a rival or a traffic car
+  knocked off its lane. Each is thrown by its own weight and that of what hit it, slides to rest
+  with its brakes on, stops at walls, shoves the parked cars it runs into and stays where
+  it stops. Traffic waits behind one left on its lane.
+
+### Changed
+
+- Hitting a parked car no longer stops you like a wall, and cops and rivals no longer
+  drive through them.
+
 ## [0.161.0] - 2026-12-10
 
 ### Added
