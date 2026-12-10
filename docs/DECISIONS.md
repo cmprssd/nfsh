@@ -5002,3 +5002,36 @@ two traffic cars' boxes overlapped, and no pair was within 3 m at the 5 s steps 
 (before: one pair in 3 of 18 looks). The tick took 0.23 to 0.24 ms on average and 0.5 ms at
 worst, against 0.13 to 0.20 and 1.2 before; neither was timed on an idle machine. Not driven
 live.
+
+## 2026-12-10: Traffic is shoved and recovers (decided by Claude, pending review)
+
+A traffic car held its lane like a wall on rails when hit. Heat isn't run and its data
+don't say how its traffic recovers; each car's mass, tyres and body are its data, the rest
+is below.
+
+- **Any touch by the driven car takes it off its lane**, with the collision the cops and the
+  player already have, by both masses (cars of 1,490 kg and vans of 3,000 against the
+  GT-R's 1,740). From there it is a car like the driven one: tyres, springs, walls, and
+  solid to parked cars. Its driver brakes after 0.4 s.
+- **It shoves what it slides into**, which leaves its lane too. Cars on their lanes still
+  only keep their distance to each other.
+- **Back to a lane**: 1.5 s after it has come to rest it picks the nearest place to join
+  within 40 m that no wall hides, one going its way and ahead of it counting as nearer. It
+  lets those coming up behind it by (5 s at most), drives there at 5 m/s, and is on its lane
+  again within 1 m and 15°; the rest is drawn in over the next metres, so it never jumps.
+  Getting nowhere for 2 s, it backs up for 1.5.
+- **Or it stands**: with no lane in reach, or after 20 s of trying. It tries again every
+  15 s, as what was in its way may have gone, and leaves the road once out of view.
+- **It holds no right of way** off its lane, and the others see it as something in their
+  way. A car stuck behind one on an intersection for 15 s loses its right of way too, so
+  those whose ways are clear drive on. One whose way is blocked still waits behind it:
+  nobody drives round a wreck yet.
+- **Not yet**: cops and rivals pass through traffic; hitting it costs no damage, heat or rep.
+
+Checked: unit tests (the momentum shared, sliding to rest and back with no jump, turning
+round, a wall, no lane in reach, trying again, shoving another, a wreck at a crossroads, one
+left behind). Headless in zone 496 with a temporary hook, not committed, that drove the GT-R
+at the traffic for 150 s: at 8 m/s 7 hits on 5 cars, at 12 m/s 4 hits. Knocked cars were back
+on a lane 3 to 17 s later, except the last van of each run: the GT-R stayed stopped right in
+front of it, and it was still trying when the run ended. At 16 m/s the GT-R hit nothing. Not driven live (no window opened unattended), and the tick's cost
+wasn't timed.

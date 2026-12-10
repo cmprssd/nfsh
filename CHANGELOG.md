@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.160.0] - 2026-12-10
+
+### Added
+
+- **Traffic is shoved when you hit it**: a traffic car you run into is thrown by its own
+  weight and yours, slides to rest, stops at walls and shoves the cars it slides into. Then
+  it drives back to a lane, backing up where it has to, or stands where it can't; the
+  others drive on around what it doesn't block.
+
+### Changed
+
+- Hitting a traffic car no longer stops you like a wall: a light one gives way more than a
+  van does.
+
 ## [0.159.0] - 2026-12-09
 
 ### Added

@@ -959,6 +959,24 @@ median of the three). Times in ms.
 - These loads read an install, not the store, so they aren't comparable with the earlier
   sections' loads.
 
+## The traffic around the player (0.158.0, 2026-12-10)
+
+0.158.0's pool of 24 traffic cars against 0.157.0's one car: zone 496, the GT-R standing in
+a lane, headless (`--drive --after N --shot`), the two builds alternating, three runs each
+after one to warm the file cache (autopilot job 2026-12-09-026, the PC idle). What `view`
+took in all, in seconds, the median of three:
+
+| Build | `--after 0` | `--after 120` | 120 s of driving |
+|---|---|---|---|
+| 0.157.0 (1 car) | 18.1 (18.1, 18.1, 18.3) | 18.4 (18.4, 18.3, 18.4) | 0.3 |
+| 0.158.0 (24 cars) | 19.6 (19.5, 19.7, 19.6) | 22.1 (22.1, 22.1, 22.2) | 2.5 |
+
+- **The load is 1.5 s longer**, 0.9 s of it placing the pool (0.87 to 0.90 s in the log).
+- **A tick costs about 0.15 ms more**: 2.2 s over 14,400 ticks, so 0.3 ms of a 60 FPS
+  frame's 16.7, which has two.
+- **The GPU's cost of 24 cars isn't measured**: these runs time no drawn frames. Nor are
+  0.159.0's intersections or 0.160.0's shoved cars in them.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
