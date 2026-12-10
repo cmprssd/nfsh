@@ -515,6 +515,86 @@ fn a_placed_instance_is_drawn_and_culled_where_it_is_moved() {
     assert!(!draw(&mut renderer, &front));
 }
 
+/// A window in one zone before a wall in another, and a car in none: drawn as the scene
+/// is whole, the window over the wall though its zone is drawn first, and the car where
+/// it is moved by its index.
+#[test]
+fn a_scene_drawn_by_zone_looks_as_it_does_whole() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (mut zone, square) = square_zone(&[4.0, 5.0]);
+    let wall = zone.meshes[0].clone();
+    zone.meshes.push(wall);
+    zone.placements[1].mesh = 1;
+    let section = |shading| Section {
+        geometry: Geometry {
+            colours: Some(vec![[255; 4]; 4]),
+            ..square.clone()
+        },
+        shading,
+        ..Section::default()
+    };
+    let mut loaded = 0;
+    let mut scene = scene::build(&zone, |_| {
+        loaded += 1;
+        Ok(Model::whole(vec![section(match loaded {
+            1 => Shading::Glass { tint: 0.5 },
+            _ => Shading::Solid {
+                colour: [0.8, 0.1, 0.1],
+            },
+        })]))
+    });
+    let mut behind = Transform::IDENTITY;
+    behind.trans = [0.0, 0.0, -5.0];
+    let paint = section(Shading::Solid {
+        colour: [0.1, 0.1, 0.9],
+    });
+    let car = scene::place(&mut scene, "car", Model::whole(vec![paint]), &behind).unwrap();
+    let local = cull::local_bounds(&scene, car).unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut draw = |zones: &[u32], parts: usize| {
+        scene.zones = zones.to_vec();
+        let mut renderer = ZoneRenderer::new(
+            &gpu,
+            &scene,
+            Target::COLOR_FORMAT,
+            |_| unreachable!(),
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(renderer.part_bytes().len(), parts);
+        let mut frame = |renderer: &mut ZoneRenderer| {
+            let moves = renderer.take_moves();
+            let renderer = &*renderer;
+            target
+                .render_layered(
+                    |cmd| renderer.upload_moves(cmd, &moves),
+                    |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+                    |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+                )
+                .unwrap()
+        };
+        let still = frame(&mut renderer);
+        let mut ahead = Transform::IDENTITY;
+        ahead.trans = [0.0, 0.0, 3.0];
+        renderer.move_instance(car, scene::instance(&ahead), &local);
+        [still, frame(&mut renderer)]
+    };
+    let whole = draw(&[], 1);
+    let [still, moved] = [0, 1].map(|i| pixel(&whole[i], W / 2, H / 2));
+    assert!(
+        still[0] > still[2] + 20,
+        "the wall through the window: {still:?}"
+    );
+    assert!(moved[2] > moved[0] + 20, "the car before both: {moved:?}");
+    // The window's zone first, then last.
+    assert_eq!(draw(&[0, 1], 3), whole);
+    assert_eq!(draw(&[1, 0], 3), whole);
+}
+
 #[test]
 fn a_moving_light_lights_what_its_beam_reaches_where_it_is_moved() {
     let gpu = Gpu::new_headless().unwrap();

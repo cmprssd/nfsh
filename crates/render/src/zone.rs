@@ -1,9 +1,12 @@
 //! Draws a [`Scene`] on the GPU: its buffers and textures uploaded once, one instanced
 //! draw per mesh section, lit by a time of day's [`Light`]; opaque draws first, then
 //! the ground, cut out, then decals blended over them, then cars' windows. Each frame draws only the
-//! placements whose box is in view ([`crate::cull`]).
+//! placements whose box is in view ([`crate::cull`]). A scene split by zone
+//! ([`Scene::zones`]) is drawn as a [`Part`] for each, with what they share once.
 
+use std::borrow::Cow;
 use std::ffi::CStr;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,7 +23,7 @@ use crate::frame::Inputs;
 use crate::gpu::{Error, Gpu, Result, lock};
 use crate::lamps::Lamp;
 use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
-use crate::scene::{Draw, Instance, Lods, Scene, Shading};
+use crate::scene::{self, Draw, Instance, Lods, Scene, Shading};
 
 const VERT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_main.spv")),
@@ -416,7 +419,6 @@ pub struct ZoneRenderer {
     set_layout: vk::DescriptorSetLayout,
     /// The looks' set: one dynamic uniform buffer.
     look_layout: vk::DescriptorSetLayout,
-    look_set: vk::DescriptorSet,
     /// The lamps' set: their lights and their grid ([`crate::lamps`]), two storage
     /// buffers.
     lamp_layout: vk::DescriptorSetLayout,
@@ -430,23 +432,13 @@ pub struct ZoneRenderer {
     post_inputs: Mutex<Option<Inputs>>,
     sampler: vk::Sampler,
     pool: vk::DescriptorPool,
-    /// One per combination of images the draws use ([`ImageSet`]).
-    sets: Vec<vk::DescriptorSet>,
     /// The grey one first, then each texture that uploaded, then the ground's detail
-    /// layers' diffuse, normal and far detail maps (texture arrays) and its map.
+    /// layers' diffuse, normal and far detail maps (texture arrays), the grading and
+    /// the fogs' gradients.
     images: Vec<Image>,
-    /// By pass; opaque and cut out draws sorted by their images, decals in the
-    /// scene's order, so the later of two overlapping decals is drawn over the
-    /// earlier. Each with its look's offset in the looks buffer and its set.
-    draws: Vec<(Draw, u32, usize)>,
-    /// Each instance's box in world space, for culling ([`cull::instance_bounds`]).
-    bounds: Vec<Option<Bounds>>,
-    /// Each instance's LODs ([`Scene::lods`]), as many as its boxes.
-    lods: Vec<Lods>,
-    /// `None` when the scene draws nothing (Vulkan has no empty buffers to bind).
-    buffers: Option<[Buffer; 10]>,
-    /// The looks, each at a multiple of [`LOOK_STRIDE`].
-    looks: Option<Buffer>,
+    /// The scene's zones' ([`Scene::zones`]), after one for what is in none (the cars),
+    /// whose instances are those that move; that one alone when none is in a zone.
+    parts: Vec<Part>,
     /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
     moved: Vec<(usize, Instance)>,
     /// Where the moving lights start in the lamps buffer, how many there are, and
@@ -458,6 +450,47 @@ pub struct ZoneRenderer {
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
     pub texture_bytes: u64,
     pub texture_upload: Duration,
+}
+
+/// What draws one zone of the scene, or what is in none: all that comes and goes with
+/// it. Its pipelines, textures and lights are the [`ZoneRenderer`]'s.
+struct Part {
+    gpu: Arc<Gpu>,
+    pool: vk::DescriptorPool,
+    /// One per combination of images the draws use ([`ImageSet`]).
+    sets: Vec<vk::DescriptorSet>,
+    look_set: vk::DescriptorSet,
+    /// By pass; opaque and cut out draws sorted by their images, decals in the
+    /// scene's order, so the later of two overlapping decals is drawn over the
+    /// earlier. Each with its look's offset in the looks buffer and its set.
+    draws: Vec<(Draw, u32, usize)>,
+    /// Where each [`Pass`]'s draws are in `draws`.
+    passes: [Range<usize>; 6],
+    /// Each instance's box in world space, for culling ([`cull::instance_bounds`]).
+    bounds: Vec<Option<Bounds>>,
+    /// Each instance's LODs ([`Scene::lods`]), as many as its boxes.
+    lods: Vec<Lods>,
+    /// `None` when it draws nothing (Vulkan has no empty buffers to bind).
+    buffers: Option<[Buffer; 10]>,
+    /// The looks, each at a multiple of [`LOOK_STRIDE`].
+    looks: Option<Buffer>,
+    /// The ground's map (a texture array), and its size in bytes.
+    map: Image,
+    map_bytes: u64,
+}
+
+impl Part {
+    /// What it takes in the GPU's memory, in bytes, without the textures it shares.
+    fn bytes(&self) -> u64 {
+        let buffers = self.buffers.iter().flatten().chain(&self.looks);
+        buffers.map(|b| b.size).sum::<u64>() + self.map_bytes
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        unsafe { self.gpu.device.destroy_descriptor_pool(self.pool, None) };
+    }
 }
 
 /// Each of the texture uploader's two staging halves, in bytes: a texture larger than
@@ -524,7 +557,6 @@ impl ZoneRenderer {
             layout: vk::PipelineLayout::null(),
             set_layout: vk::DescriptorSetLayout::null(),
             look_layout: vk::DescriptorSetLayout::null(),
-            look_set: vk::DescriptorSet::null(),
             lamp_layout: vk::DescriptorSetLayout::null(),
             lamp_set: vk::DescriptorSet::null(),
             lamp_buffers: None,
@@ -534,17 +566,8 @@ impl ZoneRenderer {
             post_inputs: Mutex::new(None),
             sampler: vk::Sampler::null(),
             pool: vk::DescriptorPool::null(),
-            sets: Vec::new(),
             images: Vec::new(),
-            draws: Vec::new(),
-            bounds: cull::instance_bounds(scene),
-            lods: {
-                let mut lods = scene.lods.clone();
-                lods.resize(scene.instances.len(), Lods::ONE);
-                lods
-            },
-            buffers: None,
-            looks: None,
+            parts: Vec::new(),
             moved: Vec::new(),
             moving: (0, 0),
             moved_lights: Vec::new(),
@@ -552,26 +575,6 @@ impl ZoneRenderer {
             texture_bytes: 0,
             texture_upload: Duration::ZERO,
         };
-        if !scene.draws.is_empty() {
-            let upload = |usage, bytes: &[u8]| Buffer::upload(gpu, usage, bytes);
-            let vertex = vk::BufferUsageFlags::VERTEX_BUFFER;
-            r.buffers = Some([
-                upload(vertex, bytemuck::cast_slice(&scene.positions))?,
-                upload(vertex, bytemuck::cast_slice(&scene.instances))?,
-                upload(vertex, bytemuck::cast_slice(&scene.uvs))?,
-                upload(vertex, bytemuck::cast_slice(&scene.colours))?,
-                upload(vertex, bytemuck::cast_slice(&scene.uvs2))?,
-                upload(vertex, bytemuck::cast_slice(&scene.colours2))?,
-                upload(vertex, bytemuck::cast_slice(&scene.uvs3))?,
-                upload(vertex, bytemuck::cast_slice(&scene.normals))?,
-                upload(vertex, bytemuck::cast_slice(&scene.tangents))?,
-                upload(
-                    vk::BufferUsageFlags::INDEX_BUFFER,
-                    bytemuck::cast_slice(&scene.indices),
-                )?,
-            ]);
-        }
-
         let mut sampler = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
             .min_filter(vk::Filter::LINEAR)
@@ -739,49 +742,40 @@ impl ZoneRenderer {
         r.images.push(ground);
         r.images.push(ground_normals);
         r.images.push(ground_far);
-        let (map, map_look) = r.upload_ground_map(&mut uploader, scene.ground_map.as_ref())?;
+        // Each part's own copy of its share of the scene, made on a thread one ahead of
+        // the upload, goes once it is uploaded.
+        std::thread::scope(|s| -> Result<()> {
+            let (made, parts) = std::sync::mpsc::sync_channel(0);
+            s.spawn(move || {
+                if scene.zones.is_empty() {
+                    let _ = made.send(Cow::Borrowed(scene));
+                    return;
+                }
+                let zones = scene::zones(scene).into_iter().map(Some);
+                for zone in std::iter::once(None).chain(zones) {
+                    // The upload failed: no more are wanted.
+                    if made.send(Cow::Owned(scene::part(scene, zone))).is_err() {
+                        return;
+                    }
+                }
+            });
+            for own in parts {
+                let map = r.upload_ground_map(&mut uploader, own.ground_map.as_ref())?;
+                let part = r.part(&own, map, &texture_images, ground_image, &detail_look)?;
+                r.parts.push(part);
+            }
+            Ok(())
+        })?;
         let start = Instant::now();
         uploader.finish()?;
         r.texture_upload += start.elapsed();
-        let map_image = r.images.len();
-        r.images.push(map);
 
-        let image_of = |t: Option<u32>| {
-            t.and_then(|t| texture_images.get(t as usize).copied())
-                .unwrap_or(0)
-        };
-        let image_sets: Vec<ImageSet> = scene
-            .draws
-            .iter()
-            .map(|draw| {
-                let mut set = [0; 8];
-                set[0] = image_of(draw.texture);
-                for (at, layer) in set[1..7].iter_mut().zip(draw.layers) {
-                    *at = image_of(layer);
-                }
-                set[7] = image_of(draw.normal_map);
-                set
-            })
-            .collect();
-        let mut distinct = image_sets.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-
-        let count = distinct.len().max(1) as u32;
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                // Each set's images, the grading's and the fogs' gradients, and
-                // the scene's light and depth for the pass after.
-                descriptor_count: count * 12 + 4,
-            },
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::SAMPLER,
-                descriptor_count: count,
-            },
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC,
-                descriptor_count: 1,
+                // The grading's and the fogs' gradients, and the scene's light and
+                // depth for the pass after.
+                descriptor_count: 4,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
@@ -791,99 +785,11 @@ impl ZoneRenderer {
         r.pool = unsafe {
             d.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(count + 3)
+                    .max_sets(2)
                     .pool_sizes(&sizes),
                 None,
             )?
         };
-        if !distinct.is_empty() {
-            let layouts = vec![r.set_layout; distinct.len()];
-            r.sets = unsafe {
-                d.allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(r.pool)
-                        .set_layouts(&layouts),
-                )?
-            };
-        }
-        for (set, images) in r.sets.iter().zip(&distinct) {
-            let shared = [
-                (8, map_image),
-                (9, ground_image),
-                (11, ground_image + 1),
-                (12, ground_image + 2),
-            ];
-            for (binding, image) in SET_BINDINGS
-                .into_iter()
-                .zip(images.iter().copied())
-                .chain(shared)
-            {
-                let info = [vk::DescriptorImageInfo::default()
-                    .image_view(r.images[image].view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                let write = vk::WriteDescriptorSet::default()
-                    .dst_set(*set)
-                    .dst_binding(binding)
-                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                    .image_info(&info);
-                unsafe { d.update_descriptor_sets(&[write], &[]) };
-            }
-        }
-
-        // Each distinct look once (a zone has a few dozen), at its offset.
-        let mut looks: Vec<Look> = Vec::new();
-        r.draws = scene
-            .draws
-            .iter()
-            .zip(&image_sets)
-            .map(|(draw, images)| {
-                let mut look = Look::new(&draw.shading);
-                // The ground, and asphalt where it gives way to it, draw its detail.
-                let edge = matches!(draw.shading, Shading::Asphalt(a) if a.edge.is_some());
-                if draw.shading == Shading::Ground || edge {
-                    (look.scale, look.inverse_mean, look.far, look.far_channel) = detail_look;
-                }
-                if edge {
-                    look.ground_map = map_look;
-                }
-                let index = looks.iter().position(|l| *l == look).unwrap_or_else(|| {
-                    looks.push(look);
-                    looks.len() - 1
-                });
-                let set = distinct.binary_search(images).unwrap_or(0);
-                (*draw, (index * LOOK_STRIDE) as u32, set)
-            })
-            .collect();
-        r.draws.sort_by_key(|&(d, _, set)| {
-            let pass = Pass::of(&d.shading);
-            (pass, if pass >= Pass::Decal { None } else { Some(set) })
-        });
-        if !looks.is_empty() {
-            let mut bytes = vec![0u8; looks.len() * LOOK_STRIDE];
-            for (look, at) in looks.iter().zip(bytes.chunks_mut(LOOK_STRIDE)) {
-                at[..size_of::<Look>()].copy_from_slice(bytemuck::bytes_of(look));
-            }
-            let buffer = Buffer::upload(gpu, vk::BufferUsageFlags::UNIFORM_BUFFER, &bytes)?;
-            let layouts = [r.look_layout];
-            r.look_set = unsafe {
-                d.allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(r.pool)
-                        .set_layouts(&layouts),
-                )?[0]
-            };
-            let info = [vk::DescriptorBufferInfo::default()
-                .buffer(buffer.buffer)
-                .offset(0)
-                .range(size_of::<Look>() as u64)];
-            let write = vk::WriteDescriptorSet::default()
-                .dst_set(r.look_set)
-                .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
-                .buffer_info(&info);
-            unsafe { d.update_descriptor_sets(&[write], &[]) };
-            r.looks = Some(buffer);
-        }
 
         // The lamps: always a set, with one dark light where the zone has none; and
         // the times' fogs beside them, with no fog where there are none.
@@ -964,6 +870,196 @@ impl ZoneRenderer {
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
         Ok(r)
+    }
+
+    /// Uploads what draws `scene`, a share of the renderer's: its ground map `map`
+    /// already (with its look and bytes, [`Self::upload_ground_map`]), its textures'
+    /// images `texture_images` by their index in [`Scene::textures`], the ground
+    /// detail's three from `ground_image` on, drawn as `detail_look` has it.
+    fn part(
+        &self,
+        scene: &Scene,
+        (map, map_look, map_bytes): (Image, [f32; 4], u64),
+        texture_images: &[usize],
+        ground_image: usize,
+        detail_look: &DetailLook,
+    ) -> Result<Part> {
+        let (gpu, d) = (&self.gpu, &self.gpu.device);
+        let mut lods = scene.lods.clone();
+        lods.resize(scene.instances.len(), Lods::ONE);
+        // As the renderer: whatever was made is destroyed by its Drop on failure.
+        let mut part = Part {
+            gpu: gpu.clone(),
+            pool: vk::DescriptorPool::null(),
+            sets: Vec::new(),
+            look_set: vk::DescriptorSet::null(),
+            draws: Vec::new(),
+            passes: Default::default(),
+            bounds: cull::instance_bounds(scene),
+            lods,
+            buffers: None,
+            looks: None,
+            map,
+            map_bytes,
+        };
+        if scene.draws.is_empty() {
+            return Ok(part);
+        }
+        let vertex = vk::BufferUsageFlags::VERTEX_BUFFER;
+        let index = vk::BufferUsageFlags::INDEX_BUFFER;
+        part.buffers = Some(Buffer::upload_all(
+            gpu,
+            [
+                (vertex, bytemuck::cast_slice(&scene.positions)),
+                (vertex, bytemuck::cast_slice(&scene.instances)),
+                (vertex, bytemuck::cast_slice(&scene.uvs)),
+                (vertex, bytemuck::cast_slice(&scene.colours)),
+                (vertex, bytemuck::cast_slice(&scene.uvs2)),
+                (vertex, bytemuck::cast_slice(&scene.colours2)),
+                (vertex, bytemuck::cast_slice(&scene.uvs3)),
+                (vertex, bytemuck::cast_slice(&scene.normals)),
+                (vertex, bytemuck::cast_slice(&scene.tangents)),
+                (index, bytemuck::cast_slice(&scene.indices)),
+            ],
+        )?);
+
+        let image_of = |t: Option<u32>| {
+            t.and_then(|t| texture_images.get(t as usize).copied())
+                .unwrap_or(0)
+        };
+        let image_sets: Vec<ImageSet> = scene
+            .draws
+            .iter()
+            .map(|draw| {
+                let mut set = [0; 8];
+                set[0] = image_of(draw.texture);
+                for (at, layer) in set[1..7].iter_mut().zip(draw.layers) {
+                    *at = image_of(layer);
+                }
+                set[7] = image_of(draw.normal_map);
+                set
+            })
+            .collect();
+        let mut distinct = image_sets.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+
+        let count = distinct.len() as u32;
+        let sizes = [
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: count * 12,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLER,
+                descriptor_count: count,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC,
+                descriptor_count: 1,
+            },
+        ];
+        part.pool = unsafe {
+            d.create_descriptor_pool(
+                &vk::DescriptorPoolCreateInfo::default()
+                    .max_sets(count + 1)
+                    .pool_sizes(&sizes),
+                None,
+            )?
+        };
+        let layouts = vec![self.set_layout; distinct.len()];
+        part.sets = unsafe {
+            d.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(part.pool)
+                    .set_layouts(&layouts),
+            )?
+        };
+        for (set, images) in part.sets.iter().zip(&distinct) {
+            let shared = [
+                (8, &part.map),
+                (9, &self.images[ground_image]),
+                (11, &self.images[ground_image + 1]),
+                (12, &self.images[ground_image + 2]),
+            ];
+            let own = images.iter().map(|&i| &self.images[i]);
+            for (binding, image) in SET_BINDINGS.into_iter().zip(own).chain(shared) {
+                let info = [vk::DescriptorImageInfo::default()
+                    .image_view(image.view)
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                let write = vk::WriteDescriptorSet::default()
+                    .dst_set(*set)
+                    .dst_binding(binding)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&info);
+                unsafe { d.update_descriptor_sets(&[write], &[]) };
+            }
+        }
+
+        // Each distinct look once (a zone has a few dozen), at its offset.
+        let mut looks: Vec<Look> = Vec::new();
+        part.draws = scene
+            .draws
+            .iter()
+            .zip(&image_sets)
+            .map(|(draw, images)| {
+                let mut look = Look::new(&draw.shading);
+                // The ground, and asphalt where it gives way to it, draw its detail.
+                let edge = matches!(draw.shading, Shading::Asphalt(a) if a.edge.is_some());
+                if draw.shading == Shading::Ground || edge {
+                    (look.scale, look.inverse_mean, look.far, look.far_channel) = *detail_look;
+                }
+                if edge {
+                    look.ground_map = map_look;
+                }
+                let index = looks.iter().position(|l| *l == look).unwrap_or_else(|| {
+                    looks.push(look);
+                    looks.len() - 1
+                });
+                let set = distinct.binary_search(images).unwrap_or(0);
+                (*draw, (index * LOOK_STRIDE) as u32, set)
+            })
+            .collect();
+        part.draws.sort_by_key(|&(d, _, set)| {
+            let pass = Pass::of(&d.shading);
+            (pass, if pass >= Pass::Decal { None } else { Some(set) })
+        });
+        let pass = |(d, ..): &(Draw, u32, usize)| Pass::of(&d.shading) as usize;
+        part.passes = std::array::from_fn(|p| {
+            part.draws.partition_point(|d| pass(d) < p)
+                ..part.draws.partition_point(|d| pass(d) <= p)
+        });
+        let mut bytes = vec![0u8; looks.len() * LOOK_STRIDE];
+        for (look, at) in looks.iter().zip(bytes.chunks_mut(LOOK_STRIDE)) {
+            at[..size_of::<Look>()].copy_from_slice(bytemuck::bytes_of(look));
+        }
+        let buffer = Buffer::upload(gpu, vk::BufferUsageFlags::UNIFORM_BUFFER, &bytes)?;
+        let layouts = [self.look_layout];
+        part.look_set = unsafe {
+            d.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(part.pool)
+                    .set_layouts(&layouts),
+            )?[0]
+        };
+        let info = [vk::DescriptorBufferInfo::default()
+            .buffer(buffer.buffer)
+            .offset(0)
+            .range(size_of::<Look>() as u64)];
+        let write = vk::WriteDescriptorSet::default()
+            .dst_set(part.look_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+            .buffer_info(&info);
+        unsafe { d.update_descriptor_sets(&[write], &[]) };
+        part.looks = Some(buffer);
+        Ok(part)
+    }
+
+    /// What each part takes in the GPU's memory, in bytes, without the textures they
+    /// share: first what is in no zone, then each of [`scene::zones`].
+    pub fn part_bytes(&self) -> Vec<u64> {
+        self.parts.iter().map(Part::bytes).collect()
     }
 
     /// The Vulkan format `texture` is sampled in, if this device can filter it.
@@ -1104,12 +1200,12 @@ impl ZoneRenderer {
 
     /// Uploads the ground's map as a four-layer array: its colours, its weights (four
     /// in each of two layers), then its normals; with its look: its corner and one
-    /// over its size. Without a map, one grey texel without weights or a normal.
+    /// over its size; and its bytes. Without a map, one grey texel without weights or a normal.
     fn upload_ground_map(
         &mut self,
         uploader: &mut Uploader,
         map: Option<&GroundMap>,
-    ) -> Result<(Image, [f32; 4])> {
+    ) -> Result<(Image, [f32; 4], u64)> {
         let format = vk::Format::R8G8B8A8_UNORM;
         let Some(m) = map.filter(|m| m.width > 0 && m.height > 0) else {
             let one = [Mip {
@@ -1121,6 +1217,7 @@ impl ZoneRenderer {
             return Ok((
                 uploader.sampled_array(format, &one, (4, 4), &data)?,
                 [0.0; 4],
+                data.len() as u64,
             ));
         };
         let texels = m.width * m.height;
@@ -1139,9 +1236,11 @@ impl ZoneRenderer {
             height: m.height as u32,
         }];
         let image = uploader.sampled_array(format, &mip, (4, texels as u64 * 4), &data)?;
-        self.texture_bytes += data.len() as u64;
+        let bytes = data.len() as u64;
+        self.texture_bytes += bytes;
         let size = [m.width, m.height].map(|n| n as f32 * m.texel);
-        Ok((image, [m.min[0], m.min[1], 1.0 / size[0], 1.0 / size[1]]))
+        let look = [m.min[0], m.min[1], 1.0 / size[0], 1.0 / size[1]];
+        Ok((image, look, bytes))
     }
 
     /// Uploads one loaded texture; on failure, its name if known and why.
@@ -1174,9 +1273,10 @@ impl ZoneRenderer {
     /// Moves instance `i` (a car) to `instance`, its box `local` in its own space
     /// ([`cull::local_bounds`]): culled there from the next frame, and drawn there
     /// once [`Self::take_moves`] and [`Self::upload_moves`] have recorded the change.
-    /// An index past the scene's instances is passed over.
+    /// One past the scene's instances is passed over, as is one in a zone
+    /// ([`Scene::zones`]): zones' stay put.
     pub fn move_instance(&mut self, i: usize, instance: Instance, local: &Bounds) {
-        let Some(b) = self.bounds.get_mut(i) else {
+        let Some(b) = self.parts.first_mut().and_then(|p| p.bounds.get_mut(i)) else {
             return;
         };
         *b = Some(cull::place(local, &instance));
@@ -1208,7 +1308,7 @@ impl ZoneRenderer {
     pub fn upload_moves(&self, cmd: vk::CommandBuffer, moves: &Moves) {
         self.upload_lights(cmd, &moves.lights);
         let moves = &moves.instances;
-        let Some([_, instances, ..]) = &self.buffers else {
+        let Some([_, instances, ..]) = self.parts.first().and_then(|p| p.buffers.as_ref()) else {
             return;
         };
         if moves.is_empty() {
@@ -1308,23 +1408,6 @@ impl ZoneRenderer {
         let push = push(camera.view_proj(), camera, light);
         unsafe {
             whole(d, cmd, extent);
-            let Some(
-                [
-                    positions,
-                    instances,
-                    uvs,
-                    colours,
-                    uvs2,
-                    colours2,
-                    uvs3,
-                    normals,
-                    tangents,
-                    indices,
-                ],
-            ) = &self.buffers
-            else {
-                return;
-            };
             d.cmd_push_constants(
                 cmd,
                 self.layout,
@@ -1332,23 +1415,6 @@ impl ZoneRenderer {
                 0,
                 bytemuck::bytes_of(&push),
             );
-            d.cmd_bind_vertex_buffers(
-                cmd,
-                0,
-                &[
-                    positions.buffer,
-                    instances.buffer,
-                    uvs.buffer,
-                    colours.buffer,
-                    uvs2.buffer,
-                    colours2.buffer,
-                    uvs3.buffer,
-                    normals.buffer,
-                    tangents.buffer,
-                ],
-                &[0; 9],
-            );
-            d.cmd_bind_index_buffer(cmd, indices.buffer, 0, vk::IndexType::UINT32);
             d.cmd_bind_descriptor_sets(
                 cmd,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -1357,53 +1423,80 @@ impl ZoneRenderer {
                 &[self.lamp_set],
                 &[],
             );
-            // Each placement's LOD, or none: out of view or too small.
+            // Each placement's LOD, or none: out of view or too small. The part in no
+            // zone last, so the cars' windows blend over the zones' decals.
             let frustum = Frustum::new(&push.view_proj);
             let tangents = camera.tangents();
-            let chosen: Vec<Option<u8>> = self
-                .bounds
-                .iter()
-                .zip(&self.lods)
-                .map(|(b, lods)| match b {
-                    Some(b) if !frustum.sees(b) => None,
-                    b => cull::choose(b.as_ref(), lods, camera.origin, tangents),
+            let parts: Vec<(&Part, Vec<Option<u8>>)> = (self.parts.iter().skip(1))
+                .chain(self.parts.first())
+                .map(|part| {
+                    let chosen = (part.bounds.iter().zip(&part.lods))
+                        .map(|(b, lods)| match b {
+                            Some(b) if !frustum.sees(b) => None,
+                            b => cull::choose(b.as_ref(), lods, camera.origin, tangents),
+                        })
+                        .collect();
+                    (part, chosen)
                 })
                 .collect();
-            let (mut pipeline, mut set, mut look) = (None, None, None);
-            for &(draw, offset, wanted) in &self.draws {
-                // An instance past the end has no LODs to choose from: its first.
-                let drawn =
-                    |i: u32| chosen.get(i as usize).copied().unwrap_or(Some(0)) == Some(draw.lod);
-                let runs = cull::runs(draw.first_instance, draw.instance_count, drawn);
-                if runs.is_empty() {
-                    continue;
+            // Each pass over every part before the next: what blends lies over all
+            // the zones' opaque surfaces, not its own zone's alone.
+            for (pass, &pipeline) in self.pipelines.iter().enumerate() {
+                let mut bound = false;
+                for (part, chosen) in &parts {
+                    if part.passes[pass].is_empty() {
+                        continue;
+                    }
+                    if !bound {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        bound = true;
+                    }
+                    self.record_pass(cmd, part, pass, chosen);
                 }
-                let pass = Pass::of(&draw.shading);
-                if pipeline != Some(pass) {
-                    let p = self.pipelines[pass as usize];
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p);
-                    pipeline = Some(pass);
+            }
+        }
+    }
+
+    /// Records `part`'s draws of `pass`, whose pipeline is bound, each instance at the
+    /// LOD `chosen` for it.
+    unsafe fn record_pass(
+        &self,
+        cmd: vk::CommandBuffer,
+        part: &Part,
+        pass: usize,
+        chosen: &[Option<u8>],
+    ) {
+        let Some(buffers) = &part.buffers else {
+            return;
+        };
+        let d = &self.gpu.device;
+        let [vertex @ .., indices] = buffers;
+        let (mut first, mut set, mut look) = (true, None, None);
+        for &(draw, offset, wanted) in &part.draws[part.passes[pass].clone()] {
+            // An instance past the end has no LODs to choose from: its first.
+            let drawn =
+                |i: u32| chosen.get(i as usize).copied().unwrap_or(Some(0)) == Some(draw.lod);
+            let runs = cull::runs(draw.first_instance, draw.instance_count, drawn);
+            if runs.is_empty() {
+                continue;
+            }
+            unsafe {
+                if first {
+                    let vertex: [vk::Buffer; 9] = std::array::from_fn(|i| vertex[i].buffer);
+                    d.cmd_bind_vertex_buffers(cmd, 0, &vertex, &[0; 9]);
+                    d.cmd_bind_index_buffer(cmd, indices.buffer, 0, vk::IndexType::UINT32);
+                    first = false;
                 }
+                let bind = |at, set, offsets: &[u32]| {
+                    let point = vk::PipelineBindPoint::GRAPHICS;
+                    d.cmd_bind_descriptor_sets(cmd, point, self.layout, at, &[set], offsets);
+                };
                 if look != Some(offset) {
-                    d.cmd_bind_descriptor_sets(
-                        cmd,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        self.layout,
-                        1,
-                        &[self.look_set],
-                        &[offset],
-                    );
+                    bind(1, part.look_set, &[offset]);
                     look = Some(offset);
                 }
                 if set != Some(wanted) {
-                    d.cmd_bind_descriptor_sets(
-                        cmd,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        self.layout,
-                        0,
-                        &[self.sets[wanted]],
-                        &[],
-                    );
+                    bind(0, part.sets[wanted], &[]);
                     set = Some(wanted);
                 }
                 for (first_instance, instance_count) in runs {
@@ -1419,6 +1512,7 @@ impl ZoneRenderer {
             }
         }
     }
+
     /// The pass after the scene, inside the rendering [`crate::frame::Layers::record`]
     /// begins after it: each pixel the scene drew, read from `inputs`, fogged,
     /// tonemapped and graded as `light` has it from `camera`, into the target; where
@@ -1434,10 +1528,8 @@ impl ZoneRenderer {
         // Nothing to draw: every pixel is the sky's. Its sets 0 and 1 are needed too:
         // it reads none of theirs, but Intel's driver reads every set its layout has
         // when it draws, and crashes on one never bound.
-        let (Some(&images), false) = (
-            self.sets.first(),
-            self.look_set == vk::DescriptorSet::null(),
-        ) else {
+        let any = |p: &Part| p.sets.first().map(|&images| (images, p.look_set));
+        let Some((images, look_set)) = self.parts.iter().find_map(any) else {
             return;
         };
         let d = &self.gpu.device;
@@ -1496,7 +1588,7 @@ impl ZoneRenderer {
                 vk::PipelineBindPoint::GRAPHICS,
                 self.layout,
                 0,
-                &[images, self.look_set, self.lamp_set, self.post_set],
+                &[images, look_set, self.lamp_set, self.post_set],
                 &[0],
             );
             d.cmd_draw(cmd, 3, 1, 0, 0);
