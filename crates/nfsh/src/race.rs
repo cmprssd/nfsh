@@ -558,7 +558,7 @@ pub fn clock(seconds: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::drive::{Car, Input};
     use frostbite::level::Transform;
@@ -589,7 +589,7 @@ mod tests {
     }
 
     /// A straight sprint up +z: gates at 100, 200 and 400 m.
-    fn sprint() -> Race {
+    pub(crate) fn sprint() -> Race {
         Race {
             name: "test".into(),
             grid: Transform::IDENTITY,

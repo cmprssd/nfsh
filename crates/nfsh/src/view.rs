@@ -1034,11 +1034,6 @@ pub fn run(o: &Options) -> Result<String, String> {
         };
         d.orbit = o.orbit;
         d.add_parked(&store, &mut scene);
-        match roads {
-            Some(Ok(Ok(roads))) => d.add_traffic(&store, &mut scene, roads),
-            Some(Ok(Err(e))) => eprintln!("  traffic: none ({e})"),
-            Some(Err(_)) | None => eprintln!("  traffic: none (no roads)"),
-        }
         if o.burst {
             d.car.burst_tyre(0);
             d.car.burst_tyre(2);
@@ -1067,6 +1062,12 @@ pub fn run(o: &Options) -> Result<String, String> {
         if o.cop {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
             d.add_roadblocks(&store, &mut scene, o.roadblock);
+        }
+        // After the rivals and the cop: it joins clear of them.
+        match roads {
+            Some(Ok(Ok(roads))) => d.add_traffic(&store, &mut scene, roads),
+            Some(Ok(Err(e))) => eprintln!("  traffic: none ({e})"),
+            Some(Err(_)) | None => eprintln!("  traffic: none (no roads)"),
         }
         // A kept career remembers the car; a new one is kept once it earns.
         if let Some((mut c, kept)) = career

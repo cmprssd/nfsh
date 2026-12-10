@@ -5035,3 +5035,28 @@ at the traffic for 150 s: at 8 m/s 7 hits on 5 cars, at 12 m/s 4 hits. Knocked c
 on a lane 3 to 17 s later, except the last van of each run: the GT-R stayed stopped right in
 front of it, and it was still trying when the run ended. At 16 m/s the GT-R hit nothing. Not driven live (no window opened unattended), and the tick's cost
 wasn't timed.
+
+## 2026-12-10: Cops and rivals hit traffic (decided by Claude, pending review)
+
+They drove through traffic, and traffic didn't see them.
+
+- **Every car driven freely is one kind to traffic**: the player, the chasing cops and the
+  rivals are met by the same collision, by both masses, and any touch knocks the traffic car
+  off its lane as before. The player is met first, so its hits are what they were.
+- **Traffic sees them as it sees the player**: it keeps its distance, waits behind one
+  standing in its lane, and doesn't join where one is near or comes up fast behind. At the
+  start it is placed after the rivals and the first cop, clear of them.
+- **Only chasing cops count**: those held for later are out of sight below the world.
+- **Not yet**: cops and rivals don't steer round traffic, they run into it; a cop can join
+  the chase on top of a traffic car, which is then pushed clear; they still pass through
+  parked cars; traffic doesn't see roadblocks.
+
+Checked: unit tests (a cop and a rival each into a car of 1,490 kg and a van of 3,000, the
+speeds after being those the masses give; traffic stopping behind one that stands in its
+lane; the player's hit as before). Headless in zone 544's circuit by night for 90 s, with a
+temporary hook, not committed, that drove the player along the race's path: a cop of
+1,700 kg hit a standing van and went from 19.9 to 6.9 m/s, a rival of 1,540 kg hit one
+driving at 14.0 m/s and went from 31.5 to 20.8. In another run of 150 s without rivals no
+cop hit any. Two rivals were put back on their path in the 90 s; whether traffic was why
+wasn't checked. Not driven live (no window opened unattended), and the tick's cost wasn't
+timed.
