@@ -5,14 +5,14 @@
 use frostbite::roads::Roads;
 
 use super::{HELD_UP, OnLane, Other, PATIENCE, Place, STEP, Vehicle, keeping, pick, runs_into};
-use crate::drive::{Car, Input, Meeting, STOPPED, Surface, TICK};
+use crate::drive::{Car, Input, STOPPED, Surface, TICK};
 use crate::parked::Parked;
 use crate::pursuit::{distance, toward};
 
 /// Seconds after a blow before its driver brakes.
 const STUNNED: f32 = 0.4;
 /// How fast it still turns, degrees a second, when taken to be at rest.
-const TURNS: f32 = 5.0;
+pub(crate) const TURNS: f32 = 5.0;
 /// Seconds it stands at rest before it drives back.
 const GATHERS: f32 = 1.5;
 /// How far, metres, it looks for a lane to drive back to.
@@ -104,11 +104,7 @@ impl Vehicle {
         d.car.step(&d.handling, input, TICK);
         d.car.collide(surface, &d.body, &d.handling);
         if let Some(parked) = parked {
-            parked.meet(Meeting {
-                car: &mut d.car,
-                body: &d.body,
-                handling: &d.handling,
-            });
+            parked.meet(&mut d.meeting());
         }
         d.car.suspend(surface, &d.handling, d.ride, TICK);
         d.roll_wheels();
@@ -256,8 +252,8 @@ mod tests {
     use super::super::tests::{BODY, START, coming, corner, crossroads, edge, flat, vehicle};
     use super::super::{Traffic, drive, places};
     use super::*;
-    use crate::drive::Driving;
     use crate::drive::tests::{chased_by, ground, gtr, quads, still};
+    use crate::drive::{Driving, Meeting};
     use frostbite::roads::Speed;
     use nfsh_render::scene::Shading;
 
@@ -423,6 +419,41 @@ mod tests {
         let z = cars[0].d.car.position[2];
         assert!(cars[0].knocked.is_none() && (z - 3.0).abs() < 0.5, "{z}");
         assert_eq!(other.position, [0.0, 0.0, 10.0]);
+    }
+
+    #[test]
+    fn it_shoves_a_parked_car_and_stops_behind_one_left_on_its_lane() {
+        use crate::parked::tests::{parked, z};
+        let (roads, surface) = (road(), std::sync::Arc::new(flat()));
+        let mut far = Driving {
+            car: Car::new([0.0, 500.0, 0.0], 0.0),
+            ..still()
+        };
+        let mut ticks = |cars: &mut [Vehicle], p: &mut Parked| {
+            for _ in 0..(15.0 / TICK) as usize {
+                let free = &mut [far.meeting()];
+                p.tick(&surface, []);
+                drive(cars, (&roads, &[]), &surface, free, Some(&mut *p));
+            }
+        };
+        // One never shoved stands beside the lane: traffic doesn't look at it.
+        let mut p = parked(&surface, 1490.0, &[10.0]);
+        let mut cars = [vehicle(&roads, at(10.0), 11.0)];
+        ticks(&mut cars, &mut p);
+        assert!(cars[0].knocked.is_none() && z(&p, 0) == 10.0);
+        // Knocked into it, the traffic car shoves it.
+        let mut cars = [vehicle(&roads, at(50.0), 15.0)];
+        cars[0].knock(15.0);
+        ticks(&mut cars, &mut p);
+        let left = z(&p, 0);
+        assert!(left > 11.0, "{left}");
+        // The next one up the lane waits behind it, 3 m short of it.
+        let mut cars = [vehicle(&roads, at(10.0), 11.0)];
+        ticks(&mut cars, &mut p);
+        let at = cars[0].d.car.position[2];
+        assert!(cars[0].knocked.is_none(), "{at}");
+        assert!((at - (left - 7.0)).abs() < 0.5, "{at}, {left}");
+        assert_eq!(z(&p, 0), left);
     }
 
     #[test]
@@ -608,7 +639,7 @@ mod tests {
             body: &BODY,
             handling: &handling,
         };
-        traffic.tick(&surface, player, [], None, 0.0);
+        traffic.tick(&surface, &mut [player], None, 0.0);
         assert!(traffic.cars[0].knocked.is_none());
     }
 }

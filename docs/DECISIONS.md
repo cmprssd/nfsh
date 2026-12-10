@@ -5060,3 +5060,32 @@ driving at 14.0 m/s and went from 31.5 to 20.8. In another run of 150 s without 
 cop hit any. Two rivals were put back on their path in the 90 s; whether traffic was why
 wasn't checked. Not driven live (no window opened unattended), and the tick's cost wasn't
 timed.
+
+## 2026-12-10: Parked cars are shoved (decided by Claude, pending review)
+
+They held like walls to the player, and cops and rivals drove through them. Heat's are
+shoved; Heat isn't run and its data don't say how they come to rest, so nfsh picks as below.
+
+- **The same collision as traffic's, by both masses**: the player, the chasing cops, the
+  rivals, knocked traffic and other shoved parked cars all shove the one they touch.
+- **It slides as any car does**, on its own tyres, springs and mass and off the walls, its
+  brakes held from the first moment: nobody sits in it to react. Under 0.5 m/s it is at
+  rest, and it stays where it stopped for the rest of the drive.
+- **Leaning on one isn't a shove**: a touch that would set a resting one going at under
+  0.1 m/s leaves it there, so cars resting against each other come to rest too.
+- **Traffic sees only the shoved ones**: it waits behind one left on its lane and runs into
+  one sliding across it. One still where Heat parked it is beside the road and is passed by.
+- **An untouched one costs a distance check** per car driven, and is drawn where the scene
+  placed it.
+- **Not yet**: hitting one costs no damage, heat or rep; cops and rivals don't steer round
+  one; streaming them with the zones, and their dirt, are later steps.
+
+Checked: unit tests (the speeds after a hit at half, equal and twice the mass; sliding to
+rest and staying; an untouched or leant-on one not moving; one shoving the next; a wall; the
+player, a cop, a rival and a knocked traffic car each shoving one; traffic waiting behind
+one). Headless in zone 496 with a temporary hook, not committed, that set the career's BMW
+(1,200 kg) 9 m from a parked BMW of 1,490: into its tail at 9.8 m/s it moved 0.6 m, the
+player stopping against it, seen in the shots before and after; into its side it moved
+0.3 m, rocked 14 degrees onto two wheels and settled. Eight untouched cars and the player
+took 0.06 us a tick (one run, not on the idle queue). Not driven live (no window opened
+unattended); a cop and a rival hitting one were not seen in a real zone.

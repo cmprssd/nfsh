@@ -162,7 +162,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
   camera following it; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Heat's parked
-  cars stand where the level parks them within 400 m (the nearest 32), solid to it,
+  cars stand where the level parks them within 400 m (the nearest 32), shoved when hit,
   and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
   Not with --path.
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
