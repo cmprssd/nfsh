@@ -643,6 +643,9 @@ pub struct Scene {
     /// those past its end (the cars, placed last) are in none. Each zone is drawn from
     /// buffers of its own ([`part`]); empty, the scene is drawn whole.
     pub zones: Vec<u32>,
+    /// The placement each of the first instances stands for, by its index in the
+    /// [`Zone`] [`build`] was given; those added after it (the ground, the cars) have none.
+    pub placed: Vec<u32>,
     pub draws: Vec<Draw>,
     /// The `TextureAsset` partitions the draws use, each once.
     pub textures: Vec<[u8; 16]>,
@@ -882,10 +885,12 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
     };
     let mut texture_index = HashMap::new();
     let mut by_mesh: Vec<Vec<&Transform>> = vec![Vec::new(); zone.meshes.len()];
-    for p in &zone.placements {
+    let mut placed: Vec<Vec<u32>> = vec![Vec::new(); zone.meshes.len()];
+    for (i, p) in (0u32..).zip(&zone.placements) {
         // Level::zone only makes valid indices; a bad one is left out, not a panic.
         if let Some(list) = by_mesh.get_mut(p.mesh) {
             list.push(&p.transform);
+            placed[p.mesh].push(i);
         }
     }
     let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
@@ -908,6 +913,7 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
         ) {
             continue;
         }
+        scene.placed.extend_from_slice(&placed[m]);
         for t in transforms {
             for k in 0..3 {
                 min[k] = min[k].min(t.trans[k]);

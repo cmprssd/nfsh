@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use frostbite::layers;
-use frostbite::level::{ART_ZONE, Level, WORLD_ART, Zone};
+use frostbite::level::{ART_ZONE, Level, Streamer, WORLD_ART, Zone};
 use frostbite::level::{add_within, xz_bounds};
 use frostbite::lighting::{self, Clock, Lighting, Sky as SkyData};
 use frostbite::mesh::Meshes;
@@ -1017,24 +1017,50 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let props = race.as_ref().map(|r| frostbite::race::partition(&r.name));
     let route = race.as_ref().map(Race::route);
+    // A free drive's zones come and go; what else is drawn stays, so is loaded whole.
+    let streamer = (o.drive && race.is_none())
+        .then(|| crate::streaming::zones(&store))
+        .and_then(|s| {
+            s.inspect_err(|e| eprintln!("  the zones round the car not streamed ({e})"))
+                .ok()
+        })
+        .filter(|s| s.zones.contains(&name));
     // The roads take as long as a fair part of the zones: read beside them.
     let (scene, roads) = std::thread::scope(|s| {
         let roads = (o.drive).then(|| s.spawn(|| frostbite::roads::Roads::read(&store)));
-        let scene = load(&store, &name, o.rings, route.as_deref(), props.as_deref());
+        let scene = load(
+            &store,
+            &name,
+            o.rings,
+            route.as_deref(),
+            props.as_deref(),
+            streamer.as_ref(),
+        );
         (scene, roads.map(std::thread::ScopedJoinHandle::join))
     });
     let mut scene = scene.map_err(|e| e.to_string())?;
-    // Before the cars are placed, which are in no zone. A race is drawn whole.
-    if race.is_none() {
-        scene.zones = in_zones(&scene, &outlines_around(&store, &name, o.rings));
-    }
     let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
         let (car, folder, model) = chosen_car(o.car.as_deref(), career.as_ref())?;
-        let mut d = match &route {
-            Some(r) => Driving::on_route(&store, &mut scene, (&folder, &model), r, start, heading)?,
-            None => Driving::new(&store, &mut scene, (&folder, &model), start, heading)?,
+        let car_model = (folder.as_str(), model.as_str());
+        let mut home = Vec::new();
+        let mut d = match (&route, &streamer) {
+            (Some(r), _) => Driving::on_route(&store, &mut scene, car_model, r, start, heading)?,
+            (None, Some(s)) => {
+                let ((zones, surface), took) =
+                    timed(|| crate::streaming::start(&scene, &s.outlines));
+                eprintln!(
+                    "  surface of {} zones: {} triangles, {} walls, in {:.1} s",
+                    zones.len(),
+                    surface.len(),
+                    surface.wall_count(),
+                    took.as_secs_f64()
+                );
+                home = zones;
+                Driving::on(&store, &mut scene, car_model, surface, start, heading)?
+            }
+            (None, None) => Driving::new(&store, &mut scene, car_model, start, heading)?,
         };
         d.orbit = o.orbit;
         d.add_parked(&store, &mut scene);
@@ -1096,8 +1122,11 @@ pub fn run(o: &Options) -> Result<String, String> {
             d.career = Some(c);
         }
         // A free drive in a window may go anywhere; a race's road is loaded whole.
-        if d.race.is_none() && o.shot.is_none() && path.is_none() {
-            d.stream(&store, &zones_drawn(&store, &name, o.rings));
+        if let Some(s) = streamer
+            && o.shot.is_none()
+            && path.is_none()
+        {
+            d.stream(&store, s, &home);
         }
         Some(d)
     } else {
@@ -1451,7 +1480,8 @@ fn disk_line(bytes: u64, reads: u64) -> String {
 /// A zone around it that fails to walk is left out; only `name` itself must. `props`
 /// names a partition whose blueprint's placements are drawn too (a race's checkpoints).
 /// Given a race's `route`, its zones are those along it instead ([`zones_along`]), the
-/// first where it starts, so that it can be driven to its finish.
+/// first where it starts, so that it can be driven to its finish. Given a `streamer`, each
+/// instance is drawn with its zone there ([`crate::streaming::owners`]).
 ///
 /// The disk and the processor take turns: the ground's layers, mostly decoding and
 /// independent of the zone, are worked out on a thread from the start, and the ground
@@ -1464,6 +1494,7 @@ fn load(
     rings: usize,
     route: Option<&[[f32; 3]]>,
     props: Option<&str>,
+    streamer: Option<&Streamer>,
 ) -> frostbite::Result<Scene> {
     let start = Instant::now();
     let disk = frostbite::cas::read_so_far();
@@ -1484,11 +1515,18 @@ fn load(
         let mut zone = level.zone(name)?;
         let short = |z: &'_ str| z.strip_prefix(ART_ZONE).unwrap_or(z).to_owned();
         let mut drawn = vec![short(name)];
+        // The zone of each placement the zones' bundles make, by its number in the streamer.
+        let number = |z: &str| {
+            let at = streamer.and_then(|s| s.zones.iter().position(|n| n == z));
+            at.map_or(0, |at| at as u32)
+        };
+        let mut bundles = vec![number(name); zone.placements.len()];
         for other in &zones[1..] {
             match level.zone(other) {
                 // All of it: the placements' origins are finite, each zone's own.
                 Ok(z) => {
                     add_within(&mut zone, &z, [f32::MIN; 2], [f32::MAX; 2]);
+                    bundles.resize(zone.placements.len(), number(other));
                     drawn.push(short(other));
                 }
                 Err(e) => eprintln!("  zone {other} left out: {e}"),
@@ -1559,6 +1597,9 @@ fn load(
             Some(Err(e)) => eprintln!("  ground not drawn: {e}"),
             None => {}
         }
+        if let Some(s) = streamer {
+            scene.zones = crate::streaming::owners(&scene, &zone, &bundles, &s.outlines);
+        }
         eprintln!(
             "{name}: {} placements ({roads} of them drivable surfaces) of {} meshes; {} vertices, {} triangles, {} draws; read in {:.1} s; {}",
             zone.placements.len(),
@@ -1625,51 +1666,6 @@ fn zones_along(level: &mut Level, route: &[[f32; 3]]) -> (Vec<String>, Vec<Outli
             Default::default()
         }
     }
-}
-
-/// The zones [`load`] drew around `name`, as [`zones_around`] gives them.
-fn zones_drawn(store: &Store, name: &str, rings: usize) -> Vec<String> {
-    match Level::new(store, SUPERBUNDLE) {
-        Ok(mut level) => zones_around(&mut level, name, rings),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// The outlines of the zones [`load`] drew around `name`; none when they can't be
-/// read, which is printed.
-fn outlines_around(store: &Store, name: &str, rings: usize) -> Vec<Outline> {
-    let read = || -> frostbite::Result<Vec<Outline>> {
-        let mut level = Level::new(store, SUPERBUNDLE)?;
-        let zones = zones_around(&mut level, name, rings);
-        let s = level.streamer(WORLD_ART, ART_ZONE)?;
-        Ok((zones.iter())
-            .filter_map(|z| s.zones.iter().position(|n| n == z))
-            .filter_map(|i| s.outlines.get(i).cloned())
-            .collect())
-    };
-    read().unwrap_or_else(|e| {
-        eprintln!("  the zones' outlines not read ({e}): drawn as one");
-        Vec::new()
-    })
-}
-
-/// The zone each of `scene`'s instances stands in ([`Scene::zones`]): the one of
-/// `outlines` its box's middle is in or nearest to; none for fewer than two zones.
-fn in_zones(scene: &Scene, outlines: &[Outline]) -> Vec<u32> {
-    if outlines.len() < 2 {
-        return Vec::new();
-    }
-    let boxes = nfsh_render::cull::instance_bounds(scene);
-    (boxes.iter().zip(&scene.instances))
-        .map(|(b, i)| {
-            let [x, z] = match b {
-                Some([lo, hi]) => [0, 2].map(|k| (lo[k] + hi[k]) / 2.0),
-                None => [i[3], i[11]],
-            };
-            let gaps = outlines.iter().map(|o| o.distance(x, z)).zip(0..);
-            gaps.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |g| g.1)
-        })
-        .collect()
 }
 
 /// The art zone `name` and the zones up to `rings` borders away, nearest first, from
@@ -2684,7 +2680,7 @@ mod tests {
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
         let race = Race::read(&store, "d7_circuitrace_01").unwrap();
         let props = frostbite::race::partition(&race.name);
-        let mut scene = load(&store, &zone_bundle("544"), 1, None, Some(&props)).unwrap();
+        let mut scene = load(&store, &zone_bundle("544"), 1, None, Some(&props), None).unwrap();
         let start = race.start();
         let car = (
             frostbite::vehicle::DEFAULT_CAR,
@@ -2754,7 +2750,8 @@ mod tests {
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
         let name = zone_bundle("495");
         let roads = frostbite::roads::Roads::read(&store).unwrap();
-        let mut scene = load(&store, &name, 1, None, None).unwrap();
+        let streamer = crate::streaming::zones(&store).unwrap();
+        let mut scene = load(&store, &name, 1, None, None, Some(&streamer)).unwrap();
         let (lo, hi) = scene.bounds.unwrap();
         let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
         let places = crate::traffic::places(&roads);
@@ -2771,9 +2768,11 @@ mod tests {
             frostbite::vehicle::DEFAULT_CAR,
         );
         let start = nearest(middle[0], middle[2]);
-        let mut d = Driving::new(&store, &mut scene, car, start, 90.0).unwrap();
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        assert_eq!(home.len(), 7, "{home:?}");
+        let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
         d.add_traffic(&store, &mut scene, roads.clone());
-        d.stream(&store, &zones_drawn(&store, &name, 1));
+        d.stream(&store, streamer, &home);
         let (mut under, mut longest, mut around) = (0, Duration::ZERO, 0);
         const STEPS: usize = 20;
         for k in 1..=STEPS {
@@ -2826,7 +2825,7 @@ mod tests {
         assert_eq!(race.laps, 1);
         let props = frostbite::race::partition(&race.name);
         let route = race.route();
-        let mut scene = load(&store, "", 1, Some(&route), Some(&props)).unwrap();
+        let mut scene = load(&store, "", 1, Some(&route), Some(&props), None).unwrap();
         let start = race.start();
         let car = (
             frostbite::vehicle::DEFAULT_CAR,
@@ -2875,53 +2874,6 @@ mod tests {
             d.rivals.iter().all(|r| r.run.finished.is_some()),
             "{passed:?} of {gates}"
         );
-    }
-
-    #[test]
-    fn each_instance_is_in_the_zone_its_middle_is_in_or_nearest_to() {
-        // Two zones side by side along x, 100 m square from the origin.
-        let square = |x: f32| Outline {
-            edges: vec![
-                [x, 0.0, 100.0, 0.0],
-                [x + 100.0, 0.0, 0.0, 100.0],
-                [x + 100.0, 100.0, -100.0, 0.0],
-                [x, 100.0, 0.0, -100.0],
-            ],
-            ..Outline::default()
-        };
-        // One with no box, where it is placed; two whose vertices are 120 m along x.
-        let at = |x: f32| {
-            let mut t = frostbite::level::Transform::IDENTITY;
-            t.trans = [x, 0.0, 50.0];
-            scene::instance(&t)
-        };
-        let scene = Scene {
-            positions: vec![[120.0, 0.0, 0.0], [121.0, 0.0, 0.0], [120.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
-            instances: vec![at(30.0), at(0.0), at(-60.0)],
-            draws: vec![scene::Draw {
-                first_index: 0,
-                index_count: 3,
-                vertex_offset: 0,
-                first_instance: 1,
-                instance_count: 2,
-                lod: 0,
-                texture: None,
-                layers: [None; 6],
-                normal_map: None,
-                shading: scene::Shading::Colour,
-            }],
-            ..Scene::default()
-        };
-        let two = [square(0.0), square(100.0)];
-        assert_eq!(in_zones(&scene, &two), [0, 1, 0]);
-        // Past both: the nearest.
-        let far = Scene {
-            instances: vec![at(250.0), at(-40.0)],
-            ..Scene::default()
-        };
-        assert_eq!(in_zones(&far, &two), [1, 0]);
-        assert_eq!(in_zones(&scene, &two[..1]), [0u32; 0]);
     }
 
     #[test]
