@@ -5179,4 +5179,19 @@ takes 0.7, the cars up to 0.4, the streamed surfaces 0.4, and 1.5 is kept for th
 read and the file cache: 4.6 GiB, **about 13 zones drawn at once**, an estimate until step 3
 counts textures by zone. Step 2 caps the zones drawn at 12, the farthest dropped first.
 
-The frame time is not measured yet: a job on the idle queue times it, and the PR merges only if it is no worse.
+**Frame time**, the speedway path with the zones one border away (`RINGS=1`, headless, midday,
+HD 630; autopilot job 2026-12-10-012, two rounds of three runs each; the last row two runs
+by hand). Not in `bench/results.tsv`, whose frame times are one zone's alone.
+
+| | Mean (ms) | p99 | Recording a frame, CPU |
+|---|---|---|---|
+| drawn whole (0.163.0) | 23.57 | 32.0 to 32.1 | 1.75 |
+| by zone, as first written | 24.13 to 24.14 | 32.2 to 32.3 | 2.2 |
+| by zone, compact draws | 23.51 to 23.57 | 31.4 to 31.7 | not measured |
+
+- **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
+  draw in each, and every draw, seen or not, is gone over each frame: some 150 bytes of it
+  copied, and a list of its runs allocated. A part now keeps only what recording reads
+  (`PartDraw`, 32 bytes) and the runs are walked without a list (`cull::runs`).
+- **Drawing the nearest zone first was tried and not kept**: 24.3 to 24.5 ms, against 24.2
+  in the zones' order in the same build.

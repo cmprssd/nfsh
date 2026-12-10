@@ -23,7 +23,7 @@ use crate::frame::Inputs;
 use crate::gpu::{Error, Gpu, Result, lock};
 use crate::lamps::Lamp;
 use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
-use crate::scene::{self, Draw, Instance, Lods, Scene, Shading};
+use crate::scene::{self, Instance, Lods, Scene, Shading};
 
 const VERT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_main.spv")),
@@ -462,8 +462,8 @@ struct Part {
     look_set: vk::DescriptorSet,
     /// By pass; opaque and cut out draws sorted by their images, decals in the
     /// scene's order, so the later of two overlapping decals is drawn over the
-    /// earlier. Each with its look's offset in the looks buffer and its set.
-    draws: Vec<(Draw, u32, usize)>,
+    /// earlier.
+    draws: Vec<PartDraw>,
     /// Where each [`Pass`]'s draws are in `draws`.
     passes: [Range<usize>; 6],
     /// Each instance's box in world space, for culling ([`cull::instance_bounds`]).
@@ -477,6 +477,21 @@ struct Part {
     /// The ground's map (a texture array), and its size in bytes.
     map: Image,
     map_bytes: u64,
+}
+
+/// What recording a [`scene::Draw`] reads of it, every frame and for every draw in the part,
+/// seen or not: small, so that going over them stays in the CPU's cache.
+struct PartDraw {
+    first_index: u32,
+    index_count: u32,
+    vertex_offset: i32,
+    first_instance: u32,
+    instance_count: u32,
+    /// Its look's offset in the looks buffer.
+    look: u32,
+    /// Its images, in [`Part::sets`].
+    set: u32,
+    lod: u8,
 }
 
 impl Part {
@@ -998,11 +1013,12 @@ impl ZoneRenderer {
 
         // Each distinct look once (a zone has a few dozen), at its offset.
         let mut looks: Vec<Look> = Vec::new();
-        part.draws = scene
+        let mut draws: Vec<(Pass, PartDraw)> = scene
             .draws
             .iter()
             .zip(&image_sets)
             .map(|(draw, images)| {
+                let pass = Pass::of(&draw.shading);
                 let mut look = Look::new(&draw.shading);
                 // The ground, and asphalt where it gives way to it, draw its detail.
                 let edge = matches!(draw.shading, Shading::Asphalt(a) if a.edge.is_some());
@@ -1017,18 +1033,25 @@ impl ZoneRenderer {
                     looks.len() - 1
                 });
                 let set = distinct.binary_search(images).unwrap_or(0);
-                (*draw, (index * LOOK_STRIDE) as u32, set)
+                let draw = PartDraw {
+                    first_index: draw.first_index,
+                    index_count: draw.index_count,
+                    vertex_offset: draw.vertex_offset,
+                    first_instance: draw.first_instance,
+                    instance_count: draw.instance_count,
+                    look: (index * LOOK_STRIDE) as u32,
+                    set: set as u32,
+                    lod: draw.lod,
+                };
+                (pass, draw)
             })
             .collect();
-        part.draws.sort_by_key(|&(d, _, set)| {
-            let pass = Pass::of(&d.shading);
-            (pass, if pass >= Pass::Decal { None } else { Some(set) })
-        });
-        let pass = |(d, ..): &(Draw, u32, usize)| Pass::of(&d.shading) as usize;
+        draws.sort_by_key(|(pass, d)| (*pass, (*pass < Pass::Decal).then_some(d.set)));
         part.passes = std::array::from_fn(|p| {
-            part.draws.partition_point(|d| pass(d) < p)
-                ..part.draws.partition_point(|d| pass(d) <= p)
+            draws.partition_point(|(pass, _)| (*pass as usize) < p)
+                ..draws.partition_point(|(pass, _)| *pass as usize <= p)
         });
+        part.draws = draws.into_iter().map(|(_, d)| d).collect();
         let mut bytes = vec![0u8; looks.len() * LOOK_STRIDE];
         for (look, at) in looks.iter().zip(bytes.chunks_mut(LOOK_STRIDE)) {
             at[..size_of::<Look>()].copy_from_slice(bytemuck::bytes_of(look));
@@ -1472,12 +1495,12 @@ impl ZoneRenderer {
         let d = &self.gpu.device;
         let [vertex @ .., indices] = buffers;
         let (mut first, mut set, mut look) = (true, None, None);
-        for &(draw, offset, wanted) in &part.draws[part.passes[pass].clone()] {
+        for draw in &part.draws[part.passes[pass].clone()] {
             // An instance past the end has no LODs to choose from: its first.
             let drawn =
                 |i: u32| chosen.get(i as usize).copied().unwrap_or(Some(0)) == Some(draw.lod);
-            let runs = cull::runs(draw.first_instance, draw.instance_count, drawn);
-            if runs.is_empty() {
+            let mut runs = cull::runs(draw.first_instance, draw.instance_count, drawn).peekable();
+            if runs.peek().is_none() {
                 continue;
             }
             unsafe {
@@ -1491,13 +1514,13 @@ impl ZoneRenderer {
                     let point = vk::PipelineBindPoint::GRAPHICS;
                     d.cmd_bind_descriptor_sets(cmd, point, self.layout, at, &[set], offsets);
                 };
-                if look != Some(offset) {
-                    bind(1, part.look_set, &[offset]);
-                    look = Some(offset);
+                if look != Some(draw.look) {
+                    bind(1, part.look_set, &[draw.look]);
+                    look = Some(draw.look);
                 }
-                if set != Some(wanted) {
-                    bind(0, part.sets[wanted], &[]);
-                    set = Some(wanted);
+                if set != Some(draw.set) {
+                    bind(0, part.sets[draw.set as usize], &[]);
+                    set = Some(draw.set);
                 }
                 for (first_instance, instance_count) in runs {
                     d.cmd_draw_indexed(

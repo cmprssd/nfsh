@@ -162,18 +162,18 @@ pub fn choose(b: Option<&Bounds>, lods: &Lods, eye: [f32; 3], tangents: [f32; 2]
 
 /// The runs of consecutive drawn instances among `first..first + count`, as
 /// (first instance, count); `drawn` says by instance.
-pub fn runs(first: u32, count: u32, drawn: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::new();
-    for i in first..first.saturating_add(count) {
-        if !drawn(i) {
-            continue;
-        }
-        match out.last_mut() {
-            Some((start, n)) if *start + *n == i => *n += 1,
-            _ => out.push((i, 1)),
-        }
-    }
-    out
+pub fn runs(
+    first: u32,
+    count: u32,
+    drawn: impl Fn(u32) -> bool,
+) -> impl Iterator<Item = (u32, u32)> {
+    let end = first.saturating_add(count);
+    let mut at = first;
+    std::iter::from_fn(move || {
+        let start = (at..end).find(|&i| drawn(i))?;
+        at = (start + 1..end).find(|&i| !drawn(i)).unwrap_or(end);
+        Some((start, at - start))
+    })
 }
 
 #[cfg(test)]
@@ -262,9 +262,10 @@ mod tests {
     fn runs_join_neighbouring_drawn_instances() {
         let v = [true, true, false, true, false, false, true, true, true];
         let drawn = |i: u32| v.get(i as usize).copied().unwrap_or(true);
-        assert_eq!(runs(0, 9, drawn), [(0, 2), (3, 1), (6, 3)]);
-        assert_eq!(runs(4, 2, drawn), []);
-        assert_eq!(runs(7, 3, drawn), [(7, 3)]);
+        let runs = |first, count| super::runs(first, count, drawn).collect::<Vec<_>>();
+        assert_eq!(runs(0, 9), [(0, 2), (3, 1), (6, 3)]);
+        assert_eq!(runs(4, 2), []);
+        assert_eq!(runs(7, 3), [(7, 3)]);
     }
 
     /// architecture_m at LodScale 2 with its cut (0.001 of the screen), three LODs.
