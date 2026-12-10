@@ -145,7 +145,7 @@ impl Parked {
 
 /// `player` meeting `car`, which holds where it is and how it moves: whether they
 /// touched.
-pub(crate) fn meet_held(player: &mut Meeting, car: &mut Car, body: &Body) -> bool {
+fn meet_held(player: &mut Meeting, car: &mut Car, body: &Body) -> bool {
     // Only one near enough to touch is tried.
     let reach = player.body.half[1] + body.half[1] + 2.0;
     if crate::pursuit::distance(player.car.position, car.position) > reach {

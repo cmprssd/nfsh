@@ -1112,7 +1112,7 @@ impl Driving {
                 body: &self.body,
                 handling: &self.handling,
             };
-            traffic.tick(&self.surface, player, self.orbit);
+            traffic.tick(&self.surface, player, self.parked.as_mut(), self.orbit);
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         if let Some(run) = &mut self.race

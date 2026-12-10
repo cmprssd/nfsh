@@ -61,10 +61,11 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances; each called in on the radio, `Call`, `event`, `take_calls`), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `parked.rs`: `view --drive`: Heat's parked cars near the start (`Parked`: `near`, `place`, each
-  painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`; `meet_held`, a car that holds its way.
+  painted from its palette), solid to the driven car (`meet`), held by `drive.rs`'s `Driving::add_parked`.
 - `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`; `OnLane`: `pose`,
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
-  their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
+  their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into: `drive`, `meet`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
+- `traffic/knocked.rs`: a traffic car hit off its lane (`Knocked`, `Vehicle::knock`): sliding to rest (`slide`), back to a lane (`way_back`, `drive_back`) or left standing.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
 - `heli.rs`: `view --drive --cop`: the police helicopter (`Helicopter`: placed parked, joins at the
   level that sends it, flies above and behind the player, `place_by`, leaves after; its `searchlight` on the car; its rotors and their blurred discs turning, `Rotor`), held by `drive.rs`'s `Cops`.
