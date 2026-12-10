@@ -5137,3 +5137,61 @@ within 300 m at the end. A zone coming or going cost the frame 0.7 to 1.2 ms, do
 to 29. The longest steps, 6.6 to 8.9 ms over three runs, were in the driving tick itself, their cause not looked into.
 Unit tests: zones coming ahead and dropped behind, a fast car's, one that can't be read, a
 slow and a panicking thread. Not driven live: no window is opened unattended.
+
+## 2026-12-10: The zones round the start are drawn each from its own buffers (decided by Claude, pending review)
+
+Step 1 of "The world streams round the car". `ZoneRenderer` draws a list of parts: one for
+what is in no zone (the cars, moved by the same instance index as before), then one a zone,
+each with its vertices, indices, instances, looks, descriptor sets and ground map, freed
+with it. Pipelines, textures, the ground's detail layers and the times of day are shared.
+
+- **The lamps stay one grid over all the zones**, not one a zone as first planned: a lamp
+  by a border lights the road on both sides, and a grid a zone would end its light at the
+  line or list it twice. A zone coming will mean a new grid, some hundreds of KiB, made on
+  the streaming thread.
+- **Every pass goes over all the zones before the next pass**, the cars last: windows and
+  decals blend over a neighbour's walls as over their own zone's.
+- **The scene is still loaded whole, then split** by where each placement's middle lies
+  (in a zone's outline, or nearest to it), so nothing about it changes but its buffers.
+  Splitting costs 0.9 s of loading (14.0 s for a shot of zone 495, 13.1 before). Step 2
+  takes that back: zones then come built apart.
+- **A zone's ten buffers go up through one staging buffer**: one each cost some 25 ms a
+  buffer, 300 ms a zone, however small.
+- **A zone's ground map is only what lies under its blending asphalt**, its one reader.
+- Races are drawn whole, as they are loaded.
+
+**The same picture:** zone 495's six gallery views: two identical, the others differ in 23
+to 45 pixels of 921,600, by 2 levels of 255 at most, where surfaces lie at the same depth.
+Zone 494's overview and two drives (by day; by night with a cop): identical.
+
+**Memory**, on the HD 630, with the zones one border away (7 in all):
+
+| | zone 495 | zone 494 |
+|---|---|---|
+| drawn whole, without textures | 581 MiB | 877 MiB |
+| by zone | 773 MiB (36 to 158 each) | 1,028 MiB (49 to 287 each) |
+| most taken from the machine while loading, whole | 4.5 to 4.6 GiB | 5.6 to 5.7 GiB |
+| by zone | 4.3 to 4.4 GiB | 5.1 to 5.2 GiB |
+
+What is added is meshes several zones use, copied into each. Zone 495's textures are 1,575
+MiB over its seven zones, so a zone is about 335 MiB with its share. Of 7.6 GiB, the system
+takes 0.7, the cars up to 0.4, the streamed surfaces 0.4, and 1.5 is kept for the zone being
+read and the file cache: 4.6 GiB, **about 13 zones drawn at once**, an estimate until step 3
+counts textures by zone. Step 2 caps the zones drawn at 12, the farthest dropped first.
+
+**Frame time**, the speedway path with the zones one border away (`RINGS=1`, headless, midday,
+HD 630; autopilot job 2026-12-10-012, two rounds of three runs each; the last row two runs
+by hand). Not in `bench/results.tsv`, whose frame times are one zone's alone.
+
+| | Mean (ms) | p99 | Recording a frame, CPU |
+|---|---|---|---|
+| drawn whole (0.163.0) | 23.57 | 32.0 to 32.1 | 1.75 |
+| by zone, as first written | 24.13 to 24.14 | 32.2 to 32.3 | 2.2 |
+| by zone, compact draws | 23.51 to 23.57 | 31.4 to 31.7 | not measured |
+
+- **The 0.57 ms lost was the CPU's, not the GPU's.** A mesh standing in several zones is a
+  draw in each, and every draw, seen or not, is gone over each frame: the whole `Draw`
+  copied, its shading too, and a list of its runs allocated. A part now keeps only what recording reads
+  (`PartDraw`, 32 bytes) and the runs are walked without a list (`cull::runs`).
+- **Drawing the nearest zone first was tried and not kept**: 24.3 to 24.5 ms, against 24.2
+  in the zones' order in the same build.

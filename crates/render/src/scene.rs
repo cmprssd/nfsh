@@ -639,6 +639,10 @@ pub struct Scene {
     /// One per instance: whether its mesh is driven on by its name ([`driven`]), so
     /// is a surface whatever its shader.
     pub driven: Vec<bool>,
+    /// The zone each instance stands in, by any number the zones are told apart by;
+    /// those past its end (the cars, placed last) are in none. Each zone is drawn from
+    /// buffers of its own ([`part`]); empty, the scene is drawn whole.
+    pub zones: Vec<u32>,
     pub draws: Vec<Draw>,
     /// The `TextureAsset` partitions the draws use, each once.
     pub textures: Vec<[u8; 16]>,
@@ -1088,6 +1092,154 @@ fn add_model(
     scene.lods.resize(scene.instances.len(), lods);
     scene.driven.resize(scene.instances.len(), driven(name));
     true
+}
+
+/// The zones `scene`'s instances stand in ([`Scene::zones`]), each once, in order.
+pub fn zones(scene: &Scene) -> Vec<u32> {
+    let mut zones = scene.zones.clone();
+    zones.sort_unstable();
+    zones.dedup();
+    zones
+}
+
+/// What of `scene` stands in `zone`, as a scene of its own to draw: its draws with the
+/// vertices they use, and the ground's map where its asphalt gives way to the ground.
+/// With `None`, what is in no zone, its instances where they are in `scene`'s, so that
+/// they are moved by the same index. The textures are `scene`'s, by the same index;
+/// its detail, lights and times of day, which the zones share, stay with it.
+pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
+    let mut part = Scene {
+        textures: scene.textures.clone(),
+        ..Scene::default()
+    };
+    if zone.is_none() {
+        part.instances = scene.instances.clone();
+        part.lods = scene.lods.clone();
+    }
+    // The sections of a mesh share their instances, and the ground's blocks their
+    // vertices: each is taken once. Where a run of instances starts here and how many
+    // of it there are, by its start; and where the vertices at an offset start here,
+    // with each one's new index (`NEW` until it has one).
+    const NEW: u32 = u32::MAX;
+    let mut placed: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut vertices: HashMap<i32, (i32, Vec<u32>)> = HashMap::new();
+    for d in &scene.draws {
+        let run = d.first_instance..d.first_instance.saturating_add(d.instance_count);
+        let (first_instance, instance_count) = match zone {
+            None if scene.zones.len() <= run.start as usize => (run.start, d.instance_count),
+            None => continue,
+            Some(_) => *placed.entry(run.start).or_insert_with(|| {
+                let first = part.instances.len();
+                for i in run.map(|i| i as usize) {
+                    if scene.zones.get(i).copied() == zone
+                        && let Some(&instance) = scene.instances.get(i)
+                    {
+                        part.instances.push(instance);
+                        let lods = scene.lods.get(i).copied();
+                        part.lods.push(lods.unwrap_or(Lods::ONE));
+                    }
+                }
+                (first as u32, (part.instances.len() - first) as u32)
+            }),
+        };
+        let indices = (d.first_index as usize..).zip(0..d.index_count);
+        let Some(indices) = (instance_count > 0)
+            .then(|| indices.map(|(i, _)| scene.indices.get(i).copied()))
+            .and_then(Iterator::collect::<Option<Vec<u32>>>)
+        else {
+            continue;
+        };
+        let at = |i: u32| usize::try_from(i64::from(i) + i64::from(d.vertex_offset)).ok();
+        // Vertices past the scene's: nothing to draw.
+        let most = indices.iter().copied().max().unwrap_or(0);
+        if at(0).is_none() || at(most).is_none_or(|v| v >= scene.positions.len()) {
+            continue;
+        }
+        let start = part.positions.len() as i32;
+        let (vertex_offset, taken) =
+            (vertices.entry(d.vertex_offset)).or_insert_with(|| (start, Vec::new()));
+        taken.resize(taken.len().max(most as usize + 1), NEW);
+        let first_index = part.indices.len() as u32;
+        let base = d.vertex_offset as usize;
+        for i in indices {
+            let index = &mut taken[i as usize];
+            if *index == NEW {
+                *index = (part.positions.len() as i32 - *vertex_offset) as u32;
+                let at = base + i as usize;
+                part.positions.push(scene.positions[at]);
+                let pair = |v: &[[f32; 2]]| v.get(at).copied().unwrap_or_default();
+                let bytes = |v: &[[u8; 4]]| v.get(at).copied().unwrap_or_default();
+                let signed = |v: &[[i8; 4]]| v.get(at).copied().unwrap_or_default();
+                part.uvs.push(pair(&scene.uvs));
+                part.colours.push(bytes(&scene.colours));
+                part.uvs2.push(pair(&scene.uvs2));
+                part.colours2.push(bytes(&scene.colours2));
+                part.uvs3.push(pair(&scene.uvs3));
+                part.normals.push(signed(&scene.normals));
+                part.tangents.push(signed(&scene.tangents));
+            }
+            part.indices.push(*index);
+        }
+        part.draws.push(Draw {
+            first_index,
+            vertex_offset: *vertex_offset,
+            first_instance,
+            instance_count,
+            ..*d
+        });
+    }
+    part.ground_map = (scene.ground_map.as_ref()).and_then(|m| map_under(m, &part));
+    part
+}
+
+/// The part of `map` under `scene`'s asphalt that gives way to the ground, the only
+/// draws that read it, and two texels around it; none without such asphalt.
+fn map_under(map: &GroundMap, scene: &Scene) -> Option<GroundMap> {
+    let bounds = crate::cull::instance_bounds(scene);
+    let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for d in &scene.draws {
+        if !matches!(d.shading, Shading::Asphalt(a) if a.edge.is_some()) {
+            continue;
+        }
+        let run = d.first_instance as usize..(d.first_instance + d.instance_count) as usize;
+        for [least, most] in bounds.get(run).into_iter().flatten().flatten() {
+            for (k, axis) in [0, 2].into_iter().enumerate() {
+                lo[k] = lo[k].min(least[axis]);
+                hi[k] = hi[k].max(most[axis]);
+            }
+        }
+    }
+    if lo[0] > hi[0] || map.width == 0 || map.height == 0 {
+        return None;
+    }
+    let side = [map.width, map.height];
+    // One texel at least, where the asphalt lies past the map's edge.
+    let first = [0, 1].map(|k| {
+        let at = ((lo[k] - map.min[k]) / map.texel).floor() - 2.0;
+        (at.max(0.0) as usize).min(side[k] - 1)
+    });
+    let end = [0, 1].map(|k| {
+        let at = ((hi[k] - map.min[k]) / map.texel).ceil() + 2.0;
+        (at.max(0.0) as usize).clamp(first[k] + 1, side[k])
+    });
+    Some(GroundMap {
+        min: [0, 1].map(|k| map.min[k] + first[k] as f32 * map.texel),
+        texel: map.texel,
+        width: end[0] - first[0],
+        height: end[1] - first[1],
+        colours: rows(&map.colours, map.width, first, end),
+        weights: rows(&map.weights, map.width, first, end),
+        normals: rows(&map.normals, map.width, first, end),
+    })
+}
+
+/// The texels from `first` to before `end` (column, row) of `of`, `width` to a row.
+fn rows<T: Clone>(of: &[T], width: usize, first: [usize; 2], end: [usize; 2]) -> Vec<T> {
+    (first[1]..end[1])
+        .filter_map(|row| of.get(row * width + first[0]..row * width + end[0]))
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// Frees `scene`'s vertices and indices, once they are uploaded, and returns how many
@@ -1944,6 +2096,104 @@ mod tests {
         assert!(scene.textures.is_empty());
         assert_eq!(scene.bounds, Some(([0.0; 3], [20.0, 0.0, 0.0])));
         assert!(scene.failed.is_empty());
+    }
+
+    /// Two meshes over two zones and a car in none: each part draws what stands in it,
+    /// from its own vertices, and the cars' part keeps every instance's index.
+    #[test]
+    fn a_zones_part_is_its_own_placements_and_their_vertices() {
+        let zone = Zone {
+            meshes: vec![mesh("a"), mesh("b")],
+            placements: vec![at(0, 0.0), at(1, 10.0), at(1, 20.0), at(1, 30.0)],
+            ..Zone::default()
+        };
+        let mut scene = build(&zone, |m| {
+            let mut t = textured(7, Shading::Colour);
+            t.geometry.positions[0][1] = if m.name == "b" { 5.0 } else { 1.0 };
+            Ok(Model::whole(vec![t]))
+        });
+        scene.zones = vec![4, 4, 9, 4];
+        let mut there = Transform::IDENTITY;
+        there.trans = [99.0, 0.0, 0.0];
+        let car = place(&mut scene, "car", Model::whole(vec![triangle()]), &there);
+        assert_eq!(car, Some(4));
+        assert_eq!(zones(&scene), [4, 9]);
+        let placed = |s: &Scene| s.instances.iter().map(|i| i[3]).collect::<Vec<_>>();
+
+        let first = part(&scene, Some(4));
+        assert_eq!(placed(&first), [0.0, 10.0, 30.0]);
+        assert_eq!(first.positions, scene.positions[..6]);
+        assert_eq!(first.uvs, scene.uvs[..6]);
+        assert_eq!(first.indices, [0, 1, 2, 0, 1, 2]);
+        let runs = |s: &Scene| {
+            (s.draws.iter())
+                .map(|d| (d.vertex_offset, d.first_instance, d.instance_count))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(&first), [(0, 0, 1), (3, 1, 2)]);
+        assert_eq!(first.lods.len(), 3);
+        assert_eq!(first.textures, scene.textures);
+        assert_eq!(first.draws[1].texture, scene.draws[1].texture);
+
+        let second = part(&scene, Some(9));
+        assert_eq!(placed(&second), [20.0]);
+        assert_eq!(second.positions, scene.positions[3..6]);
+        assert_eq!(runs(&second), [(0, 0, 1)]);
+
+        let cars = part(&scene, None);
+        assert_eq!(cars.instances, scene.instances);
+        assert_eq!(runs(&cars), [(0, 4, 1)]);
+        assert_eq!(cars.positions, scene.positions[6..]);
+        // A zone nothing stands in, and a draw past the vertices: nothing, no panic.
+        assert!(part(&scene, Some(5)).draws.is_empty());
+        scene.positions.truncate(1);
+        assert!(part(&scene, Some(4)).draws.is_empty());
+    }
+
+    #[test]
+    fn a_parts_ground_map_is_what_lies_under_its_asphalt() {
+        let map = GroundMap {
+            min: [-10.0, 0.0],
+            texel: 2.0,
+            width: 20,
+            height: 10,
+            colours: (0..200).map(|i| [i as u8, 0, 0, 255]).collect(),
+            weights: vec![[0; 8]; 200],
+            normals: vec![[0; 4]; 200],
+        };
+        // A triangle 1 m wide at x 4, z 8: texels 7 and 4, with two around them.
+        let mut scene = build(
+            &Zone {
+                meshes: vec![mesh("road")],
+                placements: vec![at(0, 4.0)],
+                ..Zone::default()
+            },
+            |_| Ok(Model::whole(vec![triangle()])),
+        );
+        scene.instances[0][11] = 8.0;
+        assert_eq!(map_under(&map, &scene), None);
+        scene.draws[0].shading = Shading::Asphalt(Asphalt {
+            tint: [[0.4; 3]; 2],
+            tiling: [[1.0; 2]; 2],
+            blend: [0.17, 0.88],
+            tyre: [0.5, 0.88],
+            tyre_tint: [0.5; 3],
+            bias: 0.21,
+            detail: [[0.5; 3]; 5],
+            edge: Some(Edge {
+                tiling: [1.0; 2],
+                dirt: [0.2, 0.8, 0.0],
+            }),
+        });
+        let under = map_under(&map, &scene).unwrap();
+        assert_eq!((under.min, under.width), ([0.0, 4.0], 5));
+        assert_eq!(under.colours[0], [2 * 20 + 5, 0, 0, 255]);
+        assert_eq!(under.colours.len(), under.width * under.height);
+        assert_eq!(under.weights.len(), under.colours.len());
+        // Past the map: its nearest texels, never none.
+        scene.instances[0][3] = 900.0;
+        let past = map_under(&map, &scene).unwrap();
+        assert_eq!((past.min[0], past.width), (28.0, 1));
     }
 
     #[test]

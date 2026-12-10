@@ -1024,6 +1024,10 @@ pub fn run(o: &Options) -> Result<String, String> {
         (scene, roads.map(std::thread::ScopedJoinHandle::join))
     });
     let mut scene = scene.map_err(|e| e.to_string())?;
+    // Before the cars are placed, which are in no zone. A race is drawn whole.
+    if race.is_none() {
+        scene.zones = in_zones(&scene, &outlines_around(&store, &name, o.rings));
+    }
     let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
@@ -1268,6 +1272,23 @@ fn renderer(
     eprintln!(
         "  decoded into the staging ring {staged:.1} MiB, into memory of their own {own:.1} MiB"
     );
+    let mib = |b: u64| format!("{:.1}", b as f64 / f64::from(1 << 20));
+    match &renderer.part_bytes()[..] {
+        [cars, zones @ ..] if !zones.is_empty() => {
+            let each: Vec<String> = zones.iter().map(|&b| mib(b)).collect();
+            eprintln!(
+                "  drawn as {} zones of {} MiB without their textures, {} in all; in no zone {}",
+                zones.len(),
+                each.join(" "),
+                mib(zones.iter().sum()),
+                mib(*cars)
+            );
+        }
+        whole => eprintln!(
+            "  drawn whole, {} MiB without its textures",
+            mib(whole.iter().sum())
+        ),
+    }
     for (texture, why) in &renderer.missing {
         eprintln!("  drawn grey: {texture}: {why}");
     }
@@ -1612,6 +1633,43 @@ fn zones_drawn(store: &Store, name: &str, rings: usize) -> Vec<String> {
         Ok(mut level) => zones_around(&mut level, name, rings),
         Err(_) => Vec::new(),
     }
+}
+
+/// The outlines of the zones [`load`] drew around `name`; none when they can't be
+/// read, which is printed.
+fn outlines_around(store: &Store, name: &str, rings: usize) -> Vec<Outline> {
+    let read = || -> frostbite::Result<Vec<Outline>> {
+        let mut level = Level::new(store, SUPERBUNDLE)?;
+        let zones = zones_around(&mut level, name, rings);
+        let s = level.streamer(WORLD_ART, ART_ZONE)?;
+        Ok((zones.iter())
+            .filter_map(|z| s.zones.iter().position(|n| n == z))
+            .filter_map(|i| s.outlines.get(i).cloned())
+            .collect())
+    };
+    read().unwrap_or_else(|e| {
+        eprintln!("  the zones' outlines not read ({e}): drawn as one");
+        Vec::new()
+    })
+}
+
+/// The zone each of `scene`'s instances stands in ([`Scene::zones`]): the one of
+/// `outlines` its box's middle is in or nearest to; none for fewer than two zones.
+fn in_zones(scene: &Scene, outlines: &[Outline]) -> Vec<u32> {
+    if outlines.len() < 2 {
+        return Vec::new();
+    }
+    let boxes = nfsh_render::cull::instance_bounds(scene);
+    (boxes.iter().zip(&scene.instances))
+        .map(|(b, i)| {
+            let [x, z] = match b {
+                Some([lo, hi]) => [0, 2].map(|k| (lo[k] + hi[k]) / 2.0),
+                None => [i[3], i[11]],
+            };
+            let gaps = outlines.iter().map(|o| o.distance(x, z)).zip(0..);
+            gaps.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |g| g.1)
+        })
+        .collect()
 }
 
 /// The art zone `name` and the zones up to `rings` borders away, nearest first, from
@@ -2817,6 +2875,53 @@ mod tests {
             d.rivals.iter().all(|r| r.run.finished.is_some()),
             "{passed:?} of {gates}"
         );
+    }
+
+    #[test]
+    fn each_instance_is_in_the_zone_its_middle_is_in_or_nearest_to() {
+        // Two zones side by side along x, 100 m square from the origin.
+        let square = |x: f32| Outline {
+            edges: vec![
+                [x, 0.0, 100.0, 0.0],
+                [x + 100.0, 0.0, 0.0, 100.0],
+                [x + 100.0, 100.0, -100.0, 0.0],
+                [x, 100.0, 0.0, -100.0],
+            ],
+            ..Outline::default()
+        };
+        // One with no box, where it is placed; two whose vertices are 120 m along x.
+        let at = |x: f32| {
+            let mut t = frostbite::level::Transform::IDENTITY;
+            t.trans = [x, 0.0, 50.0];
+            scene::instance(&t)
+        };
+        let scene = Scene {
+            positions: vec![[120.0, 0.0, 0.0], [121.0, 0.0, 0.0], [120.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            instances: vec![at(30.0), at(0.0), at(-60.0)],
+            draws: vec![scene::Draw {
+                first_index: 0,
+                index_count: 3,
+                vertex_offset: 0,
+                first_instance: 1,
+                instance_count: 2,
+                lod: 0,
+                texture: None,
+                layers: [None; 6],
+                normal_map: None,
+                shading: scene::Shading::Colour,
+            }],
+            ..Scene::default()
+        };
+        let two = [square(0.0), square(100.0)];
+        assert_eq!(in_zones(&scene, &two), [0, 1, 0]);
+        // Past both: the nearest.
+        let far = Scene {
+            instances: vec![at(250.0), at(-40.0)],
+            ..Scene::default()
+        };
+        assert_eq!(in_zones(&far, &two), [1, 0]);
+        assert_eq!(in_zones(&scene, &two[..1]), [0u32; 0]);
     }
 
     #[test]

@@ -86,31 +86,49 @@ impl Buffer {
 
     /// A buffer the GPU reads, filled with `data` through a staging buffer.
     pub fn upload(gpu: &Arc<Gpu>, usage: vk::BufferUsageFlags, data: &[u8]) -> Result<Self> {
-        let size = data.len() as u64;
+        let [buffer] = Self::upload_all(gpu, [(usage, data)])?;
+        Ok(buffer)
+    }
+
+    /// A buffer for each of `data`, all through one staging buffer and one wait: a
+    /// staging buffer of its own costs each some 25 ms, however small, on the HD 630.
+    pub fn upload_all<const N: usize>(
+        gpu: &Arc<Gpu>,
+        data: [(vk::BufferUsageFlags, &[u8]); N],
+    ) -> Result<[Self; N]> {
+        let total = data.iter().map(|(_, d)| d.len()).sum::<usize>();
         let mut staging = Self::new(
             gpu,
             vk::BufferUsageFlags::TRANSFER_SRC,
-            size,
+            total as u64,
             MemoryLocation::CpuToGpu,
         )?;
-        staging.mapped_mut()?.copy_from_slice(data);
-        let buffer = Self::new(
-            gpu,
-            usage | vk::BufferUsageFlags::TRANSFER_DST,
-            size,
-            MemoryLocation::GpuOnly,
-        )?;
-        if size > 0 {
-            gpu.submit_and_wait(|cmd| unsafe {
-                gpu.device.cmd_copy_buffer(
-                    cmd,
-                    staging.buffer,
-                    buffer.buffer,
-                    &[vk::BufferCopy::default().size(size)],
-                );
+        let mut rest = staging.mapped_mut()?;
+        let mut buffers = Vec::with_capacity(N);
+        for (usage, data) in data {
+            let (at, after) = rest.split_at_mut(data.len());
+            at.copy_from_slice(data);
+            rest = after;
+            buffers.push(Self::new(
+                gpu,
+                usage | vk::BufferUsageFlags::TRANSFER_DST,
+                data.len() as u64,
+                MemoryLocation::GpuOnly,
+            )?);
+        }
+        if total > 0 {
+            gpu.submit_and_wait(|cmd| {
+                let mut from = 0;
+                for b in buffers.iter().filter(|b| b.size > 0) {
+                    let copy = [vk::BufferCopy::default().src_offset(from).size(b.size)];
+                    unsafe {
+                        (gpu.device).cmd_copy_buffer(cmd, staging.buffer, b.buffer, &copy);
+                    }
+                    from += b.size;
+                }
             })?;
         }
-        Ok(buffer)
+        (buffers.try_into()).map_err(|_| Error("a buffer was not made".into()))
     }
 
     pub fn mapped(&self) -> Result<&[u8]> {
