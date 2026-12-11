@@ -5638,3 +5638,26 @@ cop or a rival runs into it (`props.rs`), instead of standing there as the car p
   round that start. The driving tick and the fall's part of the frame took at most 0.23 and 0.11 ms there;
   the longest whole frame, with its picture read back, was 25 ms. Not a timing job, and not seen in
   a window.
+
+## 2026-12-11: Safehouses (decided by Claude, pending review)
+
+A free drive goes into Heat's 13 safehouses (FORMATS "Safehouses"), which bank the night, open the
+garage and switch day and night, as Heat's garage does (`safehouse.rs`).
+
+- **Offered in the box Heat's prefab has**, 40 by 40 m and 10 m high about the door, by a label as a
+  race's start is. Where a race starts in it too, the race is offered first.
+- **Not while chased**: what Heat's data says sets that (`canentergarage`) wasn't found, so this
+  follows how Heat is known to play.
+- **All 13 are open from the start**: Heat opens them as its story goes, which nfsh doesn't have yet.
+- **The garage is nfsh's own list** over the frame, not Heat's room: the car stands at the door, the
+  clock and everything else held. Its N (Y on a gamepad) puts the clock at 13:00 or 02:00, as N
+  does while driving. The night is banked on the way in, so switching to day banks nothing more.
+- **A car picked is driven from the next start**: this one drives on. Swapping it at the door needs
+  its meshes made on the streaming thread; that is the next step.
+- **Named by its part of the city**, from its tag's words: Heat's text id for it wasn't found, so
+  one may read slightly otherwise there ("BAY VIEW PARK").
+- **Checked**: unit tests (the box, banking, held, let go; not chased, far or without a career), and
+  a store test of all 13 on the devbox: driven in from 25 m out for 11; at Rockville and Cloudbank
+  something stands that way, so the car was put at the door. Each banked, switched the time and drove on 22
+  to 48 m in 3 s. The label seen in a headless shot by day and by night, at Eden Shores, where
+  it stands before a garage door. The keys and gamepad weren't tried in a window.

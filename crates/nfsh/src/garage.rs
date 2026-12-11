@@ -4,6 +4,8 @@
 //! car's exhaust customisation is set under the list: Tab picks the setting, Left and
 //! Right step it ([`crate::career::Exhaust`]). Each is saved at once.
 //!
+//! A safehouse driven into opens it too ([`crate::safehouse`]).
+//!
 //! Heat's own garage (its Rime UI) isn't read: a plain list in its HUD font, the
 //! locked offers tagged with the level they unlock at (decided by Claude, pending
 //! review).
@@ -47,6 +49,9 @@ pub struct Garage {
     pub setting: usize,
     /// What the last Enter did (or why it was refused), shown under the list.
     pub said: String,
+    /// Whether it is a safehouse's, driven into ([`crate::safehouse`]): it is left by day
+    /// or by night.
+    pub safehouse: bool,
 }
 
 impl Garage {
@@ -59,6 +64,7 @@ impl Garage {
             selected: 0,
             setting: 0,
             said: String::new(),
+            safehouse: false,
         }
     }
 
@@ -208,6 +214,11 @@ impl Garage {
             None => "",
         };
         out.push(label(what.into(), left, y, size * 0.8, Align::Left));
+        if self.safehouse {
+            y += line;
+            let what = "N OR (Y): DAY OR NIGHT  BACKSPACE OR (B): DRIVE ON";
+            out.push(label(what.into(), left, y, size * 0.8, Align::Left));
+        }
         if !self.said.is_empty() {
             out.push(label(
                 self.said.clone(),
@@ -274,7 +285,7 @@ fn tag(row: &Row, level: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::career::Save;
     use frostbite::progression::{Offer, Progression};
@@ -290,7 +301,7 @@ mod tests {
         }
     }
 
-    fn garage(path: Option<std::path::PathBuf>) -> Garage {
+    pub(crate) fn garage(path: Option<std::path::PathBuf>) -> Garage {
         let progression = Progression {
             rep_thresholds: vec![0, 300, 2950],
             bank_by_level: vec![0, 11000, 11750, 12250],
@@ -359,6 +370,17 @@ mod tests {
             assert!(l.text.is_ascii());
             assert!((0.0..1280.0).contains(&l.at[0]) && (0.0..720.0).contains(&l.at[1]));
         }
+    }
+
+    #[test]
+    fn a_safehouses_says_how_it_is_left() {
+        let mut g = garage(None);
+        let says = |g: &Garage| {
+            (g.labels(1280.0, 720.0).iter()).any(|l| l.text.ends_with("BACKSPACE OR (B): DRIVE ON"))
+        };
+        assert!(!says(&g));
+        g.safehouse = true;
+        assert!(says(&g));
     }
 
     #[test]

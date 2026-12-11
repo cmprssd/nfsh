@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.172.0] - 2026-12-11
+
+### Added
+
+- **Safehouses**: drive up to one of Heat's 13 safehouses in a free drive and its name shows; Enter
+  (or A on a gamepad) goes in. The night's rep is banked, with its heat bonus, and the garage opens:
+  pick or buy a car, switch between day and night (N or Y), then drive on from its door (Backspace
+  or B). There is no going in while the cops are chasing you. A car picked there is driven from the
+  next start, not yet from the door, and every safehouse is open from the beginning.
+
 ## [0.171.0] - 2026-12-11
 
 ### Added

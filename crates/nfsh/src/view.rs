@@ -798,14 +798,15 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
 
 /// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
 /// right, as Heat's HUD has it, a race's clock at the top centre, the career's bank
-/// and rep at the top right and, while chased, the heat level at the top left. In the garage: its list, the bank and rep at the top
+/// and rep at the top right and, while chased, the heat level at the top left. In the garage, or a
+/// safehouse's: its list, the bank and rep at the top
 /// right. Nothing otherwise.
 fn hud(
     driving: Option<&Driving>,
     garage: Option<&crate::garage::Garage>,
     extent: vk::Extent2D,
 ) -> Vec<Label> {
-    if let Some(g) = garage {
+    if let Some(g) = garage.or(driving.and_then(|d| d.garage.as_deref())) {
         let (w, h) = (extent.width as f32, extent.height as f32);
         let mut labels = g.labels(w, h);
         labels.extend(career_hud(&g.career, w, h));
@@ -893,8 +894,9 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
     .collect()
 }
 
-/// The race offered where the car is, its name over what it is and what enters it, low in
-/// the middle of a frame `w` by `h`; `LOADING` while one is on its way.
+/// The race offered where the car is, or the safehouse it is at, its name over what it is
+/// and what enters it, low in the middle of a frame `w` by `h`; `LOADING` while a race is
+/// on its way.
 fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
     let label = |text: String, y: f32, size: f32| Label {
         text,
@@ -905,14 +907,15 @@ fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
     if d.events.as_ref().is_some_and(|e| e.loading()) {
         return vec![label("LOADING".into(), 0.32, 0.06)];
     }
-    let Some(e) = d.offered() else {
+    let (title, what) = if let Some(e) = d.offered() {
+        let kind = crate::events::kind(e.kind);
+        (&e.title, format!("{kind}  -  ENTER OR (A) TO START"))
+    } else if let Some(s) = d.safehouse() {
+        (&s.district, "SAFEHOUSE  -  ENTER OR (A) TO GO IN".into())
+    } else {
         return Vec::new();
     };
-    let what = crate::events::kind(e.kind);
-    vec![
-        label(e.title.clone(), 0.74, 0.07),
-        label(format!("{what}  -  ENTER OR (A) TO START"), 0.785, 0.03),
-    ]
+    vec![label(title.clone(), 0.74, 0.07), label(what, 0.785, 0.03)]
 }
 
 /// A pursuit's heat level at the top left of a frame `h` high (`HEAT 2`), while it
@@ -2183,7 +2186,8 @@ struct Pads {
 
 impl Pads {
     /// The garage's moves pressed on any gamepad since the last call: the d-pad, South
-    /// (A, cross) for Enter and West (X, square) for the next exhaust setting.
+    /// (A, cross) for Enter, West (X, square) for the next exhaust setting and, in a
+    /// safehouse's, North (Y, triangle) for day or night and East (B, circle) to drive on.
     fn menu(&mut self) -> Vec<Pick> {
         let mut picks = Vec::new();
         while let Some(event) = self.gilrs.next_event() {
@@ -2196,6 +2200,8 @@ impl Pads {
                     gilrs::Button::DPadRight => Some(Pick::More),
                     gilrs::Button::South => Some(Pick::Enter),
                     gilrs::Button::West => Some(Pick::Setting),
+                    gilrs::Button::North => Some(Pick::Time),
+                    gilrs::Button::East => Some(Pick::Leave),
                     _ => None,
                 });
             }
@@ -2255,19 +2261,20 @@ impl Pads {
     }
 }
 
-/// What a drive does with its races, from the keys or a gamepad.
+/// What a drive does with its races and safehouses, from the keys or a gamepad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
-    /// Enters the one offered.
+    /// Enters the race offered, else the safehouse.
     Enter,
-    /// Leaves the one driven.
+    /// Leaves the race driven.
     Leave,
 }
 
 impl Act {
     fn on(self, d: &mut Driving) {
         match self {
-            Act::Enter => d.start_race(),
+            Act::Enter if d.offered().is_some() => d.start_race(),
+            Act::Enter => d.enter_safehouse(),
             Act::Leave => d.leave_race(),
         }
     }
@@ -2283,6 +2290,9 @@ enum Pick {
     Setting,
     Less,
     More,
+    /// A safehouse's: from day to night or back, and out of it.
+    Time,
+    Leave,
 }
 
 /// Does `pick` in the garage; what Enter or a step did is said on stderr too.
@@ -2294,10 +2304,30 @@ fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
         Pick::Enter => g.enter(),
         Pick::Less => g.adjust(-1),
         Pick::More => g.adjust(1),
+        Pick::Time | Pick::Leave => return,
     };
     if !said.is_empty() {
         eprintln!("garage: {}", said.to_lowercase());
     }
+}
+
+/// Does `pick` in the garage of the safehouse `d` is in: day or night is `clock`'s.
+fn safehouse_pick(d: &mut Driving, clock: &mut Clock, pick: Pick) {
+    let Some(g) = &mut d.garage else { return };
+    match pick {
+        Pick::Leave => d.leave_safehouse(),
+        Pick::Time => {
+            *clock = other_time(*clock);
+            g.said = if is_night(*clock) { "NIGHT" } else { "DAY" }.into();
+        }
+        _ => garage_pick(g, pick),
+    }
+}
+
+/// Where the clock is put from `clock`: to night by day, to day by night.
+fn other_time(clock: Clock) -> Clock {
+    let day = (6.5..19.5).contains(&clock.hours);
+    Clock::new(if day { DAY_NIGHT.1 } else { DAY_NIGHT.0 })
 }
 
 impl App<'_> {
@@ -2404,7 +2434,8 @@ impl View {
                 Some(d) => {
                     let k = self.keys;
                     let mut input = Input::keys(k.forward, k.back, k.left, k.right);
-                    if let Some(pads) = &mut self.pads {
+                    // In a garage they pick there, taken before the frame.
+                    if let Some(pads) = self.pads.as_mut().filter(|_| d.garage.is_none()) {
                         let (held, act) = pads.input();
                         input = input.with(held);
                         if let Some(act) = act {
@@ -2567,8 +2598,18 @@ impl ApplicationHandler for App<'_> {
                     KeyCode::ArrowRight => Some(Pick::More),
                     KeyCode::Tab => Some(Pick::Setting),
                     KeyCode::Enter | KeyCode::NumpadEnter => Some(Pick::Enter),
+                    KeyCode::KeyN => Some(Pick::Time),
+                    KeyCode::Backspace | KeyCode::Escape => Some(Pick::Leave),
                     _ => None,
                 };
+                if let (Some(d), Some(pick), true) = (
+                    view.driving.as_mut().filter(|d| d.garage.is_some()),
+                    pick,
+                    down,
+                ) {
+                    return safehouse_pick(d, &mut self.clock, pick);
+                }
+                let pick = pick.filter(|p| !matches!(p, Pick::Time | Pick::Leave));
                 if let (Some(g), Some(pick), true) = (&mut self.garage, pick, down) {
                     return garage_pick(g, pick);
                 }
@@ -2581,10 +2622,8 @@ impl ApplicationHandler for App<'_> {
                         }
                     }
                     KeyCode::KeyN if down => {
-                        let day = (6.5..19.5).contains(&self.clock.hours);
-                        let (d, n) = DAY_NIGHT;
                         let before = self.clock;
-                        self.clock = Clock::new(if day { n } else { d });
+                        self.clock = other_time(before);
                         night_ends(before, self.clock, view.driving.as_mut());
                     }
                     KeyCode::KeyW | KeyCode::ArrowUp => k.forward = down,
@@ -2609,6 +2648,11 @@ impl ApplicationHandler for App<'_> {
                         garage_pick(g, pick);
                     }
                 }
+                if let Some(d) = view.driving.as_mut().filter(|d| d.garage.is_some()) {
+                    for pick in view.pads.iter_mut().flat_map(Pads::menu) {
+                        safehouse_pick(d, &mut self.clock, pick);
+                    }
+                }
                 if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
                     e.night = is_night(self.clock);
                 }
@@ -2617,7 +2661,11 @@ impl ApplicationHandler for App<'_> {
                     Err(e) => return self.fail(event_loop, e),
                 };
                 let before = self.clock;
-                self.clock = clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
+                // The clock stands still in a safehouse.
+                if (view.driving.as_ref()).is_none_or(|d| d.garage.is_none()) {
+                    self.clock =
+                        clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
+                }
                 self.day_seconds += dt.as_secs_f64();
                 night_ends(before, self.clock, view.driving.as_mut());
                 self.frames += 1;
@@ -3478,6 +3526,103 @@ mod tests {
         d.step(Input::default(), DT);
         assert!(d.rivals.is_empty());
         eprintln!("peak memory: {}", peak_memory());
+    }
+
+    /// The safehouse of Eden Shores (all 13 with `NFSH_WHOLE_RACE` set) driven into from a free drive, from the store
+    /// `NFSH_STORE` points at: its name shows, the night's rep is banked, its garage picks a
+    /// car and turns night into day, and the drive goes on from its door. Prints how every
+    /// safehouse's door stands.
+    #[test]
+    fn a_safehouse_is_driven_into_and_on_from() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let (scene, mut d, ..) = met(&store, "d7_sprintrace_21");
+        drop(scene);
+        let all = d.events.as_ref().unwrap().safehouses.clone();
+        assert_eq!(all.len(), 13);
+        const DT: f32 = 1.0 / 60.0;
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        let says = |d: &Driving, what: &str| {
+            let labels = hud(Some(d), None, extent);
+            labels.iter().any(|l| l.text.contains(what))
+        };
+        // The zones round `at` streamed in, the car held there.
+        let arrive = |d: &mut Driving, at: [f32; 3], heading: f32| {
+            d.put(at, heading);
+            let began = Instant::now();
+            let held = |d: &Driving| {
+                let s = d.streaming.as_ref().unwrap();
+                s.held_at([at[0], at[2]]) && d.surface.covers(at[0], at[2])
+            };
+            while !held(d) {
+                assert!(began.elapsed() < Duration::from_secs(300), "{at:?}");
+                d.step(Input::default(), DT / 10.0);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            d.put(at, heading);
+        };
+        let some = if std::env::var_os("NFSH_WHOLE_RACE").is_some() {
+            &all[..]
+        } else {
+            &all[10..11]
+        };
+        let c = d.career.as_mut().unwrap();
+        let rep = c.save.rep;
+        let car = "car_bmw_m3_2010".to_string();
+        c.save.cars.push(car.clone());
+        let mut clock = Clock::new(DAY_NIGHT.1);
+        for s in some {
+            let f = s.at.forward;
+            // Driven in from 25 m out of its door.
+            let out: [f32; 3] = std::array::from_fn(|k| s.at.trans[k] + 25.0 * f[k]);
+            arrive(&mut d, out, s.heading() + 180.0);
+            assert!(!says(&d, "SAFEHOUSE"), "{}", s.tag);
+            let gas = Input::keys(true, false, false, false);
+            let mut seconds = 0.0;
+            while d.safehouse().is_none() && seconds < 10.0 {
+                d.step(gas, DT);
+                seconds += DT;
+            }
+            if d.safehouse().is_none() {
+                // Something stands 25 m out of it: not the way in there.
+                eprintln!("{}: not met straight on", s.tag);
+                d.put(s.at.trans, s.heading());
+            }
+            let met = d.car.position;
+            eprintln!(
+                "{} ({}): met after {seconds:.1} s at {met:.1?}, its door {:.1?}",
+                s.tag, s.district, s.at.trans
+            );
+            assert!(says(&d, &s.district) && says(&d, "SAFEHOUSE"), "{}", s.tag);
+
+            let before = d.career.as_ref().unwrap().save.rep;
+            d.career.as_mut().unwrap().save.unbanked = 1200;
+            Act::Enter.on(&mut d);
+            assert!(says(&d, "GARAGE") && says(&d, "BANKED") && !says(&d, "MPH"));
+            assert_eq!(d.garage.as_ref().unwrap().career.save.rep, before + 1200);
+            safehouse_pick(&mut d, &mut clock, Pick::Down);
+            safehouse_pick(&mut d, &mut clock, Pick::Enter);
+            let night = is_night(clock);
+            safehouse_pick(&mut d, &mut clock, Pick::Time);
+            assert!(is_night(clock) != night);
+            d.step(gas, DT);
+            safehouse_pick(&mut d, &mut clock, Pick::Leave);
+            assert!(says(&d, "MPH") && !says(&d, "GARAGE"));
+            let door = d.car.position;
+            (0..180).for_each(|_| d.step(gas, DT));
+            let went = crate::pursuit::distance(door, d.car.position);
+            eprintln!("  on from {door:.1?}, {went:.0} m in 3 s");
+            assert!(went > 5.0, "{}: stuck at its door", s.tag);
+        }
+        let c = d.career.as_ref().unwrap();
+        assert_eq!(c.save.rep, rep + 1200 * some.len() as i64);
+        assert_eq!(c.save.car(), car);
     }
 
     /// The race `NFSH_RACE` names (d7_sprintrace_16 without it) raced and drawn by the

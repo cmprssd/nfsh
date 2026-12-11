@@ -36,6 +36,7 @@ mod radio;
 mod replay;
 mod roadblock;
 mod rotor;
+mod safehouse;
 mod setup;
 mod shake;
 mod shots;
@@ -174,6 +175,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   a gamepad's A) enters it in a window, on its grid among three rivals, and Backspace (or
   Select) leaves it; 8 s after the finish the drive goes on. Not in a pursuit, nor with
   --race. Such a drive keeps its career, as it can earn.
+  In a window the same keys go into a safehouse the car is at, unless it is chased:
+  its night is banked and its garage opens (as --garage; N or Y switches day and
+  night, Backspace or B drives on).
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
   first). With --drive only.
   --after lets the drive run SECONDS, no pedal held, before its --shot.
