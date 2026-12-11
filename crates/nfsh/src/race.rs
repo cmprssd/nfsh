@@ -50,9 +50,52 @@ pub struct Rival {
     pub follow: Follower,
     pub unstick: Unstick,
     pub recover: Recover,
+    /// Whether it rides its path's own height, no ground there ([`Rival::ride`]).
+    pub riding: bool,
 }
 
+/// How far from the player a rival may ride its path over ground that isn't its road's, in
+/// metres: the zones round the player are in by then, their roads whole.
+const RIDE_FROM: f32 = 300.0;
+/// How far under its path the ground may be and still be its road's, in metres.
+const PATH_OVER: f32 = 3.0;
+
 impl Rival {
+    /// The car `d` at the start of its `run`.
+    pub fn new(d: Driving, run: Run) -> Self {
+        Self {
+            d,
+            follow: Follower::new(&run.race),
+            run,
+            unstick: Unstick::default(),
+            recover: Recover::default(),
+            riding: false,
+        }
+    }
+
+    /// Holds it at its path's height where the zones streamed in round the player at
+    /// `player` have no ground for it, and sets it down on its road once they do. At the
+    /// edge of those zones there may be ground with no road yet, under a bridge say: there,
+    /// [`RIDE_FROM`] from the player, it rides on.
+    pub fn ride(&mut self, player: [f32; 3]) {
+        let at = self.d.car.position;
+        let [x, _, z] = at;
+        let Some(path) = self.follow.height(at, self.run.race.laps > 1) else {
+            return;
+        };
+        let surface = &self.d.surface;
+        let road = || surface.height(x, z, path + PATH_OVER);
+        let off = !surface.covers(x, z)
+            || (distance(at, player) > RIDE_FROM && road().is_none_or(|y| y < path - PATH_OVER));
+        if off {
+            self.d.car.position[1] = path;
+            self.d.car.climb = 0.0;
+        } else if self.riding {
+            self.d.car.position = crate::drive::grounded(surface, [x, path + PATH_OVER, z]);
+        }
+        self.riding = off;
+    }
+
     /// What it holds this tick.
     pub fn input(&mut self) -> Input {
         let raw = self.follow.input(&self.d.car, &self.d.handling, &self.run);
@@ -230,6 +273,21 @@ impl Follower {
             self.rounds += 1;
         }
         self.along = best;
+    }
+
+    /// The path's height beside `at`, between the points about the one it has reached;
+    /// none with no path.
+    pub fn height(&self, at: [f32; 3], circuit: bool) -> Option<f32> {
+        let a = *self.path.get(self.along)?;
+        let b = self.path[self.ahead(self.along, 1, circuit)];
+        let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+        let t = ((at[0] - a[0]) * dx + (at[2] - a[2]) * dz) / (dx * dx + dz * dz);
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Some(a[1] + t * (b[1] - a[1]))
     }
 
     /// How far along the path it has come, metres (laps and all).
@@ -961,6 +1019,58 @@ pub(crate) mod tests {
         assert_eq!(f.along, n / 4);
         let metres = (2 * n + n / 4) as f32 * frostbite::race::PATH_STEP;
         assert_eq!(f.travelled(), metres);
+    }
+
+    #[test]
+    fn a_rival_rides_its_path_where_no_ground_is_in_and_comes_down_on_its_road() {
+        use crate::drive::Surface;
+        use crate::drive::tests::{quads, still};
+        use nfsh_render::scene::Shading;
+        use std::sync::Arc;
+        let flat = |y: f32| {
+            let e = 100.0;
+            let q = [[-e, y, -e], [e, y, -e], [e, y, e], [-e, y, e]];
+            Arc::new(Surface::new(
+                &quads(&[(q, Shading::Ground)]),
+                [0.0; 2],
+                90.0,
+            ))
+        };
+        // A bridge's path, 20 m up.
+        let path = vec![[0.0, 20.0, 0.0], [0.0, 20.0, 50.0]];
+        let mut r = Rival::new(still(), Run::new(Race { path, ..sprint() }));
+        let (near, far) = ([0.0, 0.0, 100.0], [0.0, 0.0, 1000.0]);
+        let height = |r: &mut Rival, surface: &Arc<Surface>, y: f32, player| {
+            r.d.surface = surface.clone();
+            r.d.car.position = [0.0, y, 10.0];
+            r.ride(player);
+            (r.riding, (r.d.car.position[1] * 1000.0).round() / 1000.0)
+        };
+        // With nothing in, on the path, however near the player.
+        let none = Arc::new(Surface::default());
+        assert_eq!(height(&mut r, &none, 18.0, near), (true, 20.0));
+        // Only what is under the bridge in: on it still, till the player is near.
+        let under = flat(0.0);
+        assert_eq!(height(&mut r, &under, 18.0, far), (true, 20.0));
+        // The deck in, half a metre over the path: on the deck, and then left alone.
+        let deck = flat(20.5);
+        assert_eq!(height(&mut r, &deck, 20.0, far), (false, 20.5));
+        assert_eq!(height(&mut r, &deck, 21.5, far), (false, 21.5));
+        // Off the bridge by the player, it stays down.
+        assert_eq!(height(&mut r, &under, 0.0, near), (false, 0.0));
+    }
+
+    #[test]
+    fn a_path_has_its_height_between_its_points() {
+        let path = vec![[0.0, 10.0, 0.0], [0.0, 12.0, 5.0], [0.0, 12.0, 10.0]];
+        let mut f = Follower::new(&Race { path, ..sprint() });
+        // Beside it as on it; before its start, its first point's.
+        assert_eq!(f.height([3.0, 0.0, 2.5], false), Some(11.0));
+        assert_eq!(f.height([0.0, 0.0, -4.0], false), Some(10.0));
+        // The last point of a sprint's; a circuit's goes on to its first.
+        f.along = 2;
+        assert_eq!(f.height([0.0, 0.0, 10.0], false), Some(12.0));
+        assert_eq!(f.height([0.0, 0.0, 5.0], true), Some(11.0));
     }
 
     #[test]

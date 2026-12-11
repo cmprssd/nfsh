@@ -1,4 +1,4 @@
-//! `view --drive` without a race: the world round the car, streamed by zone. The art zones
+//! `view --drive`: the world round the car, streamed by zone. The art zones
 //! near the car, and near where it is heading, are read and decoded on a thread of their
 //! own, one at a time, nearest first, each into a [`Patch`] to drive on and then, once a
 //! window draws them ([`Streaming::draw_with`]), what draws it; those left behind are
@@ -293,6 +293,12 @@ impl Streaming {
         true
     }
 
+    /// The zone that draws what stands at (`x`, `z`) ([`owner`]).
+    #[cfg(test)]
+    pub fn zone_at(&self, at: [f32; 2]) -> u32 {
+        owner(&self.outlines, at)
+    }
+
     /// Whether a zone asked for hasn't come yet.
     #[cfg(test)]
     pub fn reading(&self) -> bool {
@@ -339,18 +345,21 @@ pub fn zones(store: &Store) -> Result<Streamer, String> {
 }
 
 /// Streams the zones of `streamer` from `store` under a car on `surface`, the patches of
-/// the zones `home` ([`start`]), their ground in each layer's `detail`.
+/// the zones `home` ([`start`]), their ground in each layer's `detail`, with a race's
+/// `props` ([`frostbite::race::partition`]) in each.
 pub fn palm_city(
     store: &Arc<Store>,
     streamer: Streamer,
     surface: &Surface,
     home: &[usize],
     detail: BTreeMap<u16, scene::Detail>,
+    props: Option<String>,
 ) -> Streaming {
     let zones = PalmCity {
         store: store.clone(),
         streamer: streamer.clone(),
         roads: None,
+        props,
         detail,
         noise: None,
     };
@@ -365,7 +374,7 @@ pub const EDGE: u32 = 1 << 31;
 /// The zone whose outline (`x`, `z`) is in or nearest to, the first of those as near: the
 /// one that draws a road placed there or a block of ground about it, though its
 /// neighbours' patches hold them too.
-fn owner(outlines: &[Outline], [x, z]: [f32; 2]) -> u32 {
+pub fn owner(outlines: &[Outline], [x, z]: [f32; 2]) -> u32 {
     let gaps = outlines.iter().map(|o| o.distance(x, z)).zip(0..);
     gaps.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |g| g.1)
 }
@@ -450,8 +459,9 @@ const BLOCK_REACH: f32 = scene::GROUND_BLOCK * std::f32::consts::FRAC_1_SQRT_2;
 struct PalmCity {
     store: Arc<Store>,
     streamer: Streamer,
-    /// Every drivable surface's place, read once.
+    /// Every drivable surface's place, and each of the race's `props`, read once.
     roads: Option<Zone>,
+    props: Option<String>,
     /// Each ground layer's detail.
     detail: BTreeMap<u16, scene::Detail>,
     /// The asphalt's noise, looked up once.
@@ -481,6 +491,12 @@ impl Zones for PalmCity {
                 for n in &names {
                     let z = level.zone(n).map_err(text)?;
                     add_within(&mut all, &z, [f32::MIN; 2], [f32::MAX; 2]);
+                }
+                if let Some(props) = &self.props {
+                    match level.prefab(props) {
+                        Ok(z) => _ = add_within(&mut all, &z, [f32::MIN; 2], [f32::MAX; 2]),
+                        Err(e) => eprintln!("  {props} left out: {e}"),
+                    }
                 }
                 none.insert(all)
             }
@@ -976,7 +992,14 @@ mod tests {
         let zone = outlines.zones.iter().position(|z| *z == name).unwrap();
         let [lo, hi] = square(&outlines.outlines[zone]).unwrap();
         let start = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        let mut s = palm_city(&store, outlines, &Surface::default(), &[], BTreeMap::new());
+        let mut s = palm_city(
+            &store,
+            outlines,
+            &Surface::default(),
+            &[],
+            BTreeMap::new(),
+            None,
+        );
         let mut surface = settled(&mut s, start, [60.0, 0.0]).unwrap();
         let (mut under, mut most) = (0, 0);
         const STEPS: usize = 30;

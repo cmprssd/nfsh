@@ -369,13 +369,10 @@ mod tests {
         let hit = |mass| {
             let mut d = ahead_of_traffic(mass);
             let race = crate::race::tests::sprint();
-            d.rivals.push(crate::race::Rival {
-                d: rammer(),
-                follow: crate::race::Follower::new(&race),
-                run: crate::race::Run::new(race),
-                unstick: Default::default(),
-                recover: Default::default(),
-            });
+            d.rivals.push(crate::race::Rival::new(
+                rammer(),
+                crate::race::Run::new(race),
+            ));
             rammed(d, |d| d.rivals[0].d.car.speed)
         };
         shoved_by_mass(hit(1490.0), hit(3000.0));
