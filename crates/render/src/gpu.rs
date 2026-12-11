@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ash::vk;
+use gpu_allocator::AllocationSizes;
 use gpu_allocator::vulkan::{Allocator, AllocatorCreateDesc};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
@@ -29,6 +30,11 @@ impl From<gpu_allocator::AllocationError> for Error {
         Self(format!("GPU memory: {e}"))
     }
 }
+
+/// The GPU memory allocated at a time, in bytes; what is larger gets its own. A block goes
+/// back once nothing lives in it, so small ones strand less as zones come and go: of 256
+/// MiB each, a race held up to 1 GiB it didn't use.
+const BLOCK: u64 = 32 << 20;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -70,6 +76,9 @@ pub struct Gpu {
     pub timestamp_period: f32,
     /// The most anisotropic filtering samplers may ask for; `None` without it.
     pub max_anisotropy: Option<f32>,
+    /// The largest heap of the GPU's own memory, in bytes; an integrated GPU's is a share
+    /// of the machine's.
+    local: u64,
     /// `None` only while the device is dropped.
     pub(crate) allocator: Mutex<Option<Allocator>>,
     /// For [`Gpu::submit_and_wait`], which holds it while recording.
@@ -239,7 +248,7 @@ impl Gpu {
             physical_device: physical,
             debug_settings: Default::default(),
             buffer_device_address: false,
-            allocation_sizes: Default::default(),
+            allocation_sizes: AllocationSizes::new(BLOCK, BLOCK),
         })
         .map_err(Error::from)
         .and_then(|allocator| {
@@ -260,7 +269,14 @@ impl Gpu {
                 return Err(give_up(e.0));
             }
         };
+        let heaps = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let local = (heaps.memory_heaps_as_slice().iter())
+            .filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .map(|h| h.size)
+            .max()
+            .unwrap_or(0);
         let gpu = Arc::new(Self {
+            local,
             entry,
             instance,
             physical,
@@ -282,6 +298,23 @@ impl Gpu {
     pub fn wait_idle(&self) {
         let _queue = lock(&self.queue);
         let _ = unsafe { self.device.device_wait_idle() };
+    }
+
+    /// The GPU memory its buffers and images take, and what is allocated to hold them, in
+    /// bytes: the rest is free space in blocks something still lives in.
+    pub fn memory(&self) -> (u64, u64) {
+        let allocator = lock(&self.allocator);
+        let report = allocator.as_ref().map(Allocator::generate_report);
+        report.map_or((0, 0), |r| {
+            (r.total_allocated_bytes, r.total_capacity_bytes)
+        })
+    }
+
+    /// The GPU memory allocated ([`Self::memory`]'s blocks), and all that the GPU says it
+    /// has, in bytes. Quick enough to ask each frame.
+    pub fn room(&self) -> (u64, u64) {
+        let held = (lock(&self.allocator).as_ref()).map_or(0, Allocator::capacity);
+        (held, self.local)
     }
 
     /// Records commands with `record`, submits them and waits until the GPU is done.

@@ -150,10 +150,6 @@ pub fn pad(stick_x: f32, right_trigger: f32, left_trigger: f32) -> Input {
 
 /// How far around the car's start its surfaces are gathered, in metres along x and z.
 pub const REACH: f32 = 1000.0;
-/// How far either side of a race's route its surfaces are gathered, in metres
-/// ([`Driving::on_route`]): the road, its kerbs and the walls beside it, with room for
-/// a car run wide or sent off it.
-pub const ROUTE_REACH: f32 = 250.0;
 
 /// The car driven in the scene: its state and handling, the surfaces it drives on,
 /// its parts and wheels, and its instances in the scene.
@@ -164,8 +160,8 @@ pub struct Driving {
     pub handling: Handling,
     /// Shared with the cop, which drives on the same ground.
     pub surface: Arc<Surface>,
-    /// What brings the zones ahead into `surface` and drops those behind, for a free
-    /// drive ([`Driving::stream`]); none, it stays as gathered.
+    /// What brings the zones ahead into `surface` and drops those behind
+    /// ([`Driving::stream`]); none, it stays as gathered.
     pub streaming: Option<crate::streaming::Streaming>,
     pub parts: Vec<Part>,
     pub wheels: Vec<Wheel>,
@@ -504,30 +500,6 @@ impl Driving {
         Self::of(store, scene, car, Some(Arc::new(surface)), start, heading)
     }
 
-    /// As [`Driving::new`], on the surfaces along `route` (a race's road, from its
-    /// grid on) as far as [`ROUTE_REACH`] either side, besides those around `start`.
-    pub fn on_route(
-        store: &Store,
-        scene: &mut Scene,
-        car: (&str, &str),
-        route: &[[f32; 3]],
-        start: [f32; 3],
-        heading: f32,
-    ) -> Result<Self, String> {
-        let gathering = std::time::Instant::now();
-        let points: Vec<[f32; 2]> = (std::iter::once(&start).chain(route))
-            .map(|p| [p[0], p[2]])
-            .collect();
-        let surface = Surface::along(scene, &points, ROUTE_REACH);
-        eprintln!(
-            "  surface along the route: {} triangles, {} walls, in {:.1} s",
-            surface.len(),
-            surface.wall_count(),
-            gathering.elapsed().as_secs_f64()
-        );
-        Self::of(store, scene, car, Some(Arc::new(surface)), start, heading)
-    }
-
     /// Places every police car a pursuit may need (Heat's escalation tables read by
     /// night or by day, else one [`vehicle::COP_CAR`]), those the start of the chase
     /// sends [`COP_BEHIND`] metres behind the driven car, facing its way, and the rest
@@ -704,15 +676,17 @@ impl Driving {
 
     /// Streams the zones of `streamer` round the car from `store`, its surface so far the
     /// patches of the zones `home`, drawn with the ground layers' `detail`
-    /// ([`crate::streaming`]).
+    /// ([`crate::streaming`]), a race's `props` among them.
     pub fn stream(
         &mut self,
         store: &Arc<Store>,
         streamer: Streamer,
         home: &[usize],
         detail: BTreeMap<u16, scene::Detail>,
+        props: Option<String>,
     ) {
-        let streaming = crate::streaming::palm_city(store, streamer, &self.surface, home, detail);
+        let streaming =
+            crate::streaming::palm_city(store, streamer, &self.surface, home, detail, props);
         self.streaming = Some(streaming);
     }
 
@@ -788,13 +762,7 @@ impl Driving {
             let heading = f[0].atan2(f[2]).to_degrees();
             let surface = Some(Arc::clone(&self.surface));
             let d = Self::placed(store, scene, car, surface, slot.trans, heading)?;
-            self.rivals.push(crate::race::Rival {
-                d,
-                follow: crate::race::Follower::new(&fresh.race),
-                run: fresh.clone(),
-                unstick: Default::default(),
-                recover: Default::default(),
-            });
+            self.rivals.push(crate::race::Rival::new(d, fresh.clone()));
         }
         if !self.rivals.is_empty() {
             match frostbite::pacing::Pacing::read(store) {
@@ -838,6 +806,7 @@ impl Driving {
             let r = &mut self.rivals[k];
             let input = r.input();
             r.d.tick(input);
+            r.ride(self.car.position);
             if let Some(at) = r.recovered() {
                 eprintln!(
                     "  race: {} put back on its path at [{:.1}, {:.1}, {:.1}]",
@@ -2843,12 +2812,12 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 /// The side of the surface's cells, in metres.
 const CELL: f32 = 8.0;
 
-/// The scene's solid surfaces around a point, or along a route: roads and the ground at
+/// The scene's solid surfaces around a point, or over a zone: roads and the ground at
 /// each placement's first LOD, and what stands on them up to [`HEADROOM`] above at
 /// its [`SOLID_LOD`]. Those not near vertical are driven on, for their heights
 /// (roads, ground, kerbs, pavements), and the near vertical ones are walls the car
 /// hits ([`Car::collide`]). Leaves, far trees, decals and the car are not solid.
-/// Held in patches, each gathered whole: a free drive's come and go by zone as the car
+/// Held in patches, each gathered whole: a drive's come and go by zone as the car
 /// moves ([`crate::streaming`]), in a new surface that shares those that stay.
 #[derive(Default)]
 pub struct Surface {
@@ -2858,12 +2827,8 @@ pub struct Surface {
 impl Surface {
     /// The surfaces of `scene` within `reach` metres (along x and z) of `centre`.
     pub fn new(scene: &Scene, centre: [f32; 2], reach: f32) -> Self {
-        Self::along(scene, &[centre], reach)
-    }
-
-    /// The surfaces of `scene` along `route`, as [`Patch::along`] gathers them.
-    pub fn along(scene: &Scene, route: &[[f32; 2]], reach: f32) -> Self {
-        Self::of(vec![Arc::new(Patch::along(scene, route, reach))])
+        let [lo, hi] = [-reach, reach].map(|r| centre.map(|c| c + r));
+        Self::of(vec![Arc::new(Patch::over(scene, lo, hi))])
     }
 
     /// The surface `patches` make together; where they overlap, all of them count.
@@ -2915,8 +2880,7 @@ impl Surface {
     }
 }
 
-/// One patch of a [`Surface`]: what a scene holds near a point, along a route or in a
-/// rectangle.
+/// One patch of a [`Surface`]: what a scene holds in a rectangle.
 pub struct Patch {
     /// The rectangle's corner (x, z), and its columns (along x) and rows of cells.
     min: [f32; 2],
@@ -2930,73 +2894,7 @@ pub struct Patch {
     wall_cells: Vec<Vec<u32>>,
 }
 
-/// The side of the blocks [`Patch::along`] tells near the route by, in metres.
-const BLOCK: f32 = 64.0;
-
 impl Patch {
-    /// The surfaces of `scene` within about `reach` metres (along x and z) of the
-    /// route through the points `route` (x, z): a placement is kept when its box
-    /// touches a [`BLOCK`] within `reach` of a point on the route. None for no route.
-    pub fn along(scene: &Scene, route: &[[f32; 2]], reach: f32) -> Self {
-        let route: Vec<[f32; 2]> = (route.iter().copied())
-            .filter(|p| p.iter().all(|v| v.is_finite()))
-            .collect();
-        let lo = route
-            .iter()
-            .fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
-        let hi = route.iter().fold([f32::NEG_INFINITY; 2], |m, p| {
-            [m[0].max(p[0]), m[1].max(p[1])]
-        });
-        let reach = if reach.is_finite() {
-            reach.max(0.0)
-        } else {
-            0.0
-        };
-        let (min, cols, rows) = if route.is_empty() {
-            ([0.0; 2], 1, 1)
-        } else {
-            let count = |k: usize| (((hi[k] - lo[k] + 2.0 * reach) / CELL).ceil() as usize).max(1);
-            ([lo[0] - reach, lo[1] - reach], count(0), count(1))
-        };
-        // The blocks near the route: every point on it, a block apart at most, marks
-        // the blocks within `reach` of it.
-        let (bcols, brows) = (
-            (cols as f32 * CELL / BLOCK).ceil() as usize,
-            (rows as f32 * CELL / BLOCK).ceil() as usize,
-        );
-        let mut marked = vec![route.is_empty(); bcols * brows];
-        let block = |v: f32, k: usize, n: usize| {
-            ((v - min[k]) / BLOCK).floor().clamp(0.0, n as f32 - 1.0) as usize
-        };
-        let mut mark = |p: [f32; 2]| {
-            for row in block(p[1] - reach, 1, brows)..=block(p[1] + reach, 1, brows) {
-                for col in block(p[0] - reach, 0, bcols)..=block(p[0] + reach, 0, bcols) {
-                    marked[row * bcols + col] = true;
-                }
-            }
-        };
-        for (k, &p) in route.iter().enumerate() {
-            let next = route.get(k + 1).copied().unwrap_or(p);
-            let gap = ((next[0] - p[0]).hypot(next[1] - p[1]) / BLOCK)
-                .ceil()
-                .max(1.0) as usize;
-            for step in 0..gap {
-                let t = step as f32 / gap as f32;
-                mark([p[0] + t * (next[0] - p[0]), p[1] + t * (next[1] - p[1])]);
-            }
-        }
-        let s = Self::empty(min, cols, rows);
-        if route.is_empty() {
-            return s;
-        }
-        s.gathered(scene, |b| {
-            (block(b[0][2], 1, brows)..=block(b[1][2], 1, brows)).any(|row| {
-                (block(b[0][0], 0, bcols)..=block(b[1][0], 0, bcols))
-                    .any(|col| marked[row * bcols + col])
-            })
-        })
-    }
-
     /// The surfaces of `scene` over the rectangle `lo`..`hi` (x, z): a zone's. None for
     /// one that is empty or not finite.
     pub fn over(scene: &Scene, lo: [f32; 2], hi: [f32; 2]) -> Self {
@@ -4076,31 +3974,6 @@ pub(crate) mod tests {
         let none = Patch::over(&low, [0.0; 2], [f32::NAN, 10.0]);
         assert_eq!(Surface::of(vec![Arc::new(none)]).len(), 0);
         assert_eq!(Surface::default().height(0.0, 0.0, 5.0), None);
-    }
-
-    #[test]
-    fn along_a_route_the_surfaces_near_it_are_gathered_and_those_off_it_not() {
-        // A route up z from the origin, then along x; a pad of road on its corner's far
-        // side, beside it, and one in the corner it cuts, 500 m from it (ground, as a
-        // road is gathered alike).
-        let pad = || {
-            let e = 20.0;
-            let q = [[-e, 0.0, -e], [e, 0.0, -e], [e, 0.0, e], [-e, 0.0, e]];
-            (q, Shading::Ground)
-        };
-        let mut scene = Scene::default();
-        placed_quad(&mut scene, pad(), [0.0, 300.0], false);
-        placed_quad(&mut scene, pad(), [300.0, 600.0], false);
-        placed_quad(&mut scene, pad(), [550.0, 50.0], false);
-        let route = [[0.0, 0.0], [0.0, 600.0], [600.0, 600.0]];
-        let surface = Surface::along(&scene, &route, 100.0);
-        assert_eq!(surface.height(0.0, 300.0, 10.0), Some(0.0));
-        assert_eq!(surface.height(300.0, 600.0, 10.0), Some(0.0));
-        assert_eq!(surface.height(550.0, 50.0, 10.0), None);
-        assert_eq!(surface.len(), 4);
-        // No route, nothing; a point is the square around it.
-        assert_eq!(Surface::along(&scene, &[], 100.0).len(), 0);
-        assert_eq!(Surface::new(&scene, [300.0, 600.0], 50.0).len(), 2);
     }
 
     /// A wall across x from -`half` to `half` at `z`, from `lo` to `hi` high.

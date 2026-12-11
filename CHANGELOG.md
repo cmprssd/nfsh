@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.167.0] - 2026-12-11
+
+### Changed
+
+- **Races load as you drive**: a race in a window loads the zones round its grid, and the rest
+  come and go with you, as in a free drive, so long sprints that ran out of memory can be raced.
+- **Less memory while driving**: what zones leave behind goes back to the machine, and no more
+  zones are held than the graphics memory has room for. In the densest city some far zones
+  are drawn later for it.
+
 ## [0.166.0] - 2026-12-11
 
 ### Changed

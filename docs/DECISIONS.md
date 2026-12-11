@@ -5398,3 +5398,58 @@ whose camera follows it: the same file again, with a red and a blue BMW E46, one
 truck in view. The streamed drive test passes, moving the cars in 0.14 ms at most (0.13 to 0.35
 before). Unit test: a car placed again adds no vertices, takes its own paint and leaves its
 trim's colour. **Not compared**: traffic close up; it is placed by the same code.
+
+## 2026-12-11: Races stream their zones (decided by Claude, pending review)
+
+Step 4 of "The world streams round the car", its second half, 0.167.0: a race in a window loads
+its grid's zone and ring, as a free drive does its start's, and the rest comes and goes round
+the player. This replaces "A sprint is loaded along its route".
+
+- **Loading whole didn't fit.** Of Heat's 157 races 34 pass 24 zones or more; the longest,
+  `dx_sprintrace_01`, 43.6 km through 89. `d7_sprintrace_16`, 8.1 km through 24, held to 6.2
+  GiB on this PC, was killed for memory after 27 s, before its first frame.
+- **Every race streams**, circuits too: one way to load the world, and the code that loaded and
+  gathered along a route is gone.
+- **The race's props** (gates, flags, barriers) are read as the roads are and come with the
+  zone each stands in.
+- **Zones are held round the player alone, not the rivals.** A rival off them rides its path at
+  the path's own height, with no walls, and is set down on its road once that is in. Reading
+  zones for each rival too would cost the one thread and the memory up to four times over for
+  cars nobody sees.
+- **Past 300 m from the player it also rides where the ground is over 3 m under its path**: at
+  the edge of the zones held, what lies under a bridge can be in before its deck.
+- **A shot loads the grid's zone and ring alone**, so one of a long race now fits too. A race
+  looked at without `--drive` is drawn round ZONE, which it ignored before.
+
+- **Zones are held by the GPU's memory, not only by count.** The first drawn runs were killed
+  at 6.2 GiB, `d7_sprintrace_16` after 4:45 and `dx_sprintrace_01` within 30 s: in the dense
+  city 8 zones take 3.6 GiB of the GPU's memory, so 12 were too many (a free drive there too).
+  Now a zone is asked for only while what is allocated, and 400 MiB for it, stay within two
+  thirds of the GPU's memory (5.7 GiB here, so 3.8); else the farthest goes first if it is
+  100 m farther or more, or the zone waits. Fewer zones are then drawn far off: 5 at the
+  least in the first 210 s of `dx_sprintrace_01`. The densest zone met (547) took 558 MiB.
+- **Memory freed goes back.** The GPU's blocks were 256 MiB each, and a race held up to 1 GiB
+  in them that nothing used; they are 32 MiB now, with anything of 8 MiB or more in memory of
+  its own. The heap kept what the load and each zone freed: glibc is told to give allocations
+  of 1 MiB or more back (`heap.rs`). `d7_sprintrace_16` at 60 s: 2833 MiB of blocks for 2691
+  used (3200 before) and 1010 MiB of its own (1462 before).
+
+- **Checked, drawn by the clock** on this PC under a 6.2 GiB limit, driven as the rivals are
+  (`a_sprint_is_drawn_to_its_finish`):
+  - `d7_sprintrace_16`: ready in 18.3 s; driven to its finish in 11:28, 46 zones in, 11 drawn
+    at most; frames 31.4 ms median, 99 in 100 under 46.0, longest 88.5; 2.1 GiB of the PC's
+    memory left at the least.
+  - `dx_sprintrace_01`: ready in 22.2 s; its 43 km driven in about 30 minutes and the race
+    held an hour, 165 zones in, 11 drawn at most; 31.6 ms median, 99 in 100 under 45.2,
+    longest 91.0; 1.6 GiB left at the least.
+  - In both the player was never without ground nor in a zone not drawn, and the pictures,
+    one a minute, show no hole near the car.
+  - Undrawn, `d7_sprintrace_16` peaks at 1.7 GiB (3.5 to 3.7 before).
+- **`dx_sprintrace_01` did not finish**: its cars came to the path's end with 1 of 78 gates
+  counted. Not the streaming: the gates' order is our guess ("The order comes from the list,
+  mended"), and checked against the events' own paths it is wrong in many races. That is the
+  next fix.
+- **A circuit looks the same**: `d7_circuitrace_01`'s grid against 0.166.0's differs in 39 pixels,
+  at the far left edge, where the ring brings more of what stands far off.
+  Its load takes 19.9 s for 17.9, as the whole ring is read and not only the route's 3 zones.
+- Not driven live in a window.

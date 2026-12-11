@@ -239,23 +239,6 @@ impl Streamer {
         }
         Some(out.into_iter().map(|z| self.zones[z].as_str()).collect())
     }
-
-    /// The zones whose outlines come within `margin` metres (along x and z) of the
-    /// points `route` passes, in the order the route first comes near each: the zones
-    /// a drive along it needs. Empty when the outlines weren't read.
-    pub fn along(&self, route: &[[f32; 3]], margin: f32) -> Vec<&str> {
-        let mut out: Vec<usize> = Vec::new();
-        for p in route {
-            let mut near: Vec<(f32, usize)> = (self.outlines.iter().enumerate())
-                .filter(|(z, _)| !out.contains(z) && *z < self.zones.len())
-                .map(|(z, o)| (o.distance(p[0], p[2]), z))
-                .filter(|&(d, _)| d <= margin)
-                .collect();
-            near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            out.extend(near.into_iter().map(|(_, z)| z));
-        }
-        out.into_iter().map(|z| self.zones[z].as_str()).collect()
-    }
 }
 
 /// A partition read from the store, with the bytes it borrows.
@@ -1842,13 +1825,6 @@ mod tests {
             "{inside} of {}",
             zone.placements.len()
         );
-        let at = (zone.placements.iter().map(|p| p.transform.trans))
-            .find(|t| {
-                s.outlines[garage].distance(t[0], t[2]) == 0.0
-                    && s.outlines.iter().filter(|o| o.contains(t[0], t[2])).count() == 1
-            })
-            .unwrap();
-        assert_eq!(s.along(&[at], 0.0).first(), Some(&s.zones[garage].as_str()));
     }
 
     #[test]

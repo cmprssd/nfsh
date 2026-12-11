@@ -10,14 +10,24 @@ use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
 
 use crate::gpu::{Error, Gpu, Result, lock};
 
-/// Allocates and binds memory for a buffer or image; `None` while the device is
-/// being dropped.
+/// The size from which a buffer or image has memory of its own, in bytes, which goes back
+/// when it does: in a shared block it would leave a hole too large to fill.
+const ALONE: u64 = 8 << 20;
+
+/// Allocates memory for the buffer or image that `of` names, shared with others where it
+/// is small; an error while the device is being dropped.
 fn allocate(
     gpu: &Gpu,
     requirements: vk::MemoryRequirements,
     location: MemoryLocation,
-    linear: bool,
+    of: AllocationScheme,
 ) -> Result<Allocation> {
+    let linear = matches!(of, AllocationScheme::DedicatedBuffer(_));
+    let allocation_scheme = if requirements.size < ALONE {
+        AllocationScheme::GpuAllocatorManaged
+    } else {
+        of
+    };
     let mut allocator = lock(&gpu.allocator);
     let Some(allocator) = allocator.as_mut() else {
         return Err(Error("the GPU is shutting down".into()));
@@ -27,7 +37,7 @@ fn allocate(
         requirements,
         location,
         linear,
-        allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        allocation_scheme,
     })?)
 }
 
@@ -61,7 +71,13 @@ impl Buffer {
             )?
         };
         let requirements = unsafe { d.get_buffer_memory_requirements(buffer) };
-        let bound = allocate(gpu, requirements, location, true).and_then(|a| {
+        let bound = allocate(
+            gpu,
+            requirements,
+            location,
+            AllocationScheme::DedicatedBuffer(buffer),
+        )
+        .and_then(|a| {
             match unsafe { d.bind_buffer_memory(buffer, a.memory(), a.offset()) } {
                 Ok(()) => Ok(a),
                 Err(e) => {
@@ -215,7 +231,12 @@ impl Image {
             )?
         };
         let requirements = unsafe { d.get_image_memory_requirements(image) };
-        let allocation = match allocate(gpu, requirements, MemoryLocation::GpuOnly, false) {
+        let allocation = match allocate(
+            gpu,
+            requirements,
+            MemoryLocation::GpuOnly,
+            AllocationScheme::DedicatedImage(image),
+        ) {
             Ok(a) => a,
             Err(e) => {
                 unsafe { d.destroy_image(image, None) };

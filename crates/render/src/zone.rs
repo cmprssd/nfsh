@@ -1057,6 +1057,11 @@ impl ZoneRenderer {
         }
     }
 
+    /// The GPU memory allocated, and all it has ([`Gpu::room`]).
+    pub fn room(&self) -> (u64, u64) {
+        self.gpu.room()
+    }
+
     /// The zones drawn, in the order they are.
     pub fn zones(&self) -> impl Iterator<Item = u32> {
         self.parts.iter().filter_map(|(z, _)| *z)

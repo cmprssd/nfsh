@@ -686,13 +686,8 @@ pub(crate) mod tests {
         let cop = street(|d, hitter| d.cops = Some(Box::new(chased_by(hitter))));
         let rival = street(|d, hitter| {
             let race = crate::race::tests::sprint();
-            d.rivals.push(crate::race::Rival {
-                d: hitter,
-                follow: crate::race::Follower::new(&race),
-                run: crate::race::Run::new(race),
-                unstick: Default::default(),
-                recover: Default::default(),
-            });
+            d.rivals
+                .push(crate::race::Rival::new(hitter, crate::race::Run::new(race)));
         });
         for (who, d) in [("player", player), ("cop", cop), ("rival", rival)] {
             let p = d.parked.as_ref().unwrap();
