@@ -161,6 +161,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`),
   the countdown to GO (`countdown`), every race's name.
+- `events.rs`: Palm City's race events (`read`, `Event`): where each is started, its name, kind, day or
+  night, the open world's, the story's or a car pack's (`in_free_drive`).
+- `text.rs`: Heat's UI text in one language by its ids (`Text::read`, `get`, `hash`).
 - `route.rs`: a race's gates ordered by where its path crosses them, the path cut to one lap or
   taken on through the finish (`along_path`).
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).

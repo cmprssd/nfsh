@@ -182,7 +182,7 @@ impl Race {
 }
 
 /// The bytes of the ebx partition `name` in `store`.
-fn read_ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn read_ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
     let Some(asset) = store.ebx(name) else {
         bail!("no ebx {name}");
     };
@@ -345,7 +345,7 @@ pub fn resample(points: &[[f32; 3]], step: f32) -> Vec<[f32; 3]> {
 
 /// Calls `f` with each event's id and each value of its `InfoData` of the type
 /// `kind` keyed by the partition `key`, in a `GameplayInfoCollectionAsset` partition.
-fn each_value(
+pub(crate) fn each_value(
     p: &Partition,
     kind: &str,
     key: [u8; 16],
