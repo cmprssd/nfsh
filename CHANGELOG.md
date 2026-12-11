@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.168.0] - 2026-12-11
+
+### Changed
+
+- **Drives and races load in about two thirds of the time**: working out the ground's layers
+  takes 0.6 s instead of 7.1, so a drive is ready in 12 to 13 s instead of 20. It looks the
+  same.
+
 ## [0.167.0] - 2026-12-11
 
 ### Changed
