@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.168.2] - 2026-12-11
+
+### Fixed
+
+- **Rivals no longer get lost in long races**: one that misses a checkpoint, off a bridge say, is
+  put back on the road just before it instead of driving on and never finishing.
+
 ## [0.168.1] - 2026-12-11
 
 ### Fixed

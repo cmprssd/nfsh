@@ -1003,6 +1003,9 @@ impl Driving {
     pub fn put(&mut self, start: [f32; 3], heading: f32) {
         self.car = Car::new(grounded(&self.surface, start), heading);
         self.car.flat = flats(&self.wheels);
+        if let Some(run) = &mut self.race {
+            run.moved();
+        }
         self.lag = 0.0;
         self.world = drawn(&self.car, self.ride);
     }
