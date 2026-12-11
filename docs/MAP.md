@@ -61,7 +61,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   front, `place`; rolled for by `in_window` and the chances, `tick`; props `solid` or knocked;
   spike strips bursting the tyres over them, `spikes`, `meet`; hits and avoidances; each called in on the radio, `Call`, `event`, `take_calls`), held by `drive.rs`'s `Cops` (`Driving::add_roadblocks`).
 - `parked.rs`: `view --drive`: Heat's parked cars near the start (`Parked`: `near`, `place`, each
-  painted from its palette), shoved by what hits them and sliding to rest (`tick`, `meet`, `Standing::slide`; those moved, `shoved`), held by `drive.rs`'s `Driving::add_parked`.
+  painted from its palette), shoved by what hits them and sliding to rest (`tick`, `meet`, `Standing::slide`; those moved, `shoved`),
+  in a streamed drive a pool of them parked again on the spots the player reaches (`follow`, `POOL`), held by `drive.rs`'s `Driving::add_parked`.
 - `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`, `stand_on` a streamed surface; `OnLane`: `pose`,
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
   their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into, the player, cops and rivals (`free`) included: `drive`, `meet`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.

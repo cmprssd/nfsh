@@ -35,7 +35,7 @@ pub const POOL: usize = 24;
 /// How near the driven car and how far, metres, a traffic car joins the road.
 pub const JOINS: [f32; 2] = [25.0, 230.0];
 /// How far, metres, one may join in plain view: a few pixels high there.
-const UNNOTICED: [f32; 2] = [300.0, 380.0];
+pub(crate) const UNNOTICED: [f32; 2] = [300.0, 380.0];
 /// Past the first of these, metres, a car leaves the road if it is out of the player's
 /// view, and past the second even in it.
 const LEAVES: [f32; 2] = [250.0, 420.0];
@@ -261,14 +261,14 @@ fn wanted(places: &[Place], player: [f32; 3], most: usize) -> usize {
 }
 
 /// What the player sees from: the chase camera's eye and the way it looks, degrees.
-struct View {
+pub(crate) struct View {
     eye: [f32; 3],
     yaw: f32,
 }
 
 impl View {
     /// The camera behind `car` swung `orbit` round it.
-    fn of(car: &Car, orbit: f32) -> Self {
+    pub(crate) fn of(car: &Car, orbit: f32) -> Self {
         let mut camera = nfsh_render::Camera::new([0.0; 3], 0.0, 0.0, 1, 1);
         car.chase(&mut camera, orbit);
         Self {
@@ -279,7 +279,7 @@ impl View {
 
     /// Whether a car at `at` may be seen: ahead of the camera, with no wall before one
     /// of its ends.
-    fn sees(&self, surface: &Surface, at: [f32; 3]) -> bool {
+    pub(crate) fn sees(&self, surface: &Surface, at: [f32; 3]) -> bool {
         let to = [at[0] - self.eye[0], at[2] - self.eye[2]];
         let gap = to[0].hypot(to[1]);
         // Its own length nearer than the cone's edge counts as in it.

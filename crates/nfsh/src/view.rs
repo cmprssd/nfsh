@@ -1063,7 +1063,9 @@ pub fn run(o: &Options) -> Result<String, String> {
             (None, None) => Driving::new(&store, &mut scene, car_model, start, heading)?,
         };
         d.orbit = o.orbit;
-        d.add_parked(&store, &mut scene);
+        // A free drive in a window may go anywhere; a race's road is loaded whole.
+        let streams = streamer.is_some() && o.shot.is_none() && path.is_none();
+        d.add_parked(&store, &mut scene, streams);
         if o.burst {
             d.car.burst_tyre(0);
             d.car.burst_tyre(2);
@@ -1121,11 +1123,7 @@ pub fn run(o: &Options) -> Result<String, String> {
             }
             d.career = Some(c);
         }
-        // A free drive in a window may go anywhere; a race's road is loaded whole.
-        if let Some(s) = streamer
-            && o.shot.is_none()
-            && path.is_none()
-        {
+        if let Some(s) = streamer.filter(|_| streams) {
             d.stream(&store, s, &home, detail);
         }
         Some(d)
@@ -2862,6 +2860,7 @@ mod tests {
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let car = (car, car);
         let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
+        d.add_parked(&store, &mut scene, true);
         d.stream(&store, streamer.clone(), &home, detail);
         let mut r = drawn(&scene);
         (d.streaming.as_mut().unwrap())
@@ -2869,8 +2868,8 @@ mod tests {
             .unwrap();
         scene::shed_geometry(&mut scene);
         let mut camera = Camera::new([0.0; 3], 0.0, 0.0, SIZE.0, SIZE.1);
-        // The longest tick, taking in or dropping a zone, and recording a piece.
-        let mut longest = [Duration::ZERO; 3];
+        // The longest tick, moving the cars, taking in or dropping a zone, and recording a piece.
+        let mut longest = [Duration::ZERO; 4];
         let (mut came, mut most) = (Vec::new(), 0);
         const STEPS: usize = 20;
         for k in 0..=STEPS {
@@ -2881,9 +2880,11 @@ mod tests {
             while left > 0 {
                 assert!(put.elapsed() < Duration::from_secs(300), "stuck at {at:?}");
                 let (_, ticked) = timed(|| d.step(Input::default(), 1.0 / 60.0));
-                for (i, instance, local) in d.instances() {
-                    r.zone.move_instance(i, instance, &local);
-                }
+                let ((), moved) = timed(|| {
+                    for (i, instance, local) in d.instances() {
+                        r.zone.move_instance(i, instance, &local);
+                    }
+                });
                 d.chase(&mut camera);
                 let streaming = d.streaming.as_mut().unwrap();
                 let (zone, taken) = timed(|| streaming.draw(&mut r.zone));
@@ -2898,7 +2899,7 @@ mod tests {
                         |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
                     )
                     .unwrap();
-                for (l, t) in longest.iter_mut().zip([ticked, taken, recorded]) {
+                for (l, t) in longest.iter_mut().zip([ticked, moved, taken, recorded]) {
                     *l = (*l).max(t);
                 }
                 left = if streaming.reading() { 30 } else { left - 1 };
@@ -2916,10 +2917,46 @@ mod tests {
             if k % 5 == 0 {
                 save(&format!("drive-{k:02}.png"), &pixels);
             }
+            let gap = |c: &crate::drive::Car| crate::pursuit::distance(c.position, d.car.position);
+            let parked: Vec<_> = d.parked.as_ref().unwrap().standing().copied().collect();
+            let near = parked.iter().filter(|c| gap(c) < 300.0).count();
+            eprintln!("  {} parked cars, {near} within 300 m", parked.len());
+            // The nearest from 9 m, then run into from behind.
+            let nearest = (parked.iter()).min_by(|a, b| gap(a).total_cmp(&gap(b)));
+            if let (15, Some(c)) = (k, nearest) {
+                let [x, y, z] = c.position;
+                let beside = Camera::new([x - 6.5, y + 3.5, z - 6.5], 45.0, -15.0, SIZE.0, SIZE.1);
+                let shot = r.render(&mut target, &beside, &now, &[]).unwrap();
+                save("parked.png", &shot);
+                let (f, _) = c.axes();
+                let behind = [0, 1, 2].map(|k| c.position[k] - 7.0 * f[k]);
+                d.put(behind, f[0].atan2(f[2]).to_degrees());
+                d.car.speed = 10.0;
+                for _ in 0..120 {
+                    d.step(Input::default(), 1.0 / 60.0);
+                }
+                let shoved = d.parked.as_ref().unwrap().shoved().next();
+                let moved = shoved.map(|(s, _)| crate::pursuit::distance(s.position, c.position));
+                eprintln!("  the nearest, hit from behind at 10 m/s, moved {moved:?} m");
+                assert!(moved.is_some_and(|m| m > 0.3), "{moved:?}");
+                for (i, instance, local) in d.instances() {
+                    r.zone.move_instance(i, instance, &local);
+                }
+                let moves = r.zone.take_moves();
+                let extent = target.color.extent;
+                let shot = target
+                    .render_layered(
+                        |cmd| r.zone.upload_moves(cmd, &moves),
+                        |cmd| r.zone.record(cmd, &beside, extent, &now.light),
+                        |cmd, inputs| r.over(cmd, &beside, extent, &now, &[], inputs),
+                    )
+                    .unwrap();
+                save("shoved.png", &shot);
+            }
         }
-        let [ticked, taken, recorded] = longest.map(|l| l.as_secs_f64() * 1000.0);
+        let [ticked, moved, taken, recorded] = longest.map(|l| l.as_secs_f64() * 1000.0);
         eprintln!(
-            "{} zones came, {most} held at most; longest tick {ticked:.2} ms, taking in {taken:.2} ms, recording a piece {recorded:.2} ms; peak memory {}",
+            "{} zones came, {most} held at most; longest tick {ticked:.2} ms, moving the cars {moved:.2} ms, taking in {taken:.2} ms, recording a piece {recorded:.2} ms; peak memory {}",
             came.len(),
             peak_memory()
         );

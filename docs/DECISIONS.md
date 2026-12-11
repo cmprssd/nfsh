@@ -5319,3 +5319,44 @@ Not won back yet: they should go up together. This build takes 0.7 s more again 
 7.4 before), whose code is unchanged. The same sources give the same binary and the same
 time from either folder, so it comes with how this program is compiled; which change brings
 it wasn't found. That stage is over a third of the load and the one to shorten.
+
+## 2026-12-11: Parked cars come and go (decided by Claude, pending review)
+
+Step 4 of "The world streams round the car", its first half, 0.165.0: a free drive in a window
+has Heat's parked cars on the streets it reaches. Before, they stood near the start alone.
+
+- **A pool, used again**, as traffic's: the scene's cars are fixed at the load, so a car left
+  behind is parked on the next spot. The pool is the start's cars, filled up to 24 of the ten
+  models in turn, which wait out of sight. Of points on a 50 m grid within 400 m of Heat's
+  461 spots, 99 in 100 have 19 spots or fewer in reach; the most is 29. Where the pool runs
+  out, the farthest spots stay empty.
+- **By the player's distance, not by zone**: a spot within 400 m that has ground under it gets
+  a car, the nearest first, one each 0.1 s. A car is taken away past 450 m. Zones are asked for
+  from 500 m, so the ground is mostly there first.
+- **None appears in plain view close by**: nearer than 300 m a spot is filled only out of the
+  camera's view, by traffic's own check. One whose ground came late stays empty while seen.
+- **A spot gets the model picked for it if one waits**, else any; the 20 that name a car get
+  that one or none. So a street come back to may have other cars than before. Heat's own pick
+  isn't known either.
+- **A shoved car stays where it stopped** while within 450 m; its spot, and any within 6 m of
+  it or of a car driven, stays empty.
+- **Races and shots are as before**: their cars are placed once.
+
+Checked on the HD 630 without a window by the streamed drive test (`draws_the_zones`, 2 km from
+zone 495, set 100 m on at a time), which has no parked car at its start: 1 to 10 cars stand
+from 800 m on, up to 7 within 300 m, square to their bays in the picture. The nearest at
+1.5 km, hit from behind at 10 m/s, moved 1.0 m. Unit tests: which spots are filled and when, a
+shoved car staying and then used again, nothing meeting one out of sight. The shots of zones
+495 and 496 at their start are the same files as the build before.
+
+Cost, five runs with the pool and one without, not on the idle queue:
+
+- **97 MiB of buffers** (123.8 in no zone, 27.1 without), as each car has its own copy of its
+  model's meshes. The machine had 1.6 to 1.7 GiB free at the least either way. The load takes 0.75 s
+  more.
+- The longest tick was 4.0 to 5.1 ms, 2.9 without; the four runs of 0.164.0 had 2.8 to 6.6, so
+  what of it is the cars isn't settled. Moving the cars took 0.13 to
+  0.35 ms a frame at most, 0.07 without.
+
+**Not done**: cars of one model sharing their meshes; their dirt. **Not driven live**: no
+window is opened unattended.
