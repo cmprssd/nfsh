@@ -5497,5 +5497,22 @@ orders them by where the path crosses them (FORMATS "Races"); the 3 without a pa
 - **A gate crossed twice counts once**, where that spreads the gates most evenly.
 - **2 laps on a path that doesn't come round count as 1** (`d3_autologsprint_03`).
 - **Checked**: a store test drives every path, laps and all: 154 of 154 pass every gate in turn.
-  `d7_circuitrace_01` keeps its order. The whole drive of `dx_sprintrace_01`
-  (`a_sprint_is_drawn_to_its_finish`) is queued; its result follows here.
+  `d7_circuitrace_01` keeps its order.
+- **The whole drive of `dx_sprintrace_01`** (`a_sprint_is_drawn_to_its_finish`): its three rivals
+  passed all 78 gates and finished, in 18:40, 21:55 and 23:47. The player's car, driven as
+  they are, passed 68 and then missed one: the next entry.
+
+## 2026-12-11: A car that misses a gate is put back before it (decided by Claude, pending review)
+
+The player's car in the drive above left a bridge between gates 68 and 69 and drove on along
+the river bed, 20 m under its road, beneath gate 69. It went on to the path's end, where it
+was put back every 10 s until the hour was up. A rival could be lost the same way.
+
+- **50 m past a gate it didn't go through, a car driven along the path is put back on it just
+  before that gate** (`race::Recover`). Where each gate is on the path is worked out once, in
+  the order a run counts them; a store test places every gate of the 154 races with a path.
+- **A stuck car is no longer put past its next gate**: it was set down 10 m on, which could skip
+  one, or the finish at the path's end.
+- **Being put somewhere goes through no gate**: the jump there isn't counted as driving.
+- **The 3 races without a path** keep what they had where a gate can't be placed.
+- **Only rivals are put back.** The player who misses a gate turns round for it, as before.

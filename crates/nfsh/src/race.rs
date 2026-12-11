@@ -41,6 +41,9 @@ pub const CRAWL: f32 = 1.0;
 /// away alone can leave a car wedged between props for good).
 pub const RECOVER_TIME: f32 = 10.0;
 pub const RECOVER_AHEAD: usize = 2;
+/// How many path points past its next gate a car may be before the gate counts as
+/// missed (it fell off a bridge, say) and it is put back before it: about 50 m.
+pub const MISSED: usize = 10;
 
 /// A rival: its car, driven along the race's path ([`Follower`], unstuck by
 /// [`Unstick`]), and its own run of the race.
@@ -104,11 +107,9 @@ impl Rival {
 
     /// Puts the car back on its path when [`Recover`] says it is stuck; where, if so.
     pub fn recovered(&mut self) -> Option<[f32; 3]> {
-        let racing = self.run.started() && self.run.finished.is_none();
-        let (at, heading) = self
-            .recover
-            .tick(&self.follow, racing, self.run.race.laps > 1)?;
+        let (at, heading) = self.recover.tick(&mut self.follow, &self.run)?;
         self.d.put(at, heading);
+        self.run.moved();
         self.unstick = Unstick::default();
         Some(at)
     }
@@ -144,7 +145,8 @@ impl Pacer {
 }
 
 /// Watches a car's progress along its path: after [`RECOVER_TIME`] racing without
-/// reaching a new point, where to put it back and its heading.
+/// reaching a new point, or once [`MISSED`] points past a gate it didn't go through,
+/// where to put it back and its heading.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Recover {
     along: usize,
@@ -152,23 +154,34 @@ pub struct Recover {
 }
 
 impl Recover {
-    pub fn tick(&mut self, f: &Follower, racing: bool, circuit: bool) -> Option<([f32; 3], f32)> {
-        if !racing || f.along != self.along || f.path.len() < 2 {
+    pub fn tick(&mut self, f: &mut Follower, run: &Run) -> Option<([f32; 3], f32)> {
+        let n = f.path.len();
+        if !run.started() || run.finished.is_some() || n < 2 {
             self.along = f.along;
             self.idle = 0.0;
             return None;
         }
-        self.idle += TICK;
-        if self.idle < RECOVER_TIME {
+        if f.along == self.along {
+            self.idle += TICK;
+        } else {
+            self.along = f.along;
+            self.idle = 0.0;
+        }
+        let circuit = run.race.laps > 1;
+        let gate = f.gate(run);
+        let come = f.rounds as usize * n + f.along;
+        let missed = gate.is_some_and(|g| come > g + MISSED);
+        if !missed && self.idle < RECOVER_TIME {
             return None;
         }
+        // Never past the gate it has yet to go through, but a point before it.
+        let before = gate.map_or(usize::MAX, |g| g.saturating_sub(1));
+        let to = (come + RECOVER_AHEAD).min(before);
+        let to = if circuit { to } else { to.min(n - 2) };
+        (f.rounds, f.along) = ((to / n) as u32, to % n);
+        self.along = f.along;
         self.idle = 0.0;
-        let mut j = f.ahead(f.along, RECOVER_AHEAD, circuit);
-        let mut k = f.ahead(j, 1, circuit);
-        if k == j {
-            (j, k) = (j - 1, j);
-        }
-        let (a, b) = (f.path[j], f.path[k]);
+        let (a, b) = (f.path[f.along], f.path[f.ahead(f.along, 1, circuit)]);
         let heading = (b[0] - a[0]).atan2(b[2] - a[2]).to_degrees();
         Some((a, heading))
     }
@@ -212,6 +225,9 @@ impl Unstick {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Follower {
     pub path: std::sync::Arc<[[f32; 3]]>,
+    /// The path point before each gate, counted on past the path's end where a
+    /// circuit's line comes after it; none for a gate the path doesn't cross.
+    gates: std::sync::Arc<[Option<usize>]>,
     /// The path point it is nearest, as far as it has come.
     pub along: usize,
     /// How many times it has come round the path again (a circuit's laps).
@@ -231,11 +247,18 @@ impl Follower {
             frostbite::race::resample(&line, frostbite::race::PATH_STEP)
         };
         Self {
+            gates: gates_along(&path, race).into(),
             path: path.into(),
             along: 0,
             rounds: 0,
             paced: Paced::FULL,
         }
+    }
+
+    /// The path point before `run`'s next gate, counted from the first lap's start.
+    fn gate(&self, run: &Run) -> Option<usize> {
+        let at = (*self.gates.get(run.next)?)?;
+        Some(run.laps_done as usize * self.path.len() + at)
     }
 
     /// The point `k` past `from`: round from the start again on a `circuit`,
@@ -347,6 +370,26 @@ impl Follower {
         let aim = self.path[self.ahead(self.along, k, circuit)];
         run.held(toward(car, h, aim, self.speed(h, circuit)))
     }
+}
+
+/// Where `path` first crosses each of `race`'s gates after the one before, as a [`Run`]
+/// counts them ([`Follower::gates`]).
+fn gates_along(path: &[[f32; 3]], race: &Race) -> Vec<Option<usize>> {
+    let n = path.len();
+    // A circuit's last lap ends at most one round past the path's end.
+    let steps = if race.laps > 1 {
+        2 * n
+    } else {
+        n.saturating_sub(1)
+    };
+    let mut from = 0;
+    (race.gates.iter())
+        .map(|g| {
+            let at = (from..steps).find(|&k| g.crossed(path[k % n], path[(k + 1) % n]))?;
+            from = at;
+            Some(at)
+        })
+        .collect()
 }
 
 /// The sideways acceleration a car plans on through a bend, m/s²: [`GRIP_SHARE`] of
@@ -543,6 +586,11 @@ impl Run {
     /// The lap driven, from 1, at most the race's laps.
     pub fn lap(&self) -> u32 {
         (self.laps_done + 1).min(self.race.laps.max(1))
+    }
+
+    /// The car was put somewhere else: the way there goes through no gate.
+    pub fn moved(&mut self) {
+        self.last = None;
     }
 
     /// One [`TICK`] with the car at `at`: the clock runs, and after GO the next gate
@@ -1077,27 +1125,99 @@ pub(crate) mod tests {
 
     #[test]
     fn a_rival_stuck_off_its_path_is_put_back_on_it_facing_along() {
-        let follow = Follower::new(&sprint());
+        let mut follow = Follower::new(&sprint());
         let mut r = Recover::default();
         let ticks = (RECOVER_TIME / TICK).ceil() as usize;
         // Waiting on the grid before GO never counts.
+        let held = Run::new(sprint()).with_countdown(5.0);
         for _ in 0..2 * ticks {
-            assert_eq!(r.tick(&follow, false, false), None);
+            assert_eq!(r.tick(&mut follow, &held), None);
         }
         // Racing without reaching a new point: put back once, after RECOVER_TIME.
+        let run = Run::new(sprint());
         let put: Vec<_> = (0..ticks + 1)
-            .filter_map(|_| r.tick(&follow, true, false))
+            .filter_map(|_| r.tick(&mut follow, &run))
             .collect();
         assert_eq!(put.len(), 1);
         let (at, heading) = put[0];
         assert_eq!(at, follow.path[RECOVER_AHEAD]);
         assert!(heading.abs() < 1e-3, "{heading}");
         // Progress resets the wait.
-        let mut on = follow.clone();
-        for k in 1..2 * ticks {
-            on.along = k;
-            assert_eq!(r.tick(&on, true, false), None);
+        for k in 0..2 * ticks {
+            follow.along = k % 2;
+            assert_eq!(r.tick(&mut follow, &run), None);
         }
+    }
+
+    #[test]
+    fn a_car_past_a_gate_it_missed_is_put_back_before_it() {
+        let mut run = Run::new(sprint());
+        let mut follow = Follower::new(&run.race);
+        let mut r = Recover::default();
+        let gate = follow.gate(&run).unwrap();
+        // Under the road, the gate never counts; 50 m on it is put back.
+        follow.along = gate + MISSED;
+        assert_eq!(r.tick(&mut follow, &run), None);
+        follow.along = gate + MISSED + 1;
+        let (at, _) = r.tick(&mut follow, &run).unwrap();
+        assert_eq!((at, follow.along), (follow.path[gate - 1], gate - 1));
+        // Being put there goes through no gate; driving on does.
+        run.tick(follow.path[gate + 2]);
+        run.moved();
+        assert_eq!(run.tick(at), None);
+        assert!(matches!(
+            run.tick(follow.path[gate + 1]),
+            Some(Passed::Gate(0, _))
+        ));
+    }
+
+    #[test]
+    fn a_gate_missed_on_a_circuits_next_lap_is_gone_back_to_on_that_lap() {
+        // A gate half round and the line by the grid.
+        let gates = vec![
+            gate_at(0.0, 200.0, [-1.0, 0.0]),
+            gate_at(0.0, 0.0, [1.0, 0.0]),
+        ];
+        let mut run = Run::new(Race {
+            gates,
+            ..ring(100.0)
+        });
+        let mut follow = Follower::new(&run.race);
+        let n = follow.path.len();
+        run.laps_done = 1;
+        run.next = 0;
+        let gate = follow.gate(&run).unwrap();
+        assert!(gate >= n);
+        let come = gate + MISSED + 1;
+        (follow.rounds, follow.along) = ((come / n) as u32, come % n);
+        Recover::default().tick(&mut follow, &run).unwrap();
+        assert_eq!(follow.rounds as usize * n + follow.along, gate - 1);
+    }
+
+    /// Every race of Heat's with a path (all but 3) from the store `NFSH_STORE` points
+    /// at: where each gate is on it is known, so one missed is gone back to.
+    #[test]
+    fn every_gate_has_its_place_on_heats_paths() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(std::path::Path::new(&dir)).unwrap();
+        let info = frostbite::race::Info::read(&store).unwrap();
+        let mut unplaced = Vec::new();
+        for name in frostbite::race::names(&store) {
+            let race = Race::read_with(&store, &name, &info).unwrap();
+            if race.path.is_empty() {
+                continue;
+            }
+            let follow = Follower::new(&race);
+            for (k, g) in follow.gates.iter().enumerate() {
+                if g.is_none() {
+                    unplaced.push(format!("{name} {}/{}", k + 1, race.gates.len()));
+                }
+            }
+        }
+        assert_eq!(unplaced, Vec::<String>::new());
     }
 
     #[test]

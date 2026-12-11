@@ -3038,10 +3038,9 @@ mod tests {
             let input = (self.follow).input(&d.car, &d.handling, d.race.as_ref().unwrap());
             let input = self.unstick.input(&d.car, input);
             let run = d.race.as_ref().unwrap();
-            let (racing, circuit) = (run.started() && run.finished.is_none(), run.race.laps > 1);
             let ticks = (dt / crate::drive::TICK).round() as usize;
             let put = (0..ticks)
-                .filter_map(|_| self.recover.tick(&self.follow, racing, circuit))
+                .filter_map(|_| self.recover.tick(&mut self.follow, run))
                 .last();
             if let Some((at, heading)) = put {
                 eprintln!("  the player put back on its path at {at:.0?}");

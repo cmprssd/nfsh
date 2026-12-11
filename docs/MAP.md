@@ -43,7 +43,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr;
   the rivals (`Rival`: driven along the race's path by `Follower` at their tyres' grip,
-  `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls; on their path's height off the zones in, `Rival::ride`) and
+  `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls, `Recover` back on the path when stuck or past a missed gate; on their path's height off the zones in, `Rival::ride`) and
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`; each car's `Exhaust`, `set_exhaust`), earned on a race finish, bust or
