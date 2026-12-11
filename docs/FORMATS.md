@@ -2776,6 +2776,47 @@ length along it. Each starts where the last ends. `d7_circuitrace_01`'s, 105 of 
 2.4 km, runs from 12 m behind the grid round the lap past the line and on to the first
 gate. 154 of the 157 races have one; nfsh's rivals drive it.
 
+An event's start, worked out 2026-12-11 (`frostbite::events` reads it; 154 of the 157 races
+with a route have an entry, the others are `dx_sprintrace_01_a2`, `_b2` and `_c2`):
+
+- **Where**: the `GameplayInfoLocationData` keyed by `gameplay/gameplayinfo/eventstartlocation`,
+  a `LinearTransform` (`teleportlocation` beside it). On the race's grid for 130 events; 5 m to
+  6.7 km from it for 24 (`d4_sprintrace_25` the farthest). No two stand within 40 m of each other.
+- **Day or night**: the `GameplayInfoEventDetailsData` keyed by `eventtags` lists the same
+  categories as the event's partition: `dayevent` on 94, `nightevent` on 60, never both.
+- **Whose**: `genericevent` on 103, the open world's own; `genericevent+drivingstory`,
+  `genericevent+storyevent` and `storyevent` on 24, the story's missions; `carpack_00`, `_02`
+  and `_03` on 27, the car packs'.
+- **What**: `eventtypename`, a text id: `ID_GAMEMODES_EVENTTYPE_CIRCUITRACE` (56),
+  `SPRINTRACE` (48), `DRIFTTRIAL` (18), `TIMETRIAL` (15, the autolog ones),
+  `OFFROAD_CIRCUITRACE` (13), `OFFROAD_SPRINTRACE` (4).
+- **Its name**: `eventname`, a text id (`ID_CIRCUIT_D7_01`, "MCQUEEN"; see "Text"). 7 have none
+  in the English text.
+- Of the open world's own, 78 are races against rivals: 40 by day, 38 by night. None of the
+  154 has a rep level, a heat level or a lock of its own.
+
+## Text
+
+Worked out 2026-12-11; `frostbite::text` reads it. What Heat's UI shows is in one database a
+language, `localization/textdbs/<language>` (`en_us` and 12 more), a `FsUITextDatabase` whose
+`BinaryChunk` holds the strings and `HistogramChunk` the characters:
+
+| offset | strings' chunk |
+|--------|----------------|
+| 0x00 | 0x00039000 |
+| 0x04 | the chunk's size, less 8 |
+| 0x08 | how many strings (15,111 in English) |
+| 0x0C | 0x8C, the table's start, less 8 |
+| 0x10 | the strings' start, less 8 |
+| 0x14 | `Global`, padded with zeros |
+| 0x94 | the table: each string's hash and its start from the strings', 4 bytes each, by hash |
+
+A string's hash is of its id (`ID_GAMEMODES_COUNTDOWN_GO`): from 0xFFFFFFFF, times 33 plus each
+byte. The strings end in a 0. A byte under 0x80 is ASCII; one from there on is looked up in the
+characters' chunk: 0x00039001, its size less 8, 0x100, then two bytes a character. An entry under
+0x80 there (0x80's is 2) isn't a character and is read as a shift to other characters; no English
+string uses it, and how it works in the other languages isn't worked out.
+
 ## Countdown
 
 Worked out 2026-12-05; `frostbite::race::countdown` reads it. Every race's countdown,

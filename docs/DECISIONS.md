@@ -5516,3 +5516,25 @@ was put back every 10 s until the hour was up. A rival could be lost the same wa
 - **Being put somewhere goes through no gate**: the jump there isn't counted as driving.
 - **The 3 races without a path** keep what they had where a gate can't be placed.
 - **Only rivals are put back.** The player who misses a gate turns round for it, as before.
+- **The whole drive of `dx_sprintrace_01` again** (`a_sprint_is_drawn_to_its_finish`, this PC):
+  everyone finishes. The rivals pass all 78 gates in 19:05, 20:25 and 20:26 and the player's
+  car, driven as they are, in 27:18. 165 zones came, 12 drawn at most; frames 28.6 ms median,
+  99 in 100 under 44.4, longest 95.7; the player was never without ground.
+
+## 2026-12-11: Which races a free drive meets (decided by Claude, pending review)
+
+The first half of starting a race from a free drive: where the starts are and what they are
+called, read from the data (FORMATS "Gameplay info", "Text"). Nothing uses it yet; the drive does
+next.
+
+- **The start is Heat's `eventstartlocation`**, not the grid: 24 of 154 stand away from it, up to
+  6.7 km, so the car will be put on the grid when the race is entered.
+- **Offered: the 78 races against rivals that are the open world's own**, 40 by day and 38 by
+  night, each at its own time of day only.
+- **Not offered**: drift trials (nfsh doesn't score drifting), time trials (built round other
+  players' times, from EA's servers), the story's missions (no story yet) and the car packs'
+  events (sold apart: whether the owner has the pack isn't in the data read).
+- **Names in English alone**: the HUD's font atlas holds ASCII only.
+- **Checked**: the counts against a separate count from the collection's text.
+  `d7_circuitrace_01` reads as "MCQUEEN", a night circuit started on its grid. The 154 read in
+  0.3 s.
