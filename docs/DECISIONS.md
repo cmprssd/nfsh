@@ -5469,5 +5469,6 @@ its start, and each program was gone through twice, once per permutation.
 - **No cache file**, as the handoff preferred: nothing to go stale, and 0.6 s is less than the
   meshes take beside it, so nothing waits for the ground any more.
 
-TODO before the PR: a drive's whole load before and after, and its pictures, from the job the
-night file names.
+- **A drive's whole load**, means of 4 runs after one not counted, files in the cache, on this PC:
+  zone 495 in 13.1 s from 20.4, zone 496 in 12.3 s from 19.8. The scene is read in 1.8 to 1.9 s
+  from 9.0 to 9.3. The pictures are the same in both zones.
