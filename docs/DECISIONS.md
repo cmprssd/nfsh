@@ -5398,3 +5398,21 @@ whose camera follows it: the same file again, with a red and a blue BMW E46, one
 truck in view. The streamed drive test passes, moving the cars in 0.14 ms at most (0.13 to 0.35
 before). Unit test: a car placed again adds no vertices, takes its own paint and leaves its
 trim's colour. **Not compared**: traffic close up; it is placed by the same code.
+
+## 2026-12-11: The ground's layers are worked out in one pass (decided by Claude, pending review)
+
+Every drive and race waited on this stage (`layers::textures`, 7.1 s on its own here). 6.5 s of it
+went on one question, asked of 282 shader programs: which texture channels each output is
+made from. For every value met on the way back from an output, the program was read again from
+its start, and each program was gone through twice, once per permutation.
+
+- **One pass forward per program instead** (`dxbc::outputs_sources`): what each temporary is made
+  from is carried along as a set of bits, an `if`'s arms joined at its end. Each program is
+  gone through once for all its permutations.
+- **The same answer**: what the stage returns, written out as text (2,409 lines), is the same
+  byte for byte. It takes 0.6 s.
+- **No cache file**, as the handoff preferred: nothing to go stale, and 0.6 s is less than the
+  meshes take beside it, so nothing waits for the ground any more.
+
+TODO before the PR: a drive's whole load before and after, and its pictures, from the job the
+night file names.

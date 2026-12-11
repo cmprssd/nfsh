@@ -4,7 +4,7 @@
 //! output is computed from (see docs/FORMATS.md, "Shader programs").
 //! Little-endian.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::reader::Reader;
 use crate::{Error, Result, bail};
@@ -485,7 +485,7 @@ fn slots(code: &[Instruction], at: usize, register: u32, c: u8) -> BTreeSet<u32>
     let Some(d) = definition(code, at, register, c) else {
         return BTreeSet::new();
     };
-    trace(code, d, c, sampled_slot, false)
+    trace(code, d, c)
         .into_iter()
         .filter_map(|s| match s {
             Source::Texture { slot, .. } => Some(slot),
@@ -510,10 +510,132 @@ pub enum Source {
 /// read's coordinates. Constants and literals are left out; empty when the program
 /// never writes it.
 pub fn output_sources(code: &[Instruction], register: u32, c: u8) -> BTreeSet<Source> {
-    code.iter()
-        .rposition(|i| i.writes_as(Kind::Output, register, c))
-        .map(|d| trace(code, d, c, read_slot, true))
-        .unwrap_or_default()
+    let mut all = outputs_sources(code);
+    all.remove(&(register, c)).unwrap_or_default()
+}
+
+/// Every output's [`output_sources`], by its register and component, in one pass: what
+/// each temporary is made from is kept as the program goes, an `if`'s two arms each
+/// starting from what was before it and joined at its end (loops are stepped over, as if
+/// run once).
+pub fn outputs_sources(code: &[Instruction]) -> BTreeMap<(u32, u8), BTreeSet<Source>> {
+    // Each source there can be and each temporary is a number; a set of sources is a bit
+    // for each, in `words` words.
+    let mut sources = BTreeSet::new();
+    let mut temps = BTreeSet::new();
+    for i in code {
+        if let Some(slot) = read_slot(i) {
+            sources.extend(
+                i.operands[2]
+                    .components
+                    .map(|channel| Source::Texture { slot, channel }),
+            );
+        }
+        for o in &i.operands {
+            match o.kind {
+                Kind::Input => sources.extend(o.components.map(|component| Source::Input {
+                    register: o.register,
+                    component,
+                })),
+                Kind::Temp => _ = temps.insert(o.register),
+                _ => {}
+            }
+        }
+    }
+    let number: HashMap<Source, usize> = sources.iter().copied().zip(0..).collect();
+    let place: HashMap<u32, usize> = temps.into_iter().zip(0..).collect();
+    let words = sources.len().div_ceil(64);
+    let at = |register: u32, c: u8| (place[&register] * 4 + c as usize) * words;
+    let mut made = vec![0u64; place.len() * 4 * words];
+    let mut outputs: BTreeMap<(u32, u8), Vec<u64>> = BTreeMap::new();
+    // For each open `if`: what was made before it, and by the end of its first arm.
+    let mut open: Vec<(Vec<u64>, Option<Vec<u64>>)> = Vec::new();
+    for i in code {
+        match i.opcode {
+            IF => open.push((made.clone(), None)),
+            ELSE => {
+                if let Some((before, first)) = open.last_mut() {
+                    *first = Some(std::mem::replace(&mut made, before.clone()));
+                }
+            }
+            ENDIF => {
+                if let Some((before, first)) = open.pop() {
+                    let other = first.unwrap_or(before);
+                    made.iter_mut().zip(&other).for_each(|(m, o)| *m |= o);
+                }
+            }
+            _ => {}
+        }
+        let results = i.operands.iter().take(i.results());
+        let written = results
+            .filter(|o| matches!(o.kind, Kind::Temp | Kind::Output))
+            .flat_map(|o| o.components[..o.written].iter().map(move |&c| (o, c)));
+        // All read before any is written: a register can be both.
+        let values: Vec<(&Operand, u8, Vec<u64>)> = written
+            .map(|(to, c)| {
+                let mut set = vec![0u64; words];
+                let add = |set: &mut [u64], s: Source| {
+                    let n = number[&s];
+                    set[n / 64] |= 1 << (n % 64);
+                };
+                if let Some(slot) = read_slot(i) {
+                    // The resource's swizzle says which of its channels each component takes.
+                    let channel = i.operands[2].components[c as usize];
+                    add(&mut set, Source::Texture { slot, channel });
+                    return (to, c, set);
+                }
+                for o in i.operands.iter().skip(i.results()) {
+                    for &k in read_for(i, &c) {
+                        let component = o.components[k as usize];
+                        match o.kind {
+                            Kind::Temp => {
+                                let from = &made[at(o.register, component)..][..words];
+                                set.iter_mut().zip(from).for_each(|(s, f)| *s |= f);
+                            }
+                            Kind::Input => {
+                                let register = o.register;
+                                add(
+                                    &mut set,
+                                    Source::Input {
+                                        register,
+                                        component,
+                                    },
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                (to, c, set)
+            })
+            .collect();
+        for (to, c, set) in values {
+            if to.kind == Kind::Temp {
+                made[at(to.register, c)..][..words].copy_from_slice(&set);
+            } else {
+                outputs.insert((to.register, c), set);
+            }
+        }
+    }
+    let sources: Vec<Source> = sources.into_iter().collect();
+    let named = |set: Vec<u64>| {
+        let has = |n: &usize| set[n / 64] >> (n % 64) & 1 == 1;
+        (0..sources.len()).filter(has).map(|n| sources[n]).collect()
+    };
+    outputs
+        .into_iter()
+        .map(|(o, set)| (o, named(set)))
+        .collect()
+}
+
+/// The components of its sources instruction `i` makes component `c` of its result from.
+fn read_for<'a>(i: &Instruction, c: &'a u8) -> &'a [u8] {
+    match i.opcode {
+        DP2 => &[0, 1],
+        DP3 => &[0, 1, 2],
+        DP4 => &[0, 1, 2, 3],
+        _ => std::slice::from_ref(c),
+    }
 }
 
 /// The texture slots `code` samples or fetches from.
@@ -571,14 +693,8 @@ fn constants(code: &[Instruction], mut todo: Vec<(usize, u8)>) -> BTreeSet<(u32,
         if read_slot(i).is_some() {
             continue;
         }
-        let read: &[u8] = match i.opcode {
-            DP2 => &[0, 1],
-            DP3 => &[0, 1, 2],
-            DP4 => &[0, 1, 2, 3],
-            _ => &[c],
-        };
         for o in i.operands.iter().skip(i.results()) {
-            for &k in read {
+            for &k in read_for(i, &c) {
                 let k = o.components[k as usize];
                 match o.kind {
                     Kind::Temp => todo.extend(definition(code, d, o.register, k).map(|e| (e, k))),
@@ -615,15 +731,8 @@ fn read_slot(i: &Instruction) -> Option<u32> {
 }
 
 /// What component `c` of the value the instruction at `at` writes is computed from,
-/// a texture read being one `reads` names a slot for; through every write that can
-/// reach a read when `arms`, else only the last one before it.
-fn trace(
-    code: &[Instruction],
-    at: usize,
-    c: u8,
-    reads: fn(&Instruction) -> Option<u32>,
-    arms: bool,
-) -> BTreeSet<Source> {
+/// through the last write before each read (ignoring branches).
+fn trace(code: &[Instruction], at: usize, c: u8) -> BTreeSet<Source> {
     let mut out = BTreeSet::new();
     let mut seen = std::collections::HashSet::new();
     let mut todo: Vec<(usize, u8)> = vec![(at, c)];
@@ -632,27 +741,16 @@ fn trace(
             continue;
         }
         let i = &code[d];
-        if let Some(slot) = reads(i) {
+        if let Some(slot) = sampled_slot(i) {
             // The resource's swizzle says which of its channels each component takes.
             let channel = i.operands[2].components[c as usize];
             out.insert(Source::Texture { slot, channel });
             continue;
         }
-        let read: &[u8] = match i.opcode {
-            DP2 => &[0, 1],
-            DP3 => &[0, 1, 2],
-            DP4 => &[0, 1, 2, 3],
-            _ => &[c],
-        };
         for o in i.operands.iter().skip(i.results()) {
-            for &k in read {
+            for &k in read_for(i, &c) {
                 let k = o.components[k as usize];
                 match o.kind {
-                    Kind::Temp if arms => todo.extend(
-                        definitions(code, d, o.register, k)
-                            .into_iter()
-                            .map(|e| (e, k)),
-                    ),
                     Kind::Temp => todo.extend(definition(code, d, o.register, k).map(|e| (e, k))),
                     Kind::Input => {
                         out.insert(Source::Input {
@@ -671,33 +769,6 @@ fn trace(
 /// The last instruction before `at` writing component `c` of temporary `register`.
 fn definition(code: &[Instruction], at: usize, register: u32, c: u8) -> Option<usize> {
     code[..at].iter().rposition(|i| i.writes(register, c))
-}
-
-/// Every instruction before `at` whose write of component `c` of temporary
-/// `register` can reach it: the last one on each way through the `if`/`else`/`endif`
-/// blocks before it (loops are stepped over, as if run once).
-fn definitions(code: &[Instruction], at: usize, register: u32, c: u8) -> BTreeSet<usize> {
-    let mut reaching = BTreeSet::new();
-    // For each open `if`: what reached it, and what reached the end of its first arm.
-    let mut open: Vec<(BTreeSet<usize>, Option<BTreeSet<usize>>)> = Vec::new();
-    for (k, i) in code[..at].iter().enumerate() {
-        match i.opcode {
-            IF => open.push((reaching.clone(), None)),
-            ELSE => {
-                if let Some((before, first)) = open.last_mut() {
-                    *first = Some(std::mem::replace(&mut reaching, before.clone()));
-                }
-            }
-            ENDIF => {
-                if let Some((before, first)) = open.pop() {
-                    reaching.extend(first.unwrap_or(before));
-                }
-            }
-            _ if i.writes(register, c) => reaching = BTreeSet::from([k]),
-            _ => {}
-        }
-    }
-    reaching
 }
 
 /// How many instructions back [`linear`] follows a coordinate.
