@@ -1,6 +1,7 @@
 //! Text over the frame: a font's printable ASCII rasterized once into a coverage
 //! atlas ([`Glyphs`]), lines laid out on the CPU into one quad per glyph, each drawn
 //! with its corners in push constants, a drop shadow under it. Kerning isn't applied.
+//! Solid [`Shape`]s (lines and boxes, the map's) are drawn the same way, before the text.
 
 use std::ffi::CStr;
 use std::sync::Arc;
@@ -67,6 +68,42 @@ pub struct Label {
     pub at: [f32; 2],
     pub size: f32,
     pub align: Align,
+}
+
+/// A solid shape over the frame, in pixels: a line from `from` to `to`, `width` across,
+/// squared off half that past each end (a dot where they meet); or, with no width, the
+/// box with those corners. In a linear `colour` and opacity, cut to `clip` (left top,
+/// right bottom) when it has one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub width: f32,
+    pub colour: [f32; 4],
+    pub clip: Option<[f32; 4]>,
+}
+
+/// The scissor that keeps to `clip` within `extent`: the whole frame without one.
+fn scissor(clip: Option<[f32; 4]>, extent: vk::Extent2D) -> vk::Rect2D {
+    let Some([l, t, r, b]) = clip else {
+        return vk::Rect2D {
+            offset: vk::Offset2D::default(),
+            extent,
+        };
+    };
+    let x = |v: f32| v.clamp(0.0, extent.width as f32) as u32;
+    let y = |v: f32| v.clamp(0.0, extent.height as f32) as u32;
+    let (l, t) = (x(l), y(t));
+    vk::Rect2D {
+        offset: vk::Offset2D {
+            x: l as i32,
+            y: t as i32,
+        },
+        extent: vk::Extent2D {
+            width: x(r).saturating_sub(l),
+            height: y(b).saturating_sub(t),
+        },
+    }
 }
 
 /// A font's characters as rasterized at `size` pixels: what layout needs.
@@ -300,10 +337,17 @@ impl Text {
         Ok(t)
     }
 
-    /// Draws `labels` over what was drawn, inside rendering begun at `extent`: white,
-    /// each over a soft black shadow a little below and to the right.
-    pub fn record(&self, cmd: vk::CommandBuffer, extent: vk::Extent2D, labels: &[Label]) {
-        if labels.is_empty() || extent.width == 0 || extent.height == 0 {
+    /// Draws `shapes`, then `labels`, over what was drawn, inside rendering begun at
+    /// `extent`: the labels white, each over a soft black shadow a little below and to
+    /// the right.
+    pub fn record(
+        &self,
+        cmd: vk::CommandBuffer,
+        extent: vk::Extent2D,
+        shapes: &[Shape],
+        labels: &[Label],
+    ) {
+        if (labels.is_empty() && shapes.is_empty()) || extent.width == 0 || extent.height == 0 {
             return;
         }
         let d = &self.gpu.device;
@@ -338,6 +382,28 @@ impl Text {
                 &[self.set],
                 &[],
             );
+        }
+        let mut clip = None;
+        for shape in shapes {
+            if shape.clip != clip {
+                clip = shape.clip;
+                unsafe { d.cmd_set_scissor(cmd, 0, &[scissor(clip, extent)]) };
+            }
+            let push = Push {
+                rect: [shape.from[0], shape.from[1], shape.to[0], shape.to[1]],
+                uv: [0.0; 4],
+                colour: shape.colour,
+                screen: [screen[0], screen[1], shape.width.max(0.0) / 2.0, 1.0],
+            };
+            if push.rect.iter().all(|v| v.is_finite()) {
+                unsafe {
+                    d.cmd_push_constants(cmd, self.layout, STAGES, 0, bytemuck::bytes_of(&push));
+                    d.cmd_draw(cmd, 6, 1, 0, 0);
+                }
+            }
+        }
+        if clip.is_some() {
+            unsafe { d.cmd_set_scissor(cmd, 0, &[scissor(None, extent)]) };
         }
         for label in labels {
             let quads = self.glyphs.layout(label);
@@ -492,6 +558,20 @@ mod tests {
             size,
             align,
         }
+    }
+
+    #[test]
+    fn a_shapes_clip_is_kept_within_the_frame() {
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        let r = scissor(Some([-10.0, 600.0, 300.5, 900.0]), extent);
+        assert_eq!((r.offset.x, r.offset.y), (0, 600));
+        assert_eq!((r.extent.width, r.extent.height), (300, 120));
+        let backwards = scissor(Some([500.0, 500.0, 100.0, 100.0]), extent);
+        assert_eq!((backwards.extent.width, backwards.extent.height), (0, 0));
+        assert_eq!(scissor(None, extent).extent, extent);
     }
 
     #[test]

@@ -213,6 +213,9 @@ pub struct Driving {
     /// The main or the pause menu over the frame, nothing moving meanwhile
     /// ([`crate::menu`]).
     pub menu: Option<crate::menu::Menu>,
+    /// The minimap and the full map, nothing moving while it is open ([`crate::map`]);
+    /// none without Heat's roads.
+    pub map: Option<Box<crate::map::Map>>,
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
@@ -1061,6 +1064,7 @@ impl Driving {
             events: None,
             garage: None,
             menu: None,
+            map: None,
             swap: Swap::default(),
             voice: car.voice.unwrap_or(0),
         };
@@ -1096,9 +1100,12 @@ impl Driving {
         } else {
             0.0
         };
-        // Held where a race's grid has no ground yet, in a garage or a menu, or while the
-        // car picked there comes, nothing moves.
-        let held = self.garage.is_some() || self.menu.is_some() || self.swap.coming.is_some();
+        // Held where a race's grid has no ground yet, in a garage, a menu or the map, or
+        // while the car picked there comes, nothing moves.
+        let held = self.garage.is_some()
+            || self.menu.is_some()
+            || self.map_open()
+            || self.swap.coming.is_some();
         self.lag = if self.race_events(dt) || held {
             0.0
         } else {
@@ -4034,6 +4041,7 @@ pub(crate) mod tests {
             events: None,
             garage: None,
             menu: None,
+            map: None,
             swap: Swap::default(),
             voice: 0,
         }
@@ -4826,6 +4834,7 @@ pub(crate) mod tests {
             events: None,
             garage: None,
             menu: None,
+            map: None,
             swap: Swap::default(),
             voice: 0,
         };

@@ -42,6 +42,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   of sight between races (`Events::pool`); the label `view.rs`'s `offer_hud`, the keys its `Act`.
 - `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`, the career's car asked for by `drive_career_car`: the car picked asked of `Streaming::car`, held till it comes, `drive.rs`'s `Swap`, `car_came`, `swap_to`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
 - `menu.rs`: the main and pause menus over a drive (`Menu`, `Choice`; `Driving::menu`, `pause`, `choose`, a new career); keys `view.rs`'s `menu_pick`, `--menu`; `nfsh` alone plays (`main.rs`'s `play_store`, `setup.rs`'s `PLAY`).
+- `map.rs`: the minimap and the full map from Heat's roads (`Roadmap`: lines in plan by grid cell, `near`, `snap`, fewer for the full map, `straighten`; `View`, `plan`; `Map`: open, cursor `steer`, waypoint `act`, `pick`; `Driving::places`, `map_overlay`, `map_act`); keys in `view.rs`, gamepad `Pads::map`; drawn as the text pass's `Shape`s.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
@@ -227,7 +228,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
-  (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow.
+  (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

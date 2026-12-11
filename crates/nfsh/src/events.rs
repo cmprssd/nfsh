@@ -89,6 +89,11 @@ pub struct Events {
 }
 
 impl Events {
+    /// The races a free drive meets at this time of day: the night's by night.
+    pub fn starts(&self) -> impl Iterator<Item = &Event> {
+        (self.events.iter()).filter(|e| e.night == self.night)
+    }
+
     /// Whether a race is on its way: being read, or its grid's zones are.
     pub fn loading(&self) -> bool {
         matches!(self.stage, Stage::Reading(_) | Stage::Held(..))
