@@ -1,4 +1,4 @@
-//! nfsh: a new engine for Need for Speed: Heat. For now it has fourteen commands: an
+//! nfsh: a new engine for Need for Speed: Heat. With no command it plays; it has fourteen commands: an
 //! inventory of the owner's install, a check that every entry of the install or of a
 //! store decompresses, the import into nfsh's own store, the copy of a store into an
 //! install of the parts and tiers a player keeps, its setup screen, the store's partition GUIDs
@@ -26,6 +26,7 @@ mod import;
 mod install;
 mod inventory;
 mod level;
+mod menu;
 mod mesh;
 mod parked;
 mod path;
@@ -54,7 +55,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: nfsh inventory [INSTALL]
+const USAGE: &str = "usage: nfsh
+  Plays: the store in $NFSH_STORE, else the folder nfsh itself is in, driven from its main
+  menu (as nfsh view STORE 494 --drive --menu).
+usage: nfsh inventory [INSTALL]
   Lists what a Need for Speed: Heat install holds, as Markdown on stdout.
 usage: nfsh verify [INSTALL | STORE]
   Decompresses every entry of an install or an nfsh store and checks its size
@@ -107,7 +111,7 @@ usage: nfsh setup SOURCE [DEST]
   section, each tier, with every file the copy keeps, its exact size and the running
   total. Typed lines drive it (a row's number, a, g, q). Then it copies the choice
   into the folder DEST as nfsh install does, or plays from SOURCE with nothing
-  copied (nfsh view SOURCE 494 --drive); without DEST it only plays.
+  copied (nfsh view SOURCE 494 --drive --menu); without DEST it only plays.
 usage: nfsh reindex STORE
   Lists every ebx's partition GUID in the index of the store in the folder STORE
   (the import does it; this adds them to a store made before nfsh 0.6.0).
@@ -142,14 +146,14 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--cop [--roadblock]]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--cop [--roadblock]] [--menu]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
   ground under them from the store in the folder STORE, textured and lit, with the time of
   day's sky behind them, in a window: mouse
   to look, W A S D to move, Space and C up and down, Shift to go faster, N to switch
-  between day and night, Esc to quit;
+  between day and night, Esc to quit (a drive: to pause);
   the title shows the time of day, the frame rate and frame time. With --shot, one
   frame of the whole of them is drawn without a window and written to the file PNG.
   --vsync waits for the display; --time starts the clock at HH:MM (default 13:00,
@@ -178,6 +182,11 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   In a window the same keys go into a safehouse the car is at, unless it is chased:
   its night is banked and its garage opens (as --garage; N or Y switches day and
   night, Backspace or B drives on).
+  Esc (or a gamepad's Start) pauses the drive: Resume or Quit, picked with Up and Down
+  (or the d-pad) and Enter (or A); Esc or Start again resumes.
+  --menu opens the drive under the main menu: Continue career (when one is kept), New
+  career (the one kept moved to its save's name with .before-new, and the first starter
+  driven) or Quit. With --drive only.
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
   first). With --drive only.
   --after lets the drive run SECONDS, no pedal held, before its --shot.
@@ -234,7 +243,23 @@ INSTALL is the game folder (with Data/ and Patch/); default: $NFSH_INSTALL.";
 
 fn main() -> ExitCode {
     heap::give_back();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        match play_store() {
+            Some(store) => {
+                args = std::iter::once("view".into())
+                    .chain(std::iter::once(store.display().to_string()))
+                    .chain(setup::PLAY.iter().map(|a| a.to_string()))
+                    .collect();
+            }
+            None => {
+                eprintln!(
+                    "nfsh: no game to play: set NFSH_STORE to a store, or run nfsh from its folder\n{USAGE}"
+                );
+                return ExitCode::from(2);
+            }
+        }
+    }
     if let Some(("view", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = view::options(rest) else {
             eprintln!("{USAGE}");
@@ -413,6 +438,19 @@ fn main() -> ExitCode {
         }
     };
     finish(cmd, start, result)
+}
+
+/// The store `nfsh` plays with no command: `$NFSH_STORE`, else the folder nfsh is in when
+/// it holds a store's index (an install, or the disc).
+fn play_store() -> Option<PathBuf> {
+    if let Some(s) = std::env::var_os("NFSH_STORE") {
+        return Some(PathBuf::from(s));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join(frostbite::store::INDEX)
+        .exists()
+        .then(|| dir.to_path_buf())
 }
 
 /// Prints a command's output and how long it took; fails when it failed or reported

@@ -382,9 +382,9 @@ impl<'a> Setup<'a> {
     }
 }
 
-/// What playing from the disc runs: `nfsh view SOURCE` with these, the car on the road
-/// in zone 494 (the zone the loads are measured on).
-pub const PLAY: [&str; 2] = ["494", "--drive"];
+/// What playing runs: `nfsh view SOURCE` with these, the car on the road in zone 494 (the
+/// zone the loads are measured on), under the main menu.
+pub const PLAY: [&str; 3] = ["494", "--drive", "--menu"];
 
 /// `nfsh setup SOURCE [DEST]`: the screen over the install in `source` on the terminal,
 /// then the copy into `dest` or the game played from `source`; what was done, as text.

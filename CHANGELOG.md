@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.174.0] - 2026-12-11
+
+### Added
+
+- **A main menu and a pause menu**: run `nfsh` with nothing after it and the game starts (from
+  `$NFSH_STORE`, or the folder nfsh is in), under a menu: Continue career (when one is saved), New
+  career or Quit. A new career sets the old save aside as `career.txt.before-new` and drives the first
+  starter car. While driving, Esc or a gamepad's Start pauses: Resume or Quit. Up and Down (or the
+  d-pad) and Enter (or A) pick. The disc's start files and the setup screen's play open the menu too.
+
 ## [0.173.0] - 2026-12-11
 
 ### Added

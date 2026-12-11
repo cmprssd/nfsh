@@ -145,6 +145,8 @@ pub struct Options {
     pub car: Option<String>,
     /// The garage's list over the zone ([`crate::garage`]) instead of a car.
     pub garage: bool,
+    /// The drive opens under the main menu ([`crate::menu`]).
+    pub menu: bool,
     /// The driven car's left tyres start burst, to look at a car on its rims.
     pub burst: bool,
     /// Seconds the drive runs, no pedal held, before its shot.
@@ -165,8 +167,8 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--race RACE]
-/// [--cop [--roadblock]]] [--garage]`: a
-/// path is not a screenshot, only a path is drawn headless, only a headless path writes
+/// [--cop [--roadblock]] [--menu]] [--garage]`: a
+/// path is not a screenshot, only a drive opens under the menu, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
 /// chosen or burst, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path.
@@ -176,7 +178,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
-    let mut after = None;
+    let (mut after, mut menu) = (None, false);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -203,6 +205,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--cop" => cop = true,
             "--roadblock" => roadblock = true,
             "--garage" => garage = true,
+            "--menu" => menu = true,
             "--burst" => burst = true,
             "--after" => {
                 let seconds = it.next()?.parse::<f64>().ok();
@@ -232,6 +235,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (night && time.is_some())
         || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
         || (garage && (drive || path.is_some()))
+        || (menu && !drive)
     {
         return None;
     }
@@ -257,6 +261,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         roadblock,
         car,
         garage,
+        menu,
         burst,
         after: after.unwrap_or(0.0),
     })
@@ -812,6 +817,16 @@ fn hud(
         labels.extend(career_hud(&g.career, w, h));
         return labels;
     }
+    if let Some(d) = driving
+        && let Some(m) = &d.menu
+    {
+        let (w, h) = (extent.width as f32, extent.height as f32);
+        let mut labels = m.labels(w, h);
+        if let Some(c) = &d.career {
+            labels.extend(career_hud(c, w, h));
+        }
+        return labels;
+    }
     let Some(d) = driving else {
         return Vec::new();
     };
@@ -1074,6 +1089,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
+        let kept = career.as_ref().is_some_and(|(_, kept)| *kept);
         let (car, folder, model) = chosen_car(o.car.as_deref(), career.as_ref())?;
         let car_model = (folder.as_str(), model.as_str());
         let mut home = Vec::new();
@@ -1181,6 +1197,9 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         if let Some(s) = streamer.filter(|_| streams) {
             d.stream(&store, s, &home, detail, props);
+        }
+        if o.menu {
+            d.menu = Some(crate::menu::Menu::main(kept));
         }
         Some(d)
     } else {
@@ -2221,6 +2240,7 @@ impl Pads {
                     gilrs::Button::West => Some(Pick::Setting),
                     gilrs::Button::North => Some(Pick::Time),
                     gilrs::Button::East => Some(Pick::Leave),
+                    gilrs::Button::Start => Some(Pick::Pause),
                     _ => None,
                 });
             }
@@ -2259,6 +2279,7 @@ impl Pads {
             match event.event {
                 gilrs::EventType::ButtonPressed(gilrs::Button::South, _) => act = Some(Act::Enter),
                 gilrs::EventType::ButtonPressed(gilrs::Button::Select, _) => act = Some(Act::Leave),
+                gilrs::EventType::ButtonPressed(gilrs::Button::Start, _) => act = Some(Act::Pause),
                 _ => {}
             }
             self.active = Some(event.id);
@@ -2287,6 +2308,8 @@ enum Act {
     Enter,
     /// Leaves the race driven.
     Leave,
+    /// Opens the pause menu.
+    Pause,
 }
 
 impl Act {
@@ -2295,6 +2318,7 @@ impl Act {
             Act::Enter if d.offered().is_some() => d.start_race(),
             Act::Enter => d.enter_safehouse(),
             Act::Leave => d.leave_race(),
+            Act::Pause => d.pause(),
         }
     }
 }
@@ -2312,6 +2336,8 @@ enum Pick {
     /// A safehouse's: from day to night or back, and out of it.
     Time,
     Leave,
+    /// A gamepad's Start: in a menu, back.
+    Pause,
 }
 
 /// Does `pick` in the garage; what Enter or a step did is said on stderr too.
@@ -2323,7 +2349,7 @@ fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
         Pick::Enter => g.enter(),
         Pick::Less => g.adjust(-1),
         Pick::More => g.adjust(1),
-        Pick::Time | Pick::Leave => return,
+        Pick::Time | Pick::Leave | Pick::Pause => return,
     };
     if !said.is_empty() {
         eprintln!("garage: {}", said.to_lowercase());
@@ -2341,6 +2367,24 @@ fn safehouse_pick(d: &mut Driving, clock: &mut Clock, pick: Pick) {
         }
         _ => garage_pick(g, pick),
     }
+}
+
+/// Does `pick` in the menu over `d`, if one is open; true when it quits the game.
+fn menu_pick(d: &mut Driving, pick: Pick) -> bool {
+    let Some(m) = &mut d.menu else { return false };
+    let choice = match pick {
+        Pick::Up | Pick::Down => {
+            m.select(if pick == Pick::Up { -1 } else { 1 });
+            return false;
+        }
+        Pick::Enter => m.chosen(),
+        Pick::Leave | Pick::Pause => match m.back() {
+            Some(c) => c,
+            None => return false,
+        },
+        Pick::Setting | Pick::Less | Pick::More | Pick::Time => return false,
+    };
+    d.choose(choice)
 }
 
 /// Where the clock is put from `clock`: to night by day, to day by night.
@@ -2453,8 +2497,9 @@ impl View {
                 Some(d) => {
                     let k = self.keys;
                     let mut input = Input::keys(k.forward, k.back, k.left, k.right);
-                    // In a garage they pick there, taken before the frame.
-                    if let Some(pads) = self.pads.as_mut().filter(|_| d.garage.is_none()) {
+                    // In a garage or a menu they pick there, taken before the frame.
+                    let picking = d.garage.is_some() || d.menu.is_some();
+                    if let Some(pads) = self.pads.as_mut().filter(|_| !picking) {
                         let (held, act) = pads.input();
                         input = input.with(held);
                         if let Some(act) = act {
@@ -2626,6 +2671,16 @@ impl ApplicationHandler for App<'_> {
                     _ => None,
                 };
                 if let (Some(d), Some(pick), true) = (
+                    view.driving.as_mut().filter(|d| d.menu.is_some()),
+                    pick,
+                    down,
+                ) {
+                    if menu_pick(d, pick) {
+                        event_loop.exit();
+                    }
+                    return;
+                }
+                if let (Some(d), Some(pick), true) = (
                     view.driving.as_mut().filter(|d| d.garage.is_some()),
                     pick,
                     down,
@@ -2637,7 +2692,11 @@ impl ApplicationHandler for App<'_> {
                     return garage_pick(g, pick);
                 }
                 match code {
-                    KeyCode::Escape if down => event_loop.exit(),
+                    // A drive pauses; a fly-through ends.
+                    KeyCode::Escape if down => match &mut view.driving {
+                        Some(d) => d.pause(),
+                        None => event_loop.exit(),
+                    },
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Backspace if down => {
                         if let Some(d) = &mut view.driving {
                             let leaves = code == KeyCode::Backspace;
@@ -2676,6 +2735,15 @@ impl ApplicationHandler for App<'_> {
                         safehouse_pick(d, &mut self.clock, pick);
                     }
                 }
+                if let Some(d) = view.driving.as_mut().filter(|d| d.menu.is_some())
+                    && view
+                        .pads
+                        .iter_mut()
+                        .flat_map(Pads::menu)
+                        .any(|p| menu_pick(d, p))
+                {
+                    return event_loop.exit();
+                }
                 if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
                     e.night = is_night(self.clock);
                 }
@@ -2684,8 +2752,8 @@ impl ApplicationHandler for App<'_> {
                     Err(e) => return self.fail(event_loop, e),
                 };
                 let before = self.clock;
-                // The clock stands still in a safehouse.
-                if (view.driving.as_ref()).is_none_or(|d| d.garage.is_none()) {
+                // The clock stands still in a safehouse and a menu.
+                if (view.driving.as_ref()).is_none_or(|d| d.garage.is_none() && d.menu.is_none()) {
                     self.clock =
                         clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
                 }
@@ -3695,6 +3763,67 @@ mod tests {
         eprintln!("peak memory: {}", peak_memory());
     }
 
+    /// A drive under the main menu, from the store `NFSH_STORE` points at: held with the
+    /// menu shown; a new career started, its first starter brought and driven; paused by
+    /// Start and resumed by it, paused again and quit.
+    #[test]
+    fn a_drive_starts_from_the_menu_pauses_and_quits() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let (scene, mut d, ..) = met(&store, "d7_sprintrace_21");
+        drop(scene);
+        const DT: f32 = 1.0 / 60.0;
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        let says = |d: &Driving, what: &str| {
+            let labels = hud(Some(d), None, extent);
+            labels.iter().any(|l| l.text.contains(what))
+        };
+        let (gas, back) = (
+            Input::keys(true, false, false, false),
+            Input::keys(false, true, false, false),
+        );
+        let drive = |d: &mut Driving, input: Input, seconds: f32| {
+            let at = d.car.position;
+            (0..(seconds / DT) as usize).for_each(|_| d.step(input, DT));
+            crate::pursuit::distance(at, d.car.position)
+        };
+        d.menu = Some(crate::menu::Menu::main(true));
+        assert!(says(&d, "> CONTINUE CAREER") && says(&d, "NEW CAREER") && !says(&d, "MPH"));
+        assert_eq!(drive(&mut d, gas, 1.0), 0.0);
+        assert!(!menu_pick(&mut d, Pick::Leave), "the main menu stays");
+        assert!(!menu_pick(&mut d, Pick::Down));
+        assert!(!menu_pick(&mut d, Pick::Enter));
+        assert!(d.menu.is_none() && says(&d, "MPH"));
+        let starter = crate::career::first_starter(&d.career.as_ref().unwrap().progression);
+        let starter = starter.to_string();
+        let began = Instant::now();
+        while d.swap.coming.is_some() {
+            assert!(began.elapsed() < Duration::from_secs(300), "it never came");
+            d.step(Input::default(), DT / 10.0);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert_eq!(d.career.as_ref().unwrap().save.car(), starter);
+        let went = drive(&mut d, gas, 3.0);
+        assert!(went > 1.0, "{went} m");
+        Act::Pause.on(&mut d);
+        assert!(says(&d, "PAUSED") && says(&d, "> RESUME") && !says(&d, "MPH"));
+        assert_eq!(drive(&mut d, gas, 1.0), 0.0);
+        assert!(!menu_pick(&mut d, Pick::Pause));
+        assert!(d.menu.is_none());
+        // Backed off whatever it drove into.
+        let went = drive(&mut d, back, 3.0);
+        assert!(went > 1.0, "{went} m");
+        Act::Pause.on(&mut d);
+        assert!(!menu_pick(&mut d, Pick::Down));
+        assert!(menu_pick(&mut d, Pick::Enter), "quit");
+    }
+
     /// The race `NFSH_RACE` names (d7_sprintrace_16 without it) raced and drawn by the
     /// clock as a window does, without one: as [`a_sprint_across_palm_city_is_driven_to_its_finish`],
     /// but each frame as long as the last took. Prints the longest frames, the zones
@@ -4200,6 +4329,9 @@ mod tests {
         assert!(!options(&args("store 495")).unwrap().garage);
         assert!(options(&args("store 495 --garage --drive")).is_none());
         assert!(options(&args("store 495 --garage --path p.path")).is_none());
+        assert!(options(&args("store 494 --drive --menu")).unwrap().menu);
+        assert!(!options(&args("store 494 --drive")).unwrap().menu);
+        assert!(options(&args("store 494 --menu")).is_none());
         assert!(options(&args("store 495 --cop")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());

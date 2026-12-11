@@ -40,7 +40,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `Driving::add_events`, `offered` at a start, `start_race`, `leave_race`), each frame
   (`race_events`: read on a thread, entered, held until its grid's ground and props are in, left after the finish), its rivals kept out
   of sight between races (`Events::pool`); the label `view.rs`'s `offer_hud`, the keys its `Act`.
-- `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`: the car picked asked of `Streaming::car`, held till it comes, `drive.rs`'s `Swap`, `car_came`, `swap_to`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
+- `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`, the career's car asked for by `drive_career_car`: the car picked asked of `Streaming::car`, held till it comes, `drive.rs`'s `Swap`, `car_came`, `swap_to`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
+- `menu.rs`: the main and pause menus over a drive (`Menu`, `Choice`; `Driving::menu`, `pause`, `choose`, a new career); keys `view.rs`'s `menu_pick`, `--menu`; `nfsh` alone plays (`main.rs`'s `play_store`, `setup.rs`'s `PLAY`).
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a

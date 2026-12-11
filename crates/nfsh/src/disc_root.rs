@@ -175,11 +175,11 @@ mod tests {
     fn the_start_files_run_setup_on_the_disc_then_play_the_copy() {
         let [(_, readme), (_, windows), (_, linux)] = files();
         assert!(windows.contains("\"%~dp0nfsh.exe\" setup \"%~dp0.\" \"%GAME%\"\r\n"));
-        assert!(windows.contains("view \"%GAME%\" 494 --drive\r\n"));
+        assert!(windows.contains("view \"%GAME%\" 494 --drive --menu\r\n"));
         assert!(!windows.replace("\r\n", "").contains('\n'));
         assert!(linux.starts_with("#!/bin/sh\n") && !linux.contains('\r'));
         assert!(linux.contains("\"$nfsh\" setup \"$disc\" \"$game\"\n"));
-        assert!(linux.contains("view \"$game\" 494 --drive\n"));
+        assert!(linux.contains("view \"$game\" 494 --drive --menu\n"));
         assert!(linux.contains("[ -f \"$game/index.nfsh\" ]"));
         for name in [WINDOWS, LINUX] {
             assert!(readme.contains(name));
