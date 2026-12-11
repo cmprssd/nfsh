@@ -4,7 +4,8 @@
 //! window draws them ([`Streaming::draw_with`]), what draws it; those left behind are
 //! dropped. The frame loop only asks and takes what is done ([`Streaming::tick`],
 //! [`Streaming::draw`]): it never waits on a read. DECISIONS "The world streams round the
-//! car".
+//! car". A race entered on the way has its props read there too, for the zones held and
+//! those that come ([`Streaming::race`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -56,6 +57,9 @@ const NEARER: f32 = 100.0;
 enum Ask {
     /// To read this zone, and to draw it beside those held, with a maker.
     Zone(usize, Vec<u32>),
+    /// To read a race's props over these patches, and the first time to draw them beside
+    /// the zones held.
+    Props(Props, Vec<(usize, Arc<Patch>)>, Vec<u32>),
     /// To make what draws the zones from now on.
     Draw(Box<ZoneMaker>),
     /// To drop this: freeing a zone's patch, or what drew it, takes milliseconds.
@@ -66,14 +70,42 @@ enum Ask {
 /// What the thread tells of the zone asked for.
 enum Done {
     Ground(Result<Patch, String>),
+    /// The props of the race drawn as this, over each zone asked for.
+    Props(u32, Result<Over, String>),
     /// No more comes of it: drawn, or why not.
     Over(Result<(), String>),
+}
+
+/// A race's props: the partition that places them ([`frostbite::race::partition`]), and
+/// what they are drawn as beside the zones, [`RACE`] and the race's number in the drive.
+#[derive(Clone)]
+pub struct Props {
+    partition: String,
+    key: u32,
+}
+
+/// The patch of a race's props over each zone.
+type Over = Vec<(usize, Patch)>;
+
+/// What the thread was asked for and is on.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Zone(usize),
+    Props,
 }
 
 /// Reads zones, and makes what draws them, on the [`Streaming`]'s thread.
 pub trait Zones: Send + 'static {
     /// The zone's patch, and what it draws when it is to be `drawn`.
     fn read(&mut self, zone: usize, drawn: bool) -> Result<(Patch, Option<Scene>), String>;
+    /// The patch of `props` over each of `under`, and what draws all of them when they are
+    /// to be `drawn` and haven't been.
+    fn props(
+        &mut self,
+        props: &Props,
+        under: &[(usize, Arc<Patch>)],
+        drawn: bool,
+    ) -> Result<(Over, Option<Scene>), String>;
     /// Hands what `scene` draws to the renderer, beside the zones `held`.
     fn draw(
         &mut self,
@@ -88,6 +120,8 @@ pub trait Zones: Send + 'static {
 struct Held {
     zone: usize,
     patch: Arc<Patch>,
+    /// The race's props over it, once read; without a race, none.
+    props: Option<Arc<Patch>>,
 }
 
 /// The zones round the car.
@@ -102,8 +136,13 @@ pub struct Streaming {
     held: Vec<Held>,
     /// The zones that couldn't be read: not asked for again.
     lost: Vec<usize>,
-    /// The zone being read or made.
-    asked: Option<usize>,
+    /// The zone, or the props, being read or made.
+    asked: Option<Asked>,
+    /// The race whose props are in, or to come, how many races had theirs, and whether the
+    /// surface is to be made again for the last one's having gone.
+    race: Option<Props>,
+    races: u32,
+    left: bool,
     /// Where the last look was from.
     looked: Option<[f32; 2]>,
     /// Whether the zones are drawn as they come ([`Streaming::draw_with`]), and the
@@ -150,6 +189,20 @@ impl Streaming {
                         };
                         let _ = tell.send(Done::Over(drawn));
                     }
+                    Ask::Props(props, under, held) => {
+                        let (patches, scene) = match zones.props(&props, &under, maker.is_some()) {
+                            Ok((patches, scene)) => (Ok(patches), scene),
+                            Err(e) => (Err(e), None),
+                        };
+                        let _ = tell.send(Done::Props(props.key, patches));
+                        let drawn = match (&mut maker, scene) {
+                            (Some(m), Some(scene)) => {
+                                zones.draw(m, props.key as usize, scene, &held)
+                            }
+                            _ => Ok(()),
+                        };
+                        let _ = tell.send(Done::Over(drawn));
+                    }
                     Ask::Draw(m) => maker = Some(*m),
                     Ask::Free(surface) => drop(surface),
                     Ask::Trash(trash) => drop(trash),
@@ -160,6 +213,7 @@ impl Streaming {
             .map(|(&zone, patch)| Held {
                 zone,
                 patch: patch.clone(),
+                props: None,
             })
             .collect();
         Self {
@@ -169,6 +223,9 @@ impl Streaming {
             held,
             lost: Vec::new(),
             asked: None,
+            race: None,
+            races: 0,
+            left: false,
             looked: None,
             drawing: false,
             edges: Vec::new(),
@@ -193,6 +250,21 @@ impl Streaming {
         Ok(())
     }
 
+    /// From the next [`Streaming::tick`] on, the props the partition `race` places stand in
+    /// the zones held and those that come, once read; with none, the last race's go.
+    pub fn race(&mut self, race: Option<String>) {
+        for h in &mut self.held {
+            self.left |= h.props.take().is_some();
+        }
+        self.race = race.map(|partition| {
+            self.races += 1;
+            Props {
+                partition,
+                key: RACE | self.races,
+            }
+        });
+    }
+
     /// Once a frame, after the tick and before the frame's moves are taken: `renderer`
     /// takes in a piece of the zone that is coming and draws no more those left behind.
     /// The zone drawn from this frame on, if one came.
@@ -205,9 +277,8 @@ impl Streaming {
             // The start's share of it, which it draws itself.
             self.edges.retain(|&e| e != zone | EDGE);
         }
-        let gone: Vec<u32> = (renderer.zones())
-            .filter(|z| !self.edges.contains(z) && !self.held.iter().any(|h| h.zone as u32 == *z))
-            .collect();
+        let drawn = self.drawn();
+        let gone: Vec<u32> = (renderer.zones()).filter(|z| !drawn.contains(z)).collect();
         for zone in gone {
             renderer.drop_zone(zone);
         }
@@ -220,6 +291,32 @@ impl Streaming {
         came
     }
 
+    /// What is drawn, or is to be once it has come: the zones held, the start's edges and
+    /// the race's props.
+    fn drawn(&self) -> Vec<u32> {
+        (self.held.iter().map(|h| h.zone as u32))
+            .chain(self.edges.iter().copied())
+            .chain(self.race.as_ref().map(|r| r.key))
+            .collect()
+    }
+
+    /// Asks for the race's props over the zones held without them.
+    fn ask_props(&mut self) {
+        let Some(race) = &self.race else {
+            return;
+        };
+        let bare: Vec<_> = (self.held.iter().filter(|h| h.props.is_none()))
+            .map(|h| (h.zone, h.patch.clone()))
+            .collect();
+        if bare.is_empty() {
+            return;
+        }
+        let ask = Ask::Props(race.clone(), bare, self.drawn());
+        if self.ask.send(ask).is_ok() {
+            self.asked = Some(Asked::Props);
+        }
+    }
+
     /// The car is at `at` (x, z), moving at `velocity` m/s: takes the zone that has been
     /// read, drops those left behind and asks for the next. The new surface when any came
     /// or went, for every car to stand on.
@@ -227,22 +324,51 @@ impl Streaming {
         if !at.iter().chain(&velocity).all(|v| v.is_finite()) {
             return None;
         }
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.left);
+        if changed {
+            self.looked = None;
+        }
         loop {
             match (self.done.try_recv(), self.asked) {
-                (Ok(Done::Ground(Ok(patch))), Some(zone)) => {
-                    let patch = Arc::new(patch);
-                    self.held.push(Held { zone, patch });
+                (Ok(Done::Ground(Ok(patch))), Some(Asked::Zone(zone))) => {
+                    self.held.push(Held {
+                        zone,
+                        patch: Arc::new(patch),
+                        props: None,
+                    });
                     self.looked = None;
                     changed = true;
                 }
-                (Ok(Done::Ground(Err(e))), Some(zone)) => {
+                (Ok(Done::Ground(Err(e))), Some(Asked::Zone(zone))) => {
                     eprintln!("  zone {zone} left out: {e}");
                     self.lost.push(zone);
                 }
-                (Ok(Done::Over(drawn)), Some(zone)) => {
+                (Ok(Done::Props(key, patches)), _) => {
+                    // Of a race left since, they are dropped.
+                    if self.race.as_ref().is_some_and(|r| r.key == key) {
+                        match patches {
+                            Ok(patches) => {
+                                for (zone, patch) in patches {
+                                    if let Some(h) = self.held.iter_mut().find(|h| h.zone == zone) {
+                                        h.props = Some(Arc::new(patch));
+                                    }
+                                }
+                                self.looked = None;
+                                changed = true;
+                            }
+                            Err(e) => {
+                                eprintln!("  the race's props left out: {e}");
+                                self.race = None;
+                            }
+                        }
+                    }
+                }
+                (Ok(Done::Over(drawn)), Some(asked)) => {
                     if let Err(e) = drawn {
-                        eprintln!("  zone {zone} not drawn: {e}");
+                        match asked {
+                            Asked::Zone(zone) => eprintln!("  zone {zone} not drawn: {e}"),
+                            Asked::Props => eprintln!("  the race's props not drawn: {e}"),
+                        }
                     }
                     self.asked = None;
                     self.looked = None;
@@ -251,11 +377,15 @@ impl Streaming {
                         self.settling = 2;
                     }
                 }
-                (Ok(_), None) => {}
+                (Ok(_), _) => {}
                 // The thread panicked on it: no more come.
                 (Err(TryRecvError::Disconnected), _) if !changed => return None,
                 (Err(_), _) => break,
             }
+        }
+        // Before the next zone: they are few, and wanted where the race is.
+        if self.asked.is_none() {
+            self.ask_props();
         }
         if self.settling > 0 {
             self.settling -= 1;
@@ -294,16 +424,19 @@ impl Streaming {
             && let Some(zone) = self.next(&gaps)
             && self.room(&gap, gap(zone))
         {
-            let edges = self.edges.iter().copied();
-            let held = (self.held.iter().map(|h| h.zone as u32))
-                .chain(edges.filter(|e| *e != zone as u32 | EDGE))
-                .collect();
+            let mut held = self.drawn();
+            held.retain(|e| *e != zone as u32 | EDGE);
             if self.ask.send(Ask::Zone(zone, held)).is_ok() {
-                self.asked = Some(zone);
+                self.asked = Some(Asked::Zone(zone));
             }
         }
         changed |= self.held.len() != before;
-        changed.then(|| Surface::of(self.held.iter().map(|h| h.patch.clone()).collect()))
+        changed.then(|| {
+            let props = self.held.iter().filter_map(|h| h.props.as_ref());
+            let patches =
+                (self.held.iter().map(|h| &h.patch)).chain(props.filter(|p| !p.is_empty()));
+            Surface::of(patches.cloned().collect())
+        })
     }
 
     /// Whether there is room, among [`MOST`] and in the GPU's memory, for a zone `near`
@@ -327,10 +460,23 @@ impl Streaming {
         true
     }
 
-    /// Whether the zone at (`x`, `z`) ([`owner`]) is in, and drawn if they are.
+    /// Whether the zone at (`x`, `z`) ([`owner`]) is in, with the race's props if there is
+    /// one, and drawn if they are.
     pub fn held_at(&self, at: [f32; 2]) -> bool {
         let zone = owner(&self.outlines, at) as usize;
-        self.asked != Some(zone) && self.held.iter().any(|h| h.zone == zone)
+        let whole = |h: &Held| h.zone == zone && (self.race.is_none() || h.props.is_some());
+        self.asked != Some(Asked::Zone(zone))
+            && (self.race.is_none() || self.asked != Some(Asked::Props))
+            && self.held.iter().any(whole)
+    }
+
+    /// How many zones are held, and how many triangles and walls the race's props are in
+    /// them.
+    #[cfg(test)]
+    pub fn props_held(&self) -> (usize, usize) {
+        let props = self.held.iter().filter_map(|h| h.props.clone()).collect();
+        let props = Surface::of(props);
+        (self.held.len(), props.len() + props.wall_count())
     }
 
     /// The zone that draws what stands at (`x`, `z`) ([`owner`]).
@@ -413,6 +559,7 @@ pub fn palm_city(
         streamer: streamer.clone(),
         roads: None,
         props,
+        race: None,
         detail,
         noise: None,
     };
@@ -423,6 +570,9 @@ pub fn palm_city(
 /// In [`Scene::zones`], beside a zone's number in the streamer: the roads and ground by
 /// the start's edge that are a zone's not loaded with it, to be drawn until it comes.
 pub const EDGE: u32 = 1 << 31;
+
+/// What a race's props are drawn as: this and the race's number in the drive, no zone's.
+const RACE: u32 = 1 << 30;
 
 /// The zone whose outline (`x`, `z`) is in or nearest to, the first of those as near: the
 /// one that draws a road placed there or a block of ground about it, though its
@@ -515,6 +665,9 @@ struct PalmCity {
     /// Every drivable surface's place, and each of the race's `props`, read once.
     roads: Option<Zone>,
     props: Option<String>,
+    /// The props of the race entered last, by what they are drawn as, and whether they
+    /// were handed over to be drawn.
+    race: Option<(u32, Scene, bool)>,
     /// Each ground layer's detail.
     detail: BTreeMap<u16, scene::Detail>,
     /// The asphalt's noise, looked up once.
@@ -631,6 +784,50 @@ impl Zones for PalmCity {
         Ok((patch, shown))
     }
 
+    fn props(
+        &mut self,
+        props: &Props,
+        under: &[(usize, Arc<Patch>)],
+        drawn: bool,
+    ) -> Result<(Over, Option<Scene>), String> {
+        let started = Instant::now();
+        if self.race.as_ref().is_none_or(|(key, ..)| *key != props.key) {
+            // The last race's go first.
+            self.race = None;
+            let text = |e: frostbite::Error| e.to_string();
+            let mut level = Level::new(&self.store, SUPERBUNDLE).map_err(text)?;
+            let zone = level.prefab(&props.partition).map_err(text)?;
+            drop(level);
+            let mut meshes = Meshes::new(&self.store).map_err(text)?;
+            let partitions: Vec<[u8; 16]> = zone.meshes.iter().map(|m| m.partition).collect();
+            meshes.prefetch(&partitions);
+            let noise = *(self.noise)
+                .get_or_insert_with(|| scene::texture_partition(&self.store, scene::ASPHALT_NOISE));
+            let mut scene = build(&self.store, &zone, &mut meshes, noise, WORKERS);
+            scene.zones = vec![props.key; scene.instances.len()];
+            eprintln!(
+                "  {}: {} placements, {} lights, {} triangles, read in {:.1} s",
+                props.partition,
+                zone.placements.len(),
+                scene.lights.len(),
+                scene.indices.len() / 3,
+                started.elapsed().as_secs_f64()
+            );
+            self.race = Some((props.key, scene, false));
+        }
+        let (_, scene, handed) = self.race.as_mut().ok_or("no props")?;
+        let patches = (under.iter())
+            .map(|(zone, patch)| (*zone, Patch::on(scene, patch)))
+            .collect();
+        let shown = (drawn && !std::mem::replace(handed, drawn)).then(|| {
+            let mut part = scene::part(scene, Some(props.key));
+            scene::only_used(&mut part);
+            part.lights = std::mem::take(&mut scene.lights);
+            part
+        });
+        Ok((patches, shown))
+    }
+
     fn draw(
         &mut self,
         maker: &mut ZoneMaker,
@@ -669,7 +866,7 @@ impl Zones for PalmCity {
         };
         let made = (maker.make(zone as u32, &scene, held, load, &order, detail))
             .map_err(|e| e.to_string())?;
-        let name = self.streamer.zones.get(zone).map_or("", |n| short(n));
+        let name = (self.streamer.zones.get(zone)).map_or("the race's props", |n| short(n));
         for (texture, why) in &made.missing {
             eprintln!("  {name} drawn grey: {texture}: {why}");
         }
@@ -716,6 +913,15 @@ mod tests {
             Ok((self(zone)?, None))
         }
 
+        fn props(
+            &mut self,
+            _: &Props,
+            under: &[(usize, Arc<Patch>)],
+            _: bool,
+        ) -> Result<(Over, Option<Scene>), String> {
+            Ok((posts(under), None))
+        }
+
         fn draw(&mut self, _: &mut ZoneMaker, _: usize, _: Scene, _: &[u32]) -> Result<(), String> {
             Ok(())
         }
@@ -753,6 +959,26 @@ mod tests {
             [x, 0.0],
             [x + 400.0, 400.0],
         )
+    }
+
+    /// A race's props over [`flat`] zones: a slab 1 m up in the middle of each, and one 5 m
+    /// up, overhead, which is left out.
+    fn posts(under: &[(usize, Arc<Patch>)]) -> Over {
+        let slab = |zone: usize, up: f32| {
+            let (x, y) = (400.0 * zone as f32 + 190.0, zone as f32 + up);
+            let quad = [
+                [x, y, 190.0],
+                [x + 20.0, y, 190.0],
+                [x + 20.0, y, 210.0],
+                [x, y, 210.0],
+            ];
+            (quad, Shading::Colour)
+        };
+        let over = |(zone, patch): &(usize, Arc<Patch>)| {
+            let scene = quads(&[slab(*zone, 1.0), slab(*zone, 5.0)]);
+            (*zone, Patch::on(&scene, patch))
+        };
+        under.iter().map(over).collect()
     }
 
     /// Ticks with the car still at `at` until nothing is being read; the last surface.
@@ -846,6 +1072,15 @@ mod tests {
             Ok((flat(zone), drawn.then(|| ground(&[zone]))))
         }
 
+        fn props(
+            &mut self,
+            _: &Props,
+            under: &[(usize, Arc<Patch>)],
+            drawn: bool,
+        ) -> Result<(Over, Option<Scene>), String> {
+            Ok((posts(under), drawn.then(|| ground(&[0]))))
+        }
+
         fn draw(
             &mut self,
             maker: &mut ZoneMaker,
@@ -921,10 +1156,42 @@ mod tests {
         // The start's share of zone 2 stays as long as zone 0, the start's.
         assert_eq!(drawn_at(&mut s, &mut r, 1800.0), [3, 4, 5]);
         assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1]);
+        // A race's props are drawn beside them, the next race's in their place.
+        s.race(Some("a race".into()));
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, RACE | 1]);
+        s.race(Some("another".into()));
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, RACE | 2]);
+        s.race(None);
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1]);
         s.tick([1800.0, 200.0], [0.0; 2]);
         assert!(s.reading());
         drop(r);
         drop(s);
+    }
+
+    /// A race's props stand in the zones held when it is entered and in those that come, not
+    /// what hangs overhead; the next race's take their place, and after it there are none.
+    #[test]
+    fn a_races_props_come_and_go_with_it() {
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
+        let heights = |s: &Surface| [0, 1, 2].map(|z| height(s, z));
+        let bare = settled(&mut s, [200.0, 200.0], [0.0; 2]).unwrap();
+        assert_eq!(heights(&bare), [Some(0.0), Some(1.0), None]);
+        s.race(Some("a race".into()));
+        assert!(!s.held_at([200.0, 200.0]));
+        let with = settled(&mut s, [200.0, 200.0], [0.0; 2]).unwrap();
+        assert_eq!(heights(&with), [Some(1.0), Some(2.0), None]);
+        assert!(s.held_at([200.0, 200.0]));
+        let on = settled(&mut s, [700.0, 200.0], [0.0; 2]).unwrap();
+        assert_eq!(heights(&on), [Some(1.0), Some(2.0), Some(3.0)]);
+        // Left while the next one's are asked for: what comes of the first is dropped.
+        s.race(Some("another".into()));
+        let after = s.tick([700.0, 200.0], [0.0; 2]).unwrap();
+        assert_eq!(heights(&after), [Some(0.0), Some(1.0), Some(2.0)]);
+        s.race(None);
+        assert!(settled(&mut s, [700.0, 200.0], [0.0; 2]).is_none());
+        assert_eq!(s.props_held(), (s.held.len(), 0));
     }
 
     /// Past [`MOST`] zones the farthest goes for one much nearer, and for no other.

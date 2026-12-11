@@ -193,6 +193,7 @@ impl Driving {
         {
             e.stage = Stage::Free;
             (self.race, self.pacer) = (None, None);
+            self.stream_props(None);
             eprintln!("  race: over, driving on");
         }
     }
@@ -234,9 +235,17 @@ impl Driving {
         self.hold(dt)
     }
 
+    /// Streams the props of `race` from now on, or with none takes the last one's away.
+    fn stream_props(&mut self, race: Option<&Race>) {
+        if let Some(s) = &mut self.streaming {
+            s.race(race.map(|r| frostbite::race::partition(&r.name)));
+        }
+    }
+
     /// Puts the car and the pool's on the grid of `race`, held until it has ground.
     fn enter(&mut self, race: Race) {
         self.take_away(|_| true);
+        self.stream_props(Some(&race));
         let back = (self.car.position, self.car.heading);
         let Some(events) = &mut self.events else {
             return;
@@ -267,7 +276,7 @@ impl Driving {
     }
 
     /// While held: whether still so after `dt` seconds more. With the zones under every car
-    /// in they are stood on the ground, the grid cleared of other cars; with none in
+    /// in, the race's props in them, they are stood on the ground, the grid cleared of other cars; with none in
     /// [`HOLD_MOST`], the car goes back to where it was.
     fn hold(&mut self, dt: f32) -> bool {
         let Some(events) = &mut self.events else {
@@ -305,6 +314,7 @@ impl Driving {
             eprintln!("  race: left, its grid's ground didn't come");
             events.stage = Stage::Held(0.0, None);
             (self.race, self.pacer) = (None, None);
+            self.stream_props(None);
             self.take_away(|_| true);
             self.put(from, heading);
         }

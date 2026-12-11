@@ -38,7 +38,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `view.rs`'s `exhaust`; each recording on its `Bus`).
 - `events.rs`: `view --drive`: the races a free drive meets (`Found::read` beside the load;
   `Driving::add_events`, `offered` at a start, `start_race`, `leave_race`), each frame
-  (`race_events`: read on a thread, entered, held until its grid's ground is in, left after the finish), its rivals kept out
+  (`race_events`: read on a thread, entered, held until its grid's ground and props are in, left after the finish), its rivals kept out
   of sight between races (`Events::pool`); the label `view.rs`'s `offer_hud`, the keys its `Act`.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
@@ -85,7 +85,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
-- `streaming.rs`: `view --drive`: the world, with a race's props, streamed by art zone (`Streaming`: `tick` asks for the nearest zone, takes what is read, drops those behind, at most `MOST` held and no more than the GPU has room for, `full`; `draw_with` and `draw`, once a frame, have a `ZoneRenderer` take them in and drop them; `free`); a zone read and made on its thread (`Zones`, `PalmCity`, set up by `palm_city`), which zone draws what (`owners`, `light_owners`, `EDGE`) and the start's patches (`start`), held by `Driving::stream`, handed to every car by `stream_on`.
+- `streaming.rs`: `view --drive`: the world, with a race's props, streamed by art zone (`Streaming`: `tick` asks for the nearest zone, takes what is read, drops those behind, at most `MOST` held and no more than the GPU has room for, `full`; `draw_with` and `draw`, once a frame, have a `ZoneRenderer` take them in and drop them; `free`); a zone read and made on its thread (`Zones`, `PalmCity`, set up by `palm_city`), which zone draws what (`owners`, `light_owners`, `EDGE`) and the start's patches (`start`); a race entered on the way has its props over the zones held and those that come, drawn as one part (`race`, `Zones::props`, `RACE`), held by `Driving::stream`, handed to every car by `stream_on`.
 - `shake.rs`: the chase camera's shake on a burst tyre (`Shake`: held, eased, a gradient noise turning the camera).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.

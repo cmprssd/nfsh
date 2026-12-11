@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.170.0] - 2026-12-11
+
+### Added
+
+- **A race entered from a free drive shows its way**: its checkpoints, flags and barriers stand
+  along the route from the moment you are on its grid, and are gone when the race is over. Before,
+  they were only there with `--race`.
+
 ## [0.169.0] - 2026-12-11
 
 ### Added

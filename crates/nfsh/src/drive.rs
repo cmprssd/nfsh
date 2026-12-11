@@ -2939,7 +2939,18 @@ impl Patch {
             return Self::empty([0.0; 2], 1, 1);
         }
         let [cols, rows] = side.map(|s| ((s / CELL).ceil() as usize).max(1));
-        Self::empty(lo, cols, rows).gathered(scene, |_| true)
+        Self::empty(lo, cols, rows).gathered(scene, None)
+    }
+
+    /// What `scene`, a race's props, places over the patch `under`, whose ground it
+    /// stands on.
+    pub fn on(scene: &Scene, under: &Patch) -> Self {
+        Self::empty(under.min, under.cols, under.rows).gathered(scene, Some(under))
+    }
+
+    /// Whether it holds neither surfaces nor walls.
+    pub fn is_empty(&self) -> bool {
+        self.triangles.is_empty() && self.walls.is_empty()
     }
 
     /// A patch of `cols` by `rows` cells from `min`, with nothing in it.
@@ -2955,19 +2966,15 @@ impl Patch {
         }
     }
 
-    /// It with what `scene` places over it in boxes that `keep` keeps.
-    fn gathered(mut self, scene: &Scene, keep: impl Fn(&cull::Bounds) -> bool) -> Self {
+    /// It with what `scene` places over it, standing on `scene`'s ground or on `under`.
+    fn gathered(mut self, scene: &Scene, under: Option<&Patch>) -> Self {
         let s = &mut self;
         let min = s.min;
         let max = [min[0] + s.cols as f32 * CELL, min[1] + s.rows as f32 * CELL];
         let boxes = cull::instance_bounds(scene);
         let near = |i: usize| {
             boxes.get(i).copied().flatten().is_some_and(|b| {
-                let inside = b[0][0] <= max[0]
-                    && b[1][0] >= min[0]
-                    && b[0][2] <= max[1]
-                    && b[1][2] >= min[1];
-                inside && keep(&b)
+                b[0][0] <= max[0] && b[1][0] >= min[0] && b[0][2] <= max[1] && b[1][2] >= min[1]
             })
         };
         // Roads, drivable plots and the ground first, then what stands on them, as far as the car
@@ -3022,7 +3029,10 @@ impl Patch {
                                 (t[0][0] + t[1][0] + t[2][0]) / 3.0,
                                 (t[0][2] + t[1][2] + t[2][2]) / 3.0,
                             );
-                            if s.highest(x, z, low + STEP, ground)
+                            let top = low + STEP;
+                            let other = under.and_then(|u| u.highest(x, z, top, usize::MAX));
+                            if (s.highest(x, z, top, ground).into_iter().chain(other))
+                                .reduce(f32::max)
                                 .is_some_and(|g| low > g + HEADROOM)
                             {
                                 continue;

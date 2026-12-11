@@ -3090,6 +3090,45 @@ mod tests {
         (scene, d, first)
     }
 
+    /// A free drive from zone 495 as a window starts it, that meets the race `name`, with a
+    /// career; that zone's name, and where the race is started.
+    fn met(store: &Arc<Store>, name: &str) -> (Scene, Driving, String, [f32; 3]) {
+        let streamer = crate::streaming::zones(store).unwrap();
+        let first = zone_bundle("495");
+        let (mut scene, detail) = load(store, &first, 1, None, Some(&streamer)).unwrap();
+        let (lo, hi) = scene.bounds.unwrap();
+        let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        let car = (
+            frostbite::vehicle::DEFAULT_CAR,
+            frostbite::vehicle::DEFAULT_CAR,
+        );
+        let mut d = Driving::on(store, &mut scene, car, surface, middle, 90.0).unwrap();
+        let found = crate::events::Found::read(store).unwrap();
+        let start = (found.events.iter().find(|e| e.race == name))
+            .unwrap()
+            .start;
+        let progression = frostbite::progression::Progression::read(store).unwrap();
+        let career = crate::career::Career {
+            save: crate::career::Save::new(&progression, car.1),
+            path: None,
+            progression,
+            heat: None,
+        };
+        let models = rival_models(Some(&career), car);
+        let before = (scene.positions.len(), scene.indices.len());
+        d.add_events(store, &mut scene, found, &models).unwrap();
+        eprintln!(
+            "the rivals add {} vertices and {} indices; peak memory {}",
+            scene.positions.len() - before.0,
+            scene.indices.len() - before.1,
+            peak_memory()
+        );
+        d.career = Some(career);
+        d.stream(store, streamer, &home, detail, None);
+        (scene, d, first, start)
+    }
+
     /// The player driven as the rivals are, and what of the race ran without ground.
     struct Racer {
         follow: crate::race::Follower,
@@ -3210,40 +3249,8 @@ mod tests {
             return;
         };
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
-        let streamer = crate::streaming::zones(&store).unwrap();
-        let (mut scene, detail) =
-            load(&store, &zone_bundle("495"), 1, None, Some(&streamer)).unwrap();
-        let (lo, hi) = scene.bounds.unwrap();
-        let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
-        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
-        let car = (
-            frostbite::vehicle::DEFAULT_CAR,
-            frostbite::vehicle::DEFAULT_CAR,
-        );
-        let mut d = Driving::on(&store, &mut scene, car, surface, middle, 90.0).unwrap();
-        let found = crate::events::Found::read(&store).unwrap();
-        let start = (found.events.iter().find(|e| e.race == "d7_sprintrace_21"))
-            .unwrap()
-            .start;
-        let progression = frostbite::progression::Progression::read(&store).unwrap();
-        let career = crate::career::Career {
-            save: crate::career::Save::new(&progression, car.1),
-            path: None,
-            progression,
-            heat: None,
-        };
-        let models = rival_models(Some(&career), car);
-        let before = (scene.positions.len(), scene.indices.len());
-        d.add_events(&store, &mut scene, found, &models).unwrap();
-        eprintln!(
-            "the rivals add {} vertices and {} indices; peak memory {}",
-            scene.positions.len() - before.0,
-            scene.indices.len() - before.1,
-            peak_memory()
-        );
+        let (scene, mut d, _, start) = met(&store, "d7_sprintrace_21");
         drop(scene);
-        d.career = Some(career);
-        d.stream(&store, streamer, &home, detail, None);
         d.put(start, 0.0);
         assert!(d.offered().is_none(), "by day");
         d.events.as_mut().unwrap().night = true;
@@ -3274,6 +3281,9 @@ mod tests {
             longest.as_secs_f64() * 1000.0
         );
         assert_eq!((d.rivals.len(), d.place().map(|p| p.1)), (3, Some(4)));
+        let props = |d: &Driving| d.streaming.as_ref().unwrap().props_held();
+        eprintln!("the zones held and the props' triangles: {:?}", props(&d));
+        assert!(props(&d).1 > 0);
         let bank = d.career.as_ref().unwrap().save.bank;
         // The whole of it takes 8 minutes: run so on 2026-12-11, finished in 4:06.
         if std::env::var_os("NFSH_WHOLE_RACE").is_none() {
@@ -3298,6 +3308,7 @@ mod tests {
         let steps = (crate::events::AFTER / DT) as usize + 2;
         (0..steps).for_each(|_| d.step(Input::default(), DT));
         assert!(d.race.is_none() && !says(&d, "FINISHED"));
+        assert_eq!(props(&d).1, 0);
         // From the road it raced on: it coasted from the line into whatever was there.
         let path = &racer.follow.path;
         let k = racer.follow.along.min(path.len() - 2);
@@ -3317,7 +3328,8 @@ mod tests {
     /// clock as a window does, without one: as [`a_sprint_across_palm_city_is_driven_to_its_finish`],
     /// but each frame as long as the last took. Prints the longest frames, the zones
     /// held and the least memory the machine had left; a frame every 60 s goes to the
-    /// folder `NFSH_SHOTS`. As long as the race, so run on its own: `cargo test --release --
+    /// folder `NFSH_SHOTS`, and one by the first gate. With `NFSH_ENTERED` the race is entered
+    /// from a free drive, to the player's finish. As long as the race, so run on its own: `cargo test --release --
     /// --ignored --nocapture a_sprint_is_drawn`.
     #[test]
     #[ignore = "races across Palm City by the clock: 4 GiB, 10 minutes or more"]
@@ -3349,7 +3361,14 @@ mod tests {
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
         let gpu = Gpu::new_headless().unwrap();
         let mut target = Target::new(&gpu, SIZE.0, SIZE.1).unwrap();
-        let (mut scene, mut d, first) = raced(&store, &race);
+        let entered = std::env::var_os("NFSH_ENTERED").is_some();
+        let (mut scene, mut d, first, start) = if entered {
+            let (scene, d, first, start) = met(&store, &race);
+            (scene, d, first, Some(start))
+        } else {
+            let (scene, d, first) = raced(&store, &race);
+            (scene, d, first, None)
+        };
         let mut fleet = Fleet::read(&store).unwrap();
         d.add_parked(&mut fleet, &mut scene, true);
         let roads = frostbite::roads::Roads::read(&store).unwrap();
@@ -3370,13 +3389,45 @@ mod tests {
             gpu.room().1 >> 20
         );
         let mut camera = Camera::new([0.0; 3], 0.0, 0.0, SIZE.0, SIZE.1);
-        let mut racer = Racer::new(&d);
+        if let Some(start) = start {
+            d.put(start, 0.0);
+            let events = d.events.as_mut().unwrap();
+            events.night = !events.night;
+            if d.offered().is_none() {
+                d.events.as_mut().unwrap().night = false;
+            }
+            d.start_race();
+            assert!(d.events.as_ref().unwrap().loading());
+        }
+        let mut racer = (!entered).then(|| Racer::new(&d));
+        let over = |racer: &Option<Racer>, d: &Driving| match racer {
+            Some(_) if entered => d.race.as_ref().is_none_or(|r| r.finished.is_some()),
+            Some(r) => r.seconds >= 3600.0 || r.done(d),
+            None => false,
+        };
+        let (began, mut at_gate) = (Instant::now(), false);
         let (mut frames, mut came, mut most, mut undrawn) = (Vec::new(), 0, 0, 0.0f32);
         let (mut least, mut shown) = (available(), 0.0f32);
         let mut dt = 1.0 / 60.0;
-        while racer.seconds < 3600.0 && !racer.done(&d) {
+        while !over(&racer, &d) {
             let frame = Instant::now();
-            racer.step(&mut d, dt);
+            assert!(began.elapsed() < Duration::from_secs(3600), "stuck");
+            match &mut racer {
+                Some(racer) => racer.step(&mut d, dt),
+                None => {
+                    d.step(Input::default(), dt);
+                    if !d.events.as_ref().unwrap().loading() {
+                        let longest = |f: &[f32]| f.iter().copied().fold(0.0, f32::max) * 1000.0;
+                        eprintln!(
+                            "on the grid after {:.1} s, the longest frame {:.1} ms; the zones held and the props' triangles: {:?}",
+                            began.elapsed().as_secs_f32(),
+                            longest(&frames),
+                            d.streaming.as_ref().unwrap().props_held()
+                        );
+                        racer = Some(Racer::new(&d));
+                    }
+                }
+            }
             for (i, instance, local) in d.instances() {
                 r.zone.move_instance(i, instance, &local);
             }
@@ -3397,8 +3448,20 @@ mod tests {
             // The zone the player is in, drawn yet or not.
             let [x, _, z] = d.car.position;
             let here = (d.streaming.as_ref().unwrap()).zone_at([x, z]);
+            let Some(racer) = &racer else {
+                continue;
+            };
             if !r.zone.zones().any(|n| n == here) {
                 undrawn += dt;
+            }
+            let gate = d.race.as_ref().map(|r| r.race.gates[0].at.trans);
+            let near = |g| crate::pursuit::distance(g, d.car.position) < 40.0;
+            if !at_gate && gate.is_some_and(near) {
+                at_gate = true;
+                if let Some(dir) = &shots {
+                    std::fs::create_dir_all(dir).unwrap();
+                    write_png(&dir.join(format!("{race}-gate.png")), SIZE, &pixels).unwrap();
+                }
             }
             if racer.seconds >= shown {
                 shown += 60.0;
@@ -3437,7 +3500,11 @@ mod tests {
             at(0.99),
             at(1.0)
         );
-        racer.check(&d);
+        if entered {
+            assert!(d.race.as_ref().is_some_and(|r| r.finished.is_some()));
+        } else {
+            racer.unwrap().check(&d);
+        }
         assert_eq!(undrawn, 0.0);
     }
 

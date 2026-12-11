@@ -5566,3 +5566,25 @@ finish the drive goes on (`crates/nfsh/src/events.rs`).
   with three rivals (all 14 gates once, in 4:06; the first two in `local-ci`), is paid and drives
   on. A shot shows the name at the start. The keys, the gamepad and a race drawn after entering
   weren't seen in a window: none is opened unattended.
+
+## 2026-12-11: A race entered from a free drive has its props streamed in (decided by Claude, pending review)
+
+The gates, flags and barriers of a race entered on the way are read on the streaming thread and
+stand in the zones held and in those that come; when it is over they go (`Streaming::race`).
+
+- **Drawn as one part beside the zones**, whole, not split by zone: d7_sprintrace_21 has 84
+  placements, 56 lights and 2,764 triangles, read in 0.1 s (release build, devbox). Those of
+  zones not in stand there too, far off.
+- **Solid over each zone's own ground**, as a patch beside the zone's: a zone held isn't read
+  again, and what hangs overhead is left out as it is elsewhere.
+- **The hold lasts until the grid's props are in**: 2.6 s from 2 km off, drawn. The longest frame
+  of it was 36 ms, of the whole race 90 ms (median 31).
+- **They vanish with the race**, 8 s after the finish or when it is left; their lamps' light stays
+  until the next zone comes, as a dropped zone's does.
+- **`--race` is as it was**: its props load with its first zones, so a shot has them.
+- **The cars still get stuck** in d7_sprintrace_21 between [3906, 64, 1100] and [3925, 64, 1452]: the
+  player, driven as the rivals are, was put back on its path seven times there, the three rivals five times.
+  It isn't for want of the props. To be looked into next.
+- **Checked**: a store test enters the race from a free drive and has its props in the zones held,
+  then none after it; a headless run by the clock drew it to the finish, its first gate in a shot.
+  Not seen in a window.
