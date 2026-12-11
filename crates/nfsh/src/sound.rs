@@ -39,6 +39,8 @@ struct Controls {
     cues: Mutex<Option<Vec<SirenCue>>>,
     /// The helicopter's cue, the same way.
     rotor: Mutex<Option<RotorCue>>,
+    /// Another car's engine, to play from the next buffer on.
+    engine: Mutex<Option<Engine>>,
 }
 
 fn load(a: &AtomicU32) -> f32 {
@@ -61,6 +63,11 @@ impl Fill {
     fn render(&mut self, frames: usize) -> &[f32] {
         self.mono.resize(frames, 0.0);
         let c = &self.controls;
+        if let Ok(mut next) = c.engine.try_lock()
+            && let Some(engine) = next.take()
+        {
+            self.engine = engine;
+        }
         self.engine.set_speed(load(&c.speed));
         self.engine
             .render(load(&c.rpm), load(&c.throttle), &mut self.mono);
@@ -121,6 +128,8 @@ pub struct Speaker {
     controls: Arc<Controls>,
     /// Where the radio's calls go, when it has lines.
     calls: Option<mpsc::Sender<(Call, Instant)>>,
+    /// Samples a second.
+    rate: u32,
     _stream: cpal::Stream,
 }
 
@@ -132,7 +141,8 @@ impl Speaker {
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
-        let (engine, effects, sirens, rotor, radio) = make(config.sample_rate);
+        let rate = config.sample_rate;
+        let (engine, effects, sirens, rotor, radio) = make(rate);
         let (calls, radio) = radio.map(Radio::split).unzip();
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
@@ -175,6 +185,7 @@ impl Speaker {
         Ok(Self {
             controls,
             calls,
+            rate,
             _stream: stream,
         })
     }
@@ -183,6 +194,15 @@ impl Speaker {
     pub fn set(&self, rpm: f32, throttle: f32) {
         self.controls.rpm.store(rpm.to_bits(), Ordering::Relaxed);
         (self.controls.throttle).store(throttle.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Plays the engine `make` builds for the output's rate from the sound thread's next
+    /// buffer on, in the last one's place: another car's.
+    pub fn engine(&self, make: impl FnOnce(u32) -> Engine) {
+        let engine = make(self.rate);
+        if let Ok(mut at) = self.controls.engine.lock() {
+            *at = Some(engine);
+        }
     }
 
     /// The cops' sirens as the frame loop sees them now, for the sound thread's next

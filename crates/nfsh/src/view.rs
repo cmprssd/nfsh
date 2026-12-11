@@ -895,8 +895,8 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
 }
 
 /// The race offered where the car is, or the safehouse it is at, its name over what it is
-/// and what enters it, low in the middle of a frame `w` by `h`; `LOADING` while a race is
-/// on its way.
+/// and what enters it, low in the middle of a frame `w` by `h`; `LOADING` while a race, or
+/// the car picked in a safehouse, is on its way.
 fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
     let label = |text: String, y: f32, size: f32| Label {
         text,
@@ -904,7 +904,7 @@ fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
         size: h * size,
         align: Align::Center,
     };
-    if d.events.as_ref().is_some_and(|e| e.loading()) {
+    if d.events.as_ref().is_some_and(|e| e.loading()) || d.swap.coming.is_some() {
         return vec![label("LOADING".into(), 0.32, 0.06)];
     }
     let (title, what) = if let Some(e) = d.offered() {
@@ -2089,6 +2089,11 @@ struct View {
 /// career's for it, or Heat's stock where it keeps none (or there is no career).
 fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
     let kept = (d.career.as_ref()).and_then(|c| c.save.exhausts.get(&d.name).copied());
+    exhaust_of(store, kept)
+}
+
+/// The exhaust customisation `kept` in a career, else Heat's stock, as [`exhaust`] gives it.
+pub(crate) fn exhaust_of(store: &Store, kept: Option<crate::career::Exhaust>) -> [f32; 4] {
     if let Some(e) = kept {
         return std::array::from_fn(|k| e.value(k));
     }
@@ -2102,6 +2107,22 @@ fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
                 0.0
             }
         })
+}
+
+/// The engine of `sound` between its idle and top `rpm`, at its `exhaust` customisation
+/// ([`exhaust`]), for an output of `rate` samples a second: started.
+fn engine(
+    sound: frostbite::audio::EngineSound,
+    rpm: (f32, f32),
+    exhaust: [f32; 4],
+    rate: u32,
+) -> Engine {
+    let [overrun, timbre, tone, resonance] = exhaust;
+    let mut engine = Engine::new(sound, rpm.0, rpm.1, rate);
+    engine.set_overrun(overrun);
+    engine.set_custom(timbre, tone, resonance);
+    engine.start();
+    engine
 }
 
 /// The driven car's engine on the default sound output; none, and why said, where it
@@ -2162,10 +2183,8 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         let sirens = siren.map(|s| Sirens::new(s, rate));
         let rotor = heli.map(|h| Rotor::new(h, rate));
         let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
-        let mut engine = Engine::new(sound, idle_rpm, max_rpm, rate);
-        engine.set_overrun(overrun);
-        engine.set_custom(timbre, tone, resonance);
-        engine.start();
+        let exhaust = [overrun, timbre, tone, resonance];
+        let engine = engine(sound, (idle_rpm, max_rpm), exhaust, rate);
         (engine, effects, sirens, rotor, radio)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
@@ -2463,11 +2482,15 @@ impl View {
                             }
                         }
                     }
+                    // The car picked in a safehouse, come: its engine.
+                    if let (Some((sound, exhaust)), Some(s)) = (d.swap.sound.take(), &self.speaker)
+                    {
+                        let rpm = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
+                        s.engine(|rate| engine(sound, rpm, exhaust, rate));
+                    }
                     // Moved every frame, still or not: a frame that isn't presented
                     // loses its moves.
-                    for (i, instance, local) in d.instances() {
-                        self.renderer.zone.move_instance(i, instance, &local);
-                    }
+                    d.move_in(&mut self.renderer.zone);
                     for (i, light) in d.lights() {
                         self.renderer.zone.move_light(i, &light);
                     }
@@ -3530,8 +3553,9 @@ mod tests {
 
     /// The safehouse of Eden Shores (all 13 with `NFSH_WHOLE_RACE` set) driven into from a free drive, from the store
     /// `NFSH_STORE` points at: its name shows, the night's rep is banked, its garage picks a
-    /// car and turns night into day, and the drive goes on from its door. Prints how every
-    /// safehouse's door stands.
+    /// car and turns night into day, and the drive goes on from its door in that car, held
+    /// with LOADING shown until it has come; gone into again, the first car is driven out.
+    /// Prints how every safehouse's door stands.
     #[test]
     fn a_safehouse_is_driven_into_and_on_from() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
@@ -3572,11 +3596,35 @@ mod tests {
         } else {
             &all[10..11]
         };
+        // The car picked, held at the door with LOADING shown until it has come; the frames
+        // meanwhile never waiting on it.
+        let came = |d: &mut Driving| {
+            let (began, mut longest) = (Instant::now(), Duration::ZERO);
+            while d.swap.coming.is_some() {
+                assert!(says(d, "LOADING"));
+                assert!(began.elapsed() < Duration::from_secs(300), "it never came");
+                let (_, took) = timed(|| d.step(Input::default(), DT / 10.0));
+                longest = longest.max(took);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            eprintln!(
+                "  {} came in {:.1} s, the longest step {:.1} ms",
+                d.name,
+                began.elapsed().as_secs_f64(),
+                longest.as_secs_f64() * 1000.0
+            );
+        };
         let c = d.career.as_mut().unwrap();
         let rep = c.save.rep;
-        let car = "car_bmw_m3_2010".to_string();
+        let car = "car_bmw_m3e30evo2_1988".to_string();
         c.save.cars.push(car.clone());
+        // Its pops all the way up: heard as it drives out.
+        let loud = crate::career::Exhaust {
+            steps: [crate::career::Exhaust::STEPS, 0, 0, 0],
+        };
+        c.save.exhausts.insert(car.clone(), loud);
         let mut clock = Clock::new(DAY_NIGHT.1);
+        let mut heard = false;
         for s in some {
             let f = s.at.forward;
             // Driven in from 25 m out of its door.
@@ -3614,6 +3662,11 @@ mod tests {
             d.step(gas, DT);
             safehouse_pick(&mut d, &mut clock, Pick::Leave);
             assert!(says(&d, "MPH") && !says(&d, "GARAGE"));
+            came(&mut d);
+            if let Some((_, exhaust)) = d.swap.sound.take() {
+                assert_eq!(exhaust[0], 1.0, "{exhaust:?}");
+                heard = true;
+            }
             let door = d.car.position;
             (0..180).for_each(|_| d.step(gas, DT));
             let went = crate::pursuit::distance(door, d.car.position);
@@ -3623,6 +3676,23 @@ mod tests {
         let c = d.career.as_ref().unwrap();
         assert_eq!(c.save.rep, rep + 1200 * some.len() as i64);
         assert_eq!(c.save.car(), car);
+        assert!(heard, "its engine never came");
+        assert_eq!(
+            d.name,
+            c.progression.car(&car).map_or(&car, |o| &o.model).as_str()
+        );
+        // And back into the last, out in the first car: the second's part in the first's place.
+        let first = d.swap.drawn_as;
+        let s = some.last().unwrap();
+        arrive(&mut d, s.at.trans, s.heading());
+        Act::Enter.on(&mut d);
+        let save = &mut d.garage.as_mut().unwrap().career.save;
+        save.driven = Some(frostbite::vehicle::DEFAULT_CAR.into());
+        safehouse_pick(&mut d, &mut clock, Pick::Leave);
+        came(&mut d);
+        assert_eq!(d.name, frostbite::vehicle::DEFAULT_CAR);
+        assert!(d.swap.drawn_as.is_some() && d.swap.drawn_as != first);
+        eprintln!("peak memory: {}", peak_memory());
     }
 
     /// The race `NFSH_RACE` names (d7_sprintrace_16 without it) raced and drawn by the

@@ -1748,15 +1748,21 @@ impl ZoneRenderer {
     /// One past the scene's instances is passed over, as is one in a zone
     /// ([`Scene::zones`]): zones' stay put.
     pub fn move_instance(&mut self, i: usize, instance: Instance, local: &Bounds) {
-        let Some(b) = self
-            .parts
-            .first_mut()
+        self.move_in(None, i, instance, local);
+    }
+
+    /// Moves instance `i` of the part drawn as `part` ([`Scene::zones`], or one that came;
+    /// `None`: the scene's own, what is in no zone) as [`Self::move_instance`] does: a car
+    /// drawn as a part of its own. One the part hasn't, or a part not drawn, is passed over.
+    pub fn move_in(&mut self, part: Option<u32>, i: usize, instance: Instance, local: &Bounds) {
+        let Some(b) = (self.parts.iter_mut())
+            .find(|(z, _)| *z == part)
             .and_then(|(_, p)| p.bounds.get_mut(i))
         else {
             return;
         };
         *b = Some(cull::place(local, &instance));
-        self.moved.insert((None, i), instance);
+        self.moved.insert((part, i), instance);
     }
 
     /// Draws what breaks ([`Meets::Breaks`]) and stands with its origin at `origin`,

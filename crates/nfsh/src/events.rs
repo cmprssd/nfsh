@@ -168,7 +168,8 @@ impl Driving {
     pub(crate) fn roaming(&self) -> Option<&Events> {
         let e = self.events.as_deref()?;
         let chased = (self.cops.as_ref()).is_some_and(|c| !c.pursuit.over());
-        let free = matches!(e.stage, Stage::Free) && self.garage.is_none();
+        let free =
+            matches!(e.stage, Stage::Free) && self.garage.is_none() && self.swap.coming.is_none();
         (free && self.race.is_none() && !chased).then_some(e)
     }
 

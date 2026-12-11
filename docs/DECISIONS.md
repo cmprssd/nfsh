@@ -5661,3 +5661,27 @@ garage and switch day and night, as Heat's garage does (`safehouse.rs`).
   something stands that way, so the car was put at the door. Each banked, switched the time and drove on 22
   to 48 m in 3 s. The label seen in a headless shot by day and by night, at Eden Shores, where
   it stands before a garage door. The keys and gamepad weren't tried in a window.
+
+## 2026-12-11: The car picked in a safehouse, driven from its door (decided by Claude, pending review)
+
+Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.rs`,
+`streaming.rs`'s `Streaming::car`, `drive.rs`'s `Swap`), in place of "driven from the next start".
+
+- **Read and made on the streaming thread**, as a race's props are: the car alone in a scene of its
+  own, drawn as a part beside the zones (`CAR` and its number), its pieces moved by that part and
+  index (`ZoneRenderer::move_in`). The drawn scene can't take it: its geometry is freed once drawn.
+- **Held at the door with LOADING** until its part has been taken in, not only read, so it is never
+  driven unseen. It waits behind a zone being read (2.4 s in all on the devbox). No frame waits: the
+  longest step meanwhile was 0.3 ms.
+- **The first car goes out of sight**, its instances moved under the world each frame as the parked
+  cops are; its memory stays, being the scene's. A car drawn as a part goes with its part when the
+  next comes, so the memory of the one before is given back. Going back to the first car makes it
+  again as a part rather than showing the hidden one: one path, at the cost of a car's memory.
+- **Its engine sound and exhaust setting** are read on the same thread and handed to the sound thread,
+  which takes the new engine at its next buffer; the old engine is dropped there.
+- **One that can't be read** (or drawn) leaves the old car driving, said on stderr.
+- **Without streaming** (a drive gathered whole), the car picked is still driven from the next start.
+- **Checked**: unit tests (the swap, the held car and one that can't be read, the part given and the
+  one before dropped on a GPU, a part's instance moved in a draw test) and the store test at Eden
+  Shores: out in the BMW M3 E30 with its exhaust pops kept, then back in and out in the GT-R. Not seen
+  or heard in a window.

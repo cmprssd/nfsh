@@ -825,6 +825,67 @@ fn what_breaks_falls_and_its_light_goes_out() {
     }
 }
 
+/// A car made after the scene was drawn, as a part of its own: drawn where its instance is
+/// moved by its part and index; the same index of the scene's own, which has none, or of a
+/// part not drawn, is passed over.
+#[test]
+fn a_part_that_came_has_its_instance_moved() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[]);
+    let first = scene::build(&zone, |_| unreachable!());
+    let mut car = scene::build(&zone, |_| unreachable!());
+    let mut ahead = Transform::IDENTITY;
+    ahead.trans = [0.0, 0.0, 5.0];
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    let i = scene::place(&mut car, "car", Model::whole(vec![section]), &ahead).unwrap();
+    let local = cull::local_bounds(&car, i).unwrap();
+    let (detail, far) = (Vec::new(), Vec::new());
+    let load = |_: &[u8; 16]| -> frostbite::Result<Loaded> { unreachable!() };
+    let mut r =
+        ZoneRenderer::new(&gpu, &first, Target::COLOR_FORMAT, load, &[], detail, far).unwrap();
+    let mut maker = r.zone_maker(&first, Vec::new()).unwrap();
+    let made = std::thread::spawn(move || {
+        let detail = || (Vec::new(), Vec::new());
+        maker.make(7, &car, &[], load, &[], detail).map(|_| ())
+    });
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let front = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let back = Camera::new([0.0; 3], 180.0, 0.0, W, H);
+    let mut draw = |r: &mut ZoneRenderer, camera: &Camera| {
+        let (came, _) = r.advance();
+        let moves = r.take_moves();
+        let r = &*r;
+        let rgba = target
+            .render_layered(
+                |cmd| r.upload_moves(cmd, &moves),
+                |cmd| r.record(cmd, camera, extent, &LIGHT),
+                |cmd, inputs| r.post(cmd, camera, extent, &LIGHT, inputs),
+            )
+            .unwrap();
+        (came, pixel(&rgba, W / 2, H / 2)[0] > 40)
+    };
+    let mut frames = 0;
+    while draw(&mut r, &front).0.is_none() {
+        frames += 1;
+        assert!(frames < 100_000, "it never came");
+    }
+    made.join().unwrap().unwrap();
+    assert!(draw(&mut r, &front).1 && !draw(&mut r, &back).1);
+    let mut behind = Transform::IDENTITY;
+    behind.trans = [0.0, 0.0, -5.0];
+    let behind = scene::instance(&behind);
+    r.move_instance(i, behind, &local);
+    r.move_in(Some(8), i, behind, &local);
+    assert!(draw(&mut r, &front).1 && !draw(&mut r, &back).1, "moved");
+    r.move_in(Some(7), i, behind, &local);
+    assert!(draw(&mut r, &back).1, "not moved behind");
+    assert!(!draw(&mut r, &front).1, "still ahead");
+}
+
 /// A maker whose renderer is gone fails instead of waiting for it.
 #[test]
 fn a_zone_made_for_a_renderer_that_is_gone_fails() {

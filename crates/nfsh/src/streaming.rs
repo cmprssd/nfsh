@@ -5,7 +5,8 @@
 //! dropped. The frame loop only asks and takes what is done ([`Streaming::tick`],
 //! [`Streaming::draw`]): it never waits on a read. DECISIONS "The world streams round the
 //! car". A race entered on the way has its props read there too, for the zones held and
-//! those that come ([`Streaming::race`]).
+//! those that come ([`Streaming::race`]), and a car picked in a safehouse its parts and
+//! sound ([`Streaming::car`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use frostbite::audio::EngineSound;
 use frostbite::level::{ART_ZONE, Level, Streamer, WORLD_ART, Zone, add_within};
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
@@ -23,7 +25,8 @@ use frostbite::zonegrid::Outline;
 use nfsh_render::scene::{self, Scene};
 use nfsh_render::zone::{DetailTextures, Loaded, Trash, ZoneMaker, ZoneRenderer};
 
-use crate::drive::{Patch, Surface};
+use crate::career::Exhaust;
+use crate::drive::{Fitted, Patch, Surface};
 use crate::level::SUPERBUNDLE;
 use crate::view::{GROUND_SPACING, ROAD_MARGIN, build, pack_order};
 
@@ -60,6 +63,8 @@ enum Ask {
     /// To read a race's props over these patches, and the first time to draw them beside
     /// the zones held.
     Props(Props, Vec<(usize, Arc<Patch>)>, Vec<u32>),
+    /// To read a car, and to draw it as this beside those held.
+    Car(u32, Wanted, Vec<u32>),
     /// To make what draws the zones from now on.
     Draw(Box<ZoneMaker>),
     /// To drop this: freeing a zone's patch, or what drew it, takes milliseconds.
@@ -72,6 +77,8 @@ enum Done {
     Ground(Result<Patch, String>),
     /// The props of the race drawn as this, over each zone asked for.
     Props(u32, Result<Over, String>),
+    /// The car asked for as this.
+    Car(u32, Result<Box<NewCar>, String>),
     /// No more comes of it: drawn, or why not.
     Over(Result<(), String>),
 }
@@ -84,6 +91,24 @@ pub struct Props {
     key: u32,
 }
 
+/// A car to drive from now on: its model's folder and model
+/// ([`frostbite::vehicle::read_in`]), and the exhaust customisation a career keeps for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wanted {
+    pub folder: String,
+    pub model: String,
+    pub kept: Option<Exhaust>,
+}
+
+/// A car read to drive from now on ([`Streaming::car`]): put together, its instances
+/// those of the part it is drawn as; and its engine's sound with its exhaust
+/// customisation ([`crate::view::exhaust_of`]), where that could be read.
+#[derive(Debug)]
+pub struct NewCar {
+    pub fitted: Fitted,
+    pub sound: Option<(EngineSound, [f32; 4])>,
+}
+
 /// The patch of a race's props over each zone.
 type Over = Vec<(usize, Patch)>;
 
@@ -92,6 +117,7 @@ type Over = Vec<(usize, Patch)>;
 enum Asked {
     Zone(usize),
     Props,
+    Car(u32),
 }
 
 /// Reads zones, and makes what draws them, on the [`Streaming`]'s thread.
@@ -106,6 +132,11 @@ pub trait Zones: Send + 'static {
         under: &[(usize, Arc<Patch>)],
         drawn: bool,
     ) -> Result<(Over, Option<Scene>), String>;
+    /// The car `wanted`, and what draws it when it is to be `drawn`; none read here.
+    fn car(&mut self, wanted: &Wanted, drawn: bool) -> Result<(NewCar, Option<Scene>), String> {
+        let _ = (wanted, drawn);
+        Err("no cars read here".into())
+    }
     /// Hands what `scene` draws to the renderer, beside the zones `held`.
     fn draw(
         &mut self,
@@ -122,6 +153,23 @@ struct Held {
     patch: Arc<Patch>,
     /// The race's props over it, once read; without a race, none.
     props: Option<Arc<Patch>>,
+}
+
+/// The car picked to drive from now on, on its way ([`Streaming::car`]).
+#[derive(Default)]
+struct Cars {
+    /// How many were asked for: each is drawn as [`CAR`] and its number.
+    count: u32,
+    /// What draws the car driven, when it is one of these; the one asked for and not yet
+    /// come; one not yet asked of the thread.
+    drawn: Option<u32>,
+    coming: Option<u32>,
+    wanted: Option<(u32, Wanted)>,
+    /// The car read, until its part is taken in; whether it has been.
+    read: Option<NewCar>,
+    landed: bool,
+    /// The car come, and what draws it, or why it didn't, for the drive to take.
+    done: Option<Result<(u32, NewCar), String>>,
 }
 
 /// The zones round the car.
@@ -143,6 +191,7 @@ pub struct Streaming {
     race: Option<Props>,
     races: u32,
     left: bool,
+    cars: Cars,
     /// Where the last look was from.
     looked: Option<[f32; 2]>,
     /// Whether the zones are drawn as they come ([`Streaming::draw_with`]), and the
@@ -203,6 +252,18 @@ impl Streaming {
                         };
                         let _ = tell.send(Done::Over(drawn));
                     }
+                    Ask::Car(key, wanted, held) => {
+                        let (car, scene) = match zones.car(&wanted, maker.is_some()) {
+                            Ok((car, scene)) => (Ok(car), scene),
+                            Err(e) => (Err(e), None),
+                        };
+                        let _ = tell.send(Done::Car(key, car.map(Box::new)));
+                        let drawn = match (&mut maker, scene) {
+                            (Some(m), Some(scene)) => zones.draw(m, key as usize, scene, &held),
+                            _ => Ok(()),
+                        };
+                        let _ = tell.send(Done::Over(drawn));
+                    }
                     Ask::Draw(m) => maker = Some(*m),
                     Ask::Free(surface) => drop(surface),
                     Ask::Trash(trash) => drop(trash),
@@ -226,6 +287,7 @@ impl Streaming {
             race: None,
             races: 0,
             left: false,
+            cars: Cars::default(),
             looked: None,
             drawing: false,
             edges: Vec::new(),
@@ -265,6 +327,34 @@ impl Streaming {
         });
     }
 
+    /// From the next [`Streaming::tick`] on, reads the car `wanted` and makes what draws it
+    /// beside the zones; once it is drawn, [`Streaming::take_car`] gives it, and what drew
+    /// the car before, if it was one of these, is dropped. A car asked for before that
+    /// one came is not given.
+    pub fn car(&mut self, wanted: Wanted) {
+        self.cars.count += 1;
+        self.cars.wanted = Some((CAR | self.cars.count, wanted));
+    }
+
+    /// The car asked for, and what draws it ([`Self::move_in`]), once it has come; or why
+    /// it couldn't.
+    pub fn take_car(&mut self) -> Option<Result<(u32, NewCar), String>> {
+        self.cars.done.take()
+    }
+
+    /// The car read, once what draws it has been taken in: given.
+    fn land(&mut self) {
+        let c = &mut self.cars;
+        if c.landed && c.read.is_some() {
+            let (Some(car), Some(key)) = (c.read.take(), c.coming.take()) else {
+                return;
+            };
+            c.landed = false;
+            c.drawn = Some(key);
+            c.done = Some(Ok((key, car)));
+        }
+    }
+
     /// Once a frame, after the tick and before the frame's moves are taken: `renderer`
     /// takes in a piece of the zone that is coming and draws no more those left behind.
     /// The zone drawn from this frame on, if one came.
@@ -276,6 +366,10 @@ impl Streaming {
         if let Some(zone) = came {
             // The start's share of it, which it draws itself.
             self.edges.retain(|&e| e != zone | EDGE);
+            if self.cars.coming == Some(zone) {
+                self.cars.landed = true;
+                self.land();
+            }
         }
         let drawn = self.drawn();
         let gone: Vec<u32> = (renderer.zones()).filter(|z| !drawn.contains(z)).collect();
@@ -297,7 +391,24 @@ impl Streaming {
         (self.held.iter().map(|h| h.zone as u32))
             .chain(self.edges.iter().copied())
             .chain(self.race.as_ref().map(|r| r.key))
+            .chain(self.cars.drawn)
+            .chain(self.cars.coming)
             .collect()
+    }
+
+    /// Asks for the car wanted, if one is.
+    fn ask_car(&mut self) {
+        let Some((key, wanted)) = self.cars.wanted.take() else {
+            return;
+        };
+        let held = self.drawn();
+        if self.ask.send(Ask::Car(key, wanted, held)).is_ok() {
+            self.asked = Some(Asked::Car(key));
+            self.cars.coming = Some(key);
+            (self.cars.read, self.cars.landed) = (None, false);
+        } else {
+            self.cars.done = Some(Err("the streaming thread is gone".into()));
+        }
     }
 
     /// Asks for the race's props over the zones held without them.
@@ -363,11 +474,30 @@ impl Streaming {
                         }
                     }
                 }
+                (Ok(Done::Car(key, car)), _) if self.cars.coming == Some(key) => match car {
+                    // Given once what draws it is taken in.
+                    Ok(car) if self.drawing => self.cars.read = Some(*car),
+                    Ok(car) => {
+                        self.cars.coming = None;
+                        self.cars.done = Some(Ok((key, *car)));
+                    }
+                    Err(e) => {
+                        self.cars.coming = None;
+                        self.cars.done = Some(Err(e));
+                    }
+                },
                 (Ok(Done::Over(drawn)), Some(asked)) => {
                     if let Err(e) = drawn {
                         match asked {
                             Asked::Zone(zone) => eprintln!("  zone {zone} not drawn: {e}"),
                             Asked::Props => eprintln!("  the race's props not drawn: {e}"),
+                            Asked::Car(key) => {
+                                if self.cars.coming == Some(key) {
+                                    self.cars.read = None;
+                                    self.cars.coming = None;
+                                    self.cars.done = Some(Err(format!("not drawn: {e}")));
+                                }
+                            }
                         }
                     }
                     self.asked = None;
@@ -383,7 +513,12 @@ impl Streaming {
                 (Err(_), _) => break,
             }
         }
-        // Before the next zone: they are few, and wanted where the race is.
+        self.land();
+        // Before the next zone: the car is waited for; the props are few, and wanted
+        // where the race is.
+        if self.asked.is_none() {
+            self.ask_car();
+        }
         if self.asked.is_none() {
             self.ask_props();
         }
@@ -573,6 +708,9 @@ pub const EDGE: u32 = 1 << 31;
 
 /// What a race's props are drawn as: this and the race's number in the drive, no zone's.
 const RACE: u32 = 1 << 30;
+
+/// What a car picked to drive is drawn as: this and its number in the drive.
+const CAR: u32 = 1 << 29;
 
 /// The zone whose outline (`x`, `z`) is in or nearest to, the first of those as near: the
 /// one that draws a road placed there or a block of ground about it, though its
@@ -828,6 +966,48 @@ impl Zones for PalmCity {
         Ok((patches, shown))
     }
 
+    /// The car read and put together as the drive's first car is ([`Fitted::new`]), alone in
+    /// a scene of its own, and its engine's sound, the GT-R's where it has none.
+    fn car(&mut self, wanted: &Wanted, drawn: bool) -> Result<(NewCar, Option<Scene>), String> {
+        let started = Instant::now();
+        let store = &*self.store;
+        let text = |e: frostbite::Error| e.to_string();
+        let car =
+            frostbite::vehicle::read_in(store, &wanted.folder, &wanted.model).map_err(text)?;
+        let mut meshes = Meshes::new(store).map_err(text)?;
+        // Without the cars' shaders the car is drawn as its materials name it alone.
+        let mut shaders = frostbite::carshaders::Shaders::read(store)
+            .inspect_err(|e| eprintln!("  car shaders: {e}"))
+            .ok();
+        let mut scene = Scene::default();
+        let fitted = Fitted::new(&mut meshes, shaders.as_mut(), &mut scene, &car)?;
+        drop(meshes);
+        for why in &car.left_out {
+            eprintln!("  car part left out: {why}");
+        }
+        let exhaust = crate::view::exhaust_of(store, wanted.kept);
+        let sound = EngineSound::read(store, &car.name, exhaust[1])
+            .or_else(|e| {
+                eprintln!("  engine sound of {}: {e}; the GT-R's instead", car.name);
+                EngineSound::read(store, frostbite::vehicle::DEFAULT_CAR, exhaust[1])
+            })
+            .inspect_err(|e| eprintln!("  engine sound: {e}"))
+            .ok()
+            .map(|s| (s, exhaust));
+        eprintln!(
+            "  {}: {} parts, {} triangles, read in {:.1} s",
+            car.name,
+            car.parts.len(),
+            scene.indices.len() / 3,
+            started.elapsed().as_secs_f64()
+        );
+        let shown = drawn.then(|| {
+            scene::only_used(&mut scene);
+            scene
+        });
+        Ok((NewCar { fitted, sound }, shown))
+    }
+
     fn draw(
         &mut self,
         maker: &mut ZoneMaker,
@@ -866,7 +1046,11 @@ impl Zones for PalmCity {
         };
         let made = (maker.make(zone as u32, &scene, held, load, &order, detail))
             .map_err(|e| e.to_string())?;
-        let name = (self.streamer.zones.get(zone)).map_or("the race's props", |n| short(n));
+        let name = match self.streamer.zones.get(zone) {
+            Some(n) => short(n),
+            None if zone as u32 & CAR != 0 => "the car",
+            None => "the race's props",
+        };
         for (texture, why) in &made.missing {
             eprintln!("  {name} drawn grey: {texture}: {why}");
         }
@@ -901,9 +1085,9 @@ fn square(outline: &Outline) -> Option<[[f32; 2]; 2]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::drive::tests::quads;
+    use crate::drive::tests::{fitted, quads};
     use nfsh_render::scene::Shading;
     use std::time::Duration;
 
@@ -922,13 +1106,38 @@ mod tests {
             Ok((posts(under), None))
         }
 
+        fn car(&mut self, wanted: &Wanted, _: bool) -> Result<(NewCar, Option<Scene>), String> {
+            Ok((car(wanted)?, None))
+        }
+
         fn draw(&mut self, _: &mut ZoneMaker, _: usize, _: Scene, _: &[u32]) -> Result<(), String> {
             Ok(())
         }
     }
 
+    /// The car `wanted`, of one piece; a model named `broken` can't be read.
+    fn car(wanted: &Wanted) -> Result<NewCar, String> {
+        if wanted.model == "broken" {
+            return Err("torn".into());
+        }
+        let fitted = fitted(&wanted.model, &[0]);
+        Ok(NewCar {
+            fitted,
+            sound: None,
+        })
+    }
+
+    /// The car `model`, in its own folder, stock.
+    pub(crate) fn wanted(model: &str) -> Wanted {
+        Wanted {
+            folder: model.into(),
+            model: model.into(),
+            kept: None,
+        }
+    }
+
     /// A row of zones 400 m square along x, the first's corner at the origin.
-    fn row(n: usize) -> Vec<Outline> {
+    pub(crate) fn row(n: usize) -> Vec<Outline> {
         (0..n)
             .map(|k| {
                 let x = 400.0 * k as f32;
@@ -946,7 +1155,7 @@ mod tests {
     }
 
     /// Flat ground under the `zone`th of [`row`], as high as its number.
-    fn flat(zone: usize) -> Patch {
+    pub(crate) fn flat(zone: usize) -> Patch {
         let (x, y) = (400.0 * zone as f32, zone as f32);
         let quad = [
             [x, y, 0.0],
@@ -1082,6 +1291,10 @@ mod tests {
             Ok((posts(under), drawn.then(|| ground(&[0]))))
         }
 
+        fn car(&mut self, wanted: &Wanted, drawn: bool) -> Result<(NewCar, Option<Scene>), String> {
+            Ok((car(wanted)?, drawn.then(|| ground(&[0]))))
+        }
+
         fn draw(
             &mut self,
             maker: &mut ZoneMaker,
@@ -1164,6 +1377,22 @@ mod tests {
         assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, RACE | 2]);
         s.race(None);
         assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1]);
+        // A car picked is drawn beside them once it has come, the next in its place: the
+        // first's part goes. One that can't be read leaves the last.
+        let taken = |s: &mut Streaming| {
+            s.take_car()
+                .map(|c| c.map(|(key, c)| (key, c.fitted.name().to_string())))
+        };
+        s.car(wanted("car_a"));
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, CAR | 1]);
+        assert_eq!(taken(&mut s), Some(Ok((CAR | 1, "car_a".into()))));
+        s.car(wanted("car_b"));
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, CAR | 2]);
+        assert_eq!(taken(&mut s), Some(Ok((CAR | 2, "car_b".into()))));
+        s.car(wanted("broken"));
+        assert_eq!(drawn_at(&mut s, &mut r, 200.0), [0, 1, CAR | 2]);
+        assert_eq!(taken(&mut s), Some(Err("torn".into())));
+        assert_eq!(taken(&mut s), None);
         s.tick([1800.0, 200.0], [0.0; 2]);
         assert!(s.reading());
         drop(r);
@@ -1193,6 +1422,23 @@ mod tests {
         s.race(None);
         assert!(settled(&mut s, [700.0, 200.0], [0.0; 2]).is_none());
         assert_eq!(s.props_held(), (s.held.len(), 0));
+    }
+
+    /// Without a renderer a car asked for is given once read, the zones going on meanwhile;
+    /// the last asked for before it was asked of the thread is the one read.
+    #[test]
+    fn a_car_asked_for_comes_once_read() {
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
+        s.car(wanted("car_a"));
+        s.car(wanted("car_b"));
+        settled(&mut s, [200.0, 200.0], [0.0; 2]);
+        let came = s.take_car().unwrap().unwrap();
+        assert_eq!((came.0, came.1.fitted.name()), (CAR | 2, "car_b"));
+        assert!(s.take_car().is_none());
+        s.car(wanted("broken"));
+        settled(&mut s, [200.0, 200.0], [0.0; 2]);
+        assert_eq!(s.take_car().unwrap().err(), Some("torn".into()));
     }
 
     /// Past [`MOST`] zones the farthest goes for one much nearer, and for no other.
