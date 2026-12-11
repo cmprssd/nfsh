@@ -894,6 +894,7 @@ fn asphalt_shows_its_damaged_layer_where_the_mask_is_dark() {
         layers: [2, 3, 4, 5, 0, 0].map(|t| (t > 0).then_some([t; 16])),
         normal_map: None,
         shading: asphalt,
+        painted: false,
     };
     // A white clean layer, a black damaged one, a full height, no noise; the mask's
     // red is `mask`.
@@ -1420,6 +1421,7 @@ fn asphalt_over_ground(shoulder: [u8; 8], mask: [u8; 8], normal: [u8; 4], framed
         layers: [2, 3, 4, 5, 6, 7].map(|t| Some([t; 16])),
         normal_map: None,
         shading: asphalt,
+        painted: false,
     };
     let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
     let ground = frostbite::terrain::Ground {

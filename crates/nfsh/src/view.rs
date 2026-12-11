@@ -50,6 +50,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use crate::drive::{self, Driving, Input};
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
+use crate::fleet::Fleet;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::path::{Path as CameraPath, Stats};
@@ -1065,7 +1066,12 @@ pub fn run(o: &Options) -> Result<String, String> {
         d.orbit = o.orbit;
         // A free drive in a window may go anywhere; a race's road is loaded whole.
         let streams = streamer.is_some() && o.shot.is_none() && path.is_none();
-        d.add_parked(&store, &mut scene, streams);
+        let mut fleet = Fleet::read(&store)
+            .inspect_err(|e| eprintln!("  street cars: none ({e})"))
+            .ok();
+        if let Some(fleet) = &mut fleet {
+            d.add_parked(fleet, &mut scene, streams);
+        }
         if o.burst {
             d.car.burst_tyre(0);
             d.car.burst_tyre(2);
@@ -1097,7 +1103,11 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         // After the rivals and the cop: it joins clear of them.
         match roads {
-            Some(Ok(Ok(roads))) => d.add_traffic(&store, &mut scene, roads),
+            Some(Ok(Ok(roads))) => {
+                if let Some(mut fleet) = fleet {
+                    d.add_traffic(&mut fleet, &mut scene, roads);
+                }
+            }
             Some(Ok(Err(e))) => eprintln!("  traffic: none ({e})"),
             Some(Err(_)) | None => eprintln!("  traffic: none (no roads)"),
         }
@@ -2782,7 +2792,9 @@ mod tests {
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         assert_eq!(home.len(), 7, "{home:?}");
         let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
-        d.add_traffic(&store, &mut scene, roads.clone());
+        let mut fleet = Fleet::read(&store).unwrap();
+        d.add_traffic(&mut fleet, &mut scene, roads.clone());
+        drop(fleet);
         d.stream(&store, streamer, &home, detail);
         let (mut under, mut longest, mut around) = (0, Duration::ZERO, 0);
         const STEPS: usize = 20;
@@ -2860,7 +2872,7 @@ mod tests {
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let car = (car, car);
         let mut d = Driving::on(&store, &mut scene, car, surface, start, 90.0).unwrap();
-        d.add_parked(&store, &mut scene, true);
+        d.add_parked(&mut Fleet::read(&store).unwrap(), &mut scene, true);
         d.stream(&store, streamer.clone(), &home, detail);
         let mut r = drawn(&scene);
         (d.streaming.as_mut().unwrap())

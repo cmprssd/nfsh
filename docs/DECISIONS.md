@@ -5360,3 +5360,41 @@ Cost, five runs with the pool and one without, not on the idle queue:
 
 **Not done**: cars of one model sharing their meshes; their dirt. **Not driven live**: no
 window is opened unattended.
+
+## 2026-12-11: Cars of one model share their meshes (decided by Claude, pending review)
+
+0.166.0. Parked and traffic cars are Heat's same ten models, and each car had its own copy of
+its model's vertices and indices.
+
+- **One `Fleet` places both**: the first car of a model is read as before; each one after is
+  that car placed again (`scene::place_again`), its own instances and draws over the same
+  vertices and indices. So the pools, how cars are moved and how they are culled stay as they
+  were.
+- **The paint stays each car's own**: a draw knows whether its colour is a car's paint
+  (`Draw::painted`), and the car placed again takes its own there. Nothing else about cars of
+  one model differs: their livery, windows and paint type are the model's.
+- **The player's, rivals' and cops' cars aren't shared**: they are other models, some with
+  liveries.
+- **Moving the cars** no longer searches the whole list of moved instances for each one.
+
+On the HD 630, the old build against the new, one run each, not on the idle queue:
+
+| | 0.165.0 | 0.166.0 |
+|---|---|---|
+| in no zone, zone 495 (24 traffic cars, the player's) | 123.8 MiB | 67.5 MiB |
+| zone 496 (10 parked cars too) | 171.3 MiB | 67.5 MiB |
+| parked and traffic cars placed, zone 495 | 1.07 s | 0.45 s |
+| zone 496 | 1.40 s | 0.47 s |
+| the whole shot, zone 495 / 496 | 20.9 / 20.4 s | 20.5 / 20.1 s |
+
+The new times leave out opening the mesh and shader tables, now once for both and before
+either is timed, so the whole shot is the fairer measure of the load; one run of it is
+within what runs differ by. The 67.5 MiB no longer grows with the number of cars, so a bigger
+pool would cost next to nothing in meshes.
+
+**The same pictures**: zones 495 and 496 with `--drive` are the same files as 0.165.0's, but
+face no other car. So a car was also put by the parked ones of zone 496, in builds of both
+whose camera follows it: the same file again, with a red and a blue BMW E46, one model, and a
+truck in view. The streamed drive test passes, moving the cars in 0.14 ms at most (0.13 to 0.35
+before). Unit test: a car placed again adds no vertices, takes its own paint and leaves its
+trim's colour. **Not compared**: traffic close up; it is placed by the same code.

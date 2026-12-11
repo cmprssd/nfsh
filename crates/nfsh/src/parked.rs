@@ -4,14 +4,11 @@
 //! reaches (`docs/DECISIONS.md`, "Parked cars", "Parked cars are shoved", "Parked cars come
 //! and go").
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use frostbite::carshaders;
 use frostbite::level::Transform;
-use frostbite::mesh::Meshes;
 use frostbite::parked::{self, Spot};
-use frostbite::store::Store;
 use frostbite::vehicle;
 use nfsh_render::cull::Bounds;
 use nfsh_render::scene::{Instance, Scene};
@@ -19,6 +16,7 @@ use nfsh_render::scene::{Instance, Scene};
 use crate::drive::{
     Body, Car, Driving, Input, Meeting, PARKED_DEPTH, STOPPED, Surface, TICK, drawn,
 };
+use crate::fleet::Fleet;
 use crate::traffic::{self, TURNS, UNNOTICED, View};
 
 /// How far from the start, metres, the parked cars are placed.
@@ -193,48 +191,20 @@ impl Parked {
     /// drawn is left out (said on stderr). A drive that `streams` the world gets [`POOL`]
     /// cars at least, for the spots it reaches ([`Parked::follow`]).
     pub fn place(
-        store: &Store,
+        fleet: &mut Fleet,
         scene: &mut Scene,
         surface: &Arc<Surface>,
         start: [f32; 3],
         streams: bool,
     ) -> Result<Self, String> {
         let started = std::time::Instant::now();
-        let mut all = parked::spots(store).map_err(|e| e.to_string())?;
+        let mut all = parked::spots(fleet.store).map_err(|e| e.to_string())?;
         let gap = |s: &Spot| crate::pursuit::distance(s.transform.trans, start);
         all.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
         let spots = near(&all, start);
-        let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
-        let mut shaders = carshaders::Shaders::read(store)
-            .inspect_err(|e| eprintln!("  parked cars: no car shaders ({e})"))
-            .ok();
-        let mut models: HashMap<&str, Option<(vehicle::Car, Vec<parked::Paint>)>> = HashMap::new();
         // A `name` painted by `id` on the spot `k` at `at`, or waiting out of sight there.
         let mut add = |scene: &mut Scene, name, id: &[u8; 16], k, at: &Transform| {
-            let model = models.entry(name).or_insert_with(|| {
-                let car = vehicle::read(store, name)
-                    .inspect_err(|e| eprintln!("  parked cars: {name} not drawn ({e})"))
-                    .ok()?;
-                let palette = parked::palette(store, name).unwrap_or_else(|e| {
-                    eprintln!("  parked cars: {name} keeps its own paint ({e})");
-                    Vec::new()
-                });
-                Some((car, palette))
-            });
-            let (car, palette) = model.as_ref()?;
-            let mut car = car.clone();
-            car.paint = parked::paint_of(id, palette).or(car.paint);
-            let d = Driving::placed_with(
-                &mut meshes,
-                shaders.as_mut(),
-                scene,
-                &car,
-                surface.clone(),
-                at.trans,
-                heading(at),
-            )
-            .inspect_err(|e| eprintln!("  parked cars: {name} not drawn ({e})"))
-            .ok()?;
+            let d = fleet.add(scene, name, id, surface, at.trans, heading(at))?;
             let standing = Standing::new(d, name, k, surface);
             // Drawn as it stands from the first frame: it is moved only once shoved or
             // parked elsewhere.
@@ -245,7 +215,7 @@ impl Parked {
             }
             Some(standing)
         };
-        let mut cars = Vec::new();
+        let mut cars: Vec<Standing> = Vec::new();
         for (k, s) in spots.iter().enumerate() {
             let [x, y, z] = s.transform.trans;
             // A spot over no ground loaded (past the zones) is left empty.
@@ -265,11 +235,12 @@ impl Parked {
                 cars.extend(add(scene, name, &id, None, &waiting));
             }
         }
-        let kinds = models.values().filter(|m| m.is_some()).count();
+        let kinds: HashSet<_> = cars.iter().map(|s| s.name).collect();
         eprintln!(
-            "  parked cars: {parked} of {} spots within {PLACED_WITHIN:.0} m, {} waiting, {kinds} models, placed in {:.2} s",
+            "  parked cars: {parked} of {} spots within {PLACED_WITHIN:.0} m, {} waiting, {} models, placed in {:.2} s",
             spots.len(),
             cars.len() - parked,
+            kinds.len(),
             started.elapsed().as_secs_f64()
         );
         Ok(Self {

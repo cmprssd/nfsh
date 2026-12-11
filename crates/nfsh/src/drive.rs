@@ -23,6 +23,7 @@ use nfsh_render::Camera;
 use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
 
+use crate::fleet::Fleet;
 use crate::pursuit::{self, Phase, Pursuit};
 use crate::radio::{self, Call};
 use crate::sirens::SirenCue;
@@ -678,9 +679,9 @@ impl Driving {
     /// Places Heat's parked cars near the driven car's start ([`crate::parked::Parked`]);
     /// with none read, the streets stay empty (said on stderr). In a drive that `streams` the
     /// world they come and go with the player.
-    pub fn add_parked(&mut self, store: &Store, scene: &mut Scene, streams: bool) {
+    pub fn add_parked(&mut self, fleet: &mut Fleet, scene: &mut Scene, streams: bool) {
         let at = self.car.position;
-        match crate::parked::Parked::place(store, scene, &self.surface, at, streams) {
+        match crate::parked::Parked::place(fleet, scene, &self.surface, at, streams) {
             Ok(p) => self.parked = Some(p),
             Err(e) => eprintln!("  parked cars: none ({e})"),
         }
@@ -689,13 +690,13 @@ impl Driving {
     /// Places Heat's traffic on `roads` near the driven car's start, clear of the rivals and
     /// cops already placed ([`crate::traffic::Traffic`]); with none placed, the roads stay empty (said on
     /// stderr).
-    pub fn add_traffic(&mut self, store: &Store, scene: &mut Scene, roads: Roads) {
+    pub fn add_traffic(&mut self, fleet: &mut Fleet, scene: &mut Scene, roads: Roads) {
         let player = (&self.car, &self.body);
         let cops = (self.cops.iter()).flat_map(|c| c.cars[..c.chasing].iter().map(|(_, d)| d));
         let free: Vec<_> = (self.rivals.iter().map(|r| &r.d).chain(cops))
             .map(|d| (&d.car, &d.body))
             .collect();
-        match crate::traffic::Traffic::place(store, scene, roads, &self.surface, player, &free) {
+        match crate::traffic::Traffic::place(fleet, scene, roads, &self.surface, player, &free) {
             Ok(t) => self.traffic = Some(t),
             Err(e) => eprintln!("  traffic: none ({e})"),
         }
@@ -965,119 +966,46 @@ impl Driving {
     /// already and through `meshes` and `shaders` read once for many cars.
     pub(crate) fn placed_with(
         meshes: &mut Meshes,
-        mut shaders: Option<&mut carshaders::Shaders>,
+        shaders: Option<&mut carshaders::Shaders>,
         scene: &mut Scene,
         car: &vehicle::Car,
         surface: Arc<Surface>,
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let mut car = car.clone();
-        let mut painted = dressed(meshes, &car.mesh, shaders.as_deref_mut(), &car)
-            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
-        let baked = baked_wheels(&mut painted, &mut car);
-        let mut state = Car::new(grounded(&surface, start), heading);
-        state.flat = flats(&car.wheels);
-        let h = car.handling;
-        let ride = car.ride_height();
-        let world = drawn(&state, ride);
-        let spin = vec![0.0; car.wheels.len()];
-        let mut pieces = Vec::new();
-        let mut put = |name: &str,
-                       model: scene::Model,
-                       transform: &Transform,
-                       part: Option<usize>|
-         -> Result<(), String> {
-            // A light bar's bulbs are placed apart, once per phase: the sections
-            // whose vertex colours say which colour each bulb takes (not the
-            // unnamed ones, positions alone, that share their material).
-            let switches = model.switches;
-            let (bulbs, rest): (Vec<_>, Vec<_>) = (model.sections.into_iter()).partition(|s| {
-                matches!(s.shading, Shading::CopLight(_)) && s.geometry.colours.is_some()
-            });
-            let mut models = Vec::new();
-            if !rest.is_empty() || bulbs.is_empty() {
-                models.push((
-                    None,
-                    scene::Model {
-                        sections: rest,
-                        switches,
-                    },
-                ));
-            }
-            if !bulbs.is_empty() {
-                for b in Bar::ALL {
-                    let mut sections = bulbs.clone();
-                    for s in &mut sections {
-                        if let Shading::CopLight(c) = &mut s.shading {
-                            c.lights = b.lights();
-                        }
-                    }
-                    models.push((Some(b), scene::Model { sections, switches }));
-                }
-            }
-            for (bar, model) in models {
-                let instance = scene::place(scene, name, model, transform)
-                    .ok_or_else(|| format!("{name}: no triangles"))?;
-                let local = cull::local_bounds(scene, instance).ok_or("no box")?;
-                pieces.push(Piece {
-                    instance,
-                    local,
-                    part,
-                    bar,
-                });
-            }
-            Ok(())
-        };
-        put(&car.mesh.name, painted, &world, None)?;
-        for (k, p) in car.parts.iter().enumerate() {
-            let t = place_part(p, &car.wheels, 0.0, &spin).then(&world);
-            // A part that can't be drawn is left off, not the car.
-            let drawn = dressed(meshes, &p.mesh, shaders.as_deref_mut(), &car)
-                .map_err(|e| format!("{}: {e}", p.mesh.name))
-                .and_then(|model| put(&p.mesh.name, model, &t, Some(k)));
-            if let Err(e) = drawn {
-                eprintln!("  car part left off: {e}");
-            }
-        }
-        for (p, model) in baked {
-            let t = place_part(&p, &car.wheels, 0.0, &spin).then(&world);
-            put(&p.mesh.name, model, &t, Some(car.parts.len()))?;
-            car.parts.push(p);
-        }
-        // The body and its parts, wheels and all, as fitted: what hits a wall.
-        let mut reach = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-        for piece in &pieces {
-            let t = match piece.part.and_then(|k| car.parts.get(k)) {
-                Some(p) => place_part(p, &car.wheels, 0.0, &spin),
-                None => Transform::IDENTITY,
-            };
-            for corner in 0..8 {
-                let v = [0, 1, 2].map(|k| piece.local[(corner >> k) & 1][k]);
-                let mut w = [0, 1, 2]
-                    .map(|k| t.right[k] * v[0] + t.up[k] * v[1] + t.forward[k] * v[2] + t.trans[k]);
-                // From the mesh's space to the car's, +x its right.
-                w[0] = -w[0];
-                for k in 0..3 {
-                    reach[0][k] = reach[0][k].min(w[k]);
-                    reach[1][k] = reach[1][k].max(w[k]);
-                }
-            }
-        }
-        let body = Body::of(reach, ride);
-        let d = Self {
-            name: car.name.clone(),
-            car: state,
-            handling: h,
-            surface,
-            streaming: None,
-            parts: car.parts,
-            wheels: car.wheels,
-            spin,
+        let fitted = Fitted::new(meshes, shaders, scene, car)?;
+        Ok(Self::standing(scene, fitted, surface, start, heading))
+    }
+
+    /// The car `fitted` standing at `start` on `surface`, its instances moved there.
+    pub(crate) fn standing(
+        scene: &mut Scene,
+        fitted: Fitted,
+        surface: Arc<Surface>,
+        start: [f32; 3],
+        heading: f32,
+    ) -> Self {
+        let Fitted {
+            car,
             ride,
             body,
             pieces,
-            world,
+        } = fitted;
+        let mut state = Car::new(grounded(&surface, start), heading);
+        state.flat = flats(&car.wheels);
+        let d = Self {
+            name: car.name,
+            car: state,
+            handling: car.handling,
+            surface,
+            streaming: None,
+            parts: car.parts,
+            spin: vec![0.0; car.wheels.len()],
+            wheels: car.wheels,
+            ride,
+            body,
+            pieces,
+            world: drawn(&state, ride),
             orbit: 0.0,
             lag: 0.0,
             lights: None,
@@ -1098,7 +1026,7 @@ impl Driving {
                 *at = instance;
             }
         }
-        Ok(d)
+        d
     }
 
     /// Puts the car at `start` (on the surface as [`Driving::new`] places it), facing
@@ -1779,6 +1707,132 @@ impl Cops {
             out.extend(h.instances());
         }
         out
+    }
+}
+
+/// A car put together in the scene, not yet standing anywhere ([`Driving::standing`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Fitted {
+    /// The car, its baked wheels among its parts ([`baked_wheels`]).
+    car: vehicle::Car,
+    ride: f32,
+    body: Body,
+    pieces: Vec<Piece>,
+}
+
+impl Fitted {
+    /// Reads `car`'s meshes and adds them to `scene`, as [`Driving::placed_with`] does.
+    pub(crate) fn new(
+        meshes: &mut Meshes,
+        mut shaders: Option<&mut carshaders::Shaders>,
+        scene: &mut Scene,
+        car: &vehicle::Car,
+    ) -> Result<Self, String> {
+        let mut car = car.clone();
+        let mut painted = dressed(meshes, &car.mesh, shaders.as_deref_mut(), &car)
+            .map_err(|e| format!("{}: {e}", car.mesh.name))?;
+        let baked = baked_wheels(&mut painted, &mut car);
+        let ride = car.ride_height();
+        let spin = vec![0.0; car.wheels.len()];
+        let mut pieces = Vec::new();
+        let mut put = |name: &str,
+                       model: scene::Model,
+                       transform: &Transform,
+                       part: Option<usize>|
+         -> Result<(), String> {
+            // A light bar's bulbs are placed apart, once per phase: the sections
+            // whose vertex colours say which colour each bulb takes (not the
+            // unnamed ones, positions alone, that share their material).
+            let switches = model.switches;
+            let (bulbs, rest): (Vec<_>, Vec<_>) = (model.sections.into_iter()).partition(|s| {
+                matches!(s.shading, Shading::CopLight(_)) && s.geometry.colours.is_some()
+            });
+            let mut models = Vec::new();
+            if !rest.is_empty() || bulbs.is_empty() {
+                models.push((
+                    None,
+                    scene::Model {
+                        sections: rest,
+                        switches,
+                    },
+                ));
+            }
+            if !bulbs.is_empty() {
+                for b in Bar::ALL {
+                    let mut sections = bulbs.clone();
+                    for s in &mut sections {
+                        if let Shading::CopLight(c) = &mut s.shading {
+                            c.lights = b.lights();
+                        }
+                    }
+                    models.push((Some(b), scene::Model { sections, switches }));
+                }
+            }
+            for (bar, model) in models {
+                let instance = scene::place(scene, name, model, transform)
+                    .ok_or_else(|| format!("{name}: no triangles"))?;
+                let local = cull::local_bounds(scene, instance).ok_or("no box")?;
+                pieces.push(Piece {
+                    instance,
+                    local,
+                    part,
+                    bar,
+                });
+            }
+            Ok(())
+        };
+        put(&car.mesh.name, painted, &Transform::IDENTITY, None)?;
+        for (k, p) in car.parts.iter().enumerate() {
+            let t = place_part(p, &car.wheels, 0.0, &spin);
+            // A part that can't be drawn is left off, not the car.
+            let drawn = dressed(meshes, &p.mesh, shaders.as_deref_mut(), &car)
+                .map_err(|e| format!("{}: {e}", p.mesh.name))
+                .and_then(|model| put(&p.mesh.name, model, &t, Some(k)));
+            if let Err(e) = drawn {
+                eprintln!("  car part left off: {e}");
+            }
+        }
+        for (p, model) in baked {
+            let t = place_part(&p, &car.wheels, 0.0, &spin);
+            put(&p.mesh.name, model, &t, Some(car.parts.len()))?;
+            car.parts.push(p);
+        }
+        // The body and its parts, wheels and all, as fitted: what hits a wall.
+        let mut reach = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        for piece in &pieces {
+            let t = match piece.part.and_then(|k| car.parts.get(k)) {
+                Some(p) => place_part(p, &car.wheels, 0.0, &spin),
+                None => Transform::IDENTITY,
+            };
+            for corner in 0..8 {
+                let v = [0, 1, 2].map(|k| piece.local[(corner >> k) & 1][k]);
+                let mut w = [0, 1, 2]
+                    .map(|k| t.right[k] * v[0] + t.up[k] * v[1] + t.forward[k] * v[2] + t.trans[k]);
+                // From the mesh's space to the car's, +x its right.
+                w[0] = -w[0];
+                for k in 0..3 {
+                    reach[0][k] = reach[0][k].min(w[k]);
+                    reach[1][k] = reach[1][k].max(w[k]);
+                }
+            }
+        }
+        Ok(Self {
+            ride,
+            body: Body::of(reach, ride),
+            car,
+            pieces,
+        })
+    }
+
+    /// Another such car in `scene`, in `paint`, drawn from the same meshes
+    /// ([`scene::place_again`]); `None` when the scene doesn't have this one.
+    pub(crate) fn again(&self, scene: &mut Scene, paint: Option<[f32; 3]>) -> Option<Self> {
+        let mut new = self.clone();
+        new.car.paint = paint;
+        for piece in &mut new.pieces {
+            piece.instance = scene::place_again(scene, piece.instance, paint)?;
+        }
+        Some(new)
     }
 }
 
@@ -3697,6 +3751,7 @@ pub(crate) mod tests {
             layers: [None; 6],
             normal_map: None,
             shading: Shading::Ground,
+            painted: false,
         });
         s
     }
@@ -3913,6 +3968,7 @@ pub(crate) mod tests {
                 layers: [None; 6],
                 normal_map: None,
                 shading: *shading,
+                painted: false,
             });
             s.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
         }
@@ -3956,6 +4012,7 @@ pub(crate) mod tests {
             layers: [None; 6],
             normal_map: None,
             shading,
+            painted: false,
         });
         scene.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
         i

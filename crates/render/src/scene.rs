@@ -33,6 +33,8 @@ pub struct Draw {
     /// The normal map, likewise; `None` draws the mesh's own normals.
     pub normal_map: Option<u32>,
     pub shading: Shading,
+    /// Whether the shading's colour is a car's paint ([`place_again`]).
+    pub painted: bool,
 }
 
 /// How a draw's colour comes from its texture (see `docs/DECISIONS.md`, "Road
@@ -291,6 +293,8 @@ pub struct Section {
     /// asphalt's are among its layers.
     pub normal_map: Option<[u8; 16]>,
     pub shading: Shading,
+    /// Whether the shading's colour is a car's paint ([`place_again`]).
+    pub painted: bool,
 }
 
 /// The texture parameters that hold a material's colour, in the order they are
@@ -436,7 +440,7 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
     };
     let coloured = |names: &[&str]| vector(names).and_then(solid);
     let by = |param: &str| m.texture(param).map(CarLook::colour);
-    if name.contains("carpaint") {
+    if car_paint(name) {
         let paint = vector(&["Ext_Carpaint_Diffuse"])?;
         let swatches = match (m.texture(CAR_TRIM_SWATCHES), m.vector("SwatchNum")) {
             (Some(_), Some([n, ..])) if n >= 1.0 => n,
@@ -712,6 +716,7 @@ impl Model {
                     layers: s.layers,
                     normal_map: s.normal_map,
                     shading: s.shading,
+                    painted: s.painted,
                 });
             }
         }
@@ -1073,6 +1078,7 @@ fn add_model(
             layers,
             normal_map,
             shading,
+            painted: s.painted,
         });
     }
     if scene.draws.len() == first_draw {
@@ -1160,6 +1166,9 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
     const NEW: u32 = u32::MAX;
     let mut placed: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut vertices: HashMap<i32, (i32, Vec<u32>)> = HashMap::new();
+    // Cars of one model share their indices too ([`place_again`]): where those of a draw
+    // start here, by their start, how many they are and their vertices' offset.
+    let mut taken_indices: HashMap<(u32, u32, i32), u32> = HashMap::new();
     for d in &scene.draws {
         let run = d.first_instance..d.first_instance.saturating_add(d.instance_count);
         let (first_instance, instance_count) = match zone {
@@ -1179,6 +1188,20 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
                 (first as u32, (part.instances.len() - first) as u32)
             }),
         };
+        let key = (d.first_index, d.index_count, d.vertex_offset);
+        if let (Some(&first_index), Some(&(vertex_offset, _))) =
+            (taken_indices.get(&key), vertices.get(&d.vertex_offset))
+            && instance_count > 0
+        {
+            part.draws.push(Draw {
+                first_index,
+                vertex_offset,
+                first_instance,
+                instance_count,
+                ..*d
+            });
+            continue;
+        }
         let indices = (d.first_index as usize..).zip(0..d.index_count);
         let Some(indices) = (instance_count > 0)
             .then(|| indices.map(|(i, _)| scene.indices.get(i).copied()))
@@ -1217,6 +1240,7 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
             }
             part.indices.push(*index);
         }
+        taken_indices.insert(key, first_index);
         part.draws.push(Draw {
             first_index,
             vertex_offset: *vertex_offset,
@@ -1325,6 +1349,38 @@ pub fn place(scene: &mut Scene, name: &str, model: Model, transform: &Transform)
         .then(|| scene.instances.len() - 1)
 }
 
+/// Places what instance `like` of `scene` draws ([`place`]) once more, where it stands,
+/// in `paint` where it is painted (its own with none): the two share their vertices and
+/// indices. Returns the new instance's index, or `None` when nothing draws `like`.
+pub fn place_again(scene: &mut Scene, like: usize, paint: Option<[f32; 3]>) -> Option<usize> {
+    let instance = *scene.instances.get(like)?;
+    let i = scene.instances.len();
+    let runs = |d: &&Draw| {
+        let first = d.first_instance as usize;
+        (first..first + d.instance_count as usize).contains(&like)
+    };
+    let mut draws: Vec<Draw> = scene.draws.iter().filter(runs).copied().collect();
+    if draws.is_empty() {
+        return None;
+    }
+    for d in &mut draws {
+        (d.first_instance, d.instance_count) = (i as u32, 1);
+        if let (true, Some(new)) = (d.painted, paint)
+            && let Shading::Solid { colour } | Shading::Livery { paint: colour, .. } =
+                &mut d.shading
+        {
+            *colour = new;
+        }
+    }
+    scene.draws.append(&mut draws);
+    scene.instances.push(instance);
+    let lods = scene.lods.get(like).copied().unwrap_or(Lods::ONE);
+    scene.lods.resize(i + 1, lods);
+    let driven = scene.driven.get(like).copied().unwrap_or(false);
+    scene.driven.resize(i + 1, driven);
+    Some(i)
+}
+
 /// The side of the ground's blocks, in metres: each is one draw, culled on its own.
 pub const GROUND_BLOCK: f32 = 128.0;
 
@@ -1398,6 +1454,7 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
             layers: [None; 6],
             normal_map: None,
             shading: Shading::Ground,
+            painted: false,
         });
         scene.instances.push(instance(&Transform::IDENTITY));
         scene.lods.push(Lods::ONE);
@@ -1546,6 +1603,7 @@ fn lod_sections(
                     .map(|(t, s)| (Some(t), s))
             });
             let second = car.is_some_and(|c| c.second);
+            let painted = car.is_some() && car_paint(shader);
 
             let (layers, normal_map) = section_maps(look.map(|l| l.1), material, noise);
             Some(lod.section(s, data).map(|mut geometry| {
@@ -1565,10 +1623,17 @@ fn lod_sections(
                     layers,
                     normal_map,
                     shading: look.map(|l| l.1).unwrap_or_default(),
+                    painted,
                 }
             }))
         })
         .collect()
+}
+
+/// Whether `shader` draws a car's paint.
+fn car_paint(shader: &str) -> bool {
+    let name = shader.rsplit('/').next().unwrap_or(shader);
+    name.to_ascii_lowercase().contains("carpaint")
 }
 
 /// The other textures a section of `shading` and `material` draws with, beside its
@@ -2097,6 +2162,7 @@ mod tests {
             layers: [None; 6],
             normal_map: None,
             shading: Shading::Colour,
+            painted: false,
         }
     }
 
@@ -2185,6 +2251,56 @@ mod tests {
         assert!(part(&scene, Some(5)).draws.is_empty());
         scene.positions.truncate(1);
         assert!(part(&scene, Some(4)).draws.is_empty());
+    }
+
+    /// A second car draws the first's vertices and indices, in its own paint where it is
+    /// painted, and so does the cars' part.
+    #[test]
+    fn a_car_placed_again_shares_the_firsts_meshes_in_its_own_paint() {
+        let (red, blue, trim) = ([0.8, 0.1, 0.1], [0.1, 0.1, 0.9], [0.8, 0.1, 0.1]);
+        let solid = |colour, painted| Section {
+            shading: Shading::Solid { colour },
+            painted,
+            ..triangle()
+        };
+        let body = Model::whole(vec![solid(red, true), solid(trim, false)]);
+        let mut scene = Scene::default();
+        let at = Transform::IDENTITY;
+        assert_eq!(place_again(&mut scene, 0, None), None, "nothing to share");
+        let first = place(&mut scene, "car", body, &at).unwrap();
+        let wheel = place(&mut scene, "wheel", Model::whole(vec![triangle()]), &at).unwrap();
+        let (vertices, indices) = (scene.positions.clone(), scene.indices.clone());
+
+        let second = place_again(&mut scene, first, Some(blue)).unwrap();
+        let third = place_again(&mut scene, second, None).unwrap();
+        assert_eq!((first, wheel, second, third), (0, 1, 2, 3));
+        assert_eq!((&scene.positions, &scene.indices), (&vertices, &indices));
+        assert_eq!((scene.instances.len(), scene.lods.len()), (4, 4));
+        assert_eq!(scene.driven, [false; 4]);
+
+        let cars = part(&scene, None);
+        assert_eq!((cars.positions, cars.indices), (vertices, indices));
+        let drawn = |draws: &[Draw], i: usize| {
+            (draws.iter().filter(|d| d.first_instance as usize == i))
+                .map(|d| (d.first_index, d.vertex_offset, d.shading))
+                .collect::<Vec<_>>()
+        };
+        let solid = |colour| Shading::Solid { colour };
+        for draws in [&scene.draws, &cars.draws] {
+            assert_eq!(draws.len(), 7);
+            assert_eq!(
+                drawn(draws, first),
+                [(0, 0, solid(red)), (3, 3, solid(trim))]
+            );
+            for again in [second, third] {
+                assert_eq!(
+                    drawn(draws, again),
+                    [(0, 0, solid(blue)), (3, 3, solid(trim))]
+                );
+            }
+        }
+        let boxed = |i| crate::cull::local_bounds(&scene, i);
+        assert_eq!(boxed(second), boxed(first));
     }
 
     #[test]

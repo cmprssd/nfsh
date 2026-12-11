@@ -16,6 +16,7 @@ mod ebx;
 mod effects;
 mod engine;
 mod exhaust_fx;
+mod fleet;
 mod fly;
 mod garage;
 mod heli;
