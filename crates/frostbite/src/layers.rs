@@ -326,45 +326,36 @@ fn sampled(store: &Store, shaders: &[Shader], db: &ShaderDb) -> Result<Vec<Sampl
             .copied()
             .collect::<BTreeSet<_>>(),
     );
-    let mut code: HashMap<u32, Vec<dxbc::Instruction>> = HashMap::new();
+    // Two permutations share most programs: each is gone through once.
+    let mut read: HashMap<u32, Program> = HashMap::new();
     let mut out = Vec::with_capacity(shaders.len());
     for s in shaders {
         let mut by = Sampled::default();
         for p in db.permutations_of(name_hash(&s.name.to_lowercase())) {
-            if let Entry::Vacant(e) = code.entry(p.program) {
-                let name = shaderdb::program_name(&db.programs[p.program as usize]);
-                let at = programs
-                    .get(&name)
-                    .ok_or_else(|| Error(format!("{}: {name} not in the store", s.name)))?;
-                let read =
-                    dxbc::parse(&entries.read(*at)?).map_err(|e| Error(format!("{name}: {e}")))?;
-                e.insert(read);
-            }
+            let program = match read.entry(p.program) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    let name = shaderdb::program_name(&db.programs[p.program as usize]);
+                    let at = programs
+                        .get(&name)
+                        .ok_or_else(|| Error(format!("{}: {name} not in the store", s.name)))?;
+                    let code = dxbc::parse(&entries.read(*at)?)
+                        .map_err(|e| Error(format!("{name}: {e}")))?;
+                    e.insert(Program::of(&code))
+                }
+            };
             let block = &db.blocks[p.block as usize];
-            let program = &code[&p.program];
             for b in block {
-                by.scales
-                    .entry(b.texture)
-                    .or_default()
-                    .extend(dxbc::sample_scales(program, b.slot));
+                let scales = by.scales.entry(b.texture).or_default();
+                scales.extend(program.scales.get(&b.slot).into_iter().flatten());
             }
-            for register in 0..3 {
-                for c in 0..4 {
-                    let Some(u) = Use::of_target(register, c) else {
-                        continue;
-                    };
-                    for source in dxbc::output_sources(program, register, c) {
-                        let dxbc::Source::Texture { slot, channel } = source else {
-                            continue;
-                        };
-                        for b in block.iter().filter(|b| b.slot == slot) {
-                            let uses = by.uses.entry(b.texture).or_default();
-                            uses[channel as usize & 3].insert(u);
-                        }
-                    }
+            for &(slot, channel, u) in &program.uses {
+                for b in block.iter().filter(|b| b.slot == slot) {
+                    let uses = by.uses.entry(b.texture).or_default();
+                    uses[channel as usize & 3].insert(u);
                 }
             }
-            for o in dxbc::overlays(program) {
+            for o in &program.overlays {
                 let (Some(blend), Some(Scale::Direct(scale))) =
                     (block.iter().find(|b| b.slot == o.slot), o.scale)
                 else {
@@ -386,6 +377,36 @@ fn sampled(store: &Store, shaders: &[Shader], db: &ShaderDb) -> Result<Vec<Sampl
         out.push(by);
     }
     Ok(out)
+}
+
+/// What a program does with the textures in its slots.
+struct Program {
+    /// The scales it samples each slot's at.
+    scales: HashMap<u32, Vec<Scale>>,
+    /// A slot, one of its channels and what that goes into.
+    uses: Vec<(u32, u8, Use)>,
+    overlays: Vec<dxbc::Overlay>,
+}
+
+impl Program {
+    fn of(code: &[dxbc::Instruction]) -> Self {
+        let slots = dxbc::read_slots(code).into_iter();
+        let mut uses = Vec::new();
+        for ((register, c), sources) in dxbc::outputs_sources(code) {
+            let Some(u) = Use::of_target(register, c) else {
+                continue;
+            };
+            uses.extend(sources.into_iter().filter_map(|s| match s {
+                dxbc::Source::Texture { slot, channel } => Some((slot, channel, u)),
+                dxbc::Source::Input { .. } => None,
+            }));
+        }
+        Self {
+            scales: slots.map(|s| (s, dxbc::sample_scales(code, s))).collect(),
+            uses,
+            overlays: dxbc::overlays(code),
+        }
+    }
 }
 
 #[cfg(test)]
