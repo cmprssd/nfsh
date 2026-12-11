@@ -77,20 +77,27 @@ pub const MOST_CELLS: usize = 512;
 /// more than this.
 pub const MOST_PER_CELL: usize = 32;
 
+/// The lights of `lights` that [`grid`] keeps, in its order.
+fn kept(lights: &[Light]) -> impl Iterator<Item = &Light> {
+    lights.iter().filter(|l| {
+        l.position.iter().all(|x| x.is_finite())
+            && l.radius.is_finite()
+            && l.radius > 0.0
+            && l.candela.is_finite()
+            && l.candela > 0.0
+            && l.colour.iter().any(|&c| c > 0.0)
+    })
+}
+
+/// The model each light [`grid`] keeps is part of ([`Light::model`]), in its order.
+pub fn models(lights: &[Light]) -> Vec<[f32; 3]> {
+    kept(lights).map(|l| l.model).collect()
+}
+
 /// The lights `lights` keeps (finite, lit, reaching somewhere) and the grid over them.
 /// With none, one dark light and a grid of no cells, as Vulkan has no empty buffers.
 pub fn grid(lights: &[Light]) -> (Vec<Lamp>, Vec<u32>) {
-    let kept: Vec<&Light> = lights
-        .iter()
-        .filter(|l| {
-            l.position.iter().all(|x| x.is_finite())
-                && l.radius.is_finite()
-                && l.radius > 0.0
-                && l.candela.is_finite()
-                && l.candela > 0.0
-                && l.colour.iter().any(|&c| c > 0.0)
-        })
-        .collect();
+    let kept: Vec<&Light> = kept(lights).collect();
     if kept.is_empty() {
         let mut g = vec![0u32; HEADER];
         g[2] = 1.0f32.to_bits();
@@ -146,8 +153,10 @@ pub fn grid(lights: &[Light]) -> (Vec<Lamp>, Vec<u32>) {
     (kept.iter().map(|l| Lamp::of(l)).collect(), g)
 }
 
-const DARK: Light = Light {
+/// A light that lights nothing.
+pub(crate) const DARK: Light = Light {
     position: [0.0; 3],
+    model: [0.0; 3],
     direction: [0.0, -1.0, 0.0],
     colour: [0.0; 3],
     candela: 0.0,

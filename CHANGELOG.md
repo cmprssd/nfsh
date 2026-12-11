@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.171.0] - 2026-12-11
+
+### Added
+
+- **What a car hits falls**: street lamps, trees, benches, fences and the like tip over when you,
+  a rival or a cop runs into them, and a lamp's light goes out. They stand again once you have been
+  far enough away for that part of the city to be dropped. They fall whole: Heat's broken pieces,
+  the crash's sound and its sparks aren't there yet. Hedges stay up, as in Heat.
+
 ## [0.170.1] - 2026-12-11
 
 ### Fixed

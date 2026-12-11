@@ -6,14 +6,14 @@
 //! the same physics ([`crate::pursuit`]), more of them as the heat climbs (Heat's
 //! escalation tables, [`frostbite::heat::Escalation`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use frostbite::carshaders;
 use frostbite::cop_radio;
 use frostbite::damage::{self, Blow, Graph};
 use frostbite::heat::Escalation;
-use frostbite::level::{Streamer, Transform};
+use frostbite::level::{Meets, Streamer, Transform};
 use frostbite::mesh::Meshes;
 use frostbite::powertrain::{LB_FT, MPH};
 use frostbite::roads::Roads;
@@ -24,6 +24,7 @@ use nfsh_render::cull::{self, Bounds};
 use nfsh_render::scene::{self, Instance, Scene, Shading};
 
 use crate::fleet::Fleet;
+use crate::props::{Fallen, Prop};
 use crate::pursuit::{self, Phase, Pursuit};
 use crate::radio::{self, Call};
 use crate::sirens::SirenCue;
@@ -201,6 +202,8 @@ pub struct Driving {
     pub parked: Option<crate::parked::Parked>,
     /// Heat's traffic on the roads near the start ([`Driving::add_traffic`]), as `parked`.
     pub traffic: Option<crate::traffic::Traffic>,
+    /// What its car, the cops and the rivals broke, where they fell.
+    pub fallen: Fallen,
     /// The races a free drive meets ([`Driving::add_events`]); none for any other car, or
     /// a drive started in a race.
     pub events: Option<Box<crate::events::Events>>,
@@ -718,6 +721,7 @@ impl Driving {
         if let Some(traffic) = &mut self.traffic {
             traffic.stand_on(&surface, self.car.position);
         }
+        self.fallen.keep(&surface);
         let left = std::mem::replace(&mut self.surface, surface);
         streaming.free(left);
     }
@@ -1009,6 +1013,7 @@ impl Driving {
             shake: None,
             parked: None,
             traffic: None,
+            fallen: Fallen::default(),
             events: None,
             voice: car.voice.unwrap_or(0),
         };
@@ -1065,6 +1070,13 @@ impl Driving {
             if !self.rivals.is_empty() {
                 self.tick_rivals();
             }
+            let cops = (self.cops.iter())
+                .flat_map(|c| c.cars[..c.chasing].iter().map(|(_, d)| (&d.car, &d.body)));
+            let rivals = self.rivals.iter().map(|r| (&r.d.car, &r.d.body));
+            let cars = std::iter::once((&self.car, &self.body))
+                .chain(cops)
+                .chain(rivals);
+            self.fallen.tick(&self.surface, cars);
             if let Some(shake) = &mut self.shake {
                 // Any of its wheels bursting shakes the camera (the prefab's four
                 // `OnBurstTire`s on its one input).
@@ -2333,7 +2345,7 @@ impl Car {
     }
 
     /// The car's velocity on the level (x, z) and its turn, rad/s about up.
-    fn motion(&self) -> ([f32; 2], f32) {
+    pub(crate) fn motion(&self) -> ([f32; 2], f32) {
         let (forward, right) = self.axes();
         let v = [0, 2].map(|k| forward[k] * self.speed + right[k] * self.slide);
         (v, self.yaw_rate.to_radians())
@@ -2583,7 +2595,7 @@ impl Meeting<'_> {
 }
 
 /// Where `car`'s box is in plan: its centre and its forward and right axes.
-fn plan(car: &Car, body: &Body) -> ([f32; 2], [f32; 2], [f32; 2]) {
+pub(crate) fn plan(car: &Car, body: &Body) -> ([f32; 2], [f32; 2], [f32; 2]) {
     let (forward, right) = car.axes();
     let (f, r) = ([forward[0], forward[2]], [right[0], right[2]]);
     let c = [
@@ -2789,7 +2801,7 @@ fn inside(p: [f32; 2], c: [f32; 2], f: [f32; 2], r: [f32; 2], half: [f32; 2], sl
 /// f) overlaps segment `seg`: the shortest way out, a unit direction, and how far,
 /// or `None` if they don't overlap. The way out is to the side of the segment the
 /// box's centre is on, so a car is never pushed through a wall it has hit.
-fn overlap(
+pub(crate) fn overlap(
     c: [f32; 2],
     f: [f32; 2],
     r: [f32; 2],
@@ -2898,6 +2910,12 @@ impl Surface {
         self.patches.iter().any(held)
     }
 
+    /// What breaks over the cells that the square from `lo` to `hi` (x, z) touches, some
+    /// more than once.
+    pub fn props_in(&self, lo: [f32; 2], hi: [f32; 2]) -> impl Iterator<Item = &Prop> {
+        self.patches.iter().flat_map(move |p| p.props_in(lo, hi))
+    }
+
     /// How many walls it holds.
     pub fn wall_count(&self) -> usize {
         self.patches.iter().map(|p| p.walls.len()).sum()
@@ -2928,6 +2946,9 @@ pub struct Patch {
     /// The near vertical triangles, what the car hits, and those by each cell.
     walls: Vec<[[f32; 3]; 3]>,
     wall_cells: Vec<Vec<u32>>,
+    /// What breaks when a car meets it, and those over each cell that has any.
+    props: Vec<Prop>,
+    prop_cells: HashMap<usize, Vec<u32>>,
 }
 
 impl Patch {
@@ -2950,7 +2971,7 @@ impl Patch {
 
     /// Whether it holds neither surfaces nor walls.
     pub fn is_empty(&self) -> bool {
-        self.triangles.is_empty() && self.walls.is_empty()
+        self.triangles.is_empty() && self.walls.is_empty() && self.props.is_empty()
     }
 
     /// A patch of `cols` by `rows` cells from `min`, with nothing in it.
@@ -2963,6 +2984,8 @@ impl Patch {
             cells: vec![Vec::new(); cols * rows],
             walls: Vec::new(),
             wall_cells: vec![Vec::new(); cols * rows],
+            props: Vec::new(),
+            prop_cells: HashMap::new(),
         }
     }
 
@@ -2977,6 +3000,9 @@ impl Patch {
                 b[0][0] <= max[0] && b[1][0] >= min[0] && b[0][2] <= max[1] && b[1][2] >= min[1]
             })
         };
+        for prop in crate::props::of(scene, near) {
+            s.add_prop(prop);
+        }
         // Roads, drivable plots and the ground first, then what stands on them, as far as the car
         // can reach of it: the rest is overhead (upper floors, roofs, signs).
         let mut ground = 0;
@@ -2987,7 +3013,7 @@ impl Patch {
                 }
                 let first = d.first_instance as usize;
                 for i in first..first + d.instance_count as usize {
-                    if scene.soft.get(i).copied().unwrap_or(false) {
+                    if scene.meets.get(i).is_some_and(|m| *m != Meets::Stops) {
                         continue;
                     }
                     // A drivable plot's deck is driven on whatever its shader.
@@ -3050,6 +3076,7 @@ impl Patch {
         // It is kept as it is now: not the room left to grow, up to as much again.
         s.triangles.shrink_to_fit();
         s.walls.shrink_to_fit();
+        s.props.shrink_to_fit();
         for cell in s.cells.iter_mut().chain(&mut s.wall_cells) {
             cell.shrink_to_fit();
         }
@@ -3092,19 +3119,43 @@ impl Patch {
         }
     }
 
-    /// The walls over the cells that the square from `lo` to `hi` (x, z) touches,
-    /// each once.
-    pub fn walls_in(&self, lo: [f32; 2], hi: [f32; 2]) -> Vec<&[[f32; 3]; 3]> {
+    /// Adds `prop` to the cells under its foot.
+    fn add_prop(&mut self, prop: Prop) {
+        let index = self.props.len() as u32;
+        let (lo, hi) = prop.square();
+        for cell in self.cells_in(lo, hi) {
+            self.prop_cells.entry(cell).or_default().push(index);
+        }
+        self.props.push(prop);
+    }
+
+    /// What breaks over the cells that the square from `lo` to `hi` (x, z) touches; one
+    /// over several cells, once for each.
+    pub fn props_in(&self, lo: [f32; 2], hi: [f32; 2]) -> impl Iterator<Item = &Prop> {
+        (self.cells_in(lo, hi))
+            .filter_map(|c| self.prop_cells.get(&c))
+            .flatten()
+            .map(|&i| &self.props[i as usize])
+    }
+
+    /// The cells that the square from `lo` to `hi` (x, z) touches.
+    fn cells_in(&self, lo: [f32; 2], hi: [f32; 2]) -> impl Iterator<Item = usize> + use<> {
         let side = [self.cols as f32, self.rows as f32];
         let cell = |v: f32, m: usize| ((v - self.min[m]) / CELL).floor().clamp(0.0, side[m] - 1.0);
         let outside = |m: usize| hi[m] < self.min[m] || lo[m] >= self.min[m] + side[m] * CELL;
-        if outside(0) || outside(1) || lo.iter().chain(&hi).any(|v| !v.is_finite()) {
-            return Vec::new();
-        }
+        let none = outside(0) || outside(1) || lo.iter().chain(&hi).any(|v| !v.is_finite());
         let (x0, x1) = (cell(lo[0], 0) as usize, cell(hi[0], 0) as usize);
         let (z0, z1) = (cell(lo[1], 1) as usize, cell(hi[1], 1) as usize);
-        let mut found: Vec<u32> = (z0..=z1)
-            .flat_map(|row| (x0..=x1).map(move |column| row * self.cols + column))
+        let cols = self.cols;
+        (z0..=z1)
+            .filter(move |_| !none)
+            .flat_map(move |row| (x0..=x1).map(move |column| row * cols + column))
+    }
+
+    /// The walls over the cells that the square from `lo` to `hi` (x, z) touches,
+    /// each once.
+    pub fn walls_in(&self, lo: [f32; 2], hi: [f32; 2]) -> Vec<&[[f32; 3]; 3]> {
+        let mut found: Vec<u32> = (self.cells_in(lo, hi))
             .flat_map(|c| self.wall_cells[c].iter().copied())
             .collect();
         found.sort_unstable();
@@ -3133,7 +3184,13 @@ impl Patch {
     pub fn bytes(&self) -> usize {
         let cells = self.cells.iter().chain(&self.wall_cells);
         let lists: usize = cells.map(|c| 24 + 4 * c.capacity()).sum();
-        36 * (self.triangles.capacity() + self.walls.capacity()) + lists
+        let by_prop: usize = (self.prop_cells.values())
+            .map(|c| 32 + 4 * c.capacity())
+            .sum();
+        36 * (self.triangles.capacity() + self.walls.capacity())
+            + lists
+            + self.props.capacity() * size_of::<Prop>()
+            + by_prop
     }
 
     /// The cell (`x`, `z`) is in; none off the patch.
@@ -3183,7 +3240,7 @@ fn road_or_ground(shading: &Shading) -> bool {
 /// gathered at, or its last if it has fewer (decided by Claude, pending review: at
 /// the first, zone 495's surroundings held 16 million triangles, gathered in 32 s;
 /// at this, 4 million in 2.4 s, the shapes of kerbs and barriers kept).
-const SOLID_LOD: u8 = 2;
+pub(crate) const SOLID_LOD: u8 = 2;
 
 /// How far above the road or ground under it a solid surface may start and still be
 /// gathered, in metres: above the car's roof on a kerb, with room to spare.
@@ -3191,7 +3248,7 @@ const HEADROOM: f32 = 2.0;
 
 /// Whether what is drawn so is solid, to drive on or hit: not leaves, far trees,
 /// decals or the car's own paint and glass.
-fn solid(shading: &Shading) -> bool {
+pub(crate) fn solid(shading: &Shading) -> bool {
     matches!(
         shading,
         Shading::Colour
@@ -3862,6 +3919,7 @@ pub(crate) mod tests {
             shake: None,
             parked: None,
             traffic: None,
+            fallen: Fallen::default(),
             events: None,
             voice: 0,
         }
@@ -4051,7 +4109,7 @@ pub(crate) mod tests {
             (s.wall_count(), s.height(0.0, 10.0, 5.0))
         };
         assert_eq!(found(&scene), (2, Some(1.0)));
-        scene.soft = vec![false, true, true];
+        scene.meets = vec![Meets::Stops, Meets::Through, Meets::Breaks];
         assert_eq!(found(&scene), (0, Some(0.0)));
     }
 
@@ -4594,6 +4652,7 @@ pub(crate) mod tests {
             shake: None,
             parked: None,
             traffic: None,
+            fallen: Fallen::default(),
             events: None,
             voice: 0,
         };

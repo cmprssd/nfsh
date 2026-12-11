@@ -1032,7 +1032,7 @@ mod tests {
             let mut p = frostbite::level::Placement {
                 mesh: 0,
                 transform: frostbite::level::Transform::IDENTITY,
-                soft: false,
+                meets: Default::default(),
             };
             p.transform.trans = [x, 0.0, 200.0];
             p

@@ -469,6 +469,7 @@ mod tests {
     fn its_searchlight_is_dark_parked_and_on_the_car_while_it_flies() {
         let beam = Light {
             position: [0.0, -1.0, 2.0],
+            model: [0.0; 3],
             direction: [0.0, 0.0, -1.0],
             colour: [1.0; 3],
             candela: 175_000.0,

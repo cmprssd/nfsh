@@ -70,7 +70,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `traffic.rs`: `view --drive`: a pool of traffic cars on Heat's lanes around the player (`Traffic`: `place`, `tick`, `stand_on` a streamed surface; `OnLane`: `pose`,
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
   their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into, the player, cops and rivals (`free`) included: `drive`, `meet`), held by `Driving::add_traffic`; sight is `drive.rs`'s `Surface::sees`.
-- `fleet.rs`: the streets' cars, parked and traffic, placed in the scene (`Fleet::add`): each model read once (`drive.rs`'s `Fitted`), its other cars sharing its meshes (`scene::place_again`) in their own paint.
+- `props.rs`: `view --drive`: what breaks (lamps, trees, benches, fences): each zone patch's `Prop`s (`of`: a mesh's foot)
+  and those the player, cops and rivals hit (`Fallen`: `tick`, `keep` until their zone goes, `draw` through `ZoneRenderer::fell`).
+- `fleet.rs`: the streets'' cars, parked and traffic, placed in the scene (`Fleet::add`): each model read once (`drive.rs`'s `Fitted`), its other cars sharing its meshes (`scene::place_again`) in their own paint.
 - `traffic/knocked.rs`: a traffic car hit off its lane (`Knocked`, `Vehicle::knock`): sliding to rest (`slide`), back to a lane (`way_back`, `drive_back`) or left standing.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
 - `heap.rs`: the heap told to give large frees back to the machine (`give_back`, glibc only), first thing in `main`.
@@ -125,7 +127,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
-  with the layer objects only the zone's connections name (`connected`); what a car goes through (`soft`); a
+  with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
   zone streamer (`Streamer`: `around`, the zones a route passes `along`).
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
