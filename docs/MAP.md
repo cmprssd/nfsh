@@ -125,7 +125,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
-  with the layer objects only the zone's connections name (`connected`); a
+  with the layer objects only the zone's connections name (`connected`); what a car goes through (`soft`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
   zone streamer (`Streamer`: `around`, the zones a route passes `along`).
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).

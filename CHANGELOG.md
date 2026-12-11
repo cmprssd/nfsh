@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.170.1] - 2026-12-11
+
+### Fixed
+
+- **Street lamps, trees, benches, fences and hedges no longer stop a car dead**: what breaks in
+  Heat is driven through. Rivals no longer get stuck on them, so races are raced: in
+  "INITIATION" no car is put back on its path any more, and its rivals finish within 7 seconds
+  of each other. What is driven through doesn't fall yet.
+
 ## [0.170.0] - 2026-12-11
 
 ### Added

@@ -82,7 +82,11 @@ fn draw_shares(squares: &[f32], look: Look, textures: Textures, shares: &[f32]) 
             .map(|&z| {
                 let mut transform = Transform::IDENTITY;
                 transform.trans = [0.0, 0.0, z];
-                Placement { mesh: 0, transform }
+                Placement {
+                    mesh: 0,
+                    transform,
+                    soft: false,
+                }
             })
             .collect(),
         ..Zone::default()

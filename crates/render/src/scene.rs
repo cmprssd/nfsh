@@ -643,6 +643,9 @@ pub struct Scene {
     /// One per instance: whether its mesh is driven on by its name ([`driven`]), so
     /// is a surface whatever its shader.
     pub driven: Vec<bool>,
+    /// One per instance: whether a car goes through it
+    /// ([`frostbite::level::Placement::soft`]).
+    pub soft: Vec<bool>,
     /// The zone each instance stands in, by any number the zones are told apart by;
     /// those past its end (the cars, placed last) are in none. Each zone is drawn from
     /// buffers of its own ([`part`]); empty, the scene is drawn whole.
@@ -922,6 +925,8 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
             continue;
         }
         scene.placed.extend_from_slice(&placed[m]);
+        let soft = placed[m].iter().map(|&i| zone.placements[i as usize].soft);
+        scene.soft.extend(soft);
         for t in transforms {
             for k in 0..3 {
                 min[k] = min[k].min(t.trans[k]);
@@ -1702,7 +1707,11 @@ mod tests {
     fn at(mesh: usize, x: f32) -> Placement {
         let mut transform = Transform::IDENTITY;
         transform.trans = [x, 0.0, 0.0];
-        Placement { mesh, transform }
+        Placement {
+            mesh,
+            transform,
+            soft: false,
+        }
     }
 
     #[test]
