@@ -2583,6 +2583,7 @@ mod tests {
         use frostbite::race::Race;
         let gate = frostbite::race::Gate {
             at: Transform::IDENTITY,
+            half_width: frostbite::race::HALF_WIDTH,
         };
         let race = Race {
             name: "r".into(),

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.168.1] - 2026-12-11
+
+### Fixed
+
+- **Every race can be finished**: checkpoints come in the order the event's own path takes
+  them. In two races out of three some came out of turn, and a few long sprints could not be
+  finished at all.
+- Circuits end their laps on the line by the grid, and rivals no longer turn back for the start
+  at the end of a lap.
+
 ## [0.168.0] - 2026-12-11
 
 ### Changed

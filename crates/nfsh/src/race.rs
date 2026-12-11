@@ -643,6 +643,7 @@ pub(crate) mod tests {
                 forward: [-1.0, 0.0, 0.0],
                 trans: [0.0, 0.0, z],
             },
+            half_width: frostbite::race::HALF_WIDTH,
         }
     }
 
@@ -851,6 +852,7 @@ pub(crate) mod tests {
                 forward: [dir[1], 0.0, -dir[0]],
                 trans: [x, 0.0, z],
             },
+            half_width: frostbite::race::HALF_WIDTH,
         }
     }
 

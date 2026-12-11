@@ -5472,3 +5472,30 @@ its start, and each program was gone through twice, once per permutation.
 - **A drive's whole load**, means of 4 runs after one not counted, files in the cache, on this PC:
   zone 495 in 13.1 s from 20.4, zone 496 in 12.3 s from 19.8. The scene is read in 1.8 to 1.9 s
   from 9.0 to 9.3. The pictures are the same in both zones.
+
+## 2026-12-11: The gates come in the order of the event's path (decided by Claude, pending review)
+
+Replaces "The order comes from the list, mended" for the 154 races with a path: driving Heat's
+path past the mended list's gates, only 51 passed them all in turn. `frostbite::route` now
+orders them by where the path crosses them (FORMATS "Races"); the 3 without a path
+(`dx_sprintrace_01_a2`, `_b2`, `_c2`) keep the list's order.
+
+- **A circuit's line is the gate nearest its grid**, not the list's last: 33 circuits agree, and
+  in the others the list's last is up to 1.5 km round the lap. Heat's own choice isn't in the
+  data read.
+- **A circuit's path is cut to one lap**, its end meeting its start. Uncut it overlapped by up to
+  191 points, and a rival at its end, looking 40 points in from the start for its place, could
+  turn back.
+- **A path that starts over 30 m from its grid starts at the grid** where it passes it. For
+  `d7_sprintrace_22` that leaves out the six gates before the grid.
+- **Gates the path passes wide (seven, 26 to 38 m out) get a box out to the path and 10 m more.**
+  The checkpoint also has a 200 m wide box whose use isn't known; widening only these
+  keeps the rest strict.
+- **A finish past the path's end is kept** and the path taken straight on through it, up to 110 m.
+- **Gates nowhere near the path are left out** (20 in three races): they can't be reached
+  by it, and would stop the race.
+- **A gate crossed twice counts once**, where that spreads the gates most evenly.
+- **2 laps on a path that doesn't come round count as 1** (`d3_autologsprint_03`).
+- **Checked**: a store test drives every path, laps and all: 154 of 154 pass every gate in turn.
+  `d7_circuitrace_01` keeps its order. The whole drive of `dx_sprintrace_01`
+  (`a_sprint_is_drawn_to_its_finish`) is queued; its result follows here.

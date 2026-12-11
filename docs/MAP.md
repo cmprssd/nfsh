@@ -156,11 +156,13 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and
   recording by rpm and overrun level; the click, the ignition).
-- `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
-  (`route`, `refine`), a gate driven through (`Gate::crossed`), its spawn grid's slots
+- `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates as listed, mended
+  (`route`, `refine`; the order of the 3 races without a path), a gate driven through (`Gate::crossed`), its spawn grid's slots
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`),
   the countdown to GO (`countdown`), every race's name.
+- `route.rs`: a race's gates ordered by where its path crosses them, the path cut to one lap or
+  taken on through the finish (`along_path`).
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `giprobes.rs`: Heat's baked local light, the GI grid cells' packed probes (`parse`, `Cell`: its tree and pages, `light`, `probes`; `read` by zone variant) and the light at a point (`Probes::at`, on a regular `grid`).
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
