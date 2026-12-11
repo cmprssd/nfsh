@@ -19,6 +19,7 @@ mod exhaust_fx;
 mod fleet;
 mod fly;
 mod garage;
+mod heap;
 mod heli;
 mod import;
 mod install;
@@ -222,6 +223,7 @@ usage: nfsh replay STORE TRACE [--gap BYTES]
 INSTALL is the game folder (with Data/ and Patch/); default: $NFSH_INSTALL.";
 
 fn main() -> ExitCode {
+    heap::give_back();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(("view", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let Some(options) = view::options(rest) else {

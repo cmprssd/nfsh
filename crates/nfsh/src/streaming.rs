@@ -42,7 +42,13 @@ const WORKERS: usize = 1;
 /// The most zones held, the farthest dropped first: what 7.6 GiB shared with the GPU has
 /// room for (DECISIONS "The zones round the start are drawn each from its own buffers").
 const MOST: usize = 12;
-/// How much nearer than the farthest of [`MOST`] held a zone is to take its place, in
+/// The room in the GPU's memory a zone is asked for with, in bytes: most take less; the
+/// densest met took 558 MiB, which what [`full`] leaves has room for.
+const NEXT: u64 = 400 << 20;
+/// The frames after a zone is dropped for its memory until that has come back: no frame
+/// in flight reads it, and the thread has freed it.
+const SETTLE: u32 = 30;
+/// How much nearer than the farthest of those held a zone is to take its place, in
 /// metres, so that two as far don't take turns.
 const NEARER: f32 = 100.0;
 
@@ -104,6 +110,10 @@ pub struct Streaming {
     /// start's [`EDGE`] parts still drawn.
     drawing: bool,
     edges: Vec<u32>,
+    /// Whether the GPU has no room for another zone ([`full`]), and the frames left until
+    /// that is known again after one came, or was dropped to make room.
+    full: bool,
+    settling: u32,
     ask: Sender<Ask>,
     done: Receiver<Done>,
     thread: Option<JoinHandle<()>>,
@@ -162,6 +172,8 @@ impl Streaming {
             looked: None,
             drawing: false,
             edges: Vec::new(),
+            full: false,
+            settling: 0,
             ask,
             done,
             thread: Some(thread),
@@ -199,6 +211,8 @@ impl Streaming {
         for zone in gone {
             renderer.drop_zone(zone);
         }
+        let (held, has) = renderer.room();
+        self.full = full(held, has);
         if !trash.is_empty() {
             // With the thread gone it is dropped here.
             let _ = self.ask.send(Ask::Trash(trash));
@@ -232,11 +246,23 @@ impl Streaming {
                     }
                     self.asked = None;
                     self.looked = None;
+                    if self.drawing {
+                        // Until [`Streaming::draw`] has seen what it took.
+                        self.settling = 2;
+                    }
                 }
                 (Ok(_), None) => {}
                 // The thread panicked on it: no more come.
                 (Err(TryRecvError::Disconnected), _) if !changed => return None,
                 (Err(_), _) => break,
+            }
+        }
+        if self.settling > 0 {
+            self.settling -= 1;
+            // Looked again once it has.
+            self.looked = None;
+            if !changed {
+                return None;
             }
         }
         let moved = |from: [f32; 2]| (at[0] - from[0]).hypot(at[1] - from[1]);
@@ -264,6 +290,7 @@ impl Streaming {
             self.edges.clear();
         }
         if self.asked.is_none()
+            && self.settling == 0
             && let Some(zone) = self.next(&gaps)
             && self.room(&gap, gap(zone))
         {
@@ -279,14 +306,21 @@ impl Streaming {
         changed.then(|| Surface::of(self.held.iter().map(|h| h.patch.clone()).collect()))
     }
 
-    /// Whether there is room among [`MOST`] for a zone `near` metres away, the farthest
-    /// by `gap` dropped for it if it is [`NEARER`].
+    /// Whether there is room, among [`MOST`] and in the GPU's memory, for a zone `near`
+    /// metres away, the farthest by `gap` dropped for it if it is [`NEARER`]. For memory one
+    /// is dropped at a time, and the zone asked for once it has come back ([`SETTLE`]).
     fn room(&mut self, gap: &impl Fn(usize) -> f32, near: f32) -> bool {
-        while self.held.len() >= MOST {
+        while self.held.len() >= MOST || self.full {
             let far = (self.held.iter().map(|h| gap(h.zone)).enumerate())
                 .max_by(|a, b| a.1.total_cmp(&b.1));
             match far {
-                Some((i, far)) if far >= near + NEARER => _ = self.held.remove(i),
+                Some((i, far)) if far >= near + NEARER => {
+                    self.held.remove(i);
+                    if self.full {
+                        self.settling = SETTLE;
+                        return false;
+                    }
+                }
                 _ => return false,
             }
         }
@@ -297,6 +331,12 @@ impl Streaming {
     #[cfg(test)]
     pub fn zone_at(&self, at: [f32; 2]) -> u32 {
         owner(&self.outlines, at)
+    }
+
+    /// What the patches held take, in bytes.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.held.iter().map(|h| h.patch.bytes()).sum()
     }
 
     /// Whether a zone asked for hasn't come yet.
@@ -331,6 +371,13 @@ impl Drop for Streaming {
             let _ = thread.join();
         }
     }
+}
+
+/// Whether a GPU with `has` bytes, `held` of them allocated, has no room for another zone:
+/// two thirds are the zones' to fill. The rest is for an integrated GPU's sake, whose
+/// memory the program and all others share.
+fn full(held: u64, has: u64) -> bool {
+    held.saturating_add(NEXT) > has / 3 * 2
 }
 
 /// Palm City's art zones and their outlines, from `store`.
@@ -905,6 +952,35 @@ mod tests {
             on.len() == MOST && on.contains(&20) && !on.contains(&0),
             "{on:?}"
         );
+    }
+
+    /// With the GPU's memory full a zone much nearer takes the farthest's place, one at a
+    /// time, and no other comes.
+    #[test]
+    fn a_full_gpu_holds_no_more_zones() {
+        const GIB: u64 = 1 << 30;
+        assert!(!full(3 * GIB, 6 * GIB) && full(4 * GIB, 6 * GIB));
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
+        // A GPU with room for two.
+        let mut held = |x: f32| {
+            let started = Instant::now();
+            let mut still = 0;
+            while still < 2 * SETTLE {
+                // What is being read counts: its memory is taken before it comes.
+                s.full = s.held.len() + usize::from(s.reading()) >= 2;
+                s.tick([x, 200.0], [0.0; 2]);
+                still = if s.reading() { 0 } else { still + 1 };
+                assert!(started.elapsed() < Duration::from_secs(300), "stuck");
+            }
+            let mut zones: Vec<usize> = s.held.iter().map(|h| h.zone).collect();
+            zones.sort_unstable();
+            zones
+        };
+        assert_eq!(held(200.0), [0, 1]);
+        // Zone 2 is 100 m ahead, zone 0 300 m behind: it goes first. Zone 3, as near as
+        // [`AHEAD`], finds none farther.
+        assert_eq!(held(700.0), [1, 2]);
     }
 
     /// A zone bordering the car's comes however far its outline is, as at a drive's start,

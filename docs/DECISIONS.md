@@ -5421,5 +5421,18 @@ the player. This replaces "A sprint is loaded along its route".
 - **A shot loads the grid's zone and ring alone**, so one of a long race now fits too. A race
   looked at without `--drive` is drawn round ZONE, which it ignored before.
 
+- **Zones are held by the GPU's memory, not only by count.** The first drawn runs were killed
+  at 6.2 GiB, `d7_sprintrace_16` after 4:45 and `dx_sprintrace_01` within 30 s: in the dense
+  city 8 zones take 3.6 GiB of the GPU's memory, so 12 were too many (a free drive there too).
+  Now a zone is asked for only while what is allocated, and 400 MiB for it, stay within two
+  thirds of the GPU's memory (5.7 GiB here, so 3.8); else the farthest goes first if it is
+  100 m farther or more, or the zone waits. Fewer zones are then drawn far off: 5 at the
+  least in the first 210 s of `dx_sprintrace_01`. The densest zone met (547) took 558 MiB.
+- **Memory freed goes back.** The GPU's blocks were 256 MiB each, and a race held up to 1 GiB
+  in them that nothing used; they are 32 MiB now, with anything of 8 MiB or more in memory of
+  its own. The heap kept what the load and each zone freed: glibc is told to give allocations
+  of 1 MiB or more back (`heap.rs`). `d7_sprintrace_16` at 60 s: 2833 MiB of blocks for 2691
+  used (3200 before) and 1010 MiB of its own (1462 before).
+
 TODO before the PR is ready: the drawn races' numbers (load, memory, frames, pictures), from
 the job the night file names.

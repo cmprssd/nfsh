@@ -3137,6 +3137,15 @@ mod tests {
                 .and_then(|kib| kib.parse::<u64>().ok())
                 .map_or(0, |kib| kib >> 10)
         };
+        // The program's own memory, without the GPU's.
+        let own = || -> u64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            (status.lines())
+                .find_map(|l| l.strip_prefix("RssAnon:")?.split_whitespace().next())
+                .and_then(|kib| kib.parse::<u64>().ok())
+                .map_or(0, |kib| kib >> 10)
+        };
+        crate::heap::give_back();
         let before = available();
         let loading = Instant::now();
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
@@ -3157,7 +3166,11 @@ mod tests {
             .draw_with(&mut r.zone, &scene)
             .unwrap();
         scene::shed_geometry(&mut scene);
-        eprintln!("ready to race in {:.1} s", loading.elapsed().as_secs_f64());
+        eprintln!(
+            "ready to race in {:.1} s; the GPU has {} MiB",
+            loading.elapsed().as_secs_f64(),
+            gpu.room().1 >> 20
+        );
         let mut camera = Camera::new([0.0; 3], 0.0, 0.0, SIZE.0, SIZE.1);
         let mut racer = Racer::new(&d);
         let (mut frames, mut came, mut most, mut undrawn) = (Vec::new(), 0, 0, 0.0f32);
@@ -3195,10 +3208,15 @@ mod tests {
                 let zones = r.zone.zones().filter(edge).count();
                 most = most.max(zones);
                 least = least.min(available());
+                let (used, blocks) = gpu.memory();
                 eprintln!(
-                    "{:.0} s: {zones} zones drawn, {} MiB left, at {:.0?}, {:.0} km/h",
+                    "{:.0} s: {zones} zones drawn, {} MiB left (GPU {} MiB in blocks of {}, own {}, {} of it patches), at {:.0?}, {:.0} km/h",
                     racer.seconds,
                     available(),
+                    used >> 20,
+                    blocks >> 20,
+                    own(),
+                    d.streaming.as_ref().unwrap().bytes() >> 20,
                     d.car.position,
                     d.car.speed * 3.6
                 );
