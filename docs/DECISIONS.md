@@ -5538,3 +5538,31 @@ next.
 - **Checked**: the counts against a separate count from the collection's text.
   `d7_circuitrace_01` reads as "MCQUEEN", a night circuit started on its grid. The 154 read in
   0.3 s.
+
+## 2026-12-11: A race is entered from a free drive (decided by Claude, pending review)
+
+At a race's start its name shows; Enter or the gamepad's A puts the car on its grid, and after the
+finish the drive goes on (`crates/nfsh/src/events.rs`).
+
+- **Offered within 25 m of the start**, the nearest one, of the clock's time of day, not in a race
+  or a pursuit. Heat's own trigger isn't read.
+- **No frame waits**: the race is read on a thread. The longest step of entering one is 0.12 ms.
+- **Three rivals are placed at the load, out of sight**, and used again by every race: the scene
+  can't grow once drawn. They add 1.5 s to the load, 1.06 million vertices and 3.16 million
+  indices (release build, devbox). A shot places none.
+- **A grid away from the loaded zones holds the car**, with LOADING shown, until the ground is in
+  under every car: 1.1 s from 2 km off. With none after 60 s the car goes back where it was.
+- **The grid is cleared**: traffic and parked cars within 10 m of a slot, and the cops of a pursuit
+  that is over.
+- **8 s after the finish, or on Backspace or Select, the race is over**: its rivals drive on or pull
+  up, and are taken away once 200 m off.
+- **A free drive in a window now keeps its career**, as it can earn (before, only `--race` and
+  `--cop` did).
+- **Five of the 78 have no rivals yet** (`d7_sprintrace_22`, `d7_circuitrace_11`,
+  `d7_circuitrace_04`, `d3_offroad_circuitrace_10`, `d4_sprintrace_21`): the first four keep their
+  2x2 spawn grid over 20 m from the grid's locator, where `race::slots` stops looking, and the last
+  places none. They are driven alone, so any finish wins: to be fixed next.
+- **Checked**: a store test enters "INITIATION" from a free drive 2 km off, drives it to the finish
+  with three rivals (all 14 gates once, in 4:06; the first two in `local-ci`), is paid and drives
+  on. A shot shows the name at the start. The keys, the gamepad and a race drawn after entering
+  weren't seen in a window: none is opened unattended.

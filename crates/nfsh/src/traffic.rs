@@ -736,6 +736,12 @@ impl Vehicle {
         }
     }
 
+    /// Takes it off the road, out of sight.
+    fn leave(&mut self) {
+        (self.on, self.knocked) = (None, None);
+        self.crossings.clear();
+    }
+
     /// Whether it leaves the road, the driven car at `player` seeing `view`.
     fn leaves(&self, surface: &Surface, player: [f32; 3], view: &View) -> bool {
         let at = self.d.car.position;
@@ -974,6 +980,16 @@ impl Traffic {
         }
     }
 
+    /// Takes those within `reach` metres of any of `at` off the road: a race's grid.
+    pub fn clear(&mut self, at: &[[f32; 3]], reach: f32) {
+        for v in &mut self.cars {
+            let here = v.d.car.position;
+            if at.iter().any(|&p| distance(p, here) < reach) {
+                v.leave();
+            }
+        }
+    }
+
     /// How many of the cars on the road are within `reach` metres of `at`.
     #[cfg(test)]
     pub(crate) fn near(&self, at: [f32; 3], reach: f32) -> usize {
@@ -1041,8 +1057,7 @@ impl Traffic {
         }
         for v in self.cars.iter_mut().filter(|v| v.on.is_some()) {
             if v.leaves(surface, at, &view) {
-                (v.on, v.knocked) = (None, None);
-                v.crossings.clear();
+                v.leave();
             }
         }
         if self.on_the_road() < wanted(&self.places, at, self.cars.len()) {

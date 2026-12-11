@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.169.0] - 2026-12-11
+
+### Added
+
+- **Races are entered from a free drive**: at the start of one of Palm City's 78 open-world races,
+  by day or by night as its own time is, its name shows; Enter (A on a gamepad) puts you on its
+  grid against three rivals. The finish pays, and you drive on from there. Backspace (Select)
+  leaves a race. Its checkpoints aren't drawn yet, only counted.
+
 ## [0.168.2] - 2026-12-11
 
 ### Fixed

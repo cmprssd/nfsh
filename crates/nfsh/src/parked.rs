@@ -295,6 +295,16 @@ impl Parked {
         }
     }
 
+    /// Takes those within `reach` metres of any of `at` away: a race's grid.
+    pub fn clear(&mut self, at: &[[f32; 3]], reach: f32) {
+        for s in self.cars.iter_mut().filter(|s| s.spot.is_some()) {
+            let here = s.d.car.position;
+            if (at.iter()).any(|&p| crate::pursuit::distance(p, here) < reach) {
+                s.leave();
+            }
+        }
+    }
+
     /// The car out of sight that `spot` gets: the one picked for it, or any if it names none.
     fn waiting(&self, spot: &Spot) -> Option<usize> {
         let name = parked::car_of(spot);

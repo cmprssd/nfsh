@@ -201,6 +201,9 @@ pub struct Driving {
     pub parked: Option<crate::parked::Parked>,
     /// Heat's traffic on the roads near the start ([`Driving::add_traffic`]), as `parked`.
     pub traffic: Option<crate::traffic::Traffic>,
+    /// The races a free drive meets ([`Driving::add_events`]); none for any other car, or
+    /// a drive started in a race.
+    pub events: Option<Box<crate::events::Events>>,
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
@@ -705,8 +708,9 @@ impl Driving {
         for d in (self.cops.iter_mut()).flat_map(|c| c.cars.iter_mut().map(|(_, d)| d)) {
             d.surface = surface.clone();
         }
-        for r in &mut self.rivals {
-            r.d.surface = surface.clone();
+        let waiting = self.events.iter_mut().flat_map(|e| &mut e.pool);
+        for d in (self.rivals.iter_mut().map(|r| &mut r.d)).chain(waiting) {
+            d.surface = surface.clone();
         }
         if let Some(parked) = &mut self.parked {
             parked.stand_on(&surface);
@@ -733,11 +737,46 @@ impl Driving {
         let Some(run) = &self.race else {
             return Ok(());
         };
-        let slots = run.race.rival_slots();
         let fresh = crate::race::Run::new(run.race.clone()).with_countdown(run.countdown);
+        let slots: Vec<_> = (run.race.rival_slots().iter())
+            .map(|s| {
+                let f = s.forward;
+                (s.trans, f[0].atan2(f[2]).to_degrees())
+            })
+            .collect();
+        for d in self.rival_cars(store, scene, models, &slots)? {
+            self.rivals.push(crate::race::Rival::new(d, fresh.clone()));
+        }
+        if !self.rivals.is_empty() {
+            match frostbite::pacing::Pacing::read(store) {
+                Ok(pacing) => self.pacer = Some(crate::race::Pacer::new(pacing, &fresh.race)),
+                Err(e) => eprintln!("  race: Heat's pacing unread, rivals go all out ({e})"),
+            }
+        }
+        let racers = run.race.racers;
+        eprintln!(
+            "  race: {} rival{} on the grid ({} slots, {racers} racers by Heat's starting grid)",
+            self.rivals.len(),
+            if self.rivals.len() == 1 { "" } else { "s" },
+            run.race.slots.len()
+        );
+        Ok(())
+    }
+
+    /// Places a car at each of `at` (where, and its heading) on the car's surface, driving
+    /// `models` (folder and model) in turn, each read once; one that can't be read is left
+    /// out.
+    pub(crate) fn rival_cars(
+        &self,
+        store: &Store,
+        scene: &mut Scene,
+        models: &[(String, String)],
+        at: &[([f32; 3], f32)],
+    ) -> Result<Vec<Driving>, String> {
         let mut read: Vec<(usize, vehicle::Car)> = Vec::new();
         let mut unread: Vec<usize> = Vec::new();
-        for (k, slot) in slots.iter().enumerate() {
+        let mut out = Vec::new();
+        for (k, &(start, heading)) in at.iter().enumerate() {
             let Some(m) = (0..models.len())
                 .map(|i| (k + i) % models.len())
                 .find(|i| !unread.contains(i))
@@ -758,26 +797,10 @@ impl Driving {
             let Some((_, car)) = read.iter().find(|(i, _)| *i == m) else {
                 continue;
             };
-            let f = slot.forward;
-            let heading = f[0].atan2(f[2]).to_degrees();
             let surface = Some(Arc::clone(&self.surface));
-            let d = Self::placed(store, scene, car, surface, slot.trans, heading)?;
-            self.rivals.push(crate::race::Rival::new(d, fresh.clone()));
+            out.push(Self::placed(store, scene, car, surface, start, heading)?);
         }
-        if !self.rivals.is_empty() {
-            match frostbite::pacing::Pacing::read(store) {
-                Ok(pacing) => self.pacer = Some(crate::race::Pacer::new(pacing, &fresh.race)),
-                Err(e) => eprintln!("  race: Heat's pacing unread, rivals go all out ({e})"),
-            }
-        }
-        let racers = run.race.racers;
-        eprintln!(
-            "  race: {} rival{} on the grid ({} slots, {racers} racers by Heat's starting grid)",
-            self.rivals.len(),
-            if self.rivals.len() == 1 { "" } else { "s" },
-            run.race.slots.len()
-        );
-        Ok(())
+        Ok(out)
     }
 
     /// The player's place in the race among its rivals, from 1, and how many race;
@@ -986,6 +1009,7 @@ impl Driving {
             shake: None,
             parked: None,
             traffic: None,
+            events: None,
             voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -1015,10 +1039,16 @@ impl Driving {
     /// rolled.
     pub fn step(&mut self, input: Input, dt: f32) {
         self.stream_on();
-        self.lag += if dt.is_finite() {
+        let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.25)
         } else {
             0.0
+        };
+        // Held where a race's grid has no ground yet, nothing moves.
+        self.lag = if self.race_events(dt) {
+            0.0
+        } else {
+            self.lag + dt
         };
         while self.lag >= TICK {
             self.lag -= TICK;
@@ -1202,6 +1232,9 @@ impl Driving {
         }
         if let Some(traffic) = &self.traffic {
             out.extend(traffic.instances());
+        }
+        if let Some(events) = &self.events {
+            out.extend(events.instances());
         }
         out
     }
@@ -3816,6 +3849,7 @@ pub(crate) mod tests {
             shake: None,
             parked: None,
             traffic: None,
+            events: None,
             voice: 0,
         }
     }
@@ -4526,6 +4560,7 @@ pub(crate) mod tests {
             shake: None,
             parked: None,
             traffic: None,
+            events: None,
             voice: 0,
         };
         d.car.speed = 10.0;
