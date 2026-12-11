@@ -2710,6 +2710,24 @@ length, plus as much again less how far the step goes along the gate's `right`. 
 157 races, 2,486 of 2,841 gates face their step in the list's order, 2,741 after. One
 gate of `d4_sprintrace_20` is placed at NaN; it is left out.
 
+**The event's path gives the order** (2026-12-11, `frostbite::route`). In the mended list only
+51 of the 154 races with a path (see "Gameplay info") had their gates in the order the path
+crosses them, and the list's last is often not the finish. Read off the path:
+
+- A circuit's path runs a lap and on, over its own road again (within 15 m of it), to the line
+  or the first gate after it; a lap is from where it starts to where it comes back. The line is
+  the gate nearest the grid, 5 to 136 m from it, ahead or behind (`d3_offroad_circuitrace_10`'s,
+  288 m, is the exception).
+- A sprint's finish stands at the path's end or a few metres past it (`dx_sprintrace_02`'s 74,
+  `dx_sprintrace_05`'s 99).
+- Seven gates are passed 26 to 38 m from their middle, outside the 25 m box.
+- Some gates are nowhere near the path: 18 of `c3_blockbusterevent` (2 km off, before its
+  grid), one each of `d4_drifttrial_17` and `_18`. `d7_sprintrace_22`'s path starts 1.6 km
+  before its grid, six gates with it.
+- `d3_autologsprint_03` has 2 laps but a path that ends 3.4 km from its start.
+- Where a road is driven twice, gates stand in pairs a few metres apart, one for each pass
+  (`d1_sprintrace_32`).
+
 **The grid's slots.** Of the spawn grids the route places (`SpatialPrefabReferenceObjectData`
 whose blueprint is a `gameplay/gamemodes/spawnlocators/locatorgrid_*` partition: `1x1`,
 `2x2`, `2x2_compact`, `2x2_compact_playerlastspot`, `2x2_spaced`, `2x3_compact`, `2x4`), the

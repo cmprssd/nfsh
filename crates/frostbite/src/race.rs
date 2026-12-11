@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Transform, class_ref, elements, field, float, instance_object, transform};
+use crate::route::{Route, along_path};
 use crate::store::Store;
 use crate::{Result, bail};
 
@@ -50,6 +51,9 @@ pub const HALF_HEIGHT: f32 = 15.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gate {
     pub at: Transform,
+    /// How far either side of its middle it counts, metres: [`HALF_WIDTH`], or out to a
+    /// path that passes it wide ([`crate::route`]).
+    pub half_width: f32,
 }
 
 impl Gate {
@@ -62,14 +66,21 @@ impl Gate {
     /// either way (Heat's checkpoint counts on entering its box; a few face against
     /// the route), within its box.
     pub fn crossed(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.meets(from, to)
+            .is_some_and(|(across, up)| across <= self.half_width && up <= HALF_HEIGHT)
+    }
+
+    /// Where the step from `from` to `to` meets the gate's line carried on: how far
+    /// from its middle across the road and up; none if it doesn't.
+    pub fn meets(&self, from: [f32; 3], to: [f32; 3]) -> Option<(f32, f32)> {
         let (a, b) = (self.past(from), self.past(to));
         if (a < 0.0) == (b < 0.0) {
-            return false;
+            return None;
         }
         let t = a / (a - b);
         let q: [f32; 3] = std::array::from_fn(|k| from[k] + t * (to[k] - from[k]));
         let d = sub(q, self.at.trans);
-        dot(d, self.at.forward).abs() <= HALF_WIDTH && dot(d, self.at.up).abs() <= HALF_HEIGHT
+        Some((dot(d, self.at.forward).abs(), dot(d, self.at.up).abs()))
     }
 }
 
@@ -121,17 +132,18 @@ impl Race {
         let (slots, player) = slots(store, &p, &grid)?;
         let id = event_id(store, &name)?;
         let of = |m: &HashMap<u64, u32>| id.and_then(|id| m.get(&id).copied()).unwrap_or(1);
+        let path = id.and_then(|id| info.paths.get(&id).cloned());
+        let Route { gates, path, laps } =
+            along_path(&grid, gates, path.unwrap_or_default(), of(&info.laps));
         Ok(Self {
             name,
             grid,
             gates,
-            laps: of(&info.laps),
+            laps,
             slots,
             player,
             racers: of(&info.grids),
-            path: id
-                .and_then(|id| info.paths.get(&id).cloned())
-                .unwrap_or_default(),
+            path,
         })
     }
 
@@ -417,7 +429,10 @@ pub fn parse(p: &Partition) -> Result<(Transform, Vec<Gate>)> {
                 // One of Heat's checkpoints is placed at NaN: it can't be reached, and
                 // is left out as if never listed.
                 if finite(&at) {
-                    listed.push(Some(Gate { at }));
+                    listed.push(Some(Gate {
+                        at,
+                        half_width: HALF_WIDTH,
+                    }));
                 }
             }
             "LocatorEntityData" => {
@@ -622,15 +637,15 @@ fn finite(t: &Transform) -> bool {
         .all(|x| x.is_finite())
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|k| a[k] - b[k])
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     dot(sub(a, b), sub(a, b)).sqrt()
 }
 
@@ -648,6 +663,7 @@ mod tests {
                 forward: [0.0, 0.0, 1.0],
                 trans: [x, 0.0, z],
             },
+            half_width: HALF_WIDTH,
         }
     }
 
@@ -1064,12 +1080,11 @@ mod tests {
             gaps.clone().sum::<f32>()
         );
         assert!(gaps.clone().all(|g| g <= PATH_STEP + 0.01));
-        // A lap and on to the first gate: from 12 m behind the grid round past the
-        // line (2.4 km), ending by the first gate.
+        // One lap, from 12 m behind the grid round past the line to where it began.
         assert!(near(first, [5423.0, 63.5, -658.6]));
-        assert!(dist(last, c.gates[0].at.trans) < 10.0, "{last:?}");
+        assert!(dist(last, first) < 15.0, "{last:?}");
         let length: f32 = gaps.sum();
-        assert!((length - 2427.0).abs() < 5.0, "{length}");
+        assert!((length - 2270.0).abs() < 10.0, "{length}");
         assert_eq!(c.rival_slots(), c.slots[1..].to_vec());
         // Every race starts on Heat's 4.5 s countdown.
         assert_eq!(countdown(&store).unwrap(), 4.5);
