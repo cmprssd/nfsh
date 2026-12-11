@@ -2981,16 +2981,16 @@ mod tests {
     }
 
     /// The race `name` as a drive in a window starts it: its grid's zones loaded, the rest to
-    /// stream in, its rivals on the grid.
-    fn raced(store: &Arc<Store>, name: &str) -> (Scene, Driving) {
+    /// stream in, its rivals on the grid; and that zone's name.
+    fn raced(store: &Arc<Store>, name: &str) -> (Scene, Driving, String) {
         let race = Race::read(store, name).unwrap();
         let props = frostbite::race::partition(&race.name);
         let streamer = crate::streaming::zones(store).unwrap();
         let start = race.start();
         let [x, _, z] = start.trans;
         let grid = crate::streaming::owner(&streamer.outlines, [x, z]) as usize;
-        let first = &streamer.zones[grid];
-        let (mut scene, detail) = load(store, first, 1, Some(&props), Some(&streamer)).unwrap();
+        let first = streamer.zones[grid].clone();
+        let (mut scene, detail) = load(store, &first, 1, Some(&props), Some(&streamer)).unwrap();
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let car = (
             frostbite::vehicle::DEFAULT_CAR,
@@ -3003,13 +3003,14 @@ mod tests {
             .unwrap();
         assert!(!d.rivals.is_empty());
         d.stream(store, streamer, &home, detail, Some(props));
-        (scene, d)
+        (scene, d, first)
     }
 
     /// The player driven as the rivals are, and what of the race ran without ground.
     struct Racer {
         follow: crate::race::Follower,
         unstick: crate::race::Unstick,
+        recover: crate::race::Recover,
         seconds: f32,
         /// Seconds the player, and each rival, had no ground under it; the rivals rode
         /// their path then.
@@ -3024,6 +3025,7 @@ mod tests {
             Self {
                 follow: crate::race::Follower::new(&d.race.as_ref().unwrap().race),
                 unstick: Default::default(),
+                recover: Default::default(),
                 seconds: 0.0,
                 bare: 0.0,
                 rode: vec![0.0; d.rivals.len()],
@@ -3034,6 +3036,16 @@ mod tests {
         fn step(&mut self, d: &mut Driving, dt: f32) {
             let input = (self.follow).input(&d.car, &d.handling, d.race.as_ref().unwrap());
             let input = self.unstick.input(&d.car, input);
+            let run = d.race.as_ref().unwrap();
+            let (racing, circuit) = (run.started() && run.finished.is_none(), run.race.laps > 1);
+            let ticks = (dt / crate::drive::TICK).round() as usize;
+            let put = (0..ticks)
+                .filter_map(|_| self.recover.tick(&self.follow, racing, circuit))
+                .last();
+            if let Some((at, heading)) = put {
+                eprintln!("  the player put back on its path at {at:.0?}");
+                d.put(at, heading);
+            }
             d.step(input, dt);
             self.seconds += dt;
             let on = |d: &Driving| d.surface.covers(d.car.position[0], d.car.position[2]);
@@ -3088,7 +3100,7 @@ mod tests {
             return;
         };
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
-        let (scene, mut d) = raced(&store, "d7_sprintrace_16");
+        let (scene, mut d, _) = raced(&store, "d7_sprintrace_16");
         drop(scene);
         let mut racer = Racer::new(&d);
         const DT: f32 = 1.0 / 60.0;
@@ -3130,8 +3142,12 @@ mod tests {
         let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
         let gpu = Gpu::new_headless().unwrap();
         let mut target = Target::new(&gpu, SIZE.0, SIZE.1).unwrap();
-        let (mut scene, mut d) = raced(&store, &race);
-        let times = Times::read(&store, "", None);
+        let (mut scene, mut d, first) = raced(&store, &race);
+        let mut fleet = Fleet::read(&store).unwrap();
+        d.add_parked(&mut fleet, &mut scene, true);
+        let roads = frostbite::roads::Roads::read(&store).unwrap();
+        d.add_traffic(&mut fleet, &mut scene, roads);
+        let times = Times::read(&store, &first, None);
         let now = times.at(Clock::new(13.0), 0.0);
         scene.grades = times.grades.concat();
         (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();

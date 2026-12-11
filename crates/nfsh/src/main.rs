@@ -165,7 +165,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   camera following it; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Heat's parked
   cars stand where the level parks them within 400 m (the nearest 32), shoved when hit
-  (a free drive in a window parks up to 24 or as many as at its start, as it goes), and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
+  (a drive in a window parks up to 24 or as many as at its start, as it goes), and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
   Not with --path.
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
   first). With --drive only.
@@ -181,9 +181,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from
   GO. Rivals start on the grid's other slots and race the event's path; the player's
-  place shows as POS n/m, and a finish pays for it. The zones loaded are those along
-  the race's route (ZONE and --rings then unused), so a sprint is driven to its
-  finish. Not with --path.
+  place shows as POS n/m, and a finish pays for it. It starts in its grid's zone (ZONE then
+  unused), and in a window the others come and go as you drive, to its finish. Not
+  with --path.
   --car drives the car CAR, any the dealership sells (car_ford_mustang_1965; nfsh
   career lists them); default: the career's last driven, else its starter car. With
   a career kept, only its own cars. With --drive only.

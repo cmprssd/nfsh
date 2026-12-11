@@ -5398,3 +5398,28 @@ whose camera follows it: the same file again, with a red and a blue BMW E46, one
 truck in view. The streamed drive test passes, moving the cars in 0.14 ms at most (0.13 to 0.35
 before). Unit test: a car placed again adds no vertices, takes its own paint and leaves its
 trim's colour. **Not compared**: traffic close up; it is placed by the same code.
+
+## 2026-12-11: Races stream their zones (decided by Claude, pending review)
+
+Step 4 of "The world streams round the car", its second half, 0.167.0: a race in a window loads
+its grid's zone and ring, as a free drive does its start's, and the rest comes and goes round
+the player. This replaces "A sprint is loaded along its route".
+
+- **Loading whole didn't fit.** Of Heat's 157 races 34 pass 24 zones or more; the longest,
+  `dx_sprintrace_01`, 43.6 km through 89. `d7_sprintrace_16`, 8.1 km through 24, held to 6.2
+  GiB on this PC, was killed for memory after 27 s, before its first frame.
+- **Every race streams**, circuits too: one way to load the world, and the code that loaded and
+  gathered along a route is gone.
+- **The race's props** (gates, flags, barriers) are read as the roads are and come with the
+  zone each stands in.
+- **Zones are held round the player alone, not the rivals.** A rival off them rides its path at
+  the path's own height, with no walls, and is set down on its road once that is in. Reading
+  zones for each rival too would cost the one thread and the memory up to four times over for
+  cars nobody sees.
+- **Past 300 m from the player it also rides where the ground is over 3 m under its path**: at
+  the edge of the zones held, what lies under a bridge can be in before its deck.
+- **A shot loads the grid's zone and ring alone**, so one of a long race now fits too. A race
+  looked at without `--drive` is drawn round ZONE, which it ignored before.
+
+TODO before the PR is ready: the drawn races' numbers (load, memory, frames, pictures), from
+the job the night file names.

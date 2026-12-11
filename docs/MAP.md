@@ -29,7 +29,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race's zones along its route (`zones_along`); the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race started in its grid's zone; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; the load by
@@ -43,7 +43,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `race.rs`: `view --race`: a run against the clock (`Run::tick` each `TICK`: the next gate,
   a lap, the finish), held until GO (`held`, the step shown `count`), its lines on stderr;
   the rivals (`Rival`: driven along the race's path by `Follower` at their tyres' grip,
-  `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls) and
+  `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls; on their path's height off the zones in, `Rival::ride`) and
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
   `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`; each car's `Exhaust`, `set_exhaust`), earned on a race finish, bust or
@@ -76,11 +76,11 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
 - `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
-- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or along a race's route (`Surface` of `Patch`es, `along`, `over`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`),
+- `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or over its zones (`Surface` of `Patch`es, `over`: heights, walls) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`),
   the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
   police cars (`Cops`: placed up front, `pool`, parked, joining by heat and in waves, `Cops::wave`; `Driving::add_cop`; each tag's car, `cop_model`; worn by the player's blows and wrecked out of the chase, `Wear`, `blow`).
-- `streaming.rs`: `view --drive` without a race: the world streamed by art zone (`Streaming`: `tick` asks for the nearest zone, takes what is read, drops those behind, at most `MOST` held; `draw_with` and `draw`, once a frame, have a `ZoneRenderer` take them in and drop them; `free`); a zone read and made on its thread (`Zones`, `PalmCity`, set up by `palm_city`), which zone draws what (`owners`, `light_owners`, `EDGE`) and the start's patches (`start`), held by `Driving::stream`, handed to every car by `stream_on`.
+- `streaming.rs`: `view --drive`: the world, with a race's props, streamed by art zone (`Streaming`: `tick` asks for the nearest zone, takes what is read, drops those behind, at most `MOST` held; `draw_with` and `draw`, once a frame, have a `ZoneRenderer` take them in and drop them; `free`); a zone read and made on its thread (`Zones`, `PalmCity`, set up by `palm_city`), which zone draws what (`owners`, `light_owners`, `EDGE`) and the start's patches (`start`), held by `Driving::stream`, handed to every car by `stream_on`.
 - `shake.rs`: the chase camera's shake on a burst tyre (`Shake`: held, eased, a gradient noise turning the camera).
 - `camera.rs`: `nfsh camera`, reads the original game's camera from its memory (read-only).
 - `path.rs`: camera path files (record, play) and frame-time statistics.
@@ -158,7 +158,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates in driving order
   (`route`, `refine`), a gate driven through (`Gate::crossed`), its spawn grid's slots
   (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
-  (`Info`, `parse_info`, `parse_paths`, `resample`), the points it passes (`Race::route`),
+  (`Info`, `parse_info`, `parse_paths`, `resample`),
   the countdown to GO (`countdown`), every race's name.
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `giprobes.rs`: Heat's baked local light, the GI grid cells' packed probes (`parse`, `Cell`: its tree and pages, `light`, `probes`; `read` by zone variant) and the light at a point (`Probes::at`, on a regular `grid`).
