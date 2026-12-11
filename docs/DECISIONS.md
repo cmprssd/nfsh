@@ -5707,3 +5707,28 @@ Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.
 - **Checked**: unit tests (rows, selection, held and let go, a new career setting the save aside)
   and a store test: held under the menu, New career brings the BMW M3 E30 and drives it, paused by
   Start and resumed by it, paused and quit. Not seen in a window (no window unattended).
+
+## 2026-12-11: The map from the road network (decided by Claude, pending review)
+
+A minimap in the drive's HUD and a full map on a key, with a waypoint (`map.rs`; lines and boxes
+added to the text pass, `text.rs`'s `Shape`).
+
+- **What Heat's data holds**: its minimap and map are Rime UI (`ui/hud/hud_minimap*`, `ui/map/*`:
+  widgets, POI widgets, info panels), which nfsh doesn't read (as the menus). The roads come from
+  its road network (`frostbite::roads`, 6,418 edges: 49,698 lines every 12 m at most; 9,507 for
+  the full map, straightened to within 6 m), the places from its events and safehouses.
+- **Plan**: east is -x and north +z (the world is right-handed, y up); the minimap turns with the
+  car, the way ahead up, 260 m from its middle to its edge; the full map is north up and fits the
+  roads in the frame.
+- **Marks**: the races a free drive meets at this time of day (blue), the safehouses (green), the
+  chasing cops (red), the waypoint (yellow, kept at the minimap's edge when off it, its distance in
+  miles or feet above). Heat's own icons aren't drawn (Rime); squares and the player's arrow are.
+- **Keys**: M or a gamepad's Y (North, free while driving) opens it; held like the menus (nothing
+  moves, the clock stands still). The cursor moves with the arrows, WASD, the left stick or the
+  d-pad; Enter or A sets the waypoint on the race or safehouse within 18 px, else the road, else
+  where the cursor is; Backspace or X clears it; M, Esc, B or Start close it.
+- **No route** along the roads to the waypoint yet: the mark and its straight-line distance only.
+- **Checked**: unit tests (plan, the minimap's turn, the full map's fit, straightening, roads near
+  a point and the nearest, the picks, the cursor, marks kept at the edge, distances, the scissor),
+  a store test of Heat's roads, and headless shots of zone 495 with the minimap and with `--map`.
+  Not seen in a window (no window unattended).

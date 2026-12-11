@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.175.0] - 2026-12-11
+
+### Added
+
+- **A minimap and a full map**, drawn from Heat's road network: the minimap at the bottom left of
+  a drive turns with the car and shows the roads within about 260 m, the races of this time of day
+  (blue), the safehouses (green) and the chasing cops (red). M (or a gamepad's Y) opens the full map
+  of Palm City, north up, with the drive held: the arrows, WASD, the left stick or the d-pad move its
+  cursor, Enter (or A) sets a waypoint on the race, safehouse or road under it, Backspace (or X)
+  clears it, and M, Esc, B or Start close it. The waypoint stays on the minimap, at its edge when
+  far, with its distance above. `view --drive --map` opens a drive under the full map (for shots).
+
 ## [0.174.0] - 2026-12-11
 
 ### Added

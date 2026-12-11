@@ -26,6 +26,7 @@ mod import;
 mod install;
 mod inventory;
 mod level;
+mod map;
 mod menu;
 mod mesh;
 mod parked;
@@ -146,7 +147,7 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--cop [--roadblock]] [--menu]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--cop [--roadblock]] [--menu] [--map]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
@@ -184,6 +185,10 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   night, Backspace or B drives on).
   Esc (or a gamepad's Start) pauses the drive: Resume or Quit, picked with Up and Down
   (or the d-pad) and Enter (or A); Esc or Start again resumes.
+  M (or a gamepad's Y) opens the full map, the drive held: the arrows or the left stick
+  move its cursor, Enter (or A) sets a waypoint there, Backspace (or X) clears it, M or Esc
+  (or B) closes it; a minimap at the bottom left shows the roads, races, safehouses, cops
+  and the waypoint. --map opens the drive under the full map. With --drive only.
   --menu opens the drive under the main menu: Continue career (when one is kept), New
   career (the one kept moved to its save's name with .before-new, and the first starter
   driven) or Quit. With --drive only.

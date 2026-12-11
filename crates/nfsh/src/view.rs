@@ -35,8 +35,8 @@ use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{
-    Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Swapchain, Target, Text, ZoneRenderer,
-    vk,
+    Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Shape, Swapchain, Target, Text,
+    ZoneRenderer, vk,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -147,6 +147,8 @@ pub struct Options {
     pub garage: bool,
     /// The drive opens under the main menu ([`crate::menu`]).
     pub menu: bool,
+    /// The drive opens under the full map ([`crate::map`]).
+    pub map: bool,
     /// The driven car's left tyres start burst, to look at a car on its rims.
     pub burst: bool,
     /// Seconds the drive runs, no pedal held, before its shot.
@@ -167,8 +169,8 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--race RACE]
-/// [--cop [--roadblock]] [--menu]] [--garage]`: a
-/// path is not a screenshot, only a drive opens under the menu, only a path is drawn headless, only a headless path writes
+/// [--cop [--roadblock]] [--menu] [--map]] [--garage]`: a
+/// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
 /// chosen or burst, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path.
@@ -178,7 +180,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
-    let (mut after, mut menu) = (None, false);
+    let (mut after, mut menu, mut map) = (None, false, false);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -206,6 +208,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--roadblock" => roadblock = true,
             "--garage" => garage = true,
             "--menu" => menu = true,
+            "--map" => map = true,
             "--burst" => burst = true,
             "--after" => {
                 let seconds = it.next()?.parse::<f64>().ok();
@@ -235,7 +238,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (night && time.is_some())
         || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
         || (garage && (drive || path.is_some()))
-        || (menu && !drive)
+        || ((menu || map) && !drive)
     {
         return None;
     }
@@ -262,6 +265,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         car,
         garage,
         menu,
+        map,
         burst,
         after: after.unwrap_or(0.0),
     })
@@ -757,13 +761,13 @@ impl Drawn {
         target: &mut Target,
         camera: &Camera,
         now: &Now,
-        labels: &[Label],
+        (shapes, labels): (&[Shape], &[Label]),
     ) -> nfsh_render::Result<Vec<u8>> {
         let extent = target.color.extent;
         target.render_layered(
             |_| {},
             |cmd| self.zone.record(cmd, camera, extent, &now.light),
-            |cmd, inputs| self.over(cmd, camera, extent, now, labels, inputs),
+            |cmd, inputs| self.over(cmd, camera, extent, now, (shapes, labels), inputs),
         )
     }
 
@@ -775,7 +779,7 @@ impl Drawn {
         camera: &Camera,
         extent: vk::Extent2D,
         now: &Now,
-        labels: &[Label],
+        (shapes, labels): (&[Shape], &[Label]),
         inputs: Inputs,
     ) {
         self.zone.post(cmd, camera, extent, &now.light, inputs);
@@ -783,7 +787,7 @@ impl Drawn {
             sky.record_mix(cmd, camera, &now.skies);
         }
         if let Some(text) = &self.text {
-            text.record(cmd, extent, labels);
+            text.record(cmd, extent, shapes, labels);
         }
     }
 }
@@ -799,6 +803,26 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
         .map_err(|e| e.to_string())
         .and_then(|font| Text::new(gpu, format, &font, FONT_PX).map_err(|e| e.to_string()));
     made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
+}
+
+/// What is drawn over a frame `extent` big: the map's shapes and labels over a drive
+/// ([`crate::map`]: the full map alone when open, else the minimap beside [`hud`]'s),
+/// and [`hud`]'s.
+fn overlay(
+    driving: Option<&Driving>,
+    garage: Option<&crate::garage::Garage>,
+    extent: vk::Extent2D,
+) -> (Vec<Shape>, Vec<Label>) {
+    let (w, h) = (extent.width as f32, extent.height as f32);
+    let on_road = driving.filter(|d| garage.is_none() && d.garage.is_none() && d.menu.is_none());
+    let Some(d) = on_road else {
+        return (Vec::new(), hud(driving, garage, extent));
+    };
+    let (shapes, mut labels) = d.map_overlay(w, h);
+    if !d.map_open() {
+        labels.extend(hud(driving, garage, extent));
+    }
+    (shapes, labels)
 }
 
 /// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
@@ -1166,6 +1190,12 @@ pub fn run(o: &Options) -> Result<String, String> {
         // After the rivals and the cop: it joins clear of them.
         match roads {
             Some(Ok(Ok(roads))) => {
+                let roadmap = crate::map::Roadmap::of(&roads);
+                eprintln!("  map: {} road lines", roadmap.lines());
+                let mut map = crate::map::Map::new(Arc::new(roadmap));
+                map.open = o.map;
+                map.cursor = crate::map::plan(d.car.position);
+                d.map = Some(Box::new(map));
                 if let Some(mut fleet) = fleet {
                     d.add_traffic(&mut fleet, &mut scene, roads);
                 }
@@ -1304,7 +1334,7 @@ fn headless(
         let begin = Instant::now();
         let now = times.at(clock_after(o.clock, o.day_minutes, at), at);
         let pixels = renderer
-            .render(&mut target, &camera, &now, &[])
+            .render(&mut target, &camera, &now, (&[], &[]))
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -1973,9 +2003,9 @@ fn shot(
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
     let now = times.at(o.clock, 0.0);
-    let labels = hud(driving, garage, extent);
+    let (shapes, labels) = overlay(driving, garage, extent);
     let pixels = renderer
-        .render(&mut target, &camera, &now, &labels)
+        .render(&mut target, &camera, &now, (&shapes, &labels))
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -2248,6 +2278,43 @@ impl Pads {
         picks
     }
 
+    /// The full map's buttons pressed since the last call (South sets the waypoint,
+    /// West clears it, East, North or Start closes the map) and where the left stick
+    /// and the d-pad point (east, north).
+    fn map(&mut self) -> (Vec<crate::map::Do>, [f32; 2]) {
+        use crate::map::Do;
+        let mut acts = Vec::new();
+        while let Some(event) = self.gilrs.next_event() {
+            self.active = Some(event.id);
+            if let gilrs::EventType::ButtonPressed(button, _) = event.event {
+                acts.extend(match button {
+                    gilrs::Button::South => Some(Do::Set),
+                    gilrs::Button::West => Some(Do::Clear),
+                    gilrs::Button::East | gilrs::Button::North | gilrs::Button::Start => {
+                        Some(Do::Close)
+                    }
+                    _ => None,
+                });
+            }
+        }
+        let pad = (self.active)
+            .and_then(|id| self.gilrs.connected_gamepad(id))
+            .or_else(|| self.gilrs.gamepads().next().map(|(_, g)| g));
+        let Some(pad) = pad else {
+            return (acts, [0.0; 2]);
+        };
+        let held = |b| pad.is_pressed(b) as i8 as f32;
+        // The stick's dead zone: a resting stick doesn't drift the cursor.
+        let stick = |a| Some(pad.value(a)).filter(|v| v.abs() > 0.2).unwrap_or(0.0);
+        let way = [
+            stick(gilrs::Axis::LeftStickX) + held(gilrs::Button::DPadRight)
+                - held(gilrs::Button::DPadLeft),
+            stick(gilrs::Axis::LeftStickY) + held(gilrs::Button::DPadUp)
+                - held(gilrs::Button::DPadDown),
+        ];
+        (acts, way)
+    }
+
     /// None where the system offers no gamepads (no udev, say): the keys still drive.
     fn new() -> Option<Self> {
         match gilrs::Gilrs::new() {
@@ -2268,8 +2335,8 @@ impl Pads {
     }
 
     /// What the active gamepad holds now, after taking its events, and what was pressed
-    /// to enter a race (South: A, cross) or leave it (Select); nothing held when none is
-    /// connected.
+    /// to enter a race (South: A, cross), leave it (Select), pause (Start) or open the map
+    /// (North: Y, triangle); nothing held when none is connected.
     fn input(&mut self) -> (Input, Option<Act>) {
         let mut act = None;
         while let Some(event) = self.gilrs.next_event() {
@@ -2280,6 +2347,7 @@ impl Pads {
                 gilrs::EventType::ButtonPressed(gilrs::Button::South, _) => act = Some(Act::Enter),
                 gilrs::EventType::ButtonPressed(gilrs::Button::Select, _) => act = Some(Act::Leave),
                 gilrs::EventType::ButtonPressed(gilrs::Button::Start, _) => act = Some(Act::Pause),
+                gilrs::EventType::ButtonPressed(gilrs::Button::North, _) => act = Some(Act::Map),
                 _ => {}
             }
             self.active = Some(event.id);
@@ -2310,6 +2378,8 @@ enum Act {
     Leave,
     /// Opens the pause menu.
     Pause,
+    /// Opens the full map.
+    Map,
 }
 
 impl Act {
@@ -2319,6 +2389,8 @@ impl Act {
             Act::Enter => d.enter_safehouse(),
             Act::Leave => d.leave_race(),
             Act::Pause => d.pause(),
+            // The frame's size matters only to a waypoint's pick.
+            Act::Map => d.map_act(crate::map::Do::Toggle, 0.0, 0.0),
         }
     }
 }
@@ -2499,6 +2571,23 @@ impl View {
                     let mut input = Input::keys(k.forward, k.back, k.left, k.right);
                     // In a garage or a menu they pick there, taken before the frame.
                     let picking = d.garage.is_some() || d.menu.is_some();
+                    if d.map_open() {
+                        let size = self.swapchain.extent;
+                        let (w, h) = (size.width as f32, size.height as f32);
+                        let axis = |plus: bool, minus: bool| plus as i8 as f32 - minus as i8 as f32;
+                        let mut way = [axis(k.right, k.left), axis(k.forward, k.back)];
+                        if let Some(pads) = self.pads.as_mut() {
+                            let (acts, stick) = pads.map();
+                            way = [way[0] + stick[0], way[1] + stick[1]];
+                            for what in acts {
+                                d.map_act(what, w, h);
+                            }
+                        }
+                        if let Some(m) = &mut d.map {
+                            m.steer(way, dt.as_secs_f32(), w, h);
+                        }
+                    }
+                    let picking = picking || d.map_open();
                     if let Some(pads) = self.pads.as_mut().filter(|_| !picking) {
                         let (held, act) = pads.input();
                         input = input.with(held);
@@ -2554,13 +2643,15 @@ impl View {
         }
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
         let moves = self.renderer.zone.take_moves();
-        let labels = hud(self.driving.as_ref(), garage, extent);
+        let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
             |cmd| renderer.zone.upload_moves(cmd, &moves),
             |cmd, extent| renderer.zone.record(cmd, camera, extent, &lit.light),
-            |cmd, extent, inputs| renderer.over(cmd, camera, extent, lit, &labels, inputs),
+            |cmd, extent, inputs| {
+                renderer.over(cmd, camera, extent, lit, (&shapes, &labels), inputs)
+            },
         )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
@@ -2687,6 +2778,21 @@ impl ApplicationHandler for App<'_> {
                 ) {
                     return safehouse_pick(d, &mut self.clock, pick);
                 }
+                if let Some(d) = view.driving.as_mut().filter(|_| down) {
+                    use crate::map::Do;
+                    let what = match code {
+                        KeyCode::KeyM => Some(Do::Toggle),
+                        _ if !d.map_open() => None,
+                        KeyCode::Escape => Some(Do::Close),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Some(Do::Set),
+                        KeyCode::Backspace => Some(Do::Clear),
+                        _ => None,
+                    };
+                    if let Some(what) = what {
+                        let size = view.swapchain.extent;
+                        return d.map_act(what, size.width as f32, size.height as f32);
+                    }
+                }
                 let pick = pick.filter(|p| !matches!(p, Pick::Time | Pick::Leave));
                 if let (Some(g), Some(pick), true) = (&mut self.garage, pick, down) {
                     return garage_pick(g, pick);
@@ -2753,7 +2859,9 @@ impl ApplicationHandler for App<'_> {
                 };
                 let before = self.clock;
                 // The clock stands still in a safehouse and a menu.
-                if (view.driving.as_ref()).is_none_or(|d| d.garage.is_none() && d.menu.is_none()) {
+                if (view.driving.as_ref())
+                    .is_none_or(|d| d.garage.is_none() && d.menu.is_none() && !d.map_open())
+                {
                     self.clock =
                         clock_after(self.clock, self.options.day_minutes, dt.as_secs_f64());
                 }
@@ -3088,7 +3196,7 @@ mod tests {
                 .render_layered(
                     |cmd| r.zone.upload_moves(cmd, &moves),
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                    |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                    |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                 )
                 .unwrap();
             (pixels, longest)
@@ -3231,7 +3339,7 @@ mod tests {
                     .render_layered(
                         |cmd| recorded = timed(|| r.zone.upload_moves(cmd, &moves)).1,
                         |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                        |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                        |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                     )
                     .unwrap();
                 for (l, t) in longest.iter_mut().zip([ticked, moved, taken, recorded]) {
@@ -3261,7 +3369,7 @@ mod tests {
             if let (15, Some(c)) = (k, nearest) {
                 let [x, y, z] = c.position;
                 let beside = Camera::new([x - 6.5, y + 3.5, z - 6.5], 45.0, -15.0, SIZE.0, SIZE.1);
-                let shot = r.render(&mut target, &beside, &now, &[]).unwrap();
+                let shot = r.render(&mut target, &beside, &now, (&[], &[])).unwrap();
                 save("parked.png", &shot);
                 let (f, _) = c.axes();
                 let behind = [0, 1, 2].map(|k| c.position[k] - 7.0 * f[k]);
@@ -3283,7 +3391,7 @@ mod tests {
                     .render_layered(
                         |cmd| r.zone.upload_moves(cmd, &moves),
                         |cmd| r.zone.record(cmd, &beside, extent, &now.light),
-                        |cmd, inputs| r.over(cmd, &beside, extent, &now, &[], inputs),
+                        |cmd, inputs| r.over(cmd, &beside, extent, &now, (&[], &[]), inputs),
                     )
                     .unwrap();
                 save("shoved.png", &shot);
@@ -3313,7 +3421,7 @@ mod tests {
             .render_layered(
                 |cmd| r.zone.upload_moves(cmd, &moves),
                 |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
             )
             .unwrap();
         save("streamed.png", &streamed);
@@ -3323,13 +3431,13 @@ mod tests {
         // of the zones two borders away, which a streamed zone doesn't bring.
         let (scene, _) = open(&streamer.zones[here]);
         let mut r = drawn(&scene);
-        let whole = r.render(&mut target, &camera, &now, &[]).unwrap();
+        let whole = r.render(&mut target, &camera, &now, (&[], &[])).unwrap();
         save("fresh.png", &whole);
         let edges = scene::zones(&scene).into_iter();
         for edge in edges.filter(|z| z & crate::streaming::EDGE != 0) {
             r.zone.drop_zone(edge);
         }
-        let fresh = r.render(&mut target, &camera, &now, &[]).unwrap();
+        let fresh = r.render(&mut target, &camera, &now, (&[], &[])).unwrap();
         save("fresh-own.png", &fresh);
         let off: Vec<u8> = (streamed.as_chunks::<4>().0.iter())
             .zip(fresh.as_chunks::<4>().0)
@@ -3939,7 +4047,7 @@ mod tests {
                 .render_layered(
                     |cmd| r.zone.upload_moves(cmd, &moves),
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                    |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                    |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                 )
                 .unwrap();
             let took = frame.elapsed().as_secs_f32();
@@ -4332,6 +4440,8 @@ mod tests {
         assert!(options(&args("store 494 --drive --menu")).unwrap().menu);
         assert!(!options(&args("store 494 --drive")).unwrap().menu);
         assert!(options(&args("store 494 --menu")).is_none());
+        assert!(options(&args("store 494 --drive --map")).unwrap().map);
+        assert!(options(&args("store 494 --map")).is_none());
         assert!(options(&args("store 495 --cop")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());
