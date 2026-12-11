@@ -44,6 +44,7 @@ pub mod rim;
 pub mod roadblock;
 pub mod roads;
 pub mod route;
+pub mod safehouses;
 pub mod sb;
 pub mod scatter;
 pub mod shaderdb;

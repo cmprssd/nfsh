@@ -2806,6 +2806,26 @@ with a route have an entry, the others are `dx_sprintrace_01_a2`, `_b2` and `_c2
 - Of the open world's own, 78 are races against rivals: 40 by day, 38 by night. None of the
   154 has a rep level, a heat level or a lock of its own.
 
+## Safehouses
+
+Worked out 2026-12-11; `frostbite::safehouses` reads them. Palm City has 13, each an entry of the
+gameplay info collection the races are in (`robotgameplayinfocollection`):
+
+- **Which**: a `GameplayInfoTagCollectionData` keyed by `gameplay/gameplayinfo/safehousetags`,
+  its `UniqueTag` the safehouse's own (`gameplay/gameplayinfo/d7_z1_safehouse_1`), its `Tags`
+  `safehouse_tag` and that of the part of the city it is in
+  (`gameplay/collectibles/d7_z1_edenshores`), which its `Name` gives with its capitals.
+- **Where**: the `GameplayInfoLocationData` keyed by `gameplay/gameplayinfo/poilocation`, a
+  `LinearTransform` on the ground before a garage door, +z out of it.
+- **Entered from**: `gameplay/garage/garageentrylocationprefab`, read as what stands at each (its
+  map marker and progress fit; no placement naming it was found): its one `OBBData`'s
+  `HalfExtents` are 20, 5 and 20 m. Its logic also wants no photo mode, map, menu, cinematic or
+  mission that forbids it, and the key `ui/presentationcontextkeys/canentergarage`; what sets
+  that key wasn't found.
+- **Locked**: a `CollectibleEntityData` and two listeners (discovered, collected), and the tweakable
+  `gameplay/tweakables/unlockallsafehouses` (`"False"`): Heat opens them as the story goes
+  (`chapter1_mission4_givesafehouses`). Not used yet.
+
 ## Text
 
 Worked out 2026-12-11; `frostbite::text` reads it. What Heat's UI shows is in one database a

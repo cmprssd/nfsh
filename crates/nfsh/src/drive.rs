@@ -207,6 +207,9 @@ pub struct Driving {
     /// The races a free drive meets ([`Driving::add_events`]); none for any other car, or
     /// a drive started in a race.
     pub events: Option<Box<crate::events::Events>>,
+    /// The garage of the safehouse it is in, with its career, nothing moving meanwhile
+    /// ([`Driving::enter_safehouse`]); none on the road.
+    pub garage: Option<Box<crate::garage::Garage>>,
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
@@ -1015,6 +1018,7 @@ impl Driving {
             traffic: None,
             fallen: Fallen::default(),
             events: None,
+            garage: None,
             voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -1049,8 +1053,8 @@ impl Driving {
         } else {
             0.0
         };
-        // Held where a race's grid has no ground yet, nothing moves.
-        self.lag = if self.race_events(dt) {
+        // Held where a race's grid has no ground yet, or in a garage, nothing moves.
+        self.lag = if self.race_events(dt) || self.garage.is_some() {
             0.0
         } else {
             self.lag + dt
@@ -3921,6 +3925,7 @@ pub(crate) mod tests {
             traffic: None,
             fallen: Fallen::default(),
             events: None,
+            garage: None,
             voice: 0,
         }
     }
@@ -4654,6 +4659,7 @@ pub(crate) mod tests {
             traffic: None,
             fallen: Fallen::default(),
             events: None,
+            garage: None,
             voice: 0,
         };
         d.car.speed = 10.0;

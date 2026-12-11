@@ -40,6 +40,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `Driving::add_events`, `offered` at a start, `start_race`, `leave_race`), each frame
   (`race_events`: read on a thread, entered, held until its grid's ground and props are in, left after the finish), its rivals kept out
   of sight between races (`Events::pool`); the label `view.rs`'s `offer_hud`, the keys its `Act`.
+- `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
@@ -169,6 +170,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   the countdown to GO (`countdown`), every race's name.
 - `events.rs`: Palm City's race events (`read`, `Event`): where each is started, its name, kind, day or
   night, the open world's, the story's or a car pack's (`in_free_drive`).
+- `safehouses.rs`: Palm City's safehouses (`read`, `Safehouse`): where each is, its part of the city, the box it is entered from (`contains`).
 - `text.rs`: Heat's UI text in one language by its ids (`Text::read`, `get`, `hash`).
 - `route.rs`: a race's gates ordered by where its path crosses them, the path cut to one lap or
   taken on through the finish (`along_path`).

@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use frostbite::events::{Event, Kind};
 use frostbite::race::{Info, Race};
+use frostbite::safehouses::Safehouse;
 use frostbite::store::Store;
 use nfsh_render::cull::Bounds;
 use nfsh_render::scene::{Instance, Scene};
@@ -26,14 +27,16 @@ pub const POOL: usize = 3;
 pub const AFTER: f32 = 8.0;
 /// How far a rival of a race that is over must be to be taken away, in metres.
 pub const LEFT: f32 = 200.0;
-/// How near a grid slot other cars are taken off it, in metres.
-const CLEAR: f32 = 10.0;
+/// How near a grid slot, or a safehouse's door, other cars are taken off it, in metres.
+pub(crate) const CLEAR: f32 = 10.0;
 /// Seconds the car is held for a grid's zones at most.
 const HOLD_MOST: f32 = 60.0;
 
-/// What is read beside the load: the races met and what reading one of them takes.
+/// What is read beside the load: the races met and what reading one of them takes, and
+/// the safehouses.
 pub struct Found {
     pub events: Vec<Event>,
+    pub safehouses: Vec<Safehouse>,
     info: Info,
 }
 
@@ -46,8 +49,12 @@ impl Found {
         let mut events =
             frostbite::events::read(store, text.as_ref()).map_err(|e| e.to_string())?;
         events.retain(Event::in_free_drive);
+        let safehouses = frostbite::safehouses::read(store)
+            .inspect_err(|e| eprintln!("  safehouses: none ({e})"))
+            .unwrap_or_default();
         Ok(Self {
             events,
+            safehouses,
             info: Info::read(store).map_err(|e| e.to_string())?,
         })
     }
@@ -69,6 +76,8 @@ enum Stage {
 /// The races of a free drive.
 pub struct Events {
     events: Vec<Event>,
+    /// Those a drive can go into ([`crate::safehouse`]).
+    pub(crate) safehouses: Vec<Safehouse>,
     /// Whether the clock is at night: only its own races are offered.
     pub night: bool,
     store: Option<(Arc<Store>, Arc<Info>)>,
@@ -130,6 +139,7 @@ impl Driving {
             .ok();
         let events = Events {
             events: found.events,
+            safehouses: found.safehouses,
             night: false,
             store: (!models.is_empty()).then(|| (Arc::clone(store), Arc::new(found.info))),
             countdown,
@@ -143,8 +153,9 @@ impl Driving {
             }
         }
         eprintln!(
-            "  races: {} to meet, {} rivals waiting, placed in {:.2} s",
+            "  races: {} to meet, {} safehouses, {} rivals waiting, placed in {:.2} s",
             events.events.len(),
+            events.safehouses.len(),
             events.pool.len(),
             began.elapsed().as_secs_f64()
         );
@@ -152,14 +163,19 @@ impl Driving {
         Ok(())
     }
 
+    /// What the drive meets, while it may stop for it: not in a race, one on its way, a
+    /// pursuit or the garage.
+    pub(crate) fn roaming(&self) -> Option<&Events> {
+        let e = self.events.as_deref()?;
+        let chased = (self.cops.as_ref()).is_some_and(|c| !c.pursuit.over());
+        let free = matches!(e.stage, Stage::Free) && self.garage.is_none();
+        (free && self.race.is_none() && !chased).then_some(e)
+    }
+
     /// The race offered where the car is: the nearest start within [`OFFERED_WITHIN`], of
     /// the clock's time of day; none in a race or a pursuit.
     pub fn offered(&self) -> Option<&Event> {
-        let e = self.events.as_ref()?;
-        let chased = (self.cops.as_ref()).is_some_and(|c| !c.pursuit.over());
-        if self.race.is_some() || chased || !matches!(e.stage, Stage::Free) {
-            return None;
-        }
+        let e = self.roaming()?;
         let gap = |of: &Event| distance(of.start, self.car.position);
         (e.events.iter())
             .filter(|of| of.night == e.night && gap(of) <= OFFERED_WITHIN)
@@ -332,7 +348,7 @@ impl Driving {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::drive::Input;
     use crate::drive::tests::{ground, quads, still};
@@ -350,7 +366,7 @@ mod tests {
     }
 
     /// A drive at the origin on flat ground, `events` about it and two cars in the pool.
-    fn free(events: Vec<Event>) -> Driving {
+    pub(crate) fn free(events: Vec<Event>) -> Driving {
         let mut d = still();
         let surface = crate::drive::Surface::new(&quads(&[ground()]), [0.0; 2], 400.0);
         d.surface = Arc::new(surface);
@@ -361,6 +377,7 @@ mod tests {
         });
         d.events = Some(Box::new(Events {
             events,
+            safehouses: Vec::new(),
             night: false,
             store: None,
             countdown: 1.0,
