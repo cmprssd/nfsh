@@ -826,6 +826,7 @@ fn hud(
     if let Some(cops) = &d.cops {
         labels.extend(heat_hud(&cops.pursuit, h));
     }
+    labels.extend(offer_hud(d, w, h));
     labels.extend([
         Label {
             text: format!("{:.0}", mph.min(999.0)),
@@ -890,6 +891,28 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
         align: Align::Center,
     }))
     .collect()
+}
+
+/// The race offered where the car is, its name over what it is and what enters it, low in
+/// the middle of a frame `w` by `h`; `LOADING` while one is on its way.
+fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
+    let label = |text: String, y: f32, size: f32| Label {
+        text,
+        at: [w / 2.0, h * y],
+        size: h * size,
+        align: Align::Center,
+    };
+    if d.events.as_ref().is_some_and(|e| e.loading()) {
+        return vec![label("LOADING".into(), 0.32, 0.06)];
+    }
+    let Some(e) = d.offered() else {
+        return Vec::new();
+    };
+    let what = crate::events::kind(e.kind);
+    vec![
+        label(e.title.clone(), 0.74, 0.07),
+        label(format!("{what}  -  ENTER OR (A) TO START"), 0.785, 0.03),
+    ]
 }
 
 /// A pursuit's heat level at the top left of a frame `h` high (`HEAT 2`), while it
@@ -1034,10 +1057,15 @@ pub fn run(o: &Options) -> Result<String, String> {
     }
     let streamer = streamer.filter(|s| s.zones.contains(&name));
     // The roads take as long as a fair part of the zones: read beside them.
-    let (scene, roads) = std::thread::scope(|s| {
+    // A drive not started in a race meets them; seen in a shot, entered in a window.
+    let streams = streamer.is_some() && o.shot.is_none() && path.is_none();
+    let meets = o.drive && o.race.is_none() && (streams || o.shot.is_some());
+    let (scene, roads, met) = std::thread::scope(|s| {
         let roads = (o.drive).then(|| s.spawn(|| frostbite::roads::Roads::read(&store)));
+        let met = meets.then(|| s.spawn(|| crate::events::Found::read(&store)));
         let scene = load(&store, &name, o.rings, props.as_deref(), streamer.as_ref());
-        (scene, roads.map(std::thread::ScopedJoinHandle::join))
+        let met = met.map(std::thread::ScopedJoinHandle::join);
+        (scene, roads.map(std::thread::ScopedJoinHandle::join), met)
     });
     let (mut scene, detail) = scene.map_err(|e| e.to_string())?;
     let mut driving = if o.drive {
@@ -1063,8 +1091,6 @@ pub fn run(o: &Options) -> Result<String, String> {
             None => Driving::new(&store, &mut scene, car_model, start, heading)?,
         };
         d.orbit = o.orbit;
-        // A drive in a window may go anywhere.
-        let streams = streamer.is_some() && o.shot.is_none() && path.is_none();
         let mut fleet = Fleet::read(&store)
             .inspect_err(|e| eprintln!("  street cars: none ({e})"))
             .ok();
@@ -1100,6 +1126,24 @@ pub fn run(o: &Options) -> Result<String, String> {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
             d.add_roadblocks(&store, &mut scene, o.roadblock);
         }
+        match met {
+            Some(Ok(Ok(found))) => {
+                let models = if streams {
+                    rival_models(career.as_ref().map(|(c, _)| c), (&folder, &model))
+                } else {
+                    Vec::new()
+                };
+                if let Err(e) = d.add_events(&store, &mut scene, found, &models) {
+                    eprintln!("  races: none to meet ({e})");
+                }
+                if let Some(e) = &mut d.events {
+                    e.night = is_night(o.clock);
+                }
+            }
+            Some(Ok(Err(e))) => eprintln!("  races: none to meet ({e})"),
+            Some(Err(_)) => eprintln!("  races: none to meet (their reading failed)"),
+            None => {}
+        }
         // After the rivals and the cop: it joins clear of them.
         match roads {
             Some(Ok(Ok(roads))) => {
@@ -1112,7 +1156,7 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         // A kept career remembers the car; a new one is kept once it earns.
         if let Some((mut c, kept)) = career
-            && (kept || d.race.is_some() || d.cops.is_some())
+            && (kept || d.race.is_some() || d.cops.is_some() || (streams && d.events.is_some()))
         {
             if !kept {
                 c.save.driven = Some(car.clone());
@@ -2178,12 +2222,19 @@ impl Pads {
         }
     }
 
-    /// What the active gamepad holds now, after taking its events; nothing held when
-    /// none is connected.
-    fn input(&mut self) -> Input {
+    /// What the active gamepad holds now, after taking its events, and what was pressed
+    /// to enter a race (South: A, cross) or leave it (Select); nothing held when none is
+    /// connected.
+    fn input(&mut self) -> (Input, Option<Act>) {
+        let mut act = None;
         while let Some(event) = self.gilrs.next_event() {
             if let gilrs::EventType::Connected = event.event {
                 eprintln!("  gamepad: {}", self.gilrs.gamepad(event.id).name());
+            }
+            match event.event {
+                gilrs::EventType::ButtonPressed(gilrs::Button::South, _) => act = Some(Act::Enter),
+                gilrs::EventType::ButtonPressed(gilrs::Button::Select, _) => act = Some(Act::Leave),
+                _ => {}
             }
             self.active = Some(event.id);
         }
@@ -2192,14 +2243,33 @@ impl Pads {
             .and_then(|id| self.gilrs.connected_gamepad(id))
             .or_else(|| self.gilrs.gamepads().next().map(|(_, g)| g));
         let Some(pad) = pad else {
-            return Input::default();
+            return (Input::default(), act);
         };
         let trigger = |b| pad.button_data(b).map_or(0.0, |d| d.value());
-        drive::pad(
+        let held = drive::pad(
             pad.value(gilrs::Axis::LeftStickX),
             trigger(gilrs::Button::RightTrigger2),
             trigger(gilrs::Button::LeftTrigger2),
-        )
+        );
+        (held, act)
+    }
+}
+
+/// What a drive does with its races, from the keys or a gamepad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    /// Enters the one offered.
+    Enter,
+    /// Leaves the one driven.
+    Leave,
+}
+
+impl Act {
+    fn on(self, d: &mut Driving) {
+        match self {
+            Act::Enter => d.start_race(),
+            Act::Leave => d.leave_race(),
+        }
     }
 }
 
@@ -2335,7 +2405,11 @@ impl View {
                     let k = self.keys;
                     let mut input = Input::keys(k.forward, k.back, k.left, k.right);
                     if let Some(pads) = &mut self.pads {
-                        input = input.with(pads.input());
+                        let (held, act) = pads.input();
+                        input = input.with(held);
+                        if let Some(act) = act {
+                            act.on(d);
+                        }
                     }
                     d.step(input, dt.as_secs_f32().min(0.1));
                     let blow = d.take_blow();
@@ -2493,6 +2567,12 @@ impl ApplicationHandler for App<'_> {
                 }
                 match code {
                     KeyCode::Escape if down => event_loop.exit(),
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Backspace if down => {
+                        if let Some(d) = &mut view.driving {
+                            let leaves = code == KeyCode::Backspace;
+                            if leaves { Act::Leave } else { Act::Enter }.on(d);
+                        }
+                    }
                     KeyCode::KeyN if down => {
                         let day = (6.5..19.5).contains(&self.clock.hours);
                         let (d, n) = DAY_NIGHT;
@@ -2521,6 +2601,9 @@ impl ApplicationHandler for App<'_> {
                     for pick in pads.menu() {
                         garage_pick(g, pick);
                     }
+                }
+                if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
+                    e.night = is_night(self.clock);
                 }
                 let dt = match view.frame(&title, &at, path, self.garage.as_ref()) {
                     Ok(dt) => dt,
@@ -3113,6 +3196,121 @@ mod tests {
             }
         }
         racer.check(&d);
+    }
+
+    /// "INITIATION" (d7_sprintrace_21, 4 km by night, here to its
+    /// second gate unless `NFSH_WHOLE_RACE` is set) met in a free drive from zone 495, from
+    /// the store `NFSH_STORE` points at: at its start, 2 km from any zone in, its name shows;
+    /// entered, the car is held till its grid is in, races three rivals to the finish, is paid,
+    /// and drives on, the rivals taken away. Prints what they add to the load.
+    #[test]
+    fn a_race_is_entered_from_a_free_drive_and_driven_on_from() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let streamer = crate::streaming::zones(&store).unwrap();
+        let (mut scene, detail) =
+            load(&store, &zone_bundle("495"), 1, None, Some(&streamer)).unwrap();
+        let (lo, hi) = scene.bounds.unwrap();
+        let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        let car = (
+            frostbite::vehicle::DEFAULT_CAR,
+            frostbite::vehicle::DEFAULT_CAR,
+        );
+        let mut d = Driving::on(&store, &mut scene, car, surface, middle, 90.0).unwrap();
+        let found = crate::events::Found::read(&store).unwrap();
+        let start = (found.events.iter().find(|e| e.race == "d7_sprintrace_21"))
+            .unwrap()
+            .start;
+        let progression = frostbite::progression::Progression::read(&store).unwrap();
+        let career = crate::career::Career {
+            save: crate::career::Save::new(&progression, car.1),
+            path: None,
+            progression,
+            heat: None,
+        };
+        let models = rival_models(Some(&career), car);
+        let before = (scene.positions.len(), scene.indices.len());
+        d.add_events(&store, &mut scene, found, &models).unwrap();
+        eprintln!(
+            "the rivals add {} vertices and {} indices; peak memory {}",
+            scene.positions.len() - before.0,
+            scene.indices.len() - before.1,
+            peak_memory()
+        );
+        drop(scene);
+        d.career = Some(career);
+        d.stream(&store, streamer, &home, detail, None);
+        d.put(start, 0.0);
+        assert!(d.offered().is_none(), "by day");
+        d.events.as_mut().unwrap().night = true;
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        let says = |d: &Driving, what: &str| {
+            let labels = hud(Some(d), None, extent);
+            labels.iter().any(|l| l.text.contains(what))
+        };
+        assert!(says(&d, "INITIATION") && says(&d, "SPRINT RACE"));
+
+        const DT: f32 = 1.0 / 60.0;
+        d.start_race();
+        let (entered, mut longest) = (Instant::now(), Duration::ZERO);
+        while d.events.as_ref().unwrap().loading() {
+            assert!(says(&d, "LOADING"));
+            assert!(entered.elapsed() < Duration::from_secs(300));
+            // Not by the clock: an unoptimized build takes longer than the hold lasts.
+            let (_, took) = timed(|| d.step(Input::default(), DT / 10.0));
+            longest = longest.max(took);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        eprintln!(
+            "on the grid after {:.1} s, the longest step {:.2} ms",
+            entered.elapsed().as_secs_f32(),
+            longest.as_secs_f64() * 1000.0
+        );
+        assert_eq!((d.rivals.len(), d.place().map(|p| p.1)), (3, Some(4)));
+        let bank = d.career.as_ref().unwrap().save.bank;
+        // The whole of it takes 8 minutes: run so on 2026-12-11, finished in 4:06.
+        if std::env::var_os("NFSH_WHOLE_RACE").is_none() {
+            let runs = d.rivals.iter_mut().map(|r| &mut r.run);
+            for run in runs.chain(d.race.as_mut()) {
+                run.race.gates.truncate(2);
+            }
+        }
+        let mut racer = Racer::new(&d);
+        while racer.seconds < 600.0 && d.race.as_ref().is_some_and(|r| r.finished.is_none()) {
+            racer.step(&mut d, DT);
+            if d.streaming.as_ref().is_some_and(|s| s.reading()) {
+                std::thread::sleep(Duration::from_secs_f32(4.0 * DT));
+            }
+        }
+        let run = d.race.as_ref().unwrap();
+        eprintln!("finished {:?}, {:?}", run.finished, d.place());
+        assert!(run.finished.is_some() && racer.bare == 0.0);
+        assert!(d.career.as_ref().unwrap().save.bank > bank);
+
+        // On from the finish: the race goes, and its rivals once they are far.
+        let steps = (crate::events::AFTER / DT) as usize + 2;
+        (0..steps).for_each(|_| d.step(Input::default(), DT));
+        assert!(d.race.is_none() && !says(&d, "FINISHED"));
+        // From the road it raced on: it coasted from the line into whatever was there.
+        let path = &racer.follow.path;
+        let k = racer.follow.along.min(path.len() - 2);
+        let (at, to) = (path[k], path[k + 1]);
+        d.put(at, (to[0] - at[0]).atan2(to[2] - at[2]).to_degrees());
+        (0..120).for_each(|_| d.step(Input::keys(true, false, false, false), DT));
+        assert!(crate::pursuit::distance(at, d.car.position) > 1.0);
+        for r in &mut d.rivals {
+            r.d.car.position[0] += 2.0 * crate::events::LEFT;
+        }
+        d.step(Input::default(), DT);
+        assert!(d.rivals.is_empty());
+        eprintln!("peak memory: {}", peak_memory());
     }
 
     /// The race `NFSH_RACE` names (d7_sprintrace_16 without it) raced and drawn by the

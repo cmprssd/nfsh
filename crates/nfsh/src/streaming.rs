@@ -327,6 +327,12 @@ impl Streaming {
         true
     }
 
+    /// Whether the zone at (`x`, `z`) ([`owner`]) is in, and drawn if they are.
+    pub fn held_at(&self, at: [f32; 2]) -> bool {
+        let zone = owner(&self.outlines, at) as usize;
+        self.asked != Some(zone) && self.held.iter().any(|h| h.zone == zone)
+    }
+
     /// The zone that draws what stands at (`x`, `z`) ([`owner`]).
     #[cfg(test)]
     pub fn zone_at(&self, at: [f32; 2]) -> u32 {

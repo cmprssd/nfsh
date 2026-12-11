@@ -36,6 +36,10 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   throttle and speed, `load_target`, `set_speed`; `start`, the ignition; `set_overrun`, the
   exhaust customisation's overrun, `set_custom` its timbre, tone and resonance, from
   `view.rs`'s `exhaust`; each recording on its `Bus`).
+- `events.rs`: `view --drive`: the races a free drive meets (`Found::read` beside the load;
+  `Driving::add_events`, `offered` at a start, `start_race`, `leave_race`), each frame
+  (`race_events`: read on a thread, entered, held until its grid's ground is in, left after the finish), its rivals kept out
+  of sight between races (`Events::pool`); the label `view.rs`'s `offer_hud`, the keys its `Act`.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a

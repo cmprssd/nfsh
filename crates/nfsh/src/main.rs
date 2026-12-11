@@ -15,6 +15,7 @@ mod drive;
 mod ebx;
 mod effects;
 mod engine;
+mod events;
 mod exhaust_fx;
 mod fleet;
 mod fly;
@@ -168,6 +169,10 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   cars stand where the level parks them within 400 m (the nearest 32), shoved when hit
   (a drive in a window parks up to 24 or as many as at its start, as it goes), and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
   Not with --path.
+  Near the start of one of Heat's races of the clock's time of day, its name shows: Enter (or
+  a gamepad's A) enters it in a window, on its grid among three rivals, and Backspace (or
+  Select) leaves it; 8 s after the finish the drive goes on. Not in a pursuit, nor with
+  --race. Such a drive keeps its career, as it can earn.
   --burst starts it with its left tyres burst, on their rims (a shot lets it settle 2 s
   first). With --drive only.
   --after lets the drive run SECONDS, no pedal held, before its --shot.
