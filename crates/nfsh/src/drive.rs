@@ -213,6 +213,23 @@ pub struct Driving {
     /// Its voice-over label's `NameHash` (`vehicle::Car::voice`), which the cops'
     /// radio names its make by; 0 for none.
     pub voice: u32,
+    /// The car picked in a safehouse, on its way or driven in the first one's place.
+    pub swap: Swap,
+}
+
+/// A car driven in the place of the one the drive started with
+/// ([`Driving::leave_safehouse`]), read and drawn on the streaming thread
+/// ([`crate::streaming::Streaming::car`]).
+#[derive(Debug, Default)]
+pub struct Swap {
+    /// What draws the car's pieces, a part of its own; none: the scene's.
+    pub drawn_as: Option<u32>,
+    /// The scene's instances of the car the drive started with, out of sight from now on.
+    pub hidden: Vec<(usize, Bounds)>,
+    /// The model on its way: the car is held until it comes.
+    pub coming: Option<String>,
+    /// Its engine's sound and exhaust customisation, for the speaker to take.
+    pub sound: Option<(frostbite::audio::EngineSound, [f32; 4])>,
 }
 
 /// The police cars chasing the driven car, each driven by [`pursuit::chase`], and the
@@ -706,7 +723,11 @@ impl Driving {
             return;
         };
         let [x, _, z] = self.car.position;
-        let Some(surface) = streaming.tick([x, z], self.car.motion().0) else {
+        let surface = streaming.tick([x, z], self.car.motion().0);
+        if let Some(came) = streaming.take_car() {
+            self.car_came(came);
+        }
+        let (Some(surface), Some(streaming)) = (surface, &self.streaming) else {
             return;
         };
         let surface = Arc::new(surface);
@@ -727,6 +748,23 @@ impl Driving {
         self.fallen.keep(&surface);
         let left = std::mem::replace(&mut self.surface, surface);
         streaming.free(left);
+    }
+
+    /// Drives the car picked in a safehouse once it has come, with its engine's sound for
+    /// the speaker to take; one that couldn't come is said, and the car driven before goes on.
+    fn car_came(&mut self, came: Result<(u32, crate::streaming::NewCar), String>) {
+        let wanted = self.swap.coming.take().unwrap_or_default();
+        match came {
+            Ok((drawn_as, new)) => {
+                eprintln!("  safehouse: {} driven from its door", new.fitted.name());
+                self.swap.sound = new.sound;
+                self.swap_to(new.fitted, drawn_as);
+            }
+            Err(e) => eprintln!(
+                "  safehouse: {wanted} not driven ({e}); the {} drives on",
+                self.name
+            ),
+        }
     }
 
     /// Places a rival on each of the race's rival slots ([`Race::rival_slots`]), driving
@@ -1019,6 +1057,7 @@ impl Driving {
             fallen: Fallen::default(),
             events: None,
             garage: None,
+            swap: Swap::default(),
             voice: car.voice.unwrap_or(0),
         };
         // Drawn as it stands from the first frame: its light bar's other phases out
@@ -1053,8 +1092,10 @@ impl Driving {
         } else {
             0.0
         };
-        // Held where a race's grid has no ground yet, or in a garage, nothing moves.
-        self.lag = if self.race_events(dt) || self.garage.is_some() {
+        // Held where a race's grid has no ground yet, in a garage or while the car picked
+        // there comes, nothing moves.
+        let held = self.garage.is_some() || self.swap.coming.is_some();
+        self.lag = if self.race_events(dt) || held {
             0.0
         } else {
             self.lag + dt
@@ -1213,30 +1254,20 @@ impl Driving {
         heard
     }
 
-    /// Each of the car's instances where it is now, with its box in its own space.
+    /// Each of the scene's instances the drive moves, where they are now, with its box in
+    /// its own space: the car's while the scene draws it ([`Swap::drawn_as`]), the first
+    /// car's out of sight once another is driven, and every other car's.
     pub fn instances(&self) -> Vec<(usize, Instance, Bounds)> {
-        let t = |p: &Piece| match p.part.and_then(|k| self.parts.get(k)) {
-            Some(part) => {
-                let mut t = place_part(part, &self.wheels, self.car.steer, &self.spin);
-                // A wheel's parts rise into the body as its spring compresses.
-                if let Some(w) = part.wheel.and_then(|w| self.wheels.get(w)) {
-                    t.trans[1] += self.car.travel[corner(w)];
-                }
-                t.then(&self.world)
-            }
-            None => self.world,
+        let mut out = if self.swap.drawn_as.is_none() {
+            self.own()
+        } else {
+            Vec::new()
         };
-        let shown = bar(self.lights);
-        let mut out: Vec<_> = (self.pieces.iter())
-            .map(|p| {
-                let mut instance = scene::instance(&t(p));
-                // A light bar's other phases, out of sight.
-                if p.bar.is_some_and(|b| b != shown) {
-                    instance[7] -= PARKED_DEPTH;
-                }
-                (p.instance, instance, p.local)
-            })
-            .collect();
+        for &(i, local) in &self.swap.hidden {
+            let mut gone = scene::instance(&self.world);
+            gone[7] -= PARKED_DEPTH;
+            out.push((i, gone, local));
+        }
         if let Some(cops) = &self.cops {
             out.extend(cops.instances());
         }
@@ -1253,6 +1284,73 @@ impl Driving {
             out.extend(events.instances());
         }
         out
+    }
+
+    /// Moves every instance the drive moves in `zone`: [`Driving::instances`], and the
+    /// car's in the part that draws it.
+    pub fn move_in(&self, zone: &mut nfsh_render::ZoneRenderer) {
+        for (i, instance, local) in self.instances() {
+            zone.move_instance(i, instance, &local);
+        }
+        if let Some(part) = self.swap.drawn_as {
+            for (i, instance, local) in self.own() {
+                zone.move_in(Some(part), i, instance, &local);
+            }
+        }
+    }
+
+    /// The car's own instances where it is now, with their boxes in their own space.
+    fn own(&self) -> Vec<(usize, Instance, Bounds)> {
+        let t = |p: &Piece| match p.part.and_then(|k| self.parts.get(k)) {
+            Some(part) => {
+                let mut t = place_part(part, &self.wheels, self.car.steer, &self.spin);
+                // A wheel's parts rise into the body as its spring compresses.
+                if let Some(w) = part.wheel.and_then(|w| self.wheels.get(w)) {
+                    t.trans[1] += self.car.travel[corner(w)];
+                }
+                t.then(&self.world)
+            }
+            None => self.world,
+        };
+        let shown = bar(self.lights);
+        (self.pieces.iter())
+            .map(|p| {
+                let mut instance = scene::instance(&t(p));
+                // A light bar's other phases, out of sight.
+                if p.bar.is_some_and(|b| b != shown) {
+                    instance[7] -= PARKED_DEPTH;
+                }
+                (p.instance, instance, p.local)
+            })
+            .collect()
+    }
+
+    /// Drives `fitted` from now on, where the car is and as it faces, drawn as the part
+    /// `drawn_as`: its name, handling, parts, wheels, body and voice. The first car's
+    /// pieces go out of sight; a car drawn as a part before goes with its part.
+    pub(crate) fn swap_to(&mut self, fitted: Fitted, drawn_as: u32) {
+        let Fitted {
+            car,
+            ride,
+            body,
+            pieces,
+        } = fitted;
+        let before = std::mem::replace(&mut self.pieces, pieces);
+        if self.swap.drawn_as.replace(drawn_as).is_none() {
+            self.swap.hidden = before.iter().map(|p| (p.instance, p.local)).collect();
+        }
+        self.name = car.name;
+        self.handling = car.handling;
+        self.parts = car.parts;
+        self.spin = vec![0.0; car.wheels.len()];
+        self.wheels = car.wheels;
+        (self.ride, self.body) = (ride, body);
+        self.voice = car.voice.unwrap_or(0);
+        if let Some(cops) = &mut self.cops {
+            cops.vehicle = self.voice;
+        }
+        let (at, heading) = (self.car.position, self.car.heading);
+        self.put(at, heading);
     }
 
     /// The moving lights where they are now, by their index among the scene's: the
@@ -1742,6 +1840,11 @@ pub(crate) struct Fitted {
 }
 
 impl Fitted {
+    /// Its car's model, as its engine sound is named.
+    pub(crate) fn name(&self) -> &str {
+        &self.car.name
+    }
+
     /// Reads `car`'s meshes and adds them to `scene`, as [`Driving::placed_with`] does.
     pub(crate) fn new(
         meshes: &mut Meshes,
@@ -3926,8 +4029,65 @@ pub(crate) mod tests {
             fallen: Fallen::default(),
             events: None,
             garage: None,
+            swap: Swap::default(),
             voice: 0,
         }
+    }
+
+    /// A car named `name` put together of the instances `instances` of what draws it, its
+    /// voice 7, standing 0.3 m up.
+    pub(crate) fn fitted(name: &str, instances: &[usize]) -> Fitted {
+        let mesh = Mesh {
+            name: String::new(),
+            kind: String::new(),
+            partition: [0; 16],
+        };
+        let piece = |&instance: &usize| Piece {
+            instance,
+            local: [[-1.0; 3], [1.0; 3]],
+            part: None,
+            bar: None,
+        };
+        Fitted {
+            car: vehicle::Car {
+                name: name.into(),
+                mesh,
+                handling: gtr(),
+                parts: Vec::new(),
+                wheels: Vec::new(),
+                left_out: Vec::new(),
+                paint: None,
+                paint_material: None,
+                livery: None,
+                window_tint: None,
+                voice: Some(7),
+            },
+            ride: 0.3,
+            body: body(),
+            pieces: instances.iter().map(piece).collect(),
+        }
+    }
+
+    /// A car driven in the first one's place is moved in the part that draws it, the first
+    /// out of sight in the scene; the next takes its place, the first staying hidden.
+    #[test]
+    fn a_car_driven_in_anothers_place_hides_the_first() {
+        let mut d = still();
+        d.pieces = fitted("car_test", &[3]).pieces;
+        d.car.position = [5.0, 0.0, 2.0];
+        assert_eq!(d.instances()[0].0, 3);
+        d.swap_to(fitted("car_a", &[0, 1]), 100);
+        assert_eq!((d.name.as_str(), d.voice, d.ride), ("car_a", 7, 0.3));
+        assert_eq!(d.car.position, [5.0, 0.0, 2.0]);
+        let scene = d.instances();
+        assert_eq!(scene.len(), 1);
+        assert_eq!(scene[0].0, 3);
+        assert!(scene[0].1[7] < -PARKED_DEPTH / 2.0, "{:?}", scene[0].1);
+        assert_eq!(d.own().iter().map(|o| o.0).collect::<Vec<_>>(), [0, 1]);
+        d.swap_to(fitted("car_b", &[0]), 101);
+        assert_eq!(d.swap.drawn_as, Some(101));
+        assert_eq!(d.swap.hidden.iter().map(|h| h.0).collect::<Vec<_>>(), [3]);
+        assert_eq!(d.own().len(), 1);
     }
 
     /// `cop` alone chasing.
@@ -4660,6 +4820,7 @@ pub(crate) mod tests {
             fallen: Fallen::default(),
             events: None,
             garage: None,
+            swap: Swap::default(),
             voice: 0,
         };
         d.car.speed = 10.0;

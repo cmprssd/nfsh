@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.173.0] - 2026-12-11
+
+### Added
+
+- **The car picked in a safehouse is driven from its door**: leave the garage and the car you
+  picked there takes the old one's place, with its own handling, looks and engine sound, and its
+  exhaust setting. The car waits at the door with LOADING shown for the couple of seconds it takes
+  to load; the game doesn't freeze. If it can't be loaded, the old car drives on and the log says why.
+
 ## [0.172.0] - 2026-12-11
 
 ### Added
