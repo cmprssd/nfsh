@@ -5,7 +5,7 @@
 //! ([`Scene::zones`]) is drawn as a [`Part`] for each, with what they share once.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::CStr;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -253,7 +253,7 @@ impl Look {
 /// index, and moving lights by their index among [`Scene::moving_lights`].
 #[derive(Debug, Default)]
 pub struct Moves {
-    pub instances: Vec<(usize, Instance)>,
+    pub instances: BTreeMap<usize, Instance>,
     pub lights: Vec<(usize, Lamp)>,
 }
 
@@ -443,7 +443,7 @@ pub struct ZoneRenderer {
     frame: AtomicU64,
     retired: Vec<(u64, Trash)>,
     /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
-    moved: Vec<(usize, Instance)>,
+    moved: BTreeMap<usize, Instance>,
     /// The moving lights moved since the last upload, by their index among them.
     moved_lights: Vec<(usize, Lamp)>,
     /// Textures drawn grey, with why.
@@ -820,7 +820,7 @@ impl ZoneRenderer {
             coming: None,
             frame: AtomicU64::new(0),
             retired: Vec::new(),
-            moved: Vec::new(),
+            moved: BTreeMap::new(),
             moved_lights: Vec::new(),
             missing: Vec::new(),
             texture_bytes: 0,
@@ -1709,8 +1709,7 @@ impl ZoneRenderer {
             return;
         };
         *b = Some(cull::place(local, &instance));
-        self.moved.retain(|&(at, _)| at != i);
-        self.moved.push((i, instance));
+        self.moved.insert(i, instance);
     }
 
     /// Moves the scene's moving light `i` ([`Scene::moving_lights`]) to `light`; one

@@ -7,14 +7,10 @@
 //! around the player", "Traffic slows for bends and gives way" and "Traffic is shoved
 //! and recovers").
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use frostbite::carshaders;
-use frostbite::mesh::Meshes;
 use frostbite::parked;
 use frostbite::roads::{LaneKind, Layer, Link, Roads, Speed};
-use frostbite::store::Store;
 use frostbite::vehicle;
 use nfsh_render::cull::Bounds;
 use nfsh_render::scene::{Instance, Scene};
@@ -22,6 +18,7 @@ use nfsh_render::scene::{Instance, Scene};
 use crate::drive::{
     Body, Car, Contact, Driving, Meeting, PARKED_DEPTH, Surface, TICK, collide_cars, drawn,
 };
+use crate::fleet::Fleet;
 use crate::parked::Parked;
 use crate::pursuit::distance;
 
@@ -893,7 +890,7 @@ impl Traffic {
     /// (the cops, the rivals), and the rest out of sight;
     /// `Err` when no lane has ground under it in `surface` or no car can be read.
     pub fn place(
-        store: &Store,
+        fleet: &mut Fleet,
         scene: &mut Scene,
         roads: Roads,
         surface: &Arc<Surface>,
@@ -908,42 +905,14 @@ impl Traffic {
         if places.is_empty() {
             return Err("no lane on the ground loaded".into());
         }
-        let mut meshes = Meshes::new(store).map_err(|e| e.to_string())?;
-        let mut shaders = carshaders::Shaders::read(store)
-            .inspect_err(|e| eprintln!("  traffic: no car shaders ({e})"))
-            .ok();
         let names = vehicle::TRAFFIC_CARS;
-        let mut models: HashMap<&str, Option<(vehicle::Car, Vec<parked::Paint>)>> = HashMap::new();
         let mut cars = Vec::new();
         for k in 0..POOL {
             let id = (k as u128 + 1).to_le_bytes();
             let name = names[k % names.len()];
-            let model = models.entry(name).or_insert_with(|| {
-                let car = vehicle::read(store, name)
-                    .inspect_err(|e| eprintln!("  traffic: {name} not drawn ({e})"))
-                    .ok()?;
-                let palette = parked::palette(store, name).unwrap_or_else(|e| {
-                    eprintln!("  traffic: {name} keeps its own paint ({e})");
-                    Vec::new()
-                });
-                Some((car, palette))
-            });
-            let Some((car, palette)) = model else {
-                continue;
-            };
-            let mut car = car.clone();
-            car.paint = parked::paint_of(&id, palette).or(car.paint);
-            let d = Driving::placed_with(
-                &mut meshes,
-                shaders.as_mut(),
-                scene,
-                &car,
-                surface.clone(),
-                player.0.position,
-                0.0,
-            );
-            match d {
-                Ok(d) => cars.push(Vehicle {
+            let at = player.0.position;
+            cars.extend(
+                (fleet.add(scene, name, &id, surface, at, 0.0)).map(|d| Vehicle {
                     d,
                     on: None,
                     knocked: None,
@@ -955,8 +924,7 @@ impl Traffic {
                     crossings: Vec::new(),
                     id,
                 }),
-                Err(e) => eprintln!("  traffic: {name} not drawn ({e})"),
-            }
+            );
         }
         if cars.is_empty() {
             return Err("no traffic car can be read".into());
@@ -1113,6 +1081,7 @@ mod tests {
     use super::*;
     use frostbite::level::Transform;
     use frostbite::roads::{Curve, Edge, Lane, Node, Segment};
+    use frostbite::store::Store;
 
     fn straight(from: [f32; 3], to: [f32; 3]) -> Curve {
         let d = [0, 1, 2].map(|k| to[k] - from[k]);
