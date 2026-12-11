@@ -50,25 +50,7 @@ impl Driving {
             return;
         };
         let career = garage.career;
-        let next = career.save.car();
-        let wanted = match career.progression.car(next) {
-            Some(o) => (o.folder.clone(), o.model.clone()),
-            None => (next.to_string(), next.to_string()),
-        };
-        if wanted.1 != self.name {
-            match &mut self.streaming {
-                Some(s) => {
-                    eprintln!("  safehouse: {next} on its way");
-                    s.car(Wanted {
-                        kept: career.save.exhausts.get(&wanted.1).copied(),
-                        folder: wanted.0,
-                        model: wanted.1.clone(),
-                    });
-                    self.swap.coming = Some(wanted.1);
-                }
-                None => eprintln!("  safehouse: {next} is driven from the next start"),
-            }
-        }
+        self.drive_career_car(&career);
         self.career = Some(career);
         // What came to the door before it was gone into.
         let door = [self.car.position];
@@ -77,6 +59,30 @@ impl Driving {
         }
         if let Some(parked) = &mut self.parked {
             parked.clear(&door, CLEAR);
+        }
+    }
+
+    /// Asks for `career`'s car, when it isn't the one driven: held until it has come, when
+    /// the world streams; else driven from the next start.
+    pub fn drive_career_car(&mut self, career: &crate::career::Career) {
+        let next = career.save.car();
+        let wanted = match career.progression.car(next) {
+            Some(o) => (o.folder.clone(), o.model.clone()),
+            None => (next.to_string(), next.to_string()),
+        };
+        if wanted.1 != self.name {
+            match &mut self.streaming {
+                Some(s) => {
+                    eprintln!("  {next} on its way");
+                    s.car(Wanted {
+                        kept: career.save.exhausts.get(&wanted.1).copied(),
+                        folder: wanted.0,
+                        model: wanted.1.clone(),
+                    });
+                    self.swap.coming = Some(wanted.1);
+                }
+                None => eprintln!("  {next} is driven from the next start"),
+            }
         }
     }
 }

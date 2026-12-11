@@ -5685,3 +5685,25 @@ Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.
   one before dropped on a GPU, a part's instance moved in a draw test) and the store test at Eden
   Shores: out in the BMW M3 E30 with its exhaust pops kept, then back in and out in the GT-R. Not seen
   or heard in a window.
+
+## 2026-12-11: A main menu and a pause menu (decided by Claude, pending review)
+
+`nfsh` with no command plays, under a main menu; a drive pauses (`menu.rs`, `view.rs`'s `menu_pick`,
+`main.rs`'s `play_store`).
+
+- **Over the drive, not before it**: the world and the career's car load as `view STORE 494 --drive`
+  always did, held under the menu, as a safehouse's garage holds it. One path into the game; the
+  menu shows over the city rather than a blank screen.
+- **nfsh's own list**, in the HUD font as the garage's, not Heat's Rime screens (unread).
+- **Main**: Continue career (only when a save is kept), New career, Quit. **Pause** (Esc, or a
+  gamepad's Start): Resume, Quit; Esc or Start again resumes. Esc in a drive used to quit at once;
+  now it pauses everywhere a car is driven (a fly-through still quits).
+- **New career** never deletes: the save kept is moved to `<save>.before-new` (one kept, the older
+  replaced), the first starter is driven (brought as a safehouse's pick is), and the new career is
+  kept once it earns, as any new one.
+- **Where `nfsh` alone finds the game**: `$NFSH_STORE`, else the folder nfsh is in when it holds a
+  store's index (an install or the disc); else it says so with the usage, exit 2. The disc's start
+  files and the setup screen's play add `--menu` (`setup.rs`'s `PLAY`).
+- **Checked**: unit tests (rows, selection, held and let go, a new career setting the save aside)
+  and a store test: held under the menu, New career brings the BMW M3 E30 and drives it, paused by
+  Start and resumed by it, paused and quit. Not seen in a window (no window unattended).
