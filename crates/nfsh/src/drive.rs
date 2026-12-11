@@ -2987,6 +2987,9 @@ impl Patch {
                 }
                 let first = d.first_instance as usize;
                 for i in first..first + d.instance_count as usize {
+                    if scene.soft.get(i).copied().unwrap_or(false) {
+                        continue;
+                    }
                     // A drivable plot's deck is driven on whatever its shader.
                     let driven = scene.driven.get(i).copied().unwrap_or(false);
                     if (road_or_ground(&d.shading) || driven) != pass {
@@ -4029,6 +4032,27 @@ pub(crate) mod tests {
             [[-half, lo, z], [half, lo, z], [half, hi, z], [-half, hi, z]],
             Shading::Colour,
         )
+    }
+
+    #[test]
+    fn what_a_car_goes_through_is_no_wall_nor_ground() {
+        // A hedge: its face across the road, and its top a car could stand on.
+        let top = [
+            [-5.0, 1.0, 9.0],
+            [5.0, 1.0, 9.0],
+            [5.0, 1.0, 11.0],
+            [-5.0, 1.0, 11.0],
+        ];
+        let mut scene = quads(&[ground()]);
+        placed_quad(&mut scene, wall_at(9.0, 5.0, 0.0, 1.0), [0.0; 2], false);
+        placed_quad(&mut scene, (top, Shading::Colour), [0.0; 2], false);
+        let found = |s: &Scene| {
+            let s = Surface::new(s, [0.0; 2], 60.0);
+            (s.wall_count(), s.height(0.0, 10.0, 5.0))
+        };
+        assert_eq!(found(&scene), (2, Some(1.0)));
+        scene.soft = vec![false, true, true];
+        assert_eq!(found(&scene), (0, Some(0.0)));
     }
 
     #[test]

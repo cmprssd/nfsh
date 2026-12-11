@@ -3235,6 +3235,9 @@ mod tests {
             }
         }
         racer.check(&d);
+        // 4:28 on 2026-12-11; 8:30 while lamps and hedges stopped the cars.
+        let finished = d.race.as_ref().and_then(|r| r.finished);
+        assert!(finished.is_some_and(|t| t < 360.0), "{finished:?}");
     }
 
     /// "INITIATION" (d7_sprintrace_21, 4 km by night, here to its
@@ -3285,7 +3288,8 @@ mod tests {
         eprintln!("the zones held and the props' triangles: {:?}", props(&d));
         assert!(props(&d).1 > 0);
         let bank = d.career.as_ref().unwrap().save.bank;
-        // The whole of it takes 8 minutes: run so on 2026-12-11, finished in 4:06.
+        // The whole of it takes 8 minutes: run so on 2026-12-11, finished in 4:06
+        // (2:00 since what breaks stops no car).
         if std::env::var_os("NFSH_WHOLE_RACE").is_none() {
             let runs = d.rivals.iter_mut().map(|r| &mut r.run);
             for run in runs.chain(d.race.as_mut()) {

@@ -106,6 +106,8 @@ pub struct Placement {
     /// Index into [`Zone::meshes`].
     pub mesh: usize,
     pub transform: Transform,
+    /// Whether a car goes through it ([`soft`]).
+    pub soft: bool,
 }
 
 /// What one zone places.
@@ -169,6 +171,7 @@ pub fn add_within(zone: &mut Zone, other: &Zone, lo: [f32; 2], hi: [f32; 2]) -> 
         zone.placements.push(Placement {
             mesh,
             transform: p.transform,
+            soft: p.soft,
         });
         added += 1;
     }
@@ -258,6 +261,8 @@ pub struct Level<'s> {
     /// A blueprint's walk in its own space, by (partition, instance) GUID.
     blueprints: HashMap<([u8; 16], [u8; 16]), Rc<Walk>>,
     meshes: HashMap<([u8; 16], [u8; 16]), Option<Mesh>>,
+    /// What [`soft`] says of the blueprints that group members name.
+    soft: HashMap<[u8; 16], bool>,
     /// Blueprints being expanded, to stop a cycle.
     open: HashSet<([u8; 16], [u8; 16])>,
 }
@@ -265,7 +270,8 @@ pub struct Level<'s> {
 /// What one walk collects; a blueprint's walk starts its own.
 #[derive(Default)]
 struct Walk {
-    placed: Vec<(Mesh, Transform)>,
+    /// Each mesh, where, and whether it is [`soft`].
+    placed: Vec<(Mesh, Transform, bool)>,
     lights: Vec<Light>,
     /// The interface of the blueprint being walked, which its lights' controllers read.
     interface: Rc<Interface>,
@@ -287,12 +293,16 @@ impl Walk {
             ..Zone::default()
         };
         let mut index: HashMap<[u8; 16], usize> = HashMap::new();
-        for (mesh, transform) in self.placed {
+        for (mesh, transform, soft) in self.placed {
             let mesh = *index.entry(mesh.partition).or_insert_with(|| {
                 zone.meshes.push(mesh);
                 zone.meshes.len() - 1
             });
-            zone.placements.push(Placement { mesh, transform });
+            zone.placements.push(Placement {
+                mesh,
+                transform,
+                soft,
+            });
         }
         zone
     }
@@ -375,6 +385,35 @@ pub(crate) fn instance_object(p: &Partition, index: usize) -> Result<Object> {
     }
 }
 
+/// Whether a car goes through what the blueprint partition `p` places: it breaks (a part
+/// has a health state to fall to, as street lamps, trees and benches have), or nothing but
+/// debris collides with it (hedges). What can't be read is solid.
+fn soft(p: &Partition) -> bool {
+    let (mut bodies, mut debris) = (0, 0);
+    for index in 0..p.instances.len() {
+        let Ok(o) = instance_object(p, index) else {
+            continue;
+        };
+        match p.type_name(o.type_index).as_str() {
+            "PartComponentData" => {
+                if elements(p, o, "HealthStates").is_ok_and(|s| s.len() > 1) {
+                    return true;
+                }
+            }
+            "RigidBodyData" => {
+                bodies += 1;
+                if let Ok(Some(Value::Enum(v, ty))) = field(p, o, "CollisionLayer")
+                    && p.enum_member(ty, v) == Some("RigidBodyCollisionLayer_FastDebrisLayer")
+                {
+                    debris += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    bodies > 0 && debris == bodies
+}
+
 /// The partitions the walk may read from `p`: those its blueprint references, object
 /// lists and placed meshes import, each with whether it is followed further (a
 /// blueprint) or not (a mesh, whose type is all the walk reads). Every instance of a
@@ -401,6 +440,7 @@ fn links(p: &Partition) -> Vec<([u8; 16], bool)> {
                 for member in elements(p, o, "MemberDatas").unwrap_or_default() {
                     if let Value::Struct(m) = member {
                         add(class_ref(p, m, "MeshAsset"), false);
+                        add(class_ref(p, m, "MemberType"), false);
                     }
                 }
             }
@@ -440,6 +480,7 @@ impl<'s> Level<'s> {
             bundles,
             blueprints: HashMap::new(),
             meshes: HashMap::new(),
+            soft: HashMap::new(),
             open: HashSet::new(),
         })
     }
@@ -902,6 +943,8 @@ impl<'s> Level<'s> {
                     let Some(mesh) = self.mesh(p, class_ref(p, m, "MeshAsset")?, walk)? else {
                         continue;
                     };
+                    let soft = class_ref(p, m, "MemberType").unwrap_or(Ref::Null);
+                    let soft = self.member_soft(p, soft)?;
                     let transforms = elements(p, m, "InstanceTransforms")?;
                     let count = field(p, m, "InstanceCount")?;
                     if count != Some(Value::UInt(transforms.len() as u64)) {
@@ -914,14 +957,14 @@ impl<'s> Level<'s> {
                     }
                     for t in transforms {
                         let t = transform(p, Some(t))?.then(&group);
-                        walk.placed.push((mesh.clone(), t));
+                        walk.placed.push((mesh.clone(), t, soft));
                     }
                 }
             }
             "StaticModelEntityData" => {
                 let t = transform(p, field(p, o, "Transform")?)?.then(&at);
                 if let Some(mesh) = self.mesh(p, class_ref(p, o, "Mesh")?, walk)? {
-                    walk.placed.push((mesh, t));
+                    walk.placed.push((mesh, t, soft(p)));
                 }
                 // A light that can't be read is left out, never the zone.
                 match crate::lights::of_model(p, o, &t, &walk.interface) {
@@ -980,8 +1023,8 @@ impl<'s> Level<'s> {
         }
         // Skips and misses count once per placement of the blueprint, like its meshes.
         let inner = Rc::clone(&self.blueprints[&key]);
-        for (mesh, t) in &inner.placed {
-            walk.placed.push((mesh.clone(), t.then(&at)));
+        for (mesh, t, soft) in &inner.placed {
+            walk.placed.push((mesh.clone(), t.then(&at), *soft));
         }
         walk.lights.extend(inner.lights.iter().map(|l| l.then(&at)));
         for (what, n) in &inner.skipped {
@@ -1010,6 +1053,25 @@ impl<'s> Level<'s> {
                 Ok(())
             }
         }
+    }
+
+    /// Whether the blueprint whose entity `r` (from `p`) is a group member's is [`soft`];
+    /// one the store lacks isn't.
+    fn member_soft(&mut self, p: &Partition, r: Ref) -> Result<bool> {
+        let partition = match r {
+            Ref::Null => return Ok(false),
+            Ref::Internal(_) => return Ok(soft(p)),
+            Ref::Import(i) => p.imports[i].partition,
+        };
+        if let Some(&known) = self.soft.get(&partition) {
+            return Ok(known);
+        }
+        let is = match self.load(&partition)? {
+            Some(loaded) => Partition::parse(&loaded.data).is_ok_and(|q| soft(&q)),
+            None => false,
+        };
+        self.soft.insert(partition, is);
+        Ok(is)
     }
 
     /// The mesh `r` (from `p`) refers to; `None`, counted as missing, if the store
@@ -1056,6 +1118,7 @@ impl<'s> Level<'s> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
     use crate::ebx::tests::{Builder, F, V};
@@ -1411,6 +1474,29 @@ mod tests {
         );
     }
 
+    /// A street lamp's part stands, then lies broken; a planter's has one state for good.
+    #[test]
+    fn a_car_goes_through_what_has_a_state_to_break_to() {
+        let blueprint = |states: &[u32]| {
+            let states = V::Array(states.iter().map(|&r| V::Ref(r)).collect());
+            types()
+                .ty(
+                    "PartComponentData",
+                    true,
+                    &[("HealthStates", F::Array("DataContainer[]"))],
+                )
+                .ty("HealthStateData", true, &[("Health", F::F32)])
+                .instance("PartComponentData", [1; 16], vec![states])
+                .instance("HealthStateData", [2; 16], vec![V::F32(100.0)])
+                .instance("HealthStateData", [3; 16], vec![V::F32(99.8)])
+                .build("props/lamp", [0x60; 16])
+        };
+        for (states, want) in [(&[2, 3][..], true), (&[2], false), (&[], false)] {
+            let data = blueprint(states);
+            assert_eq!(soft(&Partition::parse(&data).unwrap()), want, "{states:?}");
+        }
+    }
+
     /// A prefab that places itself, and an object list that lists itself: each is cut
     /// off and reported, never followed forever.
     #[test]
@@ -1426,6 +1512,7 @@ mod tests {
                 trans: [x, 5.0, z],
                 ..Transform::IDENTITY
             },
+            soft: false,
         };
         let mut zone = Zone {
             meshes: vec![mesh(1)],
@@ -1598,6 +1685,8 @@ mod tests {
             })
             .collect();
         let (mut placements, mut meshes, mut missing) = (0, 0, 0);
+        // What a car goes through, and the meshes of them and of the rest.
+        let (mut yielding, mut named) = (0, [BTreeSet::new(), BTreeSet::new()]);
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
         for z in &zones {
@@ -1605,6 +1694,12 @@ mod tests {
             placements += zone.placements.len();
             meshes += zone.meshes.len();
             missing += zone.missing;
+            for q in &zone.placements {
+                yielding += usize::from(q.soft);
+                let name = &zone.meshes[q.mesh].name;
+                let file = name.rsplit('/').next().unwrap_or(name);
+                named[usize::from(q.soft)].insert(file.to_owned());
+            }
             for m in &zone.meshes {
                 *kinds.entry(m.kind.clone()).or_default() += 1;
             }
@@ -1623,6 +1718,19 @@ mod tests {
         // only the zones' connections name (the street lamps and more), 2026-12-05.
         assert_eq!(placements, 275_550);
         assert_eq!(meshes, 28_902);
+        // Two of three (2026-12-11): all the breakables but two, fences, bushes; never a barrier.
+        assert_eq!(yielding, 188_236);
+        let [solid, soft] = named;
+        let breakable = solid.iter().filter(|n| n.contains("_brk_"));
+        assert_eq!(
+            breakable.collect::<Vec<_>>(),
+            [
+                "lgt_brk_tunnel_tubelight_03_long_mesh",
+                "prop_brk_chainlink_gate_pillar_01_mesh"
+            ]
+        );
+        assert!(soft.contains("bush_hedgesmall_250cmx100cm_mesh"));
+        assert!(!soft.iter().any(|n| n.starts_with("barr_")));
         let kinds: Vec<(&str, usize)> = kinds.iter().map(|(k, &n)| (k.as_str(), n)).collect();
         assert_eq!(
             kinds,

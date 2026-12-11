@@ -5588,3 +5588,26 @@ stand in the zones held and in those that come; when it is over they go (`Stream
 - **Checked**: a store test enters the race from a free drive and has its props in the zones held,
   then none after it; a headless run by the clock drew it to the finish, its first gate in a shot.
   Not seen in a window.
+
+## 2026-12-11: What breaks in Heat doesn't stop a car (decided by Claude, pending review)
+
+The cars got stuck in d7_sprintrace_21 on lamps, bins, trees, benches and hedges: Heat's path runs
+straight through them, since there they break. The path and the follower were right; the walls
+weren't. `level::soft` now reads from each blueprint whether a car goes through it (FORMATS "What
+a car goes through"), and the car's surfaces leave those out.
+
+- **By the data, not by name**: a second health state, or a body only debris meets. It finds all
+  the `_brk_` meshes but two, and the fences and hedges that names miss. Two placements of three.
+- **They neither fall nor slow the car yet**: it drives through a lamp that stays up. That looks
+  wrong, but cars stuck for good were worse; making them fall is the next task.
+- **The cops see through them too**, as their sight is checked against the same walls.
+- **d7_sprintrace_21** (release build, devbox, without drawing): put-backs from 15 to none; the
+  player, driven as the rivals are, finishes in 2:00 instead of 3:19, the rivals in 2:05 to 2:06
+  instead of 3:39 to 3:46.
+- **d7_sprintrace_16**: put-backs from 31 to 2, the player in 4:28 instead of 8:30. The two left
+  are on the bridge at [3409, 109, -1211] and [3419, 109, -1147], where no wall stands on the path:
+  not looked into.
+- **The load**: a first zone's walk reads 13,132 partitions instead of 6,703, in 0.6 s instead of
+  0.3 (one run each, warm, not a timing job), in 3 more reads; its walls go from 3.06 to 1.66
+  million triangles.
+- **Not seen in a window or drawn**: what is drawn hasn't changed.

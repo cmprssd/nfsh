@@ -40,7 +40,11 @@ fn square_zone(placed: &[f32]) -> (Zone, Geometry) {
             .map(|&z| {
                 let mut transform = Transform::IDENTITY;
                 transform.trans = [0.0, 0.0, z];
-                Placement { mesh: 0, transform }
+                Placement {
+                    mesh: 0,
+                    transform,
+                    soft: false,
+                }
             })
             .collect(),
         ..Zone::default()
