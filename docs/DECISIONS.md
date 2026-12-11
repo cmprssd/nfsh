@@ -5434,5 +5434,22 @@ the player. This replaces "A sprint is loaded along its route".
   of 1 MiB or more back (`heap.rs`). `d7_sprintrace_16` at 60 s: 2833 MiB of blocks for 2691
   used (3200 before) and 1010 MiB of its own (1462 before).
 
-TODO before the PR is ready: the drawn races' numbers (load, memory, frames, pictures), from
-the job the night file names.
+- **Checked, drawn by the clock** on this PC under a 6.2 GiB limit, driven as the rivals are
+  (`a_sprint_is_drawn_to_its_finish`):
+  - `d7_sprintrace_16`: ready in 18.3 s; driven to its finish in 11:28, 46 zones in, 11 drawn
+    at most; frames 31.4 ms median, 99 in 100 under 46.0, longest 88.5; 2.1 GiB of the PC's
+    memory left at the least.
+  - `dx_sprintrace_01`: ready in 22.2 s; its 43 km driven in about 30 minutes and the race
+    held an hour, 165 zones in, 11 drawn at most; 31.6 ms median, 99 in 100 under 45.2,
+    longest 91.0; 1.6 GiB left at the least.
+  - In both the player was never without ground nor in a zone not drawn, and the pictures,
+    one a minute, show no hole near the car.
+  - Undrawn, `d7_sprintrace_16` peaks at 1.7 GiB (3.5 to 3.7 before).
+- **`dx_sprintrace_01` did not finish**: its cars came to the path's end with 1 of 78 gates
+  counted. Not the streaming: the gates' order is our guess ("The order comes from the list,
+  mended"), and checked against the events' own paths it is wrong in many races. That is the
+  next fix.
+- **A circuit looks the same**: `d7_circuitrace_01`'s grid against 0.166.0's differs in 39 pixels,
+  at the far left edge, where the ring brings more of what stands far off.
+  Its load takes 19.9 s for 17.9, as the whole ring is read and not only the route's 3 zones.
+- Not driven live in a window.
