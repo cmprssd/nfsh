@@ -29,6 +29,7 @@ mod level;
 mod mesh;
 mod parked;
 mod path;
+mod props;
 mod pursuit;
 mod race;
 mod radio;

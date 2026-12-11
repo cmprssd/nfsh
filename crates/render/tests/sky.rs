@@ -85,7 +85,7 @@ fn draw_shares(squares: &[f32], look: Look, textures: Textures, shares: &[f32]) 
                 Placement {
                     mesh: 0,
                     transform,
-                    soft: false,
+                    meets: Default::default(),
                 }
             })
             .collect(),

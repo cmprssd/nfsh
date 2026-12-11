@@ -43,7 +43,7 @@ fn square_zone(placed: &[f32]) -> (Zone, Geometry) {
                 Placement {
                     mesh: 0,
                     transform,
-                    soft: false,
+                    meets: Default::default(),
                 }
             })
             .collect(),
@@ -641,6 +641,7 @@ fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
     };
     let lamp = frostbite::lights::Light {
         position: [0.0, 0.0, 2.0],
+        model: [0.0; 3],
         direction: [0.0, 0.0, 1.0],
         colour: [1.0; 3],
         candela: 3.0,
@@ -747,6 +748,83 @@ fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
     assert!(frame(&mut r).1 == alone, "not as before it came");
 }
 
+/// A lamp in a zone, hit: gone from where it stood, and its light out.
+#[test]
+fn what_breaks_falls_and_its_light_goes_out() {
+    let gpu = Gpu::new_headless().unwrap();
+    // A wall, and before it a lamp that breaks.
+    let (mut zone, square) = square_zone(&[6.0, 3.0]);
+    zone.meshes.push(zone.meshes[0].clone());
+    zone.placements[1].mesh = 1;
+    zone.placements[1].meets = frostbite::level::Meets::Breaks;
+    let section = Section {
+        geometry: Geometry {
+            colours: Some(vec![[255; 4]; 4]),
+            ..square
+        },
+        shading: Shading::Solid {
+            colour: [0.5, 0.5, 0.5],
+        },
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    let lamp = |model: [f32; 3]| frostbite::lights::Light {
+        position: [0.0, 0.0, 4.0],
+        model,
+        direction: [0.0, 0.0, 1.0],
+        colour: [1.0; 3],
+        candela: 3.0,
+        radius: 20.0,
+        cos_inner: -1.0,
+        cos_outer: -1.0,
+    };
+    let lit = Light {
+        sun_light: [0.2; 3],
+        lamps: 0.5,
+        ..LIGHT
+    };
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let mut drawn = |scene: &scene::Scene, fall: Option<&Transform>| {
+        let mut r = ZoneRenderer::new(
+            &gpu,
+            scene,
+            Target::COLOR_FORMAT,
+            |_| unreachable!(),
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        if let Some(fall) = fall {
+            r.fell([0.0, 0.0, 3.0], fall);
+        }
+        let moves = r.take_moves();
+        target
+            .render_layered(
+                |cmd| r.upload_moves(cmd, &moves),
+                |cmd| r.record(cmd, &camera, extent, &lit),
+                |cmd, inputs| r.post(cmd, &camera, extent, &lit, inputs),
+            )
+            .unwrap()
+    };
+    let mut wall = scene.clone();
+    wall.draws.retain(|d| d.first_instance == 0);
+    let dark = drawn(&wall, None);
+    let mut away = Transform::IDENTITY;
+    away.trans = [0.0, -50.0, 0.0];
+    for zones in [vec![], vec![0, 1]] {
+        scene.zones = zones;
+        // Its own lamp's goes out; one of another model's stays.
+        scene.lights = vec![lamp([0.0, 0.0, 3.0])];
+        assert!(drawn(&scene, None) != dark);
+        assert!(drawn(&scene, Some(&away)) == dark);
+        scene.lights = vec![lamp([0.0, 0.0, 6.0])];
+        assert!(drawn(&scene, Some(&away)) != dark);
+    }
+}
+
 /// A maker whose renderer is gone fails instead of waiting for it.
 #[test]
 fn a_zone_made_for_a_renderer_that_is_gone_fails() {
@@ -778,6 +856,7 @@ fn a_moving_light_lights_what_its_beam_reaches_where_it_is_moved() {
     // A spot light 1 m ahead of the camera, its 40 degree beam on the square.
     let beam = frostbite::lights::Light {
         position: [0.0, 0.0, 1.0],
+        model: [0.0; 3],
         direction: [0.0, 0.0, 1.0],
         colour: [1.0; 3],
         candela: 400.0,

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use ash::vk;
+use frostbite::level::{Meets, Transform};
 use frostbite::lighting::Lighting;
 use frostbite::staging::Bytes;
 use frostbite::terrain::GroundMap;
@@ -250,11 +251,13 @@ impl Look {
 }
 
 /// What moved since the last frame ([`ZoneRenderer::take_moves`]): instances by
-/// index, and moving lights by their index among [`Scene::moving_lights`].
+/// their part's zone (`None`: what is in none) and index, moving lights by their index among
+/// [`Scene::moving_lights`], and the models whose lights went out, by their origins.
 #[derive(Debug, Default)]
 pub struct Moves {
-    pub instances: BTreeMap<usize, Instance>,
+    pub instances: BTreeMap<(Option<u32>, usize), Instance>,
     pub lights: Vec<(usize, Lamp)>,
+    pub put_out: Vec<[f32; 3]>,
 }
 
 /// The shader's push constants (128 bytes, the most Vulkan 1.3 guarantees).
@@ -443,9 +446,11 @@ pub struct ZoneRenderer {
     frame: AtomicU64,
     retired: Vec<(u64, Trash)>,
     /// Instances moved since the last [`ZoneRenderer::upload_moves`], by index.
-    moved: BTreeMap<usize, Instance>,
+    moved: BTreeMap<(Option<u32>, usize), Instance>,
     /// The moving lights moved since the last upload, by their index among them.
     moved_lights: Vec<(usize, Lamp)>,
+    /// The models whose lights went out since then, by their origins.
+    put_out: Vec<[f32; 3]>,
     /// Textures drawn grey, with why.
     pub missing: Vec<(String, String)>,
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
@@ -495,6 +500,8 @@ struct Lamps {
     buffers: [Arc<Buffer>; 2],
     /// Where the moving lights start in the lamps buffer, and how many there are.
     moving: (usize, usize),
+    /// The model each of the zones' lights is part of ([`crate::lamps::models`]).
+    models: Vec<[f32; 3]>,
     times: Arc<TimesOfDay>,
 }
 
@@ -591,6 +598,8 @@ struct Part {
     bounds: Vec<Option<Bounds>>,
     /// Each instance's LODs ([`Scene::lods`]), as many as its boxes.
     lods: Vec<Lods>,
+    /// Those that break, as placed ([`ZoneRenderer::fell`]).
+    breaks: Vec<Breaks>,
     /// `None` when it draws nothing (Vulkan has no empty buffers to bind).
     buffers: Option<[Arc<Buffer>; 10]>,
     /// The looks, each at a multiple of [`LOOK_STRIDE`].
@@ -616,6 +625,32 @@ struct PartDraw {
     /// Its images, in [`Part::sets`].
     set: u32,
     lod: u8,
+}
+
+/// An instance that breaks, where it was placed and its box there.
+struct Breaks {
+    index: usize,
+    standing: Transform,
+    bounds: Option<Bounds>,
+}
+
+impl Breaks {
+    fn origin(&self) -> [f32; 3] {
+        self.standing.trans
+    }
+
+    /// Those of `scene`, whose instances have the boxes `bounds`.
+    fn of(scene: &Scene, bounds: &[Option<Bounds>]) -> Vec<Self> {
+        let breaks = scene.meets.iter().zip(&scene.instances).zip(bounds);
+        (breaks.enumerate())
+            .filter(|(_, ((meets, _), _))| **meets == Meets::Breaks)
+            .map(|(index, ((_, instance), bounds))| Self {
+                index,
+                standing: scene::transform(instance),
+                bounds: *bounds,
+            })
+            .collect()
+    }
 }
 
 impl Part {
@@ -822,6 +857,7 @@ impl ZoneRenderer {
             retired: Vec::new(),
             moved: BTreeMap::new(),
             moved_lights: Vec::new(),
+            put_out: Vec::new(),
             missing: Vec::new(),
             texture_bytes: 0,
             texture_upload: Duration::ZERO,
@@ -965,10 +1001,13 @@ impl ZoneRenderer {
             grades: crate::grade::image(gpu, &scene.grades)?,
             gradients,
         };
-        let lit = crate::lamps::grid(&scene.lights);
-        let lamps = Lamps::new(&l, lit, &scene.moving_lights, Arc::new(times), |data| {
-            Ok(Buffer::upload_all(gpu, data)?.map(Arc::new))
-        })?;
+        let lamps = Lamps::new(
+            &l,
+            &scene.lights,
+            &scene.moving_lights,
+            Arc::new(times),
+            |data| Ok(Buffer::upload_all(gpu, data)?.map(Arc::new)),
+        )?;
         r.lamps = Some(lamps);
         r.missing = std::mem::take(&mut r.maker.missing);
         (r.texture_bytes, r.texture_upload) = (r.maker.texture_bytes, r.maker.texture_upload);
@@ -1110,16 +1149,17 @@ impl Trash {
 }
 
 impl Lamps {
-    /// The lights `lit` ([`crate::lamps::grid`]) and those that move after them, their
+    /// The lights of `lit` ([`crate::lamps::grid`]) and those that move after them, their
     /// buffers made by `upload`, with what `times` binds beside them.
     fn new(
         layouts: &Layouts,
-        (mut lamps, mut grid): (Vec<Lamp>, Vec<u32>),
+        lit: &[frostbite::lights::Light],
         moving: &[frostbite::lights::Light],
         times: Arc<TimesOfDay>,
         upload: impl FnOnce([(vk::BufferUsageFlags, &[u8]); 2]) -> Result<[Arc<Buffer>; 2]>,
     ) -> Result<Self> {
         let (gpu, d) = (&layouts.gpu, &layouts.gpu.device);
+        let (mut lamps, mut grid) = crate::lamps::grid(lit);
         crate::lamps::with_moving(&mut lamps, &mut grid, moving);
         let n = moving.len().min(crate::lamps::MOST_MOVING);
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
@@ -1169,6 +1209,7 @@ impl Lamps {
             set,
             buffers,
             moving: (lamps.len() - n, n),
+            models: crate::lamps::models(lit),
             times,
         })
     }
@@ -1239,9 +1280,8 @@ impl ZoneMaker {
         self.lights.retain(|(z, _)| *z != zone && held.contains(z));
         self.lights.push((zone, scene.lights.clone()));
         let all: Vec<_> = (self.lights.iter().flat_map(|(_, l)| l)).copied().collect();
-        let lit = crate::lamps::grid(&all);
         let times = self.times.clone();
-        let lamps = Lamps::new(&maker.layouts, lit, &self.moving, times, |data| {
+        let lamps = Lamps::new(&maker.layouts, &all, &self.moving, times, |data| {
             fill.buffers(data)
         })?;
         Ok(Arrival { zone, part, lamps })
@@ -1297,6 +1337,7 @@ impl Maker {
         let grey = (self.grey.as_ref()).ok_or_else(|| Error("no grey image".into()))?;
         let mut lods = scene.lods.clone();
         lods.resize(scene.instances.len(), Lods::ONE);
+        let bounds = cull::instance_bounds(scene);
         // As the renderer: whatever was made is destroyed by its Drop on failure.
         let mut part = Part {
             gpu: gpu.clone(),
@@ -1305,7 +1346,8 @@ impl Maker {
             look_set: vk::DescriptorSet::null(),
             draws: Vec::new(),
             passes: Default::default(),
-            bounds: cull::instance_bounds(scene),
+            breaks: Breaks::of(scene, &bounds),
+            bounds,
             lods,
             buffers: None,
             looks: None,
@@ -1714,7 +1756,26 @@ impl ZoneRenderer {
             return;
         };
         *b = Some(cull::place(local, &instance));
-        self.moved.insert(i, instance);
+        self.moved.insert((None, i), instance);
+    }
+
+    /// Draws what breaks ([`Meets::Breaks`]) and stands with its origin at `origin`,
+    /// in whichever zone, turned by `fall` from where it was placed, from the next
+    /// [`Self::upload_moves`] on, and puts its lights out. A zone that comes after
+    /// ([`Self::advance`]) brings it standing again, and all the zones' lights lit.
+    pub fn fell(&mut self, origin: [f32; 3], fall: &Transform) {
+        for (zone, part) in &mut self.parts {
+            for b in part.breaks.iter().filter(|b| b.origin() == origin) {
+                if let Some(at) = part.bounds.get_mut(b.index) {
+                    *at = b
+                        .bounds
+                        .map(|standing| cull::place(&standing, &scene::instance(fall)));
+                }
+                self.moved
+                    .insert((*zone, b.index), scene::instance(&b.standing.then(fall)));
+            }
+        }
+        self.put_out.push(origin);
     }
 
     /// Moves the scene's moving light `i` ([`Scene::moving_lights`]) to `light`; one
@@ -1732,6 +1793,7 @@ impl ZoneRenderer {
         Moves {
             instances: std::mem::take(&mut self.moved),
             lights: std::mem::take(&mut self.moved_lights),
+            put_out: std::mem::take(&mut self.put_out),
         }
     }
 
@@ -1747,12 +1809,8 @@ impl ZoneRenderer {
         {
             piece.record(cmd);
         }
-        self.upload_lights(cmd, &moves.lights);
+        self.upload_lights(cmd, moves);
         let moves = &moves.instances;
-        let Some([_, instances, ..]) = self.parts.first().and_then(|(_, p)| p.buffers.as_ref())
-        else {
-            return;
-        };
         if moves.is_empty() {
             return;
         }
@@ -1779,7 +1837,11 @@ impl ZoneRenderer {
             // The frames before have read the old place before it is written...
             let before = barrier(vertex, transfer);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
-            for (i, instance) in moves {
+            for ((zone, i), instance) in moves {
+                let part = self.parts.iter().find(|(z, _)| z == zone);
+                let Some([_, instances, ..]) = part.and_then(|(_, p)| p.buffers.as_ref()) else {
+                    continue;
+                };
                 let offset = *i as u64 * size;
                 if offset + size <= instances.size {
                     d.cmd_update_buffer(
@@ -1798,10 +1860,17 @@ impl ZoneRenderer {
 
     /// Records the moved lights into the lamps buffer, as [`Self::upload_moves`] does
     /// the instances: the frames before read them where they were.
-    fn upload_lights(&self, cmd: vk::CommandBuffer, moved: &[(usize, Lamp)]) {
-        let Some((lamps, moving)) = self.lamps.as_ref().map(|l| (&l.buffers[0], l.moving)) else {
+    fn upload_lights(&self, cmd: vk::CommandBuffer, moves: &Moves) {
+        let Some((lamps, lit)) = self.lamps.as_ref().map(|l| (&l.buffers[0], l)) else {
             return;
         };
+        let moving = (moves.lights.iter())
+            .filter(|(i, _)| *i < lit.moving.1)
+            .map(|&(i, lamp)| (lit.moving.0 + i, lamp));
+        let out = (lit.models.iter().enumerate())
+            .filter(|(_, m)| moves.put_out.contains(m))
+            .map(|(i, _)| (i, Lamp::of(&crate::lamps::DARK)));
+        let moved: Vec<(usize, Lamp)> = moving.chain(out).collect();
         if moved.is_empty() {
             return;
         }
@@ -1827,9 +1896,9 @@ impl ZoneRenderer {
             let before = barrier(read, transfer);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
             for (i, lamp) in moved {
-                let offset = (moving.0 + i) as u64 * size;
-                if *i < moving.1 && offset + size <= lamps.size {
-                    d.cmd_update_buffer(cmd, lamps.buffer, offset, bytemuck::bytes_of(lamp));
+                let offset = i as u64 * size;
+                if offset + size <= lamps.size {
+                    d.cmd_update_buffer(cmd, lamps.buffer, offset, bytemuck::bytes_of(&lamp));
                 }
             }
             let after = barrier(transfer, read);

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use frostbite::level::{Mesh, Transform, Zone};
+use frostbite::level::{Meets, Mesh, Transform, Zone};
 use frostbite::mesh::{Geometry, Meshes, StoredChunk, Switches};
 use frostbite::store::{Entries, Store};
 use frostbite::terrain::{Ground, GroundMap};
@@ -643,9 +643,8 @@ pub struct Scene {
     /// One per instance: whether its mesh is driven on by its name ([`driven`]), so
     /// is a surface whatever its shader.
     pub driven: Vec<bool>,
-    /// One per instance: whether a car goes through it
-    /// ([`frostbite::level::Placement::soft`]).
-    pub soft: Vec<bool>,
+    /// One per instance: what a car that meets it does; those past its end stop it.
+    pub meets: Vec<Meets>,
     /// The zone each instance stands in, by any number the zones are told apart by;
     /// those past its end (the cars, placed last) are in none. Each zone is drawn from
     /// buffers of its own ([`part`]); empty, the scene is drawn whole.
@@ -874,6 +873,17 @@ pub fn instance(t: &Transform) -> Instance {
     ]
 }
 
+/// The transform `i` was made of ([`instance`]).
+pub fn transform(i: &Instance) -> Transform {
+    let axis = |at: usize| [i[at], i[at + 1], i[at + 2]];
+    Transform {
+        right: axis(0),
+        up: axis(4),
+        forward: axis(8),
+        trans: [i[3], i[7], i[11]],
+    }
+}
+
 /// The meshes of `zone` that it places, by index, in their order: those [`build`]
 /// loads, in the order it loads them.
 pub fn drawn_meshes(zone: &Zone) -> Vec<usize> {
@@ -925,8 +935,8 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
             continue;
         }
         scene.placed.extend_from_slice(&placed[m]);
-        let soft = placed[m].iter().map(|&i| zone.placements[i as usize].soft);
-        scene.soft.extend(soft);
+        let meets = placed[m].iter().map(|&i| zone.placements[i as usize].meets);
+        scene.meets.extend(meets);
         for t in transforms {
             for k in 0..3 {
                 min[k] = min[k].min(t.trans[k]);
@@ -1163,6 +1173,10 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
     if zone.is_none() {
         part.instances = scene.instances.clone();
         part.lods = scene.lods.clone();
+        // A zone's fall in its own part.
+        if scene.zones.is_empty() {
+            part.meets = scene.meets.clone();
+        }
     }
     // The sections of a mesh share their instances, and the ground's blocks their
     // vertices: each is taken once. Where a run of instances starts here and how many
@@ -1188,6 +1202,8 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
                         part.instances.push(instance);
                         let lods = scene.lods.get(i).copied();
                         part.lods.push(lods.unwrap_or(Lods::ONE));
+                        part.meets
+                            .push(scene.meets.get(i).copied().unwrap_or_default());
                     }
                 }
                 (first as u32, (part.instances.len() - first) as u32)
@@ -1710,7 +1726,7 @@ mod tests {
         Placement {
             mesh,
             transform,
-            soft: false,
+            meets: Meets::Stops,
         }
     }
 

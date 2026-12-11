@@ -5611,3 +5611,30 @@ a car goes through"), and the car's surfaces leave those out.
   0.3 (one run each, warm, not a timing job), in 3 more reads; its walls go from 3.06 to 1.66
   million triangles.
 - **Not seen in a window or drawn**: what is drawn hasn't changed.
+
+## 2026-12-11: What a car hits falls (decided by Claude, pending review)
+
+What breaks in Heat (FORMATS "What a car goes through") now tips over when the player, a chasing
+cop or a rival runs into it (`props.rs`), instead of standing there as the car passes through it.
+
+- **It falls whole**: Heat swaps it for broken pieces (`…_dc`), with an effect and a sound. Those
+  come later; a pole that goes over reads as hit, one that vanishes doesn't.
+- **What counts as hit** is the mesh within 1.5 m of its base, as a box seen in plan: a lamp's
+  post, not its arm over the road; a trunk, not the crown. Any speed over 0.5 m/s breaks it, as its
+  second health state starts 0.2 below its first.
+- **How it falls** is ours, not Heat's: as a rod about its foot, the way the car goes, faster the
+  faster it is hit, until it lies along the ground under its top. A foot over twice as long as it is deep (a fence)
+  falls on its face.
+- **The car loses no speed** and no blow is heard: races stay as they were.
+- **A lamp's light goes out with it**: a light now knows the model it is part of (`Light::model`).
+- **It stands again when its zone has gone and come back**, with nothing saved. A zone that comes
+  brings every zone's lights anew, so all that fell is drawn fallen again then.
+- **Hedges stay up**: only debris meets them. Traffic and parked cars knock nothing down.
+- **Not found, so never falls**: what stands tilted by more than about 27 degrees, or over 1.5 m from its own
+  placement's origin. A car still goes through it.
+- **Checked**: unit tests (the fall, under the arm, a fence, a slope, a cop, a rival), a drawn one
+  (gone from where it stood, its light out), and, in zone 495 at night on the devbox without a window,
+  a lamp hit at 20 m/s: down and dark, then up and lit after a trip 3 km away. 6,560 props break
+  round that start. The driving tick and the fall's part of the frame took at most 0.23 and 0.11 ms there;
+  the longest whole frame, with its picture read back, was 25 ms. Not a timing job, and not seen in
+  a window.

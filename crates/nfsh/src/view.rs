@@ -2440,9 +2440,10 @@ impl View {
                     for (i, light) in d.lights() {
                         self.renderer.zone.move_light(i, &light);
                     }
-                    if let Some(s) = &mut d.streaming {
-                        s.draw(&mut self.renderer.zone);
-                    }
+                    let came = (d.streaming.as_mut())
+                        .and_then(|s| s.draw(&mut self.renderer.zone))
+                        .is_some();
+                    d.fallen.draw(&mut self.renderer.zone, came);
                     d.chase(&mut self.camera);
                 }
                 None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
@@ -2466,7 +2467,13 @@ impl View {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
                 self.shown.2.extend(gpu_ms);
             }
-            Presented::Resize => self.resize()?,
+            Presented::Resize => {
+                // The frame's moves are lost: what fell is drawn so again.
+                if let Some(d) = &mut self.driving {
+                    d.fallen.again();
+                }
+                self.resize()?;
+            }
         }
         if now - self.shown.0 >= TITLE_EVERY && !self.shown.1.is_empty() {
             self.window
@@ -2852,6 +2859,151 @@ mod tests {
         );
         assert_eq!(under, STEPS);
         assert!(around > 0);
+    }
+
+    /// A street lamp of zone 495 hit at night in a free drive, drawn without a window from
+    /// the store `NFSH_STORE` points at: down with its light out, still so as zones come,
+    /// and up again once the player has been 3 km away. What is seen before, as it falls,
+    /// after and back goes to the folder `NFSH_SHOTS`. Prints how many props break and
+    /// what the frame loop's part took at most. On its own, as the next:
+    /// `cargo test --release -- --ignored --nocapture a_lamp_hit_in_palm_city`.
+    #[test]
+    #[ignore = "draws Palm City: 4 GiB, minutes"]
+    fn a_lamp_hit_in_palm_city_falls_until_its_zone_comes_back() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let shots = std::env::var_os("NFSH_SHOTS").map(PathBuf::from);
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let gpu = Gpu::new_headless().unwrap();
+        let mut target = Target::new(&gpu, SIZE.0, SIZE.1).unwrap();
+        let streamer = crate::streaming::zones(&store).unwrap();
+        let first = zone_bundle("495");
+        let times = Times::read(&store, &first, None);
+        let now = times.at(Clock::new(23.0), 0.0);
+        let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
+        scene.grades = times.grades.concat();
+        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+        let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        let all = |s: &crate::drive::Surface| {
+            let (lo, hi) = ([-20_000.0; 2], [20_000.0; 2]);
+            s.props_in(lo, hi).cloned().collect::<Vec<_>>()
+        };
+        let props = all(&surface);
+        let mut apart: Vec<_> = props.iter().map(|p| p.origin().map(f32::to_bits)).collect();
+        apart.sort_unstable();
+        apart.dedup();
+        eprintln!("{} props break near the start", apart.len());
+        // The lamp with a light that stands nearest to a road, and where a car on that road
+        // would come from, 12 m before it.
+        let lit = |p: &crate::props::Prop| scene.lights.iter().any(|l| l.model == p.origin());
+        let (lamp, from) = (props.iter().filter(|p| lit(p)))
+            .filter_map(|p| {
+                let [x, _, z] = p.origin();
+                let gap = |q: &[f32; 3]| (q[0] - x).hypot(q[2] - z);
+                let near = places.iter().map(|q| q.at).filter(|q| gap(q) > 10.0);
+                let at = near.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+                Some((p.clone(), at, gap(&at)))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(p, at, _)| (p, at))
+            .unwrap();
+        let [x, y, z] = lamp.origin();
+        let way = [x - from[0], z - from[2]];
+        let heading = way[0].atan2(way[1]).to_degrees();
+        eprintln!("the lamp at [{x:.1}, {y:.1}, {z:.1}], hit from {from:?}");
+        let car = "car_nissan_gtr_2017";
+        let mut d = Driving::on(&store, &mut scene, (car, car), surface, from, heading).unwrap();
+        d.stream(&store, streamer.clone(), &home, detail, None);
+        let wanted = std::array::from_fn(|_| true);
+        let mut r = renderer(&gpu, &store, &scene, Target::COLOR_FORMAT, &times, wanted).unwrap();
+        (d.streaming.as_mut().unwrap())
+            .draw_with(&mut r.zone, &scene)
+            .unwrap();
+        scene::shed_geometry(&mut scene);
+        let len = way[0].hypot(way[1]);
+        let [f, s] = [[way[0] / len, way[1] / len], [way[1] / len, -way[0] / len]];
+        let eye = [
+            x - 9.0 * f[0] + 14.0 * s[0],
+            y + 5.0,
+            z - 9.0 * f[1] + 14.0 * s[1],
+        ];
+        let yaw = (x - eye[0]).atan2(z - eye[2]).to_degrees();
+        let camera = Camera::new(eye, yaw, 0.0, SIZE.0, SIZE.1);
+        let extent = target.color.extent;
+        let mut longest = [Duration::ZERO; 2];
+        let mut frame = |d: &mut Driving, r: &mut Drawn| {
+            let (_, ticked) = timed(|| d.step(Input::default(), 1.0 / 60.0));
+            for (i, instance, local) in d.instances() {
+                r.zone.move_instance(i, instance, &local);
+            }
+            let came = d.streaming.as_mut().unwrap().draw(&mut r.zone).is_some();
+            let ((), fell) = timed(|| d.fallen.draw(&mut r.zone, came));
+            for (l, t) in longest.iter_mut().zip([ticked, fell]) {
+                *l = (*l).max(t);
+            }
+            let moves = r.zone.take_moves();
+            let pixels = target
+                .render_layered(
+                    |cmd| r.zone.upload_moves(cmd, &moves),
+                    |cmd| r.zone.record(cmd, &camera, extent, &now.light),
+                    |cmd, inputs| r.over(cmd, &camera, extent, &now, &[], inputs),
+                )
+                .unwrap();
+            (pixels, longest)
+        };
+        let save = |name: &str, pixels: &[u8]| {
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                write_png(&dir.join(name), SIZE, pixels).unwrap();
+            }
+        };
+        let settle = |d: &mut Driving, frame: &mut dyn FnMut(&mut Driving) -> Vec<u8>| {
+            let (mut left, put) = (30, Instant::now());
+            let mut pixels = Vec::new();
+            while left > 0 {
+                assert!(put.elapsed() < Duration::from_secs(300), "stuck");
+                pixels = frame(d);
+                let reading = d.streaming.as_ref().unwrap().reading();
+                left = if reading { 30 } else { left - 1 };
+            }
+            pixels
+        };
+        save("before.png", &settle(&mut d, &mut |d| frame(d, &mut r).0));
+        assert_eq!(d.fallen.count(), 0);
+        d.put(from, heading);
+        d.car.speed = 20.0;
+        let mut took = Vec::new();
+        for k in 0..180 {
+            let ((pixels, longest), time) = timed(|| frame(&mut d, &mut r));
+            took.push((time, longest));
+            if k == 50 {
+                save("falling.png", &pixels);
+            }
+            if k == 179 {
+                save("after.png", &pixels);
+            }
+        }
+        assert!(d.fallen.holds(&lamp), "{} fell", d.fallen.count());
+        eprintln!(
+            "{} fell; the longest frame {:?}, tick and fall at most {:?}",
+            d.fallen.count(),
+            took.iter().map(|t| t.0).max().unwrap(),
+            took.last().unwrap().1
+        );
+        // Away, until its zone has gone, and back.
+        let far = (places.iter().map(|p| p.at))
+            .find(|p| (2500.0..3500.0).contains(&(p[0] - x).hypot(p[2] - z)))
+            .unwrap();
+        d.put(far, 0.0);
+        settle(&mut d, &mut |d| frame(d, &mut r).0);
+        assert_eq!(d.fallen.count(), 0, "its zone is still held");
+        d.put(from, heading);
+        save("back.png", &settle(&mut d, &mut |d| frame(d, &mut r).0));
+        assert_eq!(d.fallen.count(), 0);
+        eprintln!("peak memory {}", peak_memory());
     }
 
     /// A free drive from zone 495 as the window draws it, without one, from the store

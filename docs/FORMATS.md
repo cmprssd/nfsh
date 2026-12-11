@@ -294,7 +294,8 @@ then 99.8, whose `Objects` are the crash's effect, its sound and the broken piec
 `RigidBodyCollisionLayer_StaticLayer` stops a car, `…_FastDebrisLayer` (hedges) only debris. Of
 Palm City's 275,550 placements 188,236 break or are on the debris layer: lamps, trees, benches,
 bins and signs (`…_brk_…`, all but two meshes), fences (`fnc_…`), bushes, roof units and cables;
-no barrier (`barr_…`) is. The shapes themselves (`….physics`) aren't read.
+no barrier (`barr_…`) is. 173,948 of them break; the other 14,288 are only on the debris layer.
+The shapes themselves (`….physics`) aren't read.
 
 **Objects only the zone's connections name** (read 2026-12-05). The `LayerData`'s
 `Objects` list leaves some of the layer's objects out: in zone 494, 44 listed of 110

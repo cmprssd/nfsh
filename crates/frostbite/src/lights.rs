@@ -42,6 +42,9 @@ pub struct Light {
     /// whole angles in degrees); -1 for both for a sphere, lighting all round.
     pub cos_inner: f32,
     pub cos_outer: f32,
+    /// The origin of the model it is part of, where that is placed: broken, its light
+    /// goes out. Its own place for a light of no model.
+    pub model: [f32; 3],
 }
 
 /// A blueprint's interface: each field's value as Heat writes it ("13000",
@@ -177,6 +180,7 @@ pub(crate) fn light(
     };
     Ok(Some(Light {
         position: t.trans,
+        model: t.trans,
         direction,
         colour,
         candela,
@@ -227,7 +231,8 @@ pub(crate) fn of_model(
             if KINDS.contains(&p.type_name(obj.type_index).as_str())
                 && let Some(l) = light(p, obj, ctrl.as_ref(), &part_at)?
             {
-                out.push(l);
+                let model = at.trans;
+                out.push(Light { model, ..l });
             }
         }
     }
@@ -270,6 +275,7 @@ impl Light {
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         Self {
             position: t.apply(self.position),
+            model: t.apply(self.model),
             direction: if len > 0.0 {
                 d.map(|x| x / len)
             } else {
@@ -313,6 +319,7 @@ mod tests {
             radius: 40.0,
             cos_inner: 0.0,
             cos_outer: 0.0,
+            model: [0.0; 3],
         };
         let t = Transform {
             right: [0.0, 0.0, -2.0],
