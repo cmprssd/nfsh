@@ -977,6 +977,26 @@ took in all, in seconds, the median of three:
 - **The GPU's cost of 24 cars isn't measured**: these runs time no drawn frames. Nor are
   0.159.0's intersections or 0.160.0's shoved cars in them.
 
+## Rain on the speedway path (0.176.0, 2026-12-12)
+
+0.176.0's weather: the speedway path dry against `--weather downpour`, headless at midday,
+`RINGS=0`, two runs of three each after one to warm the file cache (autopilot job
+2026-12-12-004, the PC idle). Frame times in ms, the median of each run's three:
+
+| Weather | mean | median | p99 | 1% low | max | load to the first frame |
+|---|---|---|---|---|---|---|
+| dry, run 1 | 18.88 | 19.15 | 22.71 | 23.22 | 24.96 | 3.67 s |
+| dry, run 2 | 18.81 | 19.11 | 22.64 | 23.13 | 24.88 | 3.63 s |
+| downpour, run 1 | 22.06 | 22.14 | 26.87 | 27.38 | 30.03 | 3.64 s |
+| downpour, run 2 | 22.03 | 22.15 | 26.81 | 27.20 | 29.66 | 3.63 s |
+
+- **A downpour costs 3.0 ms a frame** at the median (19.13 to 22.15, +16 %) and 4.1 ms at the
+  1% low (23.18 to 27.29): 53 to 45 FPS on the HD 630. Its particles and the wet road's
+  reflections are the work; the two weathers' runs agree to 0.1 ms.
+- **The load doesn't change** (3.6 s either way): the weather's textures are read with the rest.
+- Dry is 1.1 ms slower than 0.130.0's 18.07 on this path: the 46 releases between added the sky,
+  traffic, the HUD and the car's effects; not split out here.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
