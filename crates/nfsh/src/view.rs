@@ -1516,7 +1516,8 @@ fn soak(
             minute = Instant::now();
             let [x, _, z] = d.car.position;
             let doing = match (&d.race, &d.cops) {
-                (Some(r), _) => format!("racing {}", r.race.name),
+                (Some(r), _) if r.finished.is_none() => format!("racing {}", r.race.name),
+                (Some(r), _) => format!("roaming after {}", r.race.name),
                 (None, Some(c)) if !c.pursuit.over() => format!("chased at heat {}", c.level()),
                 _ => "roaming".into(),
             };

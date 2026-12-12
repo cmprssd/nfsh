@@ -5812,3 +5812,35 @@ and `bench/soak.sh`, run as an autopilot job, never in a window (no window unatt
   car whose backing kept resetting a speed-based timer (now by distance moved), and a rescue
   sampling far places when none was near (now the nearest). The multi-hour run is queued; its
   result is the next entry.
+
+## 2026-12-12: The crash check's first soak (decided by Claude, pending review)
+
+`bench/soak.sh` at 013da9e, seed 1, headless on the devbox's HD 630 (job
+2026-12-12-006-soak-013da9e, 3 h 23 min of wall time for 200 minutes of driving):
+
+| leg | minutes | frames | longest frame | longest car step | peak | resident floor, first → last quarter | trend |
+|---|---|---|---|---|---|---|---|
+| day, clock and weather running | 120 | 175,941 | 335 ms | 51.3 ms | 1,867 MiB | 730 → 724 MiB | −4 MiB/h |
+| night chase, downpour | 40 | 59,974 | 110 ms | 36.5 ms | 2,387 MiB | 689 → 688 MiB | −2 MiB/h |
+| race d1_circuitrace_07, rain | 40 | 79,678 | 377 ms | 37.0 ms | 3,017 MiB | 616 → 644 MiB | +57 MiB/h |
+
+- **No crash, no hang, no panic** in any leg; every leg exited 0. The day leg went through five
+  game days (night and day, dry to wet 1.00), 28 jumps, 14 races entered and 10 rescues.
+- **No memory growth.** The day and chase legs are flat. The race leg's +57 MiB an hour is 28 MiB
+  over 40 minutes, inside the minute-to-minute swing of every leg (resident memory moves by 100 to
+  400 MiB as zones come and go); the 2-hour day leg, the one long enough to show a leak, shows
+  none. Peak memory is the load (the first minute), never reached again.
+- **Hitches, not stalls:** two frames over 300 ms (day minute 7, race minute 14), both just after
+  a jump, when a block of zones arrives; every other minute's longest frame is under 120 ms. Left
+  as they are: a jump is a teleport no player makes, and driving never showed one.
+- **Coverage gaps found, not faults:**
+  - Three met races were left with "its grid's ground didn't come" (the grid's zones not streamed
+    in time after a jump): the race is given up cleanly, as designed.
+  - The chase leg's cop busted the pilot at 93 s, and no new pursuit came for the remaining 38
+    minutes; the leg was mostly a night drive in a downpour (with 5 races). A later task re-arms
+    the pursuit in the soak so a chase leg chases throughout.
+  - The race leg's race was finished (1st of 4 at 4:48) and, as a `--race` drive's race stays,
+    nothing else was met for the other 35 minutes, which were a rain drive. Its minute lines kept
+    saying "racing"; they now say "roaming after <race>" once it is finished.
+- **What to do with it:** nothing to fix in the engine. The soak stays the crash check; it is rerun
+  after a release that touches streaming, physics or the frame loop.

@@ -177,12 +177,12 @@ impl Pilot {
                 return Input::default();
             }
         }
-        if self.still.1 > STILL_FOR {
-            if let Some(p) = nearest(places, at, RESCUE) {
-                self.rescues += 1;
-                self.put(d, p.at, p);
-                return Input::default();
-            }
+        if self.still.1 > STILL_FOR
+            && let Some(p) = nearest(places, at, RESCUE)
+        {
+            self.rescues += 1;
+            self.put(d, p.at, p);
+            return Input::default();
         }
         if self.target.is_none_or(|t| distance(t, at) < REACHED) {
             self.target = self.pick(places, at, NEXT).map(|p| p.at);
