@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The whole game timed**: a soak now prints its load to the first frame and, at the end, every
+  frame's times (mean, median, p99, 1% low, max). `bench/game.sh` times three legs with traffic
+  and the zones streaming, at midday and dry: a free drive, a chase, and a race with a cop.
+
 ## [0.177.0] - 2026-12-12
 
 ### Added

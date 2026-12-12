@@ -245,6 +245,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scripts/progress_page.py`, `progress_page.html`: build the progress page.
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
 - `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
+- `bench/game.sh`: the whole game timed: free drive, chase, race with cops (traffic, streaming), soak legs' load and frame-time rows, `MINUTES`, `ROUNDS`.
 - `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase in a downpour, a race in the rain), `MINUTES`, `SEED`.
 - `bench/history.sh`: history views with each release since 0.10.0.
 - `bench/media.sh`: gallery and film media, headless, for a release (`TAG=` builds it in a worktree).
