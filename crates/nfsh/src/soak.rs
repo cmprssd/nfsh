@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::drive::{Driving, Input};
+use crate::drive::{Driving, Input, StepTimes};
 use crate::pursuit::{distance, toward};
 use crate::race::{Follower, Unstick};
 use crate::traffic::Place;
@@ -231,19 +231,27 @@ pub struct Log {
     times_ms: Vec<f64>,
     minute: (u64, Duration, Duration),
     longest: (Duration, Duration),
+    /// Where the minute's longest step and the soak's spent their time.
+    minute_parts: StepTimes,
+    longest_parts: StepTimes,
     /// Resident memory at each minute's end, bytes.
     pub resident: Vec<u64>,
 }
 
 impl Log {
-    /// Counts a frame that took `frame`, its car step `step`.
-    pub fn frame(&mut self, frame: Duration, step: Duration) {
+    /// Counts a frame that took `frame`, its car step `step`, spent as `parts` says.
+    pub fn frame(&mut self, frame: Duration, step: Duration, parts: StepTimes) {
         self.frames += 1;
         self.times_ms.push(frame.as_secs_f64() * 1000.0);
         self.minute.0 += 1;
         self.minute.1 = self.minute.1.max(frame);
-        self.minute.2 = self.minute.2.max(step);
-        self.longest = (self.longest.0.max(frame), self.longest.1.max(step));
+        if step > self.minute.2 {
+            (self.minute.2, self.minute_parts) = (step, parts);
+        }
+        self.longest.0 = self.longest.0.max(frame);
+        if step > self.longest.1 {
+            (self.longest.1, self.longest_parts) = (step, parts);
+        }
     }
 
     /// The frames counted so far.
@@ -257,13 +265,15 @@ impl Log {
         let (rss, peak) = memory();
         self.resident.push(rss);
         let (frames, frame, step) = std::mem::take(&mut self.minute);
+        let parts = std::mem::take(&mut self.minute_parts);
         format!(
-            "soak: minute {}, {frames} frames, longest frame {:.0} ms, step {:.1} ms, resident {} MiB, peak {} MiB, {about}",
+            "soak: minute {}, {frames} frames, longest frame {:.0} ms, step {:.1} ms, resident {} MiB, peak {} MiB, {about}\nsoak:   that step: {}",
             self.resident.len(),
             frame.as_secs_f64() * 1000.0,
             step.as_secs_f64() * 1000.0,
             mib(rss),
             mib(peak),
+            parts.line(),
         )
     }
 
@@ -276,13 +286,14 @@ impl Log {
             self.resident.push(rss);
         }
         format!(
-            "soak: {} minutes, {} frames, longest frame {:.0} ms, step {:.1} ms, peak {} MiB, {}\n",
+            "soak: {} minutes, {} frames, longest frame {:.0} ms, step {:.1} ms, peak {} MiB, {}\nsoak:   the longest step: {}\n",
             self.resident.len(),
             self.frames,
             self.longest.0.as_secs_f64() * 1000.0,
             self.longest.1.as_secs_f64() * 1000.0,
             mib(peak),
             trend(&self.resident),
+            self.longest_parts.line(),
         ) + &frame_times(&self.times_ms)
     }
 }
@@ -372,11 +383,28 @@ mod tests {
     #[test]
     fn a_minute_line_says_its_longest_and_restarts() {
         let mut log = Log::default();
-        log.frame(Duration::from_millis(20), Duration::from_millis(2));
-        log.frame(Duration::from_millis(90), Duration::from_millis(1));
+        let ticks = |ticks| StepTimes {
+            ticks,
+            ..StepTimes::default()
+        };
+        log.frame(
+            Duration::from_millis(20),
+            Duration::from_millis(2),
+            ticks(3),
+        );
+        log.frame(
+            Duration::from_millis(90),
+            Duration::from_millis(1),
+            ticks(11),
+        );
         let line = log.minute("here");
         assert!(
             line.contains("minute 1, 2 frames, longest frame 90 ms, step 2.0 ms"),
+            "{line}"
+        );
+        // The longest step's parts, not the longest frame's.
+        assert!(
+            line.contains("\nsoak:   that step: 3 ticks: stream 0.00"),
             "{line}"
         );
         assert!(
@@ -387,7 +415,11 @@ mod tests {
             log.summary()
                 .starts_with("soak: 2 minutes, 2 frames, longest frame 90 ms")
         );
-        log.frame(Duration::from_millis(5), Duration::ZERO);
+        log.frame(
+            Duration::from_millis(5),
+            Duration::ZERO,
+            StepTimes::default(),
+        );
         let summary = log.summary();
         assert!(summary.starts_with("soak: 3 minutes, 3 frames"));
         assert!(

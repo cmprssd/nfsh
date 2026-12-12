@@ -358,6 +358,8 @@ struct Crossing {
     ahead: f32,
     /// The way across from there, a point a metre.
     path: Vec<[f32; 3]>,
+    /// The corners (x, z) of the square round its path.
+    bounds: [[f32; 2]; 2],
     /// The directions it is driven in and out.
     ways: [[f32; 3]; 2],
     /// The edge and lane it comes from, and that road's speed.
@@ -392,9 +394,19 @@ impl Crossing {
             }
         }
         path.truncate(across);
+        let bounds = (path.iter()).fold(
+            [[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]],
+            |[lo, hi], p| {
+                [
+                    [lo[0].min(p[0]), lo[1].min(p[2])],
+                    [hi[0].max(p[0]), hi[1].max(p[2])],
+                ]
+            },
+        );
         Some(Self {
             ahead,
             path,
+            bounds,
             ways: ways?,
             lane,
             from: roads.edges.get(lane.0)?.speed,
@@ -423,11 +435,18 @@ impl Crossing {
         let left =
             |c: &Self, b: &Body| ((-c.ahead - b.half[1]).max(0.0) as usize).min(c.path.len());
         let apart = body.half[0] + theirs.half[0] + BESIDE;
+        // A point of its path is near the other's only inside the other's square, grown:
+        // two paths across one intersection, ~300 points each, are ~90,000 pairs (a tick
+        // of the traffic took up to 16 ms in them).
+        let by = |p: &[f32; 3], [lo, hi]: [[f32; 2]; 2]| {
+            (lo[0] - apart..=hi[0] + apart).contains(&p[0])
+                && (lo[1] - apart..=hi[1] + apart).contains(&p[2])
+        };
         let (mine, others) = (
             &self.path[left(self, body)..],
             &other.path[left(other, theirs)..],
         );
-        mine.iter().any(|a| {
+        mine.iter().filter(|a| by(a, other.bounds)).any(|a| {
             (others.iter())
                 .any(|b| (a[1] - b[1]).abs() < 3.0 && (a[0] - b[0]).hypot(a[2] - b[2]) < apart)
         })
@@ -678,7 +697,9 @@ impl Vehicle {
         let tail = self.d.body.half[1];
         self.crossings.retain(|c| c.end() + tail > 0.0);
         let pose = on.pose(roads).filter(|_| went);
-        let here = pose.filter(|(p, _)| surface.height(p[0], p[2], p[1] + 2.0).is_some());
+        // Ground under its lane: whether its cell holds any is enough, and quick (a
+        // height looked up for each car each tick took up to a third of the traffic's time).
+        let here = pose.filter(|(p, _)| surface.covers(p[0], p[2]));
         let Some((p, way)) = here else {
             self.ended = true;
             self.crossings.clear();

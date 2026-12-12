@@ -5844,3 +5844,46 @@ and `bench/soak.sh`, run as an autopilot job, never in a window (no window unatt
     saying "racing"; they now say "roaming after <race>" once it is finished.
 - **What to do with it:** nothing to fix in the engine. The soak stays the crash check; it is rerun
   after a release that touches streaming, physics or the frame loop.
+
+## 2026-12-12: The car step's cost (decided by Claude, pending review)
+
+The whole game timed (0.178.0) found the car step reaching 27 to 41.5 ms. `Driving::step` now
+times its parts (`StepTimes`; the soak prints the longest step's), and temporary timers inside
+the traffic split it further, in 2- and 3-minute race legs (d1_circuitrace_07, rivals, traffic,
+a cop; release build, headless on the HD 630, seed 1):
+
+- **Named and fixed:**
+  - *New ground taken* (`Traffic::stand_on` → `keep`): 41 to 48 ms, once per zone in or out.
+    `Surface::covers` read each cell's list for every place within 800 m; each patch now keeps a
+    bit per cell (`filled`), and it is ~0.
+  - *Two traffic cars at an intersection* (`give_way` → `Crossing::meets`): up to 16 ms, every
+    point of one path against every point of the other's (~300 each). Each path keeps its
+    square, and only its points near the other's are compared: 0.16 ms at most.
+  - *Ground under each traffic car's lane* (`Vehicle::tick`): a full height lookup a car a tick,
+    up to 10.6 ms a step; `covers` says as much for whether its lane has ground, ~0.04 ms.
+  - *A car joining* (`joins`' sight checks): up to 22 ms, every patch walked along each line,
+    allocating and sorting each cell's walls. A patch the line misses is skipped, a cell's
+    walls are read in place, once per line, and walls wholly below or above the line (kerbs)
+    are passed over: 13 to 17 ms at most now.
+- **Remaining, not fixed here:**
+  - *The traffic's wheels* (`Car::suspend` → `Surface::height`): 0.3 to 3 ms a tick for ~24
+    cars. A lookup reads ~70 triangles a cell (up to 6,099) in each of the up to 3 overlapping
+    zone patches holding the point, at ~10 ns each even with the data in cache: 1 to 4 µs a
+    lookup, 450 a tick. Tried and dropped, as they didn't move it: 4 m cells (27 triangles a cell),
+    a cell's triangles stored side by side, a quick extent test before each triangle's, and a
+    per-car cache of the triangles round it (slower: thousands in the dense spots, scanned
+    whole). What would: a finer index in the dense cells, or one patch per point instead of
+    overlapping ones. That is the next task.
+  - *The sight checks when a car joins* (up to 8 tries of 5 lines each): 13 to 17 ms at most,
+    once every 0.25 s at most.
+  - *Ticks per step:* a headless frame takes ~45 ms in a race, so a step runs 6 to 12 ticks
+    (`TICK` is 1/120 s); in a 60 FPS window it is 2. A step's time is that many ticks' worth.
+- **After** (3-minute race leg, 4-minute free leg): the race's longest step per minute is
+  41.9, 30.4 and 33.1 ms (traffic 36.5 ms of the first, in the start's dense blocks), its median
+  frame 50.4 ms (44 to 47 ms in the runs before; a single run, not a timing). The free leg's
+  longest step per minute is 0.8, 0.8 and 2.1 ms (15 ms once in 4 minutes). The zones test
+  (`a_free_drive_leaves_the_zones_it_started_in`, unoptimized) has its longest step at 28.7 ms,
+  20.5 ms of it the player's own step just after being put elsewhere.
+- **Why it is decided so:** the goal was under 2 ms in a race; the spikes found are gone, and
+  what is left is one structure (the surface's lookups) whose fix touches every car's physics
+  and needs its own measurement, so it is its own task rather than this one grown.

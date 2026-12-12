@@ -1515,7 +1515,7 @@ fn soak(
         if log.frames() == 0 {
             eprint!("{}", load_line(started, Instant::now()));
         }
-        log.frame(begin.elapsed(), step);
+        log.frame(begin.elapsed(), step, d.timed);
         beat(&heart, epoch);
         if minute.elapsed() >= Duration::from_secs(60) {
             minute = Instant::now();
@@ -3334,6 +3334,7 @@ mod tests {
         drop(fleet);
         d.stream(&store, streamer, &home, detail, None);
         let (mut under, mut longest, mut around) = (0, Duration::ZERO, 0);
+        let mut longest_parts = crate::drive::StepTimes::default();
         const STEPS: usize = 20;
         for k in 1..=STEPS {
             let at = nearest(start[0] + 100.0 * k as f32, start[2]);
@@ -3343,7 +3344,9 @@ mod tests {
             while steps < 60 || d.streaming.as_ref().is_some_and(|s| s.reading()) {
                 assert!(put.elapsed() < Duration::from_secs(300), "stuck at {at:?}");
                 let (_, took) = timed(|| d.step(Input::default(), 1.0 / 60.0));
-                longest = longest.max(took);
+                if took > longest {
+                    (longest, longest_parts) = (took, d.timed);
+                }
                 steps += 1;
                 std::thread::sleep(Duration::from_millis(16));
             }
@@ -3351,8 +3354,9 @@ mod tests {
             around = d.traffic.as_ref().unwrap().near(d.car.position, 300.0);
         }
         eprintln!(
-            "ground under {under} of {STEPS}, {around} traffic cars within 300 m at the end, longest step {:.2} ms, peak memory {}",
+            "ground under {under} of {STEPS}, {around} traffic cars within 300 m at the end, longest step {:.2} ms ({}), peak memory {}",
             longest.as_secs_f64() * 1000.0,
+            longest_parts.line(),
             peak_memory()
         );
         assert_eq!(under, STEPS);
