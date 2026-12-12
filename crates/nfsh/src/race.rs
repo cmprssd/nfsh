@@ -246,10 +246,16 @@ impl Follower {
                 .collect();
             frostbite::race::resample(&line, frostbite::race::PATH_STEP)
         };
+        // A few races start their grid along the path from its first point (up to
+        // 209 m): from the nearest point to the start in its first half.
+        let start = race.start().trans;
+        let along = (0..path.len().div_ceil(2))
+            .min_by(|&a, &b| distance(start, path[a]).total_cmp(&distance(start, path[b])))
+            .unwrap_or(0);
         Self {
             gates: gates_along(&path, race).into(),
             path: path.into(),
-            along: 0,
+            along,
             rounds: 0,
             paced: Paced::FULL,
         }

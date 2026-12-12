@@ -169,7 +169,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   recording by rpm and overrun level; the click, the ignition).
 - `race.rs`: a race's route (`Race::read`): its grid and checkpoint gates as listed, mended
   (`route`, `refine`; the order of the 3 races without a path), a gate driven through (`Gate::crossed`), its spawn grid's slots
-  (`slots`, `grid_slots`), its laps, grid size and path from the gameplay info collection
+  (`slots`: near the locator, else `GRID_FAR`, else `FALLBACK`; `grid_slots`), its laps, grid size and path from the gameplay info collection
   (`Info`, `parse_info`, `parse_paths`, `resample`),
   the countdown to GO (`countdown`), every race's name.
 - `events.rs`: Palm City's race events (`read`, `Event`): where each is started, its name, kind, day or
