@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.179.0] - 2026-12-12
+
+### Fixed
+
+- **Fewer hitches in traffic:** the car step no longer stalls for up to 45 ms when new ground
+  streams in, nor up to 16 ms when two traffic cars meet at an intersection, and a traffic car
+  joining looks for walls in its way only on the ground near the line it looks along. A free
+  drive's longest step is now 0.8 to 2.1 ms a minute on the HD 630; a race through traffic
+  still reaches 30 to 42 ms (docs/DECISIONS.md, "The car step's cost").
+- **The soak says where the time went:** each minute line, and the summary, give the longest
+  step's parts (streaming, the player's car, traffic, cops, rivals and the rest) and its ticks.
+
 ## [0.178.0] - 2026-12-12
 
 ### Added

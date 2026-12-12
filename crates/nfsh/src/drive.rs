@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use frostbite::carshaders;
 use frostbite::cop_radio;
@@ -152,6 +153,53 @@ pub fn pad(stick_x: f32, right_trigger: f32, left_trigger: f32) -> Input {
 /// How far around the car's start its surfaces are gathered, in metres along x and z.
 pub const REACH: f32 = 1000.0;
 
+/// Where a [`Driving::step`] spent its time, each part summed over its [`TICK`]s.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StepTimes {
+    /// The [`TICK`]s it took.
+    pub ticks: u32,
+    /// The zones' streaming and a new surface taken.
+    pub stream: Duration,
+    /// A race's countdown, gates and the events met.
+    pub events: Duration,
+    /// The player's car: its step, walls and springs.
+    pub player: Duration,
+    pub parked: Duration,
+    pub traffic: Duration,
+    pub cops: Duration,
+    pub rivals: Duration,
+    /// Fallen props and the camera's shake.
+    pub fallen: Duration,
+    /// Every car's drawn place set.
+    pub settle: Duration,
+}
+
+impl StepTimes {
+    /// `4 ticks: stream 0.10, events 0.00, player 0.30, ...` in ms.
+    pub fn line(&self) -> String {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        format!(
+            "{} ticks: stream {:.2}, events {:.2}, player {:.2}, parked {:.2}, traffic {:.2}, cops {:.2}, rivals {:.2}, fallen {:.2}, settle {:.2} ms",
+            self.ticks,
+            ms(self.stream),
+            ms(self.events),
+            ms(self.player),
+            ms(self.parked),
+            ms(self.traffic),
+            ms(self.cops),
+            ms(self.rivals),
+            ms(self.fallen),
+            ms(self.settle),
+        )
+    }
+}
+
+/// The time since `clock`, which is set to now.
+fn lap(clock: &mut Instant) -> Duration {
+    let now = Instant::now();
+    now - std::mem::replace(clock, now)
+}
+
 /// The car driven in the scene: its state and handling, the surfaces it drives on,
 /// its parts and wheels, and its instances in the scene.
 pub struct Driving {
@@ -180,6 +228,8 @@ pub struct Driving {
     pub orbit: f32,
     /// Seconds of frame time not yet stepped: less than a [`TICK`].
     pub lag: f32,
+    /// What the last [`Driving::step`] spent its time on.
+    pub timed: StepTimes,
     /// Seconds its light bar has been flashing ([`bar`]); none while it is dark: a cop
     /// not chasing, or any other car.
     pub lights: Option<f32>,
@@ -748,9 +798,11 @@ impl Driving {
         if let Some(parked) = &mut self.parked {
             parked.stand_on(&surface);
         }
+
         if let Some(traffic) = &mut self.traffic {
             traffic.stand_on(&surface, self.car.position);
         }
+
         self.fallen.keep(&surface);
         let left = std::mem::replace(&mut self.surface, surface);
         streaming.free(left);
@@ -1051,6 +1103,7 @@ impl Driving {
             world: drawn(&state, ride),
             orbit: 0.0,
             lag: 0.0,
+            timed: StepTimes::default(),
             lights: None,
             race: None,
             cops: None,
@@ -1094,7 +1147,10 @@ impl Driving {
     /// over waits for the next frame): it moves, and its wheels turn by as far as it
     /// rolled.
     pub fn step(&mut self, input: Input, dt: f32) {
+        self.timed = StepTimes::default();
+        let mut clock = Instant::now();
         self.stream_on();
+        self.timed.stream = lap(&mut clock);
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.25)
         } else {
@@ -1111,10 +1167,13 @@ impl Driving {
         } else {
             self.lag + dt
         };
+        self.timed.events = lap(&mut clock);
         while self.lag >= TICK {
             self.lag -= TICK;
+            self.timed.ticks += 1;
             let whole = self.car.burst.map(|b| b == 0.0);
             self.tick(input);
+            let mut clock = Instant::now();
             if let Some(cops) = &mut self.cops {
                 let player = Meeting {
                     car: &mut self.car,
@@ -1123,9 +1182,11 @@ impl Driving {
                 };
                 cops.tick(player, &mut self.career);
             }
+            self.timed.cops += lap(&mut clock);
             if !self.rivals.is_empty() {
                 self.tick_rivals();
             }
+            self.timed.rivals += lap(&mut clock);
             let cops = (self.cops.iter())
                 .flat_map(|c| c.cars[..c.chasing].iter().map(|(_, d)| (&d.car, &d.body)));
             let rivals = self.rivals.iter().map(|r| (&r.d.car, &r.d.body));
@@ -1141,7 +1202,9 @@ impl Driving {
                 }
                 shake.step(TICK);
             }
+            self.timed.fallen += lap(&mut clock);
         }
+        let mut clock = Instant::now();
         self.world = drawn(&self.car, self.ride);
         for r in &mut self.rivals {
             r.d.world = drawn(&r.d.car, r.d.ride);
@@ -1157,6 +1220,7 @@ impl Driving {
                 d.world = drawn(&d.car, d.ride);
             }
         }
+        self.timed.settle = lap(&mut clock);
     }
 
     /// It and what it collides by.
@@ -1173,8 +1237,10 @@ impl Driving {
     fn tick(&mut self, input: Input) {
         // Held on the grid until a race's GO.
         let input = self.race.as_ref().map_or(input, |r| r.held(input));
+        let mut clock = Instant::now();
         self.car.step(&self.handling, input, TICK);
         self.car.collide(&self.surface, &self.body, &self.handling);
+        self.timed.player += lap(&mut clock);
         if self.parked.is_some() || self.traffic.is_some() {
             let player = Meeting {
                 car: &mut self.car,
@@ -1191,12 +1257,15 @@ impl Driving {
                 parked.tick(&self.surface, free.iter_mut().map(Meeting::again));
                 parked.follow(&self.surface, &free, self.orbit);
             }
+            self.timed.parked += lap(&mut clock);
             if let Some(traffic) = &mut self.traffic {
                 let parked = self.parked.as_mut();
                 traffic.tick(&self.surface, &mut free, parked, self.orbit);
             }
+            self.timed.traffic += lap(&mut clock);
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
+        self.timed.player += lap(&mut clock);
         if let Some(run) = &mut self.race
             && let Some(passed) = run.tick(self.car.position)
         {
@@ -3049,7 +3118,10 @@ impl Surface {
     /// Whether it holds any ground in the cell ([`CELL`]) of (`x`, `z`): a quick look,
     /// for many places at once, before [`Surface::height`] says where.
     pub fn covers(&self, x: f32, z: f32) -> bool {
-        let held = |p: &Arc<Patch>| p.cell(x, z).is_some_and(|c| !p.cells[c].is_empty());
+        let held = |p: &Arc<Patch>| {
+            p.cell(x, z)
+                .is_some_and(|c| p.filled[c / 64] >> (c % 64) & 1 == 1)
+        };
         self.patches.iter().any(held)
     }
 
@@ -3086,6 +3158,9 @@ pub struct Patch {
     triangles: Vec<[[f32; 3]; 3]>,
     /// The triangles over each cell, row by row.
     cells: Vec<Vec<u32>>,
+    /// A bit for each cell, set where it holds any: what [`Surface::covers`] reads, 64
+    /// cells to a word (a zone's ~16,000 cells in 2 KiB) instead of a list each.
+    filled: Vec<u64>,
     /// The near vertical triangles, what the car hits, and those by each cell.
     walls: Vec<[[f32; 3]; 3]>,
     wall_cells: Vec<Vec<u32>>,
@@ -3125,6 +3200,7 @@ impl Patch {
             rows,
             triangles: Vec::new(),
             cells: vec![Vec::new(); cols * rows],
+            filled: vec![0; (cols * rows).div_ceil(64)],
             walls: Vec::new(),
             wall_cells: vec![Vec::new(); cols * rows],
             props: Vec::new(),
@@ -3223,6 +3299,9 @@ impl Patch {
         for cell in s.cells.iter_mut().chain(&mut s.wall_cells) {
             cell.shrink_to_fit();
         }
+        for (c, _) in s.cells.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+            s.filled[c / 64] |= 1 << (c % 64);
+        }
         self
     }
 
@@ -3310,23 +3389,45 @@ impl Patch {
     /// between `from` and `to`.
     pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let d = [0, 1, 2].map(|k| to[k] - from[k]);
+        let lo = [from[0].min(to[0]), from[2].min(to[2])];
+        let hi = [from[0].max(to[0]), from[2].max(to[2])];
+        // A line that passes by the patch meets none of its walls (most of a streamed
+        // surface's patches, for a line across a few cells).
+        if self.cells_in(lo, hi).next().is_none() {
+            return true;
+        }
+        // A wall wholly below or above the line can't stand in its way: most are kerbs,
+        // under a line from the camera to a car.
+        let (y0, y1) = (from[1].min(to[1]), from[1].max(to[1]));
+        let apart = |w: &[[f32; 3]; 3]| w.iter().all(|v| v[1] < y0) || w.iter().all(|v| v[1] > y1);
         let steps = (d[0].hypot(d[2]) / CELL).ceil().max(1.0) as usize;
         let at = |k: usize, i: usize| from[k] + d[k] * (i as f32 / steps as f32);
+        // The cells of the step before, looked at already.
+        let mut before: Vec<usize> = Vec::new();
+        let mut cells: Vec<usize> = Vec::new();
         (0..steps).all(|i| {
             let side = |k: usize| {
                 let (a, b) = (at(k, i), at(k, i + 1));
                 (a.min(b), a.max(b))
             };
             let ((x0, x1), (z0, z1)) = (side(0), side(2));
-            let walls = self.walls_in([x0, z0], [x1, z1]);
-            !walls.into_iter().any(|w| crosses(from, d, w))
+            cells.clear();
+            cells.extend(self.cells_in([x0, z0], [x1, z1]));
+            let clear = (cells.iter())
+                .filter(|c| !before.contains(c))
+                .flat_map(|&c| &self.wall_cells[c])
+                .map(|&w| &self.walls[w as usize])
+                .all(|w| apart(w) || !crosses(from, d, w));
+            std::mem::swap(&mut before, &mut cells);
+            clear
         })
     }
 
     /// About how many bytes it holds.
     pub fn bytes(&self) -> usize {
         let cells = self.cells.iter().chain(&self.wall_cells);
-        let lists: usize = cells.map(|c| 24 + 4 * c.capacity()).sum();
+        let lists: usize =
+            cells.map(|c| 24 + 4 * c.capacity()).sum::<usize>() + 8 * self.filled.len();
         let by_prop: usize = (self.prop_cells.values())
             .map(|c| 32 + 4 * c.capacity())
             .sum();
@@ -4053,6 +4154,7 @@ pub(crate) mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            timed: StepTimes::default(),
             lights: None,
             race: None,
             cops: None,
@@ -4329,6 +4431,25 @@ pub(crate) mod tests {
         assert!(surface.sees(eye, [30.0, 1.0, 80.0]), "past its end");
         assert!(surface.sees(eye, [0.0, 9.0, 80.0]), "over it");
         assert!(surface.sees(eye, [0.0, 1.0, -80.0]), "the other way");
+        // The patch holds -90 to 90: a line from off it still meets its wall, one wholly
+        // off it nothing.
+        let off = [0.0, 2.0, -150.0];
+        assert!(!surface.sees(off, [0.0, 1.0, 80.0]), "from off the patch");
+        assert!(
+            surface.sees([200.0, 2.0, 0.0], [300.0, 1.0, 80.0]),
+            "off it"
+        );
+        // A kerb under the line hides nothing.
+        let kerb = Surface::new(
+            &quads(&[ground(), wall_at(40.0, 10.0, 0.0, 0.2)]),
+            [0.0; 2],
+            90.0,
+        );
+        assert!(kerb.sees(eye, [0.0, 1.0, 80.0]), "over a kerb");
+        assert!(
+            !kerb.sees([0.0, 0.1, 0.0], [0.0, 0.1, 80.0]),
+            "along the ground"
+        );
     }
 
     /// Drives `car` on `surface` for `seconds` with `input` held, colliding and
@@ -4849,6 +4970,7 @@ pub(crate) mod tests {
             world: Transform::IDENTITY,
             orbit: 0.0,
             lag: 0.0,
+            timed: StepTimes::default(),
             lights: None,
             race: None,
             cops: None,
