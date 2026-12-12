@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.181.0] - 2026-12-12
+
+### Added
+
+- **The waypoint's route:** a waypoint set on the map now shows the shortest way to it along
+  the city's roads, on the minimap and the full map, with one-way roads kept one way. It is
+  found again when the car strays over 40 m from it, and the minimap's distance is the route's.
+  `view --drive --waypoint X,Z` sets one from the start (docs/DECISIONS.md, "The waypoint's
+  route").
+
 ## [0.180.1] - 2026-12-12
 
 ### Fixed

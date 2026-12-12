@@ -151,6 +151,8 @@ pub struct Options {
     pub menu: bool,
     /// The drive opens under the full map ([`crate::map`]).
     pub map: bool,
+    /// A waypoint set from the start, at world `X,Z` metres: its route on the map.
+    pub waypoint: Option<[f32; 2]>,
     /// The driven car's left tyres start burst, to look at a car on its rims.
     pub burst: bool,
     /// Seconds the drive runs, no pedal held, before its shot.
@@ -182,7 +184,8 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--weather dry|drizzle|rain|downpour]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
-/// [--cop [--roadblock]] [--menu] [--map] [--soak MINUTES [--seed N]]] [--garage]`: a
+/// [--cop [--roadblock]] [--menu] [--map] [--waypoint X,Z] [--soak MINUTES [--seed N]]]
+/// [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
 /// chosen, burst or smoking, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
@@ -193,7 +196,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut start, mut path, mut headless, mut frames) = (None, None, false, None);
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
-    let (mut after, mut menu, mut map) = (None, false, false);
+    let (mut after, mut menu, mut map, mut waypoint) = (None, false, false, None);
     let (mut weather, mut smoke) = (None, false);
     let (mut soak, mut seed) = (None, None);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
@@ -224,6 +227,14 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--garage" => garage = true,
             "--menu" => menu = true,
             "--map" => map = true,
+            "--waypoint" => {
+                let v: Vec<f32> = (it.next()?.split(','))
+                    .map(|n| n.trim().parse().ok())
+                    .collect::<Option<_>>()?;
+                let v: [f32; 2] = v.try_into().ok()?;
+                waypoint = Some(v).filter(|v| v.iter().all(|n| n.is_finite()));
+                waypoint?;
+            }
             "--burst" => burst = true,
             "--smoke" => smoke = true,
             "--weather" => weather = Some(frostbite::weather::Rain::parse(it.next()?)?),
@@ -261,7 +272,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (night && time.is_some())
         || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
         || (garage && (drive || path.is_some()))
-        || ((menu || map) && !drive)
+        || ((menu || map || waypoint.is_some()) && !drive)
         || (soak.is_some() && (!drive || shot.is_some() || menu || map))
         || (seed.is_some() && soak.is_none())
     {
@@ -291,6 +302,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         garage,
         menu,
         map,
+        waypoint,
         burst,
         after: after.unwrap_or(0.0),
         weather,
@@ -1246,6 +1258,14 @@ pub fn run(o: &Options) -> Result<String, String> {
                 let mut map = crate::map::Map::new(Arc::new(roadmap));
                 map.open = o.map;
                 map.cursor = crate::map::plan(d.car.position);
+                if let Some([x, z]) = o.waypoint {
+                    map.waypoint = Some(crate::map::plan([x, 0.0, z]));
+                    map.follow(map.cursor, 0.0);
+                    match map.to_go(map.cursor) {
+                        Some(m) if map.route.is_some() => eprintln!("  map: route {m:.0} m"),
+                        _ => eprintln!("  map: no route to the waypoint"),
+                    }
+                }
                 d.map = Some(Box::new(map));
                 if o.soak.is_some() {
                     places = crate::traffic::places(&roads);
@@ -4746,6 +4766,10 @@ mod tests {
         assert!(options(&args("store 494 --menu")).is_none());
         assert!(options(&args("store 494 --drive --map")).unwrap().map);
         assert!(options(&args("store 494 --map")).is_none());
+        let o = options(&args("store 494 --drive --waypoint 10,-20.5")).unwrap();
+        assert_eq!(o.waypoint, Some([10.0, -20.5]));
+        assert!(options(&args("store 494 --waypoint 10,20")).is_none());
+        assert!(options(&args("store 494 --drive --waypoint 10")).is_none());
         assert!(options(&args("store 495 --cop")).is_none());
         // A missing value, an unknown flag, or the wrong number of arguments.
         assert!(options(&args("store 495 --shot")).is_none());

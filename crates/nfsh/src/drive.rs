@@ -1205,6 +1205,9 @@ impl Driving {
             self.timed.fallen += lap(&mut clock);
         }
         let mut clock = Instant::now();
+        if let Some(m) = &mut self.map {
+            m.follow(crate::map::plan(self.car.position), dt);
+        }
         self.world = drawn(&self.car, self.ride);
         for r in &mut self.rivals {
             r.d.world = drawn(&r.d.car, r.d.ride);
