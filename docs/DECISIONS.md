@@ -5727,7 +5727,8 @@ added to the text pass, `text.rs`'s `Shape`).
   moves, the clock stands still). The cursor moves with the arrows, WASD, the left stick or the
   d-pad; Enter or A sets the waypoint on the race or safehouse within 18 px, else the road, else
   where the cursor is; Backspace or X clears it; M, Esc, B or Start close it.
-- **No route** along the roads to the waypoint yet: the mark and its straight-line distance only.
+- **No route** along the roads to the waypoint yet: the mark and its straight-line distance only
+  (a route since 0.181.0: "The waypoint's route").
 - **Checked**: unit tests (plan, the minimap's turn, the full map's fit, straightening, roads near
   a point and the nearest, the picks, the cursor, marks kept at the edge, distances, the scissor),
   a store test of Heat's roads, and headless shots of zone 495 with the minimap and with `--map`.
@@ -5959,5 +5960,31 @@ grids linked from the checkpoints, the places a car is put back along the way. S
 
 Checked: a store test reads every free-drive race and requires its rival slots (up to three,
 as many as the grid allows by its racers) and a start within 50 m of its path; the five
-drive a headless race soak each (job below).
+drove a headless race soak each, 8 minutes at seed 1: each put 3 rivals on its grid (4 slots;
+8 racers by Heat's grid, 12 for `d3_offroad_circuitrace_10`), none failed or crashed, the
+longest frame 82 ms.
 
+## 2026-12-12: The waypoint's route (decided by Claude, pending review)
+
+A set waypoint shows the shortest way to it along Heat's roads, on the minimap and the full map
+(`map.rs`'s `Roadmap::route`, `Map::follow`).
+
+- **The graph is Heat's own**: a way is a road edge driven one way, there where one of its road
+  lanes (`LaneKind::Road`, `Layer::Roads`) is driven that way; it leads on where those lanes'
+  continuous links (`Roads::onward`) go. One-way roads stay one way. A car may change lanes
+  along an edge, so a turn open from any of its lanes driven that way counts (Heat's lane
+  choice for a turn isn't followed). Offroad, illegal and plot layers aren't routed through:
+  the city's roads only.
+- **Only the joined part**: the largest part where every way reaches every other (9,822 of the
+  11,538 ways; the rest are stubs and lanes that lead nowhere or only into other layers).
+  Routes start and end on it, so a route is always found between two snapped points.
+- **Shortest by length in plan** (Dijkstra), not by time: Heat's GPS weighting (speed classes,
+  turns) isn't read. From and to the nearest point on such a road within 300 m; farther, no
+  route (the straight-line distance as before).
+- **Kept up as the car drives**: what is behind is dropped; over 40 m off it, it is found again,
+  at most once a second. The distance over the minimap is the route's when there is one.
+- **Checked**: unit tests on a square with a one-way side (the way round, along one road either
+  way, kept, found again off it, dropped with the waypoint) and on the store's network (a route
+  across the city, 6.5 km straight, 7.7 km driven, about 10 ms in a debug build; 20 one-way
+  roads driven against are never driven down); headless shots of zone 495 with `--waypoint
+  400,900`, minimap and `--map` (an 8.7 km route along the roads). Not seen in a window.
