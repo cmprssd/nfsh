@@ -58,6 +58,7 @@ pub mod texture;
 pub mod toc;
 pub mod tyre;
 pub mod vehicle;
+pub mod weather;
 pub mod zonegrid;
 
 use std::fmt;

@@ -110,6 +110,18 @@ impl Skid {
         }
     }
 
+    /// Each tyre's skid, front left, front right, rear left, rear right, 0 to 1: its
+    /// slide by its slip angle as [`Skid::of`] hears it, while moving, or its spin or
+    /// lock, the louder. What its smoke follows ([`crate::particles`]).
+    pub fn by_tyre(car: &Car, h: &Handling) -> [f32; 4] {
+        let moving = smoothstep(SKID_SPEED, car.speed.hypot(car.slide));
+        std::array::from_fn(|k| {
+            let peak = h.powertrain.tyres[k / 2].lateral.peak_at.max(0.1);
+            let slide = smoothstep([SLIP_QUIET, SLIP_LOUD], car.slip[k].abs() / peak) * moving;
+            slide.max(smoothstep(SPIN, car.spin[k].abs()))
+        })
+    }
+
     /// The same, each level a number from 0 to 1 (NaN taken as 0).
     fn clamped(self) -> Self {
         let c = |x: f32| if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) };
@@ -670,6 +682,7 @@ mod tests {
                 scrape: 30.0,
                 bursts: 4,
                 reinflated: 4,
+                at: None,
             });
             e.render(skid, 1e9, chunk);
         }

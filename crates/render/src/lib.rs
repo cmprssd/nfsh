@@ -8,6 +8,7 @@ pub mod frame;
 pub mod gpu;
 pub mod grade;
 pub mod lamps;
+pub mod particles;
 pub mod pieces;
 pub mod resource;
 pub mod scene;

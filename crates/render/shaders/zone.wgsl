@@ -10,7 +10,8 @@
 
 struct Push {
     view_proj: mat4x4<f32>,
-    // w: the two times whose grading LUTs are blended, first + 4 × second.
+    // w: the two times whose grading LUTs are blended, first + 4 × second, plus half
+    // how wet the ground is (0 to 1) as its fraction.
     eye: vec4<f32>,
     // Towards the sun; w: the second time's share of the grading.
     sun: vec4<f32>,
@@ -22,6 +23,16 @@ struct Push {
 }
 
 var<immediate> push: Push;
+
+// The two times whose grading LUTs are blended, first + 4 × second.
+fn times() -> f32 {
+    return floor(push.eye.w);
+}
+
+// How wet the ground is, 0 dry to 1 soaked (Heat's wetness; zone.rs, Light::wet).
+fn wetness() -> f32 {
+    return saturate(fract(push.eye.w) * 2.0);
+}
 
 const PI: f32 = 3.14159265;
 
@@ -237,10 +248,10 @@ fn lut(c: vec3<f32>, time: f32) -> vec3<f32> {
 // correction, read in lighting.rs, Grading), blended between the two.
 fn graded(c: vec3<f32>) -> vec3<f32> {
     let e = encoded(saturate(c));
-    let first = push.eye.w % 4.0;
+    let first = times() % 4.0;
     var g = lut(e, first);
     if push.sun.w > 0.0 {
-        g = mix(g, lut(e, floor(push.eye.w / 4.0)), push.sun.w);
+        g = mix(g, lut(e, floor(times() / 4.0)), push.sun.w);
     }
     return decoded(g);
 }
@@ -249,6 +260,34 @@ fn graded(c: vec3<f32>) -> vec3<f32> {
 fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
     return lit(world, seen_normal(world, mesh), albedo, alpha);
 }
+
+// Lit as `shade` lights it, wet as much as the ground is where it faces up: Heat's
+// rain raises the world's smoothness (its wetness environments' `Smoothness_`, 0.45
+// in rain) and darkens what soaks it up. The colour darkened by up to half, the
+// surface reflecting the sky as water does, 2% face on rising to the smoothness edge
+// on, and the sun's highlight off it (decided by Claude, pending review: Heat's
+// deferred programs' use of `Smoothness_` isn't read).
+fn wet_shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>) -> vec4<f32> {
+    let n = seen_normal(world, mesh);
+    let w = wetness() * smoothstep(0.5, 0.9, n.y);
+    if w <= 0.0 {
+        return lit(world, n, albedo, 1.0);
+    }
+    let v = normalize(push.eye.xyz - world);
+    let f = pow(1.0 - saturate(dot(n, v)), 5.0);
+    let smoothness = WET_SMOOTHNESS * w;
+    let reflectance = 0.02 * w + (smoothness - 0.02 * w) * f;
+    emission += reflectance * ambient_of(world, reflect(-v, n));
+    // A highlight as sharp as the water is smooth (Blinn-Phong, normalised).
+    let h = normalize(v + push.sun.xyz);
+    let power = 256.0 * w;
+    let spec = pow(saturate(dot(n, h)), power) * (power + 8.0) / (8.0 * PI);
+    emission += push.sun_light.rgb * saturate(dot(n, push.sun.xyz)) * spec * (0.02 + 0.98 * f) * w;
+    return lit(world, n, albedo * (1.0 - 0.5 * w), 1.0);
+}
+
+// Heat's `Smoothness_` while it rains (its `_wetness_rain_ve` environments).
+const WET_SMOOTHNESS: f32 = 0.45;
 
 // The unit normal at `world` on the side seen: the mesh's `mesh` where its w is 1,
 // else the triangle's.
@@ -321,11 +360,11 @@ fn fogged(light: vec3<f32>, to_point: vec3<f32>) -> vec3<f32> {
     let d = length(to_point);
     let ray = to_point / max(d, 1e-3);
     let y = push.eye.y + to_point.y;
-    let first = u32(push.eye.w % 4.0);
+    let first = u32(times() % 4.0);
     var fog = fog_of(first, d, y);
     var tint = fog_colour(first, ray, air);
     if push.sun.w > 0.0 {
-        let second = u32(floor(push.eye.w / 4.0));
+        let second = u32(floor(times() / 4.0));
         fog = mix(fog, fog_of(second, d, y), push.sun.w);
         tint = mix(tint, fog_colour(second, ray, air), push.sun.w);
     }
@@ -346,9 +385,9 @@ fn cubic(c: vec4<f32>, t: f32) -> f32 {
 fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
     let e = exposure();
-    var a = probe_light(u32(push.eye.w % 4.0), world, n, e, flat);
+    var a = probe_light(u32(times() % 4.0), world, n, e, flat);
     if push.sun.w > 0.0 {
-        a = mix(a, probe_light(u32(floor(push.eye.w / 4.0)), world, n, e, flat), push.sun.w);
+        a = mix(a, probe_light(u32(floor(times() / 4.0)), world, n, e, flat), push.sun.w);
     }
     return a;
 }
@@ -521,9 +560,9 @@ var<private> emission: vec3<f32>;
 // times expose it, blended between them.
 fn exposure() -> f32 {
     let last = arrayLength(&fogs) - 1u;
-    var e = fogs[min(u32(push.eye.w % 4.0), last)].sky.w;
+    var e = fogs[min(u32(times() % 4.0), last)].sky.w;
     if push.sun.w > 0.0 {
-        e = mix(e, fogs[min(u32(floor(push.eye.w / 4.0)), last)].sky.w, push.sun.w);
+        e = mix(e, fogs[min(u32(floor(times() / 4.0)), last)].sky.w, push.sun.w);
     }
     return e;
 }
@@ -570,7 +609,7 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
             f.b,
         );
     }
-    return shade(in.world, n, albedo(c, in.vertex_colour), 1.0);
+    return wet_shade(in.world, n, albedo(c, in.vertex_colour));
 }
 
 // A car's trim (scene.rs, Shading::Swatch), its swatch's colour `c` and its metal
@@ -827,7 +866,7 @@ fn fs_asphalt(in: Out) -> @location(0) vec4<f32> {
         c = mix(under.colour, c, road);
         normal = vec4(mix(ground_bent(level, under.rg).xyz, normal.xyz, road), 1.0);
     }
-    return shade(in.world, normal, clamp(c, vec3(0.04), vec3(0.5)), 1.0);
+    return wet_shade(in.world, normal, clamp(c, vec3(0.04), vec3(0.5)));
 }
 
 // The layers' normal-map red and green `layers` with the shoulder's `shoulder`, as
@@ -906,7 +945,7 @@ fn vs_ground(
 fn fs_ground(in: GroundOut) -> @location(0) vec4<f32> {
     let g = ground(in.world.xz, in.colour, in.weights_low, in.weights_high);
     let n = select(upward(in.world), normalize(in.normal.xyz), in.normal.w > 0.5);
-    return shade(in.world, ground_bent(n, g.rg), g.colour, 1.0);
+    return wet_shade(in.world, ground_bent(n, g.rg), g.colour);
 }
 
 // The triangle's normal at `world`, turned to face up.
