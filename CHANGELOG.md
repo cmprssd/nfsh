@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.180.0] - 2026-12-12
+
+### Changed
+
+- **Quicker ground under the wheels:** a wheel's height is found about 1.8 times faster. Each cell's
+  triangles are listed one after another with a 4-byte square each, and a triangle is read only
+  when the wheel is inside its square. In a race through traffic on the HD 630 a lookup takes
+  3.8 to 4.6 µs, against 6.8 µs before. Ground patches take about 15% more memory.
+- **No longer stalls when a race's props come in:** traffic now reads only the join places near
+  the player, not all 75,000 of the city's. Read after a load had pushed them out of memory,
+  those took up to 35 ms to come back; that step now peaks at 15 ms.
+  The longest step in a race is still about 35 ms, spent on a traffic car's sight checks as it
+  joins and on the many ticks a slow headless frame holds (docs/DECISIONS.md, "The wheels'
+  ground lookups").
+
 ## [0.179.0] - 2026-12-12
 
 ### Fixed

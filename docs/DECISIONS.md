@@ -5887,3 +5887,49 @@ a cop; release build, headless on the HD 630, seed 1):
 - **Why it is decided so:** the goal was under 2 ms in a race; the spikes found are gone, and
   what is left is one structure (the surface's lookups) whose fix touches every car's physics
   and needs its own measurement, so it is its own task rather than this one grown.
+
+## 2026-12-12: The wheels' ground lookups (decided by Claude, pending review)
+
+The car step's cost (0.179.0) left the traffic's wheel heights (`Car::suspend` →
+`Surface::height`) as its largest part. Measured with the race leg (`view 495 --drive --soak 3
+--race d1_circuitrace_07 --cop`, seed 1, release, headless on the HD 630), with a timer round
+every lookup (a temporary patch, not committed). These are single runs, not timings; the same
+build varies by about 20% from run to run:
+
+- **What a lookup does:** it reads about 270 triangles over 2.6 patches. The zones' patches
+  overlap by their 150 m margins, and about 10 of those triangles hold the point (roads, ground
+  and decks in layers, repeated in each patch). On main it took 6.8 µs, about 500 lookups a step.
+  Run twice in a row, the second (cached) pass took 2/3 of the first's time. So the arithmetic
+  over so many triangles costs more than the memory reads.
+- **Changed:**
+  - Each patch lists the triangles over each cell one after another (`Patch::lay_out`), with
+    each one's square in the cell in 4 bytes (`Boxed`, rounded outward and widened by 10 cm,
+    past `on`'s slack). A lookup scans the squares, building a mask 64 at a time, and reads only
+    the triangles whose square holds the point (about 1 in 6). Lookups now take 3.8 to 4.6 µs,
+    and heights take 1.8 to 2.6 ms of a 6 to 8-tick step instead of 3.4. A test checks that the
+    heights are the same as the lists found, including on the triangles' edges.
+  - The triangles are kept once and named by number in the lists. Copying them into each cell
+    instead (1.7 copies each) was no faster (3.83 against 3.87 µs) and took 60% more memory.
+    Numbers cost 4 bytes per entry more than before, minus a list header per cell: about 15% more
+    memory per patch, ~6 MB for a zone of ~850,000 triangles (counted from the patches' sizes).
+  - *Traffic's join places near the player* (`Traffic::keep`, when new ground comes): this read all
+    74,825 of the city's places. After a race's load had pushed them out of memory (to zram),
+    that took 15 to 36 ms the first time, against 0.8 ms right after. `Rows` sorts the places'
+    numbers by 800 m rows and then x, and `keep` reads only the three rows' stretches near the
+    player. This step now peaks at 15.5 ms.
+- **Tried and dropped:**
+  - The box test with branches (6.6 µs).
+  - The mask without the boxes changed nothing: the cost is per triangle tested.
+  - One patch per point, which would cut the 2.6 patches to 1: not exact. A zone's patch
+    lacks a neighbour's buildings that reach over the border. Patches are gathered from
+    different scenes, so a triangle's copies can't be told apart cheaply, and heights must
+    stay the same.
+  - Finer cells: the triangles' squares are about 5 m across, so 2 m sub-cells would list
+    each triangle about 14 times (3 to 8 times the memory) to scan about 3 times fewer.
+- **Left, and why the 2 ms goal isn't reached:** the race's longest step per minute is still
+  35.5 ms and 20.4 ms (main 37.0 and 25.7 in the same run). Most of the 35 ms is a traffic car's
+  sight checks as it joins, which 0.179.0 already named (13 to 26 ms, `joins` →
+  `Surface::sees`, once every 0.25 s at most). The rest comes from the 6 to 12 ticks a ~45 ms
+  headless frame holds, where a 60 FPS window has 2: at 2 ticks, the same work is about 1.5 ms of
+  heights a step. The next step toward the goal is the sight checks (walls by cell are already
+  read in place); the goal stays a windowed one.

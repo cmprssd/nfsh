@@ -74,7 +74,7 @@ enum Ask {
 
 /// What the thread tells of the zone asked for.
 enum Done {
-    Ground(Result<Patch, String>),
+    Ground(Result<Arc<Patch>, String>),
     /// The props of the race drawn as this, over each zone asked for.
     Props(u32, Result<Over, String>),
     /// The car asked for as this.
@@ -227,7 +227,7 @@ impl Streaming {
                 match ask {
                     Ask::Zone(zone, held) => {
                         let (patch, scene) = match zones.read(zone, maker.is_some()) {
-                            Ok((patch, scene)) => (Ok(patch), scene),
+                            Ok((patch, scene)) => (Ok(Arc::new(patch)), scene),
                             Err(e) => (Err(e), None),
                         };
                         // Driven on before it is drawn.
@@ -444,7 +444,7 @@ impl Streaming {
                 (Ok(Done::Ground(Ok(patch))), Some(Asked::Zone(zone))) => {
                     self.held.push(Held {
                         zone,
-                        patch: Arc::new(patch),
+                        patch,
                         props: None,
                     });
                     self.looked = None;

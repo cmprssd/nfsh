@@ -889,11 +889,48 @@ fn joins<'a>(
     })
 }
 
+/// The numbers of a list of places in rows [`KEPT`] metres deep along z, along x in each:
+/// those within [`KEPT`] of a point are in three rows' stretches, found without reading
+/// the rest (a whole city's places, 75,000 in Palm City: read after a race's load had
+/// pushed them out of memory, they took up to 35 ms to come back).
+struct Rows(Vec<(i32, f32, u32)>);
+
+impl Rows {
+    fn row(z: f32) -> i32 {
+        (z / KEPT).floor() as i32
+    }
+
+    /// Of `places`; those not at a finite point are never near one, and left out.
+    fn of(places: &[Place]) -> Self {
+        let mut rows: Vec<(i32, f32, u32)> = (places.iter().zip(0..))
+            .filter(|(p, _)| p.at.iter().all(|v| v.is_finite()))
+            .map(|(p, i)| (Self::row(p.at[2]), p.at[0], i))
+            .collect();
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        Self(rows)
+    }
+
+    /// The numbers of those that may be within [`KEPT`] of `at` (x and z), in their order.
+    fn near(&self, at: [f32; 3]) -> impl Iterator<Item = usize> + use<> {
+        let (x, row) = (at[0], Self::row(at[2]));
+        let mut found: Vec<usize> = Vec::new();
+        for r in row.saturating_sub(1)..=row.saturating_add(1) {
+            let from = (self.0).partition_point(|e| e.0 < r || (e.0 == r && e.1 < x - KEPT));
+            let to = (self.0).partition_point(|e| e.0 < r || (e.0 == r && e.1 <= x + KEPT));
+            found.extend(self.0[from..to.max(from)].iter().map(|e| e.2 as usize));
+        }
+        found.sort_unstable();
+        found.into_iter()
+    }
+}
+
 /// The traffic of a drive.
 pub struct Traffic {
     roads: Roads,
     /// The places cars join at.
     all: Vec<Place>,
+    /// `all` by [`Rows`], so that [`Traffic::keep`] reads those near the player only.
+    rows: Rows,
     /// Those with ground loaded under them; once the ground streams, of those within
     /// [`KEPT`] of where the player was then.
     places: Vec<Place>,
@@ -958,6 +995,7 @@ impl Traffic {
         }
         let mut t = Self {
             roads,
+            rows: Rows::of(&all),
             all,
             places,
             kept_at: None,
@@ -1026,7 +1064,7 @@ impl Traffic {
         self.kept_at = Some(player);
         self.places.clear();
         self.places.extend(
-            (self.all.iter())
+            (self.rows.near(player).map(|i| &self.all[i]))
                 .filter(|p| distance(p.at, player) <= KEPT)
                 .filter(|p| surface.covers(p.at[0], p.at[2])),
         );
@@ -1195,6 +1233,44 @@ mod tests {
         segment: 0,
         along: 0.0,
     };
+
+    #[test]
+    fn the_rows_find_every_place_within_reach_in_order() {
+        let mut seed = 3u32;
+        let mut r = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let mut places: Vec<Place> = (0..20_000)
+            .map(|_| Place {
+                on: START,
+                at: [r() * 8000.0 - 4000.0, 0.0, r() * 8000.0 - 4000.0],
+                way: [0.0, 0.0, 1.0],
+                density: 1.0,
+            })
+            .collect();
+        places[7].at = [f32::NAN, 0.0, 0.0];
+        places[9].at[2] = KEPT * 2.0;
+        let rows = Rows::of(&places);
+        for at in [
+            [0.0, 0.0, 0.0],
+            [3999.0, 5.0, -3999.0],
+            [17.0, 0.0, KEPT * 2.0 - 1.0],
+            [9e9; 3],
+        ] {
+            let near: Vec<usize> = (rows.near(at))
+                .filter(|&i| distance(places[i].at, at) <= KEPT)
+                .collect();
+            let all: Vec<usize> = (0..places.len())
+                .filter(|&i| distance(places[i].at, at) <= KEPT)
+                .collect();
+            assert_eq!(near, all, "at {at:?}");
+        }
+        assert!(rows.near([0.0; 3]).count() < places.len() / 4);
+        assert_eq!(rows.near([f32::NAN; 3]).count(), 0);
+    }
 
     #[test]
     fn a_car_follows_its_lane_through_the_segments_and_the_node() {
