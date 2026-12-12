@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.180.1] - 2026-12-12
+
+### Fixed
+
+- **Every race met in a free drive has its rivals:** five races (`d7_sprintrace_22`,
+  `d7_circuitrace_11`, `d7_circuitrace_04`, `d3_offroad_circuitrace_10`, `d4_sprintrace_21`)
+  were driven alone, so any finish won. Three now start on their own grid up to 206 m from the
+  route's marker; the other two start on a four-car grid at the route's start. Rivals that start
+  partway along the race's path now follow it from there (docs/DECISIONS.md, "A race's grid away
+  from its locator").
+
 ## [0.180.0] - 2026-12-12
 
 ### Changed

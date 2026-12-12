@@ -5558,10 +5558,10 @@ finish the drive goes on (`crates/nfsh/src/events.rs`).
   up, and are taken away once 200 m off.
 - **A free drive in a window now keeps its career**, as it can earn (before, only `--race` and
   `--cop` did).
-- **Five of the 78 have no rivals yet** (`d7_sprintrace_22`, `d7_circuitrace_11`,
+- **Five of the 78 had no rivals at first** (`d7_sprintrace_22`, `d7_circuitrace_11`,
   `d7_circuitrace_04`, `d3_offroad_circuitrace_10`, `d4_sprintrace_21`): the first four keep their
-  2x2 spawn grid over 20 m from the grid's locator, where `race::slots` stops looking, and the last
-  places none. They are driven alone, so any finish wins: to be fixed next.
+  2x2 spawn grid over 20 m from the grid's locator, and the last places none. Fixed in 0.180.1
+  ("A race's grid away from its locator").
 - **Checked**: a store test enters "INITIATION" from a free drive 2 km off, drives it to the finish
   with three rivals (all 14 gates once, in 4:06; the first two in `local-ci`), is paid and drives
   on. A shot shows the name at the start. The keys, the gamepad and a race drawn after entering
@@ -5933,3 +5933,31 @@ build varies by about 20% from run to run:
   headless frame holds, where a 60 FPS window has 2: at 2 ticks, the same work is about 1.5 ms of
   heights a step. The next step toward the goal is the sight checks (walls by cell are already
   read in place); the goal stays a windowed one.
+
+## 2026-12-12: A race's grid away from its locator (decided by Claude, pending review)
+
+Five of the 78 races a free drive meets placed no rivals, because `race::slots` looked for
+a spawn grid only within 20 m of the race's grid locator. The routes' ebx do not name one
+grid as the start by reference: the route's interface links into its grids (one field's name
+found by its hash, `GridLocators`, others not), its 2x2 grids being the start's and its 1x1
+grids linked from the checkpoints, the places a car is put back along the way. So the grid is still chosen by place, in this order:
+
+- **A grid within 20 m of the locator**, as before.
+- **Else the nearest grid of several cars within 250 m** (`GRID_FAR`): `d7_circuitrace_11`
+  (58 m), `d7_circuitrace_04` (84 m) and `d3_offroad_circuitrace_10` (206 m) keep their 2x2 grid
+  along their circuit, near the start of its path. 1x1 grids never count here: they are put-back
+  places along the route.
+- **Else a 2x2 compact grid on the locator** (`FALLBACK`): `d4_sprintrace_21` places no grid at
+  all. `d7_sprintrace_22` also gets it: its two 2x2 grids stand 1.6 km south of where its gates
+  and its path from the gameplay info collection begin, so starting there would mean a 1.6 km
+  drive before the first gate. Its event's start is at those grids (Heat may drive the cars
+  from there to the route; nothing read so far says so), so entering it puts the car on the
+  route's start instead.
+- **Rivals pick up the path where they start**: a `Follower` now begins at the path point
+  nearest the player's slot within the path's first half (before, at its first point; a rival
+  over 200 m along could not find its place).
+
+Checked: a store test reads every free-drive race and requires its rival slots (up to three,
+as many as the grid allows by its racers) and a start within 50 m of its path; the five
+drive a headless race soak each (job below).
+

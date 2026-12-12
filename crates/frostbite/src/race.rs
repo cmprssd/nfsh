@@ -40,6 +40,16 @@ pub const PLAYER_LAST: &str = "_playerlastspot";
 /// How far from the race's grid locator a spawn grid may be placed and still be its
 /// grid, metres (Heat's stand on it; another grid elsewhere in the route is not it).
 pub const GRID_NEAR: f32 = 20.0;
+/// How far from the race's grid locator a grid of several cars may be and still be its
+/// start, metres, where none is within [`GRID_NEAR`]: three circuits keep theirs 58 m to
+/// 209 m along the route from the locator; d7_sprintrace_22's two are 1.6 km from where
+/// its route begins.
+pub const GRID_FAR: f32 = 250.0;
+/// The name's part of a spawn grid for one car (`locatorgrid_1x1`).
+pub const ONE_CAR: &str = "_1x1";
+/// The grid a race whose route places none of several cars starts on, at its locator:
+/// Heat's most used, four cars staggered.
+pub const FALLBACK: &str = "gameplay/gamemodes/spawnlocators/locatorgrid_2x2_compact";
 
 /// A checkpoint's trigger box, half its size across the road and up: the checkpoint
 /// blueprint's `checkpointutility_scaleableobb` (its main box), unscaled.
@@ -515,25 +525,36 @@ pub fn grid_slots(p: &Partition) -> Result<Vec<Transform>> {
 }
 
 /// The race's grid slots in the world, front to back, and the player's among them,
-/// from the spawn grid the route partition `p` places nearest the race's `grid` (within
-/// [`GRID_NEAR`]); none if it places none there.
+/// from the spawn grid the route partition `p` places for its start: the one nearest
+/// the race's `grid` locator within [`GRID_NEAR`], else (a few routes keep their start
+/// grid farther from the locator) the nearest grid of several cars within [`GRID_FAR`]: a
+/// route's one-car grids ([`ONE_CAR`]) are where a car is put back along the way, not
+/// its start. A route that places no grid of several cars gets the [`FALLBACK`] grid on
+/// its locator.
 pub fn slots(store: &Store, p: &Partition, grid: &Transform) -> Result<(Vec<Transform>, usize)> {
-    let mut best: Option<(f32, String, Transform)> = None;
+    let mut near: Option<(f32, String, Transform)> = None;
+    let mut far: Option<(f32, String, Transform)> = None;
     for (guid, at) in placed_prefabs(p)? {
         let Some(name) = store.partition_name(&guid) else {
             continue;
         };
         let name = name.to_ascii_lowercase();
+        if !name.starts_with(GRID_PREFIX) {
+            continue;
+        }
         let d = dist(at.trans, grid.trans);
-        if name.starts_with(GRID_PREFIX)
-            && d <= GRID_NEAR
-            && best.as_ref().is_none_or(|(b, _, _)| d < *b)
-        {
-            best = Some((d, name, at));
+        let closer =
+            |best: &Option<(f32, String, Transform)>| best.as_ref().is_none_or(|(b, _, _)| d < *b);
+        if d <= GRID_NEAR && closer(&near) {
+            near = Some((d, name.clone(), at));
+        }
+        if d <= GRID_FAR && !name.contains(ONE_CAR) && closer(&far) {
+            far = Some((d, name, at));
         }
     }
-    let Some((_, name, at)) = best else {
-        return Ok((Vec::new(), 0));
+    let (name, at) = match near.or(far) {
+        Some((_, name, at)) => (name, at),
+        None => (FALLBACK.to_owned(), *grid),
     };
     let data = read_ebx(store, &name)?;
     let prefab = Partition::parse(&data)?;
@@ -1115,6 +1136,33 @@ mod tests {
         assert!(near(s.gates[26].at.trans, [3809.0, 80.0, 3277.0]));
         let length = s.length();
         assert!(length > 8000.0 && length < 8700.0, "{length}");
+
+        // Every race a free drive meets has its rivals' places (78 on 2026-12-12; five
+        // had none by the locator alone), the player's start near its route's path: the
+        // four whose grid is away from the locator 58 m to 209 m along it, and
+        // d4_sprintrace_21's, which places none, on the fallback grid.
+        let free: Vec<_> = (crate::events::read(&store, None).unwrap().into_iter())
+            .filter(|e| e.in_free_drive())
+            .collect();
+        assert!(free.len() >= 78, "{}", free.len());
+        for e in &free {
+            let r = Race::read(&store, &e.race).unwrap();
+            let want = (r.racers as usize - 1).min(3);
+            assert!(r.rival_slots().len() >= want, "{}: {:?}", e.race, r.slots);
+            // The player's place: some grids' back rows stand up to 41 m behind where
+            // the path begins.
+            let at = r.start().trans;
+            let off = (r.path.iter())
+                .map(|p| dist(*p, at))
+                .fold(f32::MAX, f32::min);
+            assert!(off < 50.0, "{}: the start {off:.0} m off its path", e.race);
+        }
+        let away = Race::read(&store, "d3_offroad_circuitrace_10").unwrap();
+        let d = dist(away.grid.trans, away.start().trans);
+        assert!((150.0..GRID_FAR).contains(&d), "{d}");
+        let none = Race::read(&store, "d4_sprintrace_21").unwrap();
+        assert_eq!(none.slots.len(), 4);
+        assert!(dist(none.grid.trans, none.start().trans) < 10.0);
 
         // Every route partition: a grid and gates, nearly all facing the way the route
         // goes to them (`right` within 90° of the step): 2,741 of 2,841 on 2026-12-04,
