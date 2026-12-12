@@ -36,6 +36,7 @@ mod props;
 mod pursuit;
 mod race;
 mod radio;
+mod rain;
 mod replay;
 mod roadblock;
 mod rotor;

@@ -3134,6 +3134,38 @@ names two chunks (GUIDs in the order the ebx stores them).
 - **`PathfindingGrid`**'s chunk (53,443,864 bytes) is 4 × 4 cells of 4,096 m from
   (-8192, -8192), big-endian, a navigation mesh library's own format; not decoded.
 
+### The rain's sound
+
+Worked out 2026-12-12 from the patches' own data (Heat isn't run); `frostbite::rain_sound`
+reads it. Two patches play the rain. Their parameters are unnamed hashes; names found by
+hashing candidates the Frostbite way (`h = h * 33 ^ byte` from 5381): the bed's control is the
+output mixer's `Rain` (2089381521), the hits' `RainIntensity` (3668887294), both ducked by the
+player mixer's `Tunnel` (3201502733) onto 1..0; the bed also reads `WindStrength`
+(3768589012) and `PlayerVelocity` (3660052065).
+
+- **The bed**: `audio/ambience/weather/bed_world_rain_config` over `quadweatherpatch`
+  (`Loudness` 70; the configuration's 66 isn't marked configured). Two looping samplers play
+  its asset parameters 284963423 (`weather_bed_rain_light`) and 853296316
+  (`weather_bed_rain_medium`), four channels each, crossfaded by `Rain` scaled 0..0.5 onto
+  0..1 (scale-clamp `f5850074…`). Both samplers' amplitude is half of `Rain`, clamped to 0..1
+  and moved at 1 a second (a linear filter), times the decibels of a scale-clamp of the
+  speed in mph whose speeds are parameters (3517878273, 1325480892) left at 0 and its top the
+  configured -12 dB (1118979695): a range of nothing, read as its low end, 0 dB. A grain
+  player plays `bed_wind_strength` by `WindStrength` (6..20 onto 0..1, gusting by LFOs) at the
+  configured -2 dB (1455831730); its pitch 1.3 to 0.7 by the same strength.
+- **The hits on the car**: `rainhitcarbody_config` over `rainhitcarbodypatch` (`Loudness`
+  75; the configuration's 60 isn't marked configured). A multi-crossfader (`c9e85f08…`)
+  on `RainIntensity` has three cosine groups, light 0..0.5, medium 0.5..1 and heavy 2..3,
+  each scaled by its configured decibels (3149509773, 903397422, 3978191471: all 0); the
+  two loudest, ranked and latched as the engine's noise tiers are, each pick a recording
+  from a wave switcher (`168b3820…`): `rainhitcar_light`, `rainhitcar_med` and, for the
+  heavy group, `rainhitcar_med` again (`rainhitcar_heavy` is configured but on no node).
+  The grain players (0.5 s grains, 0.3 s crossfade) take that weight times
+  `RainIntensity` scaled 0..1 onto -12..0 dB (`87eb32b3…`) times the car's speed in mph
+  (the `PhysicsNodeData`'s `Velocity` times 2.2369363) scaled from the configured 20..100
+  mph onto 0..-18 dB (1706216002, 1706215772, 1338635190, 718072712), times `1 - Tunnel`.
+  Output at the car (`MinDistance` 3, position 0, 1.5, 0.7).
+
 ## Burst tyres
 
 Worked out 2026-12-07; `frostbite::rim` reads it. A spike strip bursts a tyre and the

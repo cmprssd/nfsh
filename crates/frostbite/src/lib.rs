@@ -39,6 +39,7 @@ pub mod plan;
 pub mod powertrain;
 pub mod progression;
 pub mod race;
+pub mod rain_sound;
 pub mod reader;
 pub mod rim;
 pub mod roadblock;

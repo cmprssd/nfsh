@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.182.0] - 2026-12-12
+
+### Added
+
+- **The rain heard:** while it rains, the world's rain bed plays, from its light recording to
+  its medium one as the rain grows, and the rain drums on the car, louder the harder it rains
+  and quieter the faster the car goes, both from Heat's own weather patches and fading in and
+  out with the weather (docs/DECISIONS.md, "The rain heard").
+
 ## [0.181.0] - 2026-12-12
 
 ### Added

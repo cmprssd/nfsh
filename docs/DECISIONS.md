@@ -5754,7 +5754,7 @@ small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`
   `eye.w` fraction (they are at 128 bytes, the HD 630's limit).
 - **Not yet**: the sky and light in rain stay the time of day's (Heat's rain environments only set an
   EV of 13.75 and shader values; which look Heat lays under rain isn't followed); rain falls under
-  roofs (no occlusion); the rain's sound; the wind's roll. Each is a later task.
+  roofs (no occlusion); the rain's sound (since 0.182.0, "The rain heard"); the wind's roll. Each is a later task.
 - **Particles**: one instanced draw over the graded frame, after the sky, depth-tested against the
   scene (read only) and blended premultiplied, so a spark adds light and smoke covers; a fixed pool of
   768 (the oldest replaced) and 1,536 raindrops, one 48-byte instance each, written by
@@ -5988,3 +5988,41 @@ A set waypoint shows the shortest way to it along Heat's roads, on the minimap a
   across the city, 6.5 km straight, 7.7 km driven, about 10 ms in a debug build; 20 one-way
   roads driven against are never driven down); headless shots of zone 495 with `--waypoint
   400,900`, minimap and `--map` (an 8.7 km route along the roads). Not seen in a window.
+
+## 2026-12-12: The rain heard (decided by Claude, pending review)
+
+The rain is heard as Heat's two weather patches play it (`frostbite::rain_sound`, `rain.rs`;
+docs/FORMATS.md, "The rain's sound"): the world's rain bed, light into medium, and the rain
+hitting the car, light into medium, louder the harder it rains and quieter the faster the car
+goes. Both follow the weather's eased amount (`Weather::amount`), so they fade in and out
+with the weather's 5 s ease.
+
+- **`Rain` and `RainIntensity` are the weather's amount**: both patches' controls are mixer
+  values and parameters the game sets; nfsh gives both the eased rain amount, 0 to 1 (0.3 a
+  drizzle, 0.7 rain, 1 a downpour). So the bed reaches all medium at 0.5 and half level at a
+  downpour, and the hits' heavy group (from 2) is never reached; it plays the medium
+  recording anyway.
+- **The crossfade, a reading**: a `MultiCrossfaderGroup` is full at its `FadeBegin` and
+  crossfades into the next group by that one's begin, cosine (equal power); the first holds
+  below its begin, the last above. It agrees with the engine's noise tiers' reading where
+  groups meet. Two groups playing the same recording add by power, being two voices out of step.
+  The bed's `CrossfaderNodeData` is taken as light at 0 and medium at 1 (its inputs are audio
+  connections not followed).
+- **The hits stop while dry**: at a rain of 0 the patch would play the light recording 12 dB
+  down; Heat starts and stops it by game code not read, so nfsh plays the hits only while it
+  rains, fading out over 40 ms at the end of the weather's ease.
+- **The bed's speed scale is left at 0 dB**: its speeds are unconfigured parameters (0 to 0),
+  a range of nothing, read as its low end as nfsh's other scale-clamps are; the configured
+  -12 dB is the top it would reach.
+- **Not played**: the bed's wind (`bed_wind_strength` by `WindStrength`: nfsh's weather has no
+  wind strength), the `Tunnel` duck (nfsh knows no tunnels: never ducked), the jump and
+  onboarding mixers, the quad bed's four channels' placement (mixed down to one, as all
+  nfsh's sound is mono), the hits' 3D position on the car and the reverb sends.
+- **Levels**: each patch at its graph's loudness against the engine's (88), as the siren
+  and helicopter are: the bed 18 dB, the hits 13 dB under the engine's level at 0 dB.
+- **Read with the engine sound**, at the drive's start, whatever the weather: the rain may
+  come later. Four recordings, decoded once.
+- **Checked**: unit tests on the crossfade, the gains (silent dry, a downpour's medium at 0 dB
+  standing, 18 dB down at 100 mph) and the player (silent dry, louder with the rain, fading
+  out, quieter at speed, finite on bad input); a store test reading both patches and their
+  four recordings from the owner's data. Not heard on a sound device (the devbox runs headless).
