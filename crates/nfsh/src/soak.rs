@@ -222,10 +222,13 @@ fn mib(bytes: u64) -> u64 {
     bytes >> 20
 }
 
-/// The soak's record: each minute's longest frame and step, and the memory then.
+/// The soak's record: each minute's longest frame and step, and the memory then; every
+/// frame's time, for the summary's statistics.
 #[derive(Default)]
 pub struct Log {
     frames: u64,
+    /// Each frame's time, ms: 8 bytes a frame, under 4 MiB for a 2-hour soak at 60 FPS.
+    times_ms: Vec<f64>,
     minute: (u64, Duration, Duration),
     longest: (Duration, Duration),
     /// Resident memory at each minute's end, bytes.
@@ -236,10 +239,16 @@ impl Log {
     /// Counts a frame that took `frame`, its car step `step`.
     pub fn frame(&mut self, frame: Duration, step: Duration) {
         self.frames += 1;
+        self.times_ms.push(frame.as_secs_f64() * 1000.0);
         self.minute.0 += 1;
         self.minute.1 = self.minute.1.max(frame);
         self.minute.2 = self.minute.2.max(step);
         self.longest = (self.longest.0.max(frame), self.longest.1.max(step));
+    }
+
+    /// The frames counted so far.
+    pub fn frames(&self) -> u64 {
+        self.frames
     }
 
     /// The line for the minute ended, with `about` (where the car is and what it does),
@@ -259,7 +268,8 @@ impl Log {
     }
 
     /// The summary: frames, the longest frame and step, and the memory's trend; a
-    /// minute begun counts as one.
+    /// minute begun counts as one. Then every frame's times as the baseline gives a
+    /// path's (`soak: frame times: ...`, read by bench/game.sh).
     pub fn summary(&mut self) -> String {
         let (rss, peak) = memory();
         if std::mem::take(&mut self.minute).0 > 0 {
@@ -273,8 +283,18 @@ impl Log {
             self.longest.1.as_secs_f64() * 1000.0,
             mib(peak),
             trend(&self.resident),
-        )
+        ) + &frame_times(&self.times_ms)
     }
+}
+
+/// The line of `times_ms`' statistics, [`crate::path::Stats`]' line under the soak's name;
+/// empty without frames.
+fn frame_times(times_ms: &[f64]) -> String {
+    crate::path::Stats::of(times_ms).map_or(String::new(), |s| {
+        let line = s.line();
+        let body = line.strip_prefix("path: ").unwrap_or(&line);
+        format!("soak: frame times: {body}\n")
+    })
 }
 
 /// The resident memory's trend over a soak: the least of its first and last quarters
@@ -368,7 +388,15 @@ mod tests {
                 .starts_with("soak: 2 minutes, 2 frames, longest frame 90 ms")
         );
         log.frame(Duration::from_millis(5), Duration::ZERO);
-        assert!(log.summary().starts_with("soak: 3 minutes, 3 frames"));
+        let summary = log.summary();
+        assert!(summary.starts_with("soak: 3 minutes, 3 frames"));
+        assert!(
+            summary.contains(
+                "\nsoak: frame times: 3 frames, mean 38.33 ms (26.1 FPS), median 20.00 ms"
+            ),
+            "{summary}"
+        );
+        assert!(summary.ends_with("max 90.00 ms\n"), "{summary}");
     }
 
     fn places(xs: &[f32]) -> Vec<Place> {
