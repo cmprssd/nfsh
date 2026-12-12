@@ -997,6 +997,46 @@ took in all, in seconds, the median of three:
 - Dry is 1.1 ms slower than 0.130.0's 18.07 on this path: the 46 releases between added the sky,
   traffic, the HUD and the car's effects; not split out here.
 
+## The whole game timed (0.178.0, 2026-12-12)
+
+`bench/game.sh` at a7567e3 (0.177.0 with the soak's frame times): three 10-minute legs
+driven by the soak's pilot from zone 495, headless at midday and dry, with traffic and the
+zones streaming, two rounds (autopilot job 2026-12-12-009, the PC idle). *free* is a free
+drive put elsewhere every 3 minutes, driving the races it meets; *chase* the same with a cop
+(`--cop`); *race* d1_circuitrace_07 from its grid with 3 rivals, traffic and a cop. Times
+in ms, of every frame of the leg:
+
+| Leg | Round | Frames | Mean | Median | p99 | 1% low | Max | Load to the first frame |
+|---|---|---|---|---|---|---|---|---|
+| free | 1 | 21494 | 27.90 | 31.14 | 56.38 | 61.38 | 332.41 | 13.78 s |
+| free | 2 | 21517 | 27.87 | 30.89 | 56.68 | 61.94 | 386.64 | 13.55 s |
+| chase | 1 | 20804 | 28.80 | 31.53 | 53.05 | 56.66 | 109.24 | 19.69 s |
+| chase | 2 | 20900 | 28.67 | 31.03 | 52.31 | 56.19 | 80.35 | 19.73 s |
+| race | 1 | 15684 | 38.20 | 37.21 | 67.38 | 73.44 | 267.17 | 30.89 s |
+| race | 2 | 14480 | 41.38 | 41.54 | 66.47 | 72.80 | 268.86 | 33.59 s |
+
+- **Against Heat:** Heat's median on garage-drive.path is 114.0 ms (8.8 FPS) at Low, its p95
+  145.1 ms ("The original's half"). nfsh's whole-game median is 31.0 ms in a free drive and
+  a chase (3.7 times faster) and 37 to 42 ms in a race with a cop (2.7 to 3.1 times); its
+  1% low, 56 to 73 ms, is faster than Heat's median. Heat's load, Play Solo to the garage,
+  is 88.8 s; nfsh's to the first frame driving is 13.6 s free, 19.7 s with a cop and 31 to
+  34 s on a race's grid (2.6 to 6.5 times faster).
+- **On disk:** Heat's install is 34.45 GiB ([INVENTORY.md](INVENTORY.md)); nfsh's install,
+  base plus English, is 18.89 GiB with every tier and 4.91 GiB at the smallest
+  ([SIZES.md](SIZES.md)): 0.55 and 0.14 of it.
+- **What is not like for like:** Heat was timed in a window on its own path, nfsh headless
+  on whole drives; a headless frame is drawn and read back before the next starts, so its
+  time is an upper bound on a window's. nfsh plays no sound yet. Heat ran at its Low
+  preset; nfsh draws its one look. Heat's frame times have no 1% low (PresentMon's p95 is
+  given), so 1% lows are compared with its median.
+- **The slow frames are the car's step, not the GPU:** the soak's longest step per minute
+  reaches 27 to 36 ms in a free drive and 41.5 ms in the race's first minute, against
+  0.7 ms standing in zone 495; the race leg's 4 to 10 ms higher median follows it. The
+  max frames (267 to 387 ms) are a race's start, one per leg. Finding that step's cost is
+  the next task.
+- **Peak memory** is 1.9 GiB free, 2.4 GiB with a cop and 3.5 GiB on the race's grid; the
+  resident floor stays 540 to 950 MiB with no growth across rounds.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
@@ -1061,7 +1101,7 @@ What was found about the matrix:
 
 | Criterion | State |
 |-----------|-------|
-| Lower average and 1%-low frame times on the same path | on garage-drive.path, both in a window: Heat 114.0 ms median at Low, nfsh 6.76 ms median and 16.2 ms 1% low (one zone, no car, traffic or sky dome) |
+| Lower average and 1%-low frame times on the same path | on garage-drive.path, both in a window: Heat 114.0 ms median at Low, nfsh 6.76 ms median and 16.2 ms 1% low (one zone, no car, traffic or sky dome); the whole game headless (bench/game.sh, 0.178.0): 31.0 ms median and 56 to 62 ms 1% low driving, 37 to 42 ms median in a race with a cop |
 | The same look by automated screenshot comparison | not started: Heat's frames can now be taken at a known camera; nfsh can't yet draw where they were taken |
-| Lower load time to the first frame of Palm City | Heat 88.8 s (Play Solo to the garage); nfsh on zone 494 (the garage's): 42.1 s window with a cold file cache, 12.1 to 12.6 s warm (headless; one zone only) |
-| nfsh's copy of the viewer's data is smaller | nfsh's install, base plus English with every tier, is 18.89 GiB ([SIZES.md](SIZES.md)); the viewer's own share is not split out yet |
+| Lower load time to the first frame of Palm City | Heat 88.8 s (Play Solo to the garage); nfsh on zone 494 (the garage's): 42.1 s window with a cold file cache, 12.1 to 12.6 s warm (headless; one zone only); the whole game warm: 13.6 s to driving, 19.7 s with a cop, 31 to 34 s on a race's grid |
+| nfsh's copy of the viewer's data is smaller | Heat's install is 34.45 GiB; nfsh's whole install, base plus English, is 18.89 GiB with every tier and 4.91 GiB at the smallest ([SIZES.md](SIZES.md)); the viewer's own share is not split out |
