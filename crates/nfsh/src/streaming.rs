@@ -627,7 +627,6 @@ impl Streaming {
     }
 
     /// Whether a zone asked for hasn't come yet.
-    #[cfg(test)]
     pub fn reading(&self) -> bool {
         self.asked.is_some()
     }

@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.177.0] - 2026-12-12
+
+### Added
+
+- **The crash check**: `view --drive --soak MINUTES [--seed N]` drives unattended without a
+  window: a seeded pilot drives toward places on the roads, enters and drives the races it meets,
+  backs off and is put back on a road when stuck, and jumps across the city every three minutes so
+  the zones keep streaming; the clock, the weather, the traffic and any chase run as in a window
+  (no sound). Each minute it prints the longest frame and car step and the memory held, and at the
+  end the memory's trend; no frame for two minutes ends it as a hang (exit 3). `bench/soak.sh`
+  runs it in three legs: a day with the clock and weather running, a night chase in a downpour,
+  and a race in the rain.
+
 ## [0.176.0] - 2026-12-12
 
 ### Added

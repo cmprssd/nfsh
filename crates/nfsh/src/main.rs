@@ -45,6 +45,7 @@ mod shake;
 mod shots;
 mod sirens;
 mod sizes;
+mod soak;
 mod sound;
 mod streaming;
 mod texture;

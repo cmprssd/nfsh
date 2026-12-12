@@ -5773,3 +5773,42 @@ small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`
   behind), and headless shots of race d7_circuitrace_01's grid with `--smoke` (dry) and in a
   downpour. Frame time on the HD 630 queued as a timing job (the speedway path dry and in a
   downpour). Not seen in a window (no window unattended).
+
+## 2026-12-12: The crash check, a headless soak (decided by Claude, pending review)
+
+The finish line needs "no known crash"; nothing had driven nfsh for longer than a test's few
+minutes. The check is `view --drive --soak MINUTES [--seed N]` (`soak.rs`, `view.rs`'s `soak`)
+and `bench/soak.sh`, run as an autopilot job, never in a window (no window unattended).
+
+- **The window's frame, headless**: the same steps as `View::frame` while driving (the car,
+  cops and rivals stepped, moves and lights uploaded, zones streamed in and drawn, the fallen
+  props, the chase camera, the weather and particles, the HUD) rendered into an offscreen target
+  at 1280x720 each frame and read back, the clock running as `--day-minutes` says and the night
+  banked at dawn. Sound is left out (no device unattended; the radio and engine threads are not
+  soaked: a later task if they ever show a fault). `Drawn::render` now uploads the frame's moves,
+  as a window's frame does (shots and paths pass none).
+- **The pilot** (seeded xorshift; the weather's run takes the same seed): toward a road place 80 to
+  400 m off at 22 m/s with the cops' `toward`, `Unstick` backing off walls; a met race is entered
+  (at most one a minute) and driven on its path by the rivals' `Follower`, left after 8 minutes;
+  stuck within 10 m for 20 s, it is put on the nearest road 30 m or more away; every 3 minutes it
+  jumps, alternately 400 to 1,500 m off and to a race start of the time of day, held still while
+  the zones come (at most a minute). Its straight-line driving gets stuck often: it is a stress of
+  the systems, not a driver, and the jumps carry the streaming.
+- **What is logged**: a line a minute (frames, longest frame, longest car step, resident and peak
+  memory from `/proc/self/status`, where, racing/chased/roaming, the time and wetness, jumps,
+  races, rescues), and a summary whose memory trend compares the least resident memory of the
+  first and last quarters (the floor each settles to as zones come and go), as MiB an hour.
+- **A hang** is no frame for 2 minutes: a watchdog thread says so and exits 3. A crash is the
+  process's own exit; `soak.sh` reports either and runs the next leg.
+- **The legs**: a day free drive (`MINUTES`, 120 by default, a game day every 24 minutes, Heat's
+  weather running), a night chase in a downpour (`--cop --night`), and race d1_circuitrace_07
+  in the rain, a third as long each. The career is a fresh file each leg (`NFSH_SAVE`), never the
+  owner's.
+- **Checked**: unit tests (the trend, a leak shown, the minute lines, the seed, the rescue and
+  jump picks, the options) and short live soaks on the devbox: 4 to 8 minutes each, a race met and
+  driven (d1_circuitrace_07's gates and laps), a chase to a bust, the clock through a night,
+  rain coming; about 20 to 35 frames a second, longest frame under 100 ms, resident memory 0.6 to
+  1.1 GiB after a load peak of 1.9 to 3.0 GiB. Two pilot faults found by them and fixed: a stuck
+  car whose backing kept resetting a speed-based timer (now by distance moved), and a rescue
+  sampling far places when none was near (now the nearest). The multi-hour run is queued; its
+  result is the next entry.

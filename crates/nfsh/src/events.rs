@@ -178,6 +178,15 @@ impl Driving {
         (free && self.race.is_none() && !chased).then_some(e)
     }
 
+    /// Where the races of the clock's time of day start, while the drive may stop for
+    /// one ([`Driving::roaming`]).
+    pub fn race_starts(&self) -> Vec<[f32; 3]> {
+        (self.roaming().iter())
+            .flat_map(|e| e.events.iter().filter(|of| of.night == e.night))
+            .map(|of| of.start)
+            .collect()
+    }
+
     /// The race offered where the car is: the nearest start within [`OFFERED_WITHIN`], of
     /// the clock's time of day; none in a race or a pursuit.
     pub fn offered(&self) -> Option<&Event> {

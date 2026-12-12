@@ -31,6 +31,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
 - `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race started in its grid's zone; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
+- `soak.rs`: `view --drive --soak MINUTES [--seed N]`, the crash check: a long headless drive (`view.rs`'s `soak`, the window's frame without sound) by a seeded `Pilot` (toward road places, `Follower` in races, `Unstick`, put back on a road when stuck, a jump every `JUMP_EVERY`, every other to a race's start: `Driving::race_starts`); `Log` a line a minute (longest frame and step, `memory`), `trend`; `watchdog` exits 3 on a hang.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
   rpm, each layer at its patch gain by rpm and engine load, idle below the sweeps; the load by
   throttle and speed, `load_target`, `set_speed`; `start`, the ignition; `set_overrun`, the
@@ -244,6 +245,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scripts/progress_page.py`, `progress_page.html`: build the progress page.
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
 - `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
+- `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase in a downpour, a race in the rain), `MINUTES`, `SEED`.
 - `bench/history.sh`: history views with each release since 0.10.0.
 - `bench/media.sh`: gallery and film media, headless, for a release (`TAG=` builds it in a worktree).
 - `bench/paths/*.path`: recorded camera paths (speedway = zone 495, garage-drive).

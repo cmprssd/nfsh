@@ -34,7 +34,7 @@ use nfsh_render::particles::{Particle, Particles};
 use nfsh_render::resource::staging_ring;
 use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
-use nfsh_render::zone::{DetailTextures, Loaded};
+use nfsh_render::zone::{DetailTextures, Loaded, Moves};
 use nfsh_render::{
     Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Shape, Swapchain, Target, Text,
     ZoneRenderer, vk,
@@ -161,6 +161,10 @@ pub struct Options {
     pub weather: Option<frostbite::weather::Rain>,
     /// The driven car's rear tyres smoke as at full slip, to look at the smoke.
     pub smoke: bool,
+    /// Minutes of unattended headless driving ([`crate::soak`]), instead of a window.
+    pub soak: Option<f64>,
+    /// The soak's seed: its pilot's picks and the weather's run.
+    pub seed: u64,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -178,11 +182,11 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--weather dry|drizzle|rain|downpour]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
-/// [--cop [--roadblock]] [--menu] [--map]] [--garage]`: a
+/// [--cop [--roadblock]] [--menu] [--map] [--soak MINUTES [--seed N]]] [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
 /// chosen, burst or smoking, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
-/// flown along a path.
+/// flown along a path; a soak is a drive with neither a shot, a menu nor the map.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
     let (mut no_sky, mut rings) = (false, RINGS);
@@ -191,6 +195,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
     let (mut after, mut menu, mut map) = (None, false, false);
     let (mut weather, mut smoke) = (None, false);
+    let (mut soak, mut seed) = (None, None);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -226,6 +231,11 @@ pub fn options(args: &[String]) -> Option<Options> {
                 let seconds = it.next()?.parse::<f64>().ok();
                 after = Some(seconds.filter(|s| (0.0..=600.0).contains(s))?);
             }
+            "--soak" => {
+                let minutes = it.next()?.parse::<f64>().ok();
+                soak = Some(minutes.filter(|m| *m > 0.0 && *m <= 7.0 * 24.0 * 60.0)?);
+            }
+            "--seed" => seed = Some(it.next()?.parse::<u64>().ok()?),
             "--car" => car = Some(it.next()?.to_ascii_lowercase()),
             "--race" => race = Some(it.next()?.clone()),
             "--orbit" => orbit = Some(it.next()?.parse::<f32>().ok().filter(|d| d.is_finite())?),
@@ -252,6 +262,8 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (heat_day.is_some() && (time.is_some() || day_minutes > 0.0))
         || (garage && (drive || path.is_some()))
         || ((menu || map) && !drive)
+        || (soak.is_some() && (!drive || shot.is_some() || menu || map))
+        || (seed.is_some() && soak.is_none())
     {
         return None;
     }
@@ -283,6 +295,8 @@ pub fn options(args: &[String]) -> Option<Options> {
         after: after.unwrap_or(0.0),
         weather,
         smoke,
+        soak,
+        seed: seed.unwrap_or(1),
     })
 }
 
@@ -782,10 +796,14 @@ impl Drawn {
         now: &Now,
         (shapes, labels): (&[Shape], &[Label]),
         particles: &[Particle],
+        moves: &Moves,
     ) -> nfsh_render::Result<Vec<u8>> {
         let extent = target.color.extent;
         target.render_layered(
-            |cmd| self.upload_particles(cmd, particles),
+            |cmd| {
+                self.zone.upload_moves(cmd, moves);
+                self.upload_particles(cmd, particles);
+            },
             |cmd| self.zone.record(cmd, camera, extent, &now.light),
             |cmd, inputs| self.over(cmd, camera, extent, now, (shapes, labels), inputs),
         )
@@ -1141,6 +1159,8 @@ pub fn run(o: &Options) -> Result<String, String> {
         (scene, roads.map(std::thread::ScopedJoinHandle::join), met)
     });
     let (mut scene, detail) = scene.map_err(|e| e.to_string())?;
+    // Where the soak's pilot drives to.
+    let mut places = Vec::new();
     let mut driving = if o.drive {
         let (start, heading) = car_start(o, race.as_ref(), &scene);
         let career = career(&store);
@@ -1227,6 +1247,9 @@ pub fn run(o: &Options) -> Result<String, String> {
                 map.open = o.map;
                 map.cursor = crate::map::plan(d.car.position);
                 d.map = Some(Box::new(map));
+                if o.soak.is_some() {
+                    places = crate::traffic::places(&roads);
+                }
                 if let Some(mut fleet) = fleet {
                     d.add_traffic(&mut fleet, &mut scene, roads);
                 }
@@ -1314,6 +1337,10 @@ pub fn run(o: &Options) -> Result<String, String> {
             png,
         ),
         (None, Some(path)) if o.headless => headless(o, &store, &scene, &times, path, started),
+        (None, None) if o.soak.is_some() => {
+            let d = driving.ok_or("a soak drives a car")?;
+            soak(o, &store, scene, d, &times, &places)
+        }
         _ => window(
             o,
             &name,
@@ -1370,7 +1397,14 @@ fn headless(
         now.light.wet = weather.wet();
         let particles = weather.draw(camera.origin, light);
         let pixels = renderer
-            .render(&mut target, &camera, &now, (&[], &[]), particles)
+            .render(
+                &mut target,
+                &camera,
+                &now,
+                (&[], &[]),
+                particles,
+                &Moves::default(),
+            )
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -1393,6 +1427,114 @@ fn headless(
     ))
 }
 
+/// Drives `d` unattended for `o.soak` minutes without a window ([`crate::soak`]): the
+/// window's frame, its car stepped by the pilot among `places`, its zones streamed and
+/// drawn, the clock and the weather running; a line each minute, the summary at the end.
+/// Sound is not played. A hang ends the process.
+fn soak(
+    o: &Options,
+    store: &Store,
+    mut scene: Scene,
+    mut d: Driving,
+    times: &Times,
+    places: &[crate::traffic::Place],
+) -> Result<String, String> {
+    use crate::soak::{Log, Pilot, beat, watchdog};
+    let minutes = o.soak.unwrap_or(0.0);
+    let gpu = Gpu::new_headless().map_err(|e| e.to_string())?;
+    let wanted = Times::wanted(o, true);
+    let mut renderer = renderer(&gpu, store, &scene, Target::COLOR_FORMAT, times, wanted)?;
+    let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
+    if let Some(s) = d.streaming.as_mut() {
+        s.draw_with(&mut renderer.zone, &scene)
+            .unwrap_or_else(|e| eprintln!("  the zones that come not drawn: {e}"));
+    }
+    scene::shed_geometry(&mut scene);
+    let mut camera = start_camera(o, &scene, Some(&d), SIZE);
+    let mut world = world(o, store, true);
+    let mut pilot = Pilot::new(o.seed);
+    let (mut clock, mut day_seconds) = (o.clock, 0.0);
+    let mut log = Log::default();
+    eprintln!(
+        "soak: {minutes} minutes, seed {}, {} places on the roads, {}",
+        o.seed,
+        places.len(),
+        gpu.name
+    );
+    let epoch = Instant::now();
+    let heart = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    watchdog(heart.clone(), epoch, Duration::from_secs(120));
+    let (mut last, mut minute) = (epoch, epoch);
+    while epoch.elapsed().as_secs_f64() < minutes * 60.0 {
+        let begin = Instant::now();
+        let dt = (begin - last).as_secs_f32().min(0.1);
+        last = begin;
+        if let Some(e) = d.events.as_mut() {
+            e.night = is_night(clock);
+        }
+        let mut now = times.at(clock, day_seconds);
+        now.light.wet = world.wet();
+        let light = particle_light(&now.light);
+        let input = pilot.drive(&mut d, places, dt);
+        let ((), step) = timed(|| d.step(input, dt));
+        let own = d.car.blow;
+        let _ = d.take_blow();
+        if let Some(c) = d.cops.as_mut() {
+            drop(c.take_calls());
+        }
+        drop(d.swap.sound.take());
+        d.move_in(&mut renderer.zone);
+        for (i, light) in d.lights() {
+            renderer.zone.move_light(i, &light);
+        }
+        let came = (d.streaming.as_mut())
+            .and_then(|s| s.draw(&mut renderer.zone))
+            .is_some();
+        d.fallen.draw(&mut renderer.zone, came);
+        d.chase(&mut camera);
+        world.tick(dt, Some(&d), own, light);
+        let moves = renderer.zone.take_moves();
+        let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
+        let particles = world.draw(camera.origin, light);
+        renderer
+            .render(
+                &mut target,
+                &camera,
+                &now,
+                (&shapes, &labels),
+                particles,
+                &moves,
+            )
+            .map_err(|e| e.to_string())?;
+        let before = clock;
+        clock = clock_after(clock, o.day_minutes, f64::from(dt));
+        day_seconds += f64::from(dt);
+        night_ends(before, clock, Some(&mut d));
+        log.frame(begin.elapsed(), step);
+        beat(&heart, epoch);
+        if minute.elapsed() >= Duration::from_secs(60) {
+            minute = Instant::now();
+            let [x, _, z] = d.car.position;
+            let doing = match (&d.race, &d.cops) {
+                (Some(r), _) => format!("racing {}", r.race.name),
+                (None, Some(c)) if !c.pursuit.over() => format!("chased at heat {}", c.level()),
+                _ => "roaming".into(),
+            };
+            let about = format!(
+                "at {x:.0},{z:.0}, {doing}, {} {}, wet {:.2}, {} jumps, {} races, {} rescues",
+                now.label,
+                if is_night(clock) { "night" } else { "day" },
+                now.light.wet,
+                pilot.jumps,
+                pilot.races,
+                pilot.rescues
+            );
+            eprintln!("{}", log.minute(&about));
+        }
+    }
+    Ok(log.summary())
+}
+
 /// The weather and particles `o` asks for: the weather held as `--weather` says, else
 /// Heat's controller running from dry when `running` (a window), else dry.
 fn world(o: &Options, store: &Store, running: bool) -> World {
@@ -1404,7 +1546,7 @@ fn world(o: &Options, store: &Store, running: bool) -> World {
     let weather = match o.weather {
         Some(rain) => Weather::held(rules, rain),
         None if running => {
-            let seed = o.heat_day.unwrap_or_else(|| {
+            let seed = o.heat_day.or(o.soak.map(|_| o.seed)).unwrap_or_else(|| {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
                 now.map_or(0, |d| d.as_nanos() as u64)
             });
@@ -2083,7 +2225,14 @@ fn shot(
     now.light.wet = weather.wet();
     let particles = weather.draw(camera.origin, light);
     let pixels = renderer
-        .render(&mut target, &camera, &now, (&shapes, &labels), particles)
+        .render(
+            &mut target,
+            &camera,
+            &now,
+            (&shapes, &labels),
+            particles,
+            &Moves::default(),
+        )
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -3466,7 +3615,14 @@ mod tests {
                 let [x, y, z] = c.position;
                 let beside = Camera::new([x - 6.5, y + 3.5, z - 6.5], 45.0, -15.0, SIZE.0, SIZE.1);
                 let shot = r
-                    .render(&mut target, &beside, &now, (&[], &[]), &[])
+                    .render(
+                        &mut target,
+                        &beside,
+                        &now,
+                        (&[], &[]),
+                        &[],
+                        &Moves::default(),
+                    )
                     .unwrap();
                 save("parked.png", &shot);
                 let (f, _) = c.axes();
@@ -3530,7 +3686,14 @@ mod tests {
         let (scene, _) = open(&streamer.zones[here]);
         let mut r = drawn(&scene);
         let whole = r
-            .render(&mut target, &camera, &now, (&[], &[]), &[])
+            .render(
+                &mut target,
+                &camera,
+                &now,
+                (&[], &[]),
+                &[],
+                &Moves::default(),
+            )
             .unwrap();
         save("fresh.png", &whole);
         let edges = scene::zones(&scene).into_iter();
@@ -3538,7 +3701,14 @@ mod tests {
             r.zone.drop_zone(edge);
         }
         let fresh = r
-            .render(&mut target, &camera, &now, (&[], &[]), &[])
+            .render(
+                &mut target,
+                &camera,
+                &now,
+                (&[], &[]),
+                &[],
+                &Moves::default(),
+            )
             .unwrap();
         save("fresh-own.png", &fresh);
         let off: Vec<u8> = (streamed.as_chunks::<4>().0.iter())
@@ -4518,6 +4688,18 @@ mod tests {
         assert!(options(&args("store 495 --drive --after 3.5")).is_none());
         assert!(options(&args("store 495 --after 3.5 --shot z.png")).is_none());
         assert!(options(&args("store 495 --drive --after inf --shot z.png")).is_none());
+        // A soak is a drive, seeded, neither a shot nor under the menu.
+        let o = options(&args("store 495 --drive --cop --soak 90 --seed 4")).unwrap();
+        assert_eq!((o.soak, o.seed), (Some(90.0), 4));
+        assert_eq!(
+            options(&args("store 495 --drive --soak 1")).unwrap().seed,
+            1
+        );
+        assert!(options(&args("store 495 --soak 90")).is_none());
+        assert!(options(&args("store 495 --drive --seed 4")).is_none());
+        assert!(options(&args("store 495 --drive --soak 0")).is_none());
+        assert!(options(&args("store 495 --drive --soak 5 --menu")).is_none());
+        assert!(options(&args("store 495 --drive --soak 5 --shot z.png")).is_none());
         assert!(options(&args("store 495 --orbit 90")).is_none());
         assert!(options(&args("store 495 --drive --orbit x")).is_none());
         // A car is chosen only to drive it, by its name in lower case.
