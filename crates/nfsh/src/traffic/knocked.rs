@@ -321,6 +321,7 @@ mod tests {
         d.car = Car::new([0.0, 0.0, 60.0], 0.0);
         d.traffic = Some(Traffic {
             all: Vec::new(),
+            rows: crate::traffic::Rows::of(&[]),
             kept_at: None,
             places: Vec::new(),
             roads,
@@ -626,6 +627,7 @@ mod tests {
         v.ended = true;
         let mut traffic = Traffic {
             all: Vec::new(),
+            rows: crate::traffic::Rows::of(&[]),
             kept_at: None,
             places: places(&roads),
             roads,

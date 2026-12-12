@@ -3139,7 +3139,7 @@ impl Surface {
     /// The highest surface at (`x`, `z`) no higher than `ceiling`, if any.
     pub fn height(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
         (self.patches.iter())
-            .filter_map(|p| p.highest(x, z, ceiling, usize::MAX))
+            .filter_map(|p| p.highest(x, z, ceiling))
             .reduce(f32::max)
     }
 
@@ -3155,8 +3155,17 @@ pub struct Patch {
     min: [f32; 2],
     cols: usize,
     rows: usize,
+    /// The triangles driven on.
     triangles: Vec<[[f32; 3]; 3]>,
-    /// The triangles over each cell, row by row.
+    /// Those over each cell, row by row, by number, one list after another: cell `c`'s
+    /// are `over[starts[c]..starts[c + 1]]`, one over several cells in each (1.7 on
+    /// average in Palm City).
+    starts: Vec<usize>,
+    over: Vec<u32>,
+    /// Each of `over`'s square (x, then z) in its cell ([`Boxed`]), side by side: read
+    /// for each, and the triangle only for a point in it (~1 in 6).
+    boxes: Vec<Boxed>,
+    /// While gathering, those over each cell; laid out into `over` after.
     cells: Vec<Vec<u32>>,
     /// A bit for each cell, set where it holds any: what [`Surface::covers`] reads, 64
     /// cells to a word (a zone's ~16,000 cells in 2 KiB) instead of a list each.
@@ -3199,6 +3208,9 @@ impl Patch {
             cols,
             rows,
             triangles: Vec::new(),
+            starts: vec![0; cols * rows + 1],
+            over: Vec::new(),
+            boxes: Vec::new(),
             cells: vec![Vec::new(); cols * rows],
             filled: vec![0; (cols * rows).div_ceil(64)],
             walls: Vec::new(),
@@ -3278,8 +3290,8 @@ impl Patch {
                                 (t[0][2] + t[1][2] + t[2][2]) / 3.0,
                             );
                             let top = low + STEP;
-                            let other = under.and_then(|u| u.highest(x, z, top, usize::MAX));
-                            if (s.highest(x, z, top, ground).into_iter().chain(other))
+                            let other = under.and_then(|u| u.highest(x, z, top));
+                            if (s.highest_gathered(x, z, top, ground).into_iter().chain(other))
                                 .reduce(f32::max)
                                 .is_some_and(|g| low > g + HEADROOM)
                             {
@@ -3296,13 +3308,31 @@ impl Patch {
         s.triangles.shrink_to_fit();
         s.walls.shrink_to_fit();
         s.props.shrink_to_fit();
-        for cell in s.cells.iter_mut().chain(&mut s.wall_cells) {
+        for cell in &mut s.wall_cells {
             cell.shrink_to_fit();
         }
         for (c, _) in s.cells.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
             s.filled[c / 64] |= 1 << (c % 64);
         }
+        s.lay_out();
         self
+    }
+
+    /// Lays the lists of the triangles over each cell out one after another, with their
+    /// squares ([`Patch::over`]).
+    fn lay_out(&mut self) {
+        let cells = std::mem::take(&mut self.cells);
+        let total: usize = cells.iter().map(Vec::len).sum();
+        self.over = Vec::with_capacity(total);
+        self.boxes = Vec::with_capacity(total);
+        self.starts = Vec::with_capacity(cells.len() + 1);
+        self.starts.push(0);
+        for (c, cell) in cells.iter().enumerate() {
+            let corner = self.corner(c);
+            self.over.extend_from_slice(cell);
+            (self.boxes).extend(cell.iter().map(|&i| Boxed::of(&self.triangles[i as usize], corner)));
+            self.starts.push(self.over.len());
+        }
     }
 
     /// Adds triangle `t` (in world space) to the cells under it, as a wall if it is
@@ -3425,9 +3455,12 @@ impl Patch {
 
     /// About how many bytes it holds.
     pub fn bytes(&self) -> usize {
-        let cells = self.cells.iter().chain(&self.wall_cells);
-        let lists: usize =
-            cells.map(|c| 24 + 4 * c.capacity()).sum::<usize>() + 8 * self.filled.len();
+        let lists: usize = (self.wall_cells.iter())
+            .map(|c| 24 + 4 * c.capacity())
+            .sum::<usize>()
+            + size_of::<usize>() * self.starts.capacity()
+            + (4 + size_of::<Boxed>()) * self.over.capacity()
+            + 8 * self.filled.len();
         let by_prop: usize = (self.prop_cells.values())
             .map(|c| 32 + 4 * c.capacity())
             .sum();
@@ -3435,6 +3468,15 @@ impl Patch {
             + lists
             + self.props.capacity() * size_of::<Prop>()
             + by_prop
+    }
+
+    /// The corner (x, z) of cell `c`.
+    fn corner(&self, c: usize) -> [f32; 2] {
+        let (row, column) = (c / self.cols, c % self.cols);
+        [
+            self.min[0] + column as f32 * CELL,
+            self.min[1] + row as f32 * CELL,
+        ]
     }
 
     /// The cell (`x`, `z`) is in; none off the patch.
@@ -3445,14 +3487,83 @@ impl Patch {
             .then(|| row as usize * self.cols + column as usize)
     }
 
-    /// As [`Surface::height`], of the first `count` triangles only.
-    fn highest(&self, x: f32, z: f32, ceiling: f32, count: usize) -> Option<f32> {
+    /// As [`Surface::height`].
+    fn highest(&self, x: f32, z: f32, ceiling: f32) -> Option<f32> {
+        let c = self.cell(x, z)?;
+        let run = self.starts[c]..self.starts[c + 1];
+        let point = Boxed::point([x, z], self.corner(c));
+        let (over, boxes) = (self.over.get(run.clone())?, self.boxes.get(run)?);
+        let mut best: Option<f32> = None;
+        // The squares first, 64 at a time into a mask without a branch for each (one in six
+        // holds the point, too unpredictable to branch on), then the triangles they name.
+        for (chunk, over) in boxes.chunks(64).zip(over.chunks(64)) {
+            let mut mask = 0u64;
+            for (k, b) in chunk.iter().enumerate() {
+                mask |= u64::from(b.holds(point)) << k;
+            }
+            while mask != 0 {
+                let k = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let t = &self.triangles[over[k] as usize];
+                if let Some(y) = on(t, x, z).filter(|&y| y <= ceiling) {
+                    best = Some(best.map_or(y, |b| b.max(y)));
+                }
+            }
+        }
+        best
+    }
+
+    /// As [`Patch::highest`] while gathering, of the first `count` triangles only.
+    fn highest_gathered(&self, x: f32, z: f32, ceiling: f32, count: usize) -> Option<f32> {
         let cell = &self.cells[self.cell(x, z)?];
         cell.iter()
             .filter(|&&i| (i as usize) < count)
             .filter_map(|&i| on(&self.triangles[i as usize], x, z))
             .filter(|&y| y <= ceiling)
             .reduce(f32::max)
+    }
+}
+
+/// A triangle's square in a cell, in 255ths of [`CELL`] from its corner: x from, x to, z
+/// from, z to; widened to whole steps and by [`Boxed::SLACK`], so every point [`on`] finds
+/// over the triangle is in it. Four bytes beside a triangle's 36, read for every one in a
+/// cell where its triangle is read for few.
+#[derive(Clone, Copy)]
+struct Boxed([u8; 4]);
+
+impl Boxed {
+    /// More than [`on`]'s slack reaches past a triangle's edge, in metres: it is 1e-5 of
+    /// the triangle's height over that edge, 1 cm for a 1 km one.
+    const SLACK: f32 = 0.1;
+
+    /// `v` metres along from `from`, in steps, rounded down: clamped to the cell.
+    fn step(v: f32, from: f32) -> f32 {
+        ((v - from) * (255.0 / CELL)).floor().clamp(0.0, 255.0)
+    }
+
+    /// Triangle `t`'s, in the cell whose corner is `corner`.
+    fn of(t: &[[f32; 3]; 3], corner: [f32; 2]) -> Self {
+        let side = |k: usize, m: usize| {
+            let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
+            let hi = t.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max);
+            let lo = Self::step(lo - Self::SLACK, corner[m]);
+            // Up to the next step: a point past `hi` by less than a step rounds down to it.
+            let hi = (Self::step(hi + Self::SLACK, corner[m]) + 1.0).min(255.0);
+            [lo as u8, hi as u8]
+        };
+        let ([x0, x1], [z0, z1]) = (side(0, 0), side(2, 1));
+        Self([x0, x1, z0, z1])
+    }
+
+    /// The point (`x`, `z`) in the cell whose corner is `corner`, in steps.
+    fn point([x, z]: [f32; 2], corner: [f32; 2]) -> [u8; 2] {
+        [Self::step(x, corner[0]) as u8, Self::step(z, corner[1]) as u8]
+    }
+
+    /// Whether `point` ([`Boxed::point`]) is in it.
+    fn holds(self, [x, z]: [u8; 2]) -> bool {
+        let [x0, x1, z0, z1] = self.0;
+        (x0 <= x) & (x <= x1) & (z0 <= z) & (z <= z1)
     }
 }
 
@@ -5843,5 +5954,66 @@ pub(crate) mod tests {
         }
         tick(&mut cops, true);
         assert_eq!(cops.wear[0].health, full);
+    }
+}
+
+#[cfg(test)]
+mod laid_out {
+    use super::*;
+
+    /// A patch of `n` triangles over 40 by 40 cells, some flat, some sloped, some far larger
+    /// than a cell and some off its edge, as gathered (its lists) or laid out.
+    fn patch(n: usize, laid: bool) -> Patch {
+        let mut seed = 7u32;
+        let mut r = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let mut p = Patch::empty([-100.0, 50.0], 40, 40);
+        for i in 0..n {
+            let size = if i % 50 == 0 { 2000.0 } else { 1.0 + r() * 12.0 };
+            let (x, z) = (-150.0 + r() * 420.0, r() * 420.0);
+            let y = r() * 4.0;
+            p.add([
+                [x, y, z],
+                [x + size * r(), y + r(), z + size * (0.2 + r())],
+                [x + size * (0.2 + r()), y - r(), z - size * r()],
+            ]);
+        }
+        if laid {
+            p.lay_out();
+        }
+        p
+    }
+
+    #[test]
+    fn a_laid_out_patch_finds_the_heights_its_lists_did() {
+        let (lists, laid) = (patch(6000, false), patch(6000, true));
+        assert_eq!(laid.triangles, lists.triangles);
+        let mut found = 0;
+        let mut check = |x: f32, z: f32| {
+            for ceiling in [f32::INFINITY, 2.0, 0.5] {
+                let want = lists.highest_gathered(x, z, ceiling, usize::MAX);
+                assert_eq!(laid.highest(x, z, ceiling), want, "at {x}, {z} under {ceiling}");
+                found += usize::from(want.is_some());
+            }
+        };
+        // Across the patch and past its sides, on a grid finer than the boxes' steps.
+        for i in 0..400 {
+            for k in 0..400 {
+                check(-110.0 + i as f32 * 0.85, 40.0 + k as f32 * 0.85);
+            }
+        }
+        // On the triangles' corners and edges, where only [`on`]'s slack holds the point.
+        for t in &lists.triangles {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                for f in [0.0, 0.5] {
+                    check(t[a][0] + (t[b][0] - t[a][0]) * f, t[a][2] + (t[b][2] - t[a][2]) * f);
+                }
+            }
+        }
+        assert!(found > 100_000, "{found}");
     }
 }
