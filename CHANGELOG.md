@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.178.0] - 2026-12-12
+
+### Added
+
+- **The whole game timed**: a soak now prints its load to the first frame and, at the end, every
+  frame's times (mean, median, p99, 1% low, max). `bench/game.sh` times three legs with traffic
+  and the zones streaming, at midday and dry: a free drive, a chase, and a race with a cop.
+  On the HD 630 the free drive's median frame is 31.0 ms and its load 13.6 s, against Heat's
+  114 ms and 88.8 s (docs/BASELINE.md, "The whole game timed").
+
 ## [0.177.0] - 2026-12-12
 
 ### Added

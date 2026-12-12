@@ -6,7 +6,8 @@
 # Play Solo to the garage's menu), peak_mib (peak working set of a zone 494 load),
 # frame_median_ms and frame_low1_ms (garage-drive.path, headless unless the source says
 # window), store_gib, install_gib, install_bare_gib, complete_install_gib and disc_gib
-# (SIZES.md).
+# (SIZES.md); game_frame_median_ms, game_frame_low1_ms and game_load_s (bench/game.sh's
+# free leg: the whole game driven headless, the median of its rounds).
 # source: the section that has the runs.
 who	release	metric	value	source
 nfsh	0.33.0	load_warm_s	12.35	BASELINE.md: Where zone 494's load goes
@@ -76,3 +77,6 @@ nfsh	0.130.0	frame_median_ms	18.07	BASELINE.md: The complete install in its load
 nfsh	0.130.0	frame_low1_ms	21.95	BASELINE.md: The complete install in its load's order (0.130.0, 2026-12-08)
 nfsh	0.176.0	frame_median_ms	19.13	BASELINE.md: Rain on the speedway path (0.176.0, 2026-12-12)
 nfsh	0.176.0	frame_low1_ms	23.18	BASELINE.md: Rain on the speedway path (0.176.0, 2026-12-12)
+nfsh	0.178.0	game_frame_median_ms	31.02	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)
+nfsh	0.178.0	game_frame_low1_ms	61.66	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)
+nfsh	0.178.0	game_load_s	13.67	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)

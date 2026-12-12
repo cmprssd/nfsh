@@ -1339,7 +1339,7 @@ pub fn run(o: &Options) -> Result<String, String> {
         (None, Some(path)) if o.headless => headless(o, &store, &scene, &times, path, started),
         (None, None) if o.soak.is_some() => {
             let d = driving.ok_or("a soak drives a car")?;
-            soak(o, &store, scene, d, &times, &places)
+            soak(o, &store, scene, d, &times, &places, started)
         }
         _ => window(
             o,
@@ -1429,7 +1429,8 @@ fn headless(
 
 /// Drives `d` unattended for `o.soak` minutes without a window ([`crate::soak`]): the
 /// window's frame, its car stepped by the pilot among `places`, its zones streamed and
-/// drawn, the clock and the weather running; a line each minute, the summary at the end.
+/// drawn, the clock and the weather running; the load to the first frame, a line each
+/// minute, the summary with every frame's times at the end.
 /// Sound is not played. A hang ends the process.
 fn soak(
     o: &Options,
@@ -1438,6 +1439,7 @@ fn soak(
     mut d: Driving,
     times: &Times,
     places: &[crate::traffic::Place],
+    started: Instant,
 ) -> Result<String, String> {
     use crate::soak::{Log, Pilot, beat, watchdog};
     let minutes = o.soak.unwrap_or(0.0);
@@ -1510,6 +1512,9 @@ fn soak(
         clock = clock_after(clock, o.day_minutes, f64::from(dt));
         day_seconds += f64::from(dt);
         night_ends(before, clock, Some(&mut d));
+        if log.frames() == 0 {
+            eprint!("{}", load_line(started, Instant::now()));
+        }
         log.frame(begin.elapsed(), step);
         beat(&heart, epoch);
         if minute.elapsed() >= Duration::from_secs(60) {
