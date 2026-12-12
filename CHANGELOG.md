@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.176.0] - 2026-12-12
+
+### Added
+
+- **Weather, as Heat runs it**: in a window it starts dry, then rain comes and goes (a drizzle, rain
+  or a downpour) on Heat's own rolls and waits, and the roads wet and dry with it: wet, they are
+  darker and reflect the sky, with the sun's glare off them. Rain falls round the camera.
+  `view --weather dry|drizzle|rain|downpour` holds one (shots and headless paths are dry without it).
+- **Tyre smoke, sparks and spray**: a driven car's tyres smoke as they slide or spin on a dry road
+  and throw spray on a wet one; its blows and scrapes along walls throw sparks. `--smoke` makes the
+  rear tyres smoke, to look at it.
+
 ## [0.175.0] - 2026-12-11
 
 ### Added

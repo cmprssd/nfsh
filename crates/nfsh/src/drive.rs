@@ -2148,6 +2148,8 @@ pub struct Blows {
     pub wall: f32,
     pub car: f32,
     pub scrape: f32,
+    /// Where on the level (x, z) the hardest of them touched; none for no blow.
+    pub at: Option<[f32; 2]>,
     pub bursts: u32,
     pub reinflated: u32,
 }
@@ -2221,6 +2223,20 @@ impl Car {
             self.blow.bursts += 1;
         }
         whole
+    }
+
+    /// Where each tyre of the car `h` touches the ground, in the world, front left,
+    /// front right, rear left, rear right.
+    pub fn tyres(&self, h: &Handling) -> [[f32; 3]; 4] {
+        let (forward, right) = self.axes();
+        let wheels = Wheels::of(h, self.speed.abs() / MPH);
+        wheels.at.map(|[x, z]| {
+            [
+                self.position[0] + right[0] * x + forward[0] * z,
+                self.position[1],
+                self.position[2] + right[2] * x + forward[2] * z,
+            ]
+        })
     }
 
     /// The car's forward and right directions on the level.
@@ -2484,6 +2500,9 @@ impl Car {
         let into = dot(point(v, omega), n);
         if into >= 0.0 {
             return;
+        }
+        if -into >= self.blow.wall {
+            self.blow.at = Some([self.position[0] + arm[0], self.position[2] + arm[1]]);
         }
         self.blow.wall = self.blow.wall.max(-into);
         let j = -(1.0 + RESTITUTION) * into / (1.0 / m + lever(n).powi(2) / inertia);
@@ -2823,8 +2842,14 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> Option<Contact> {
     let into = dot(relative(va, wa, vb, wb), n);
     let closing = (-into).max(0.0);
     if into < 0.0 {
-        a.car.blow.car = a.car.blow.car.max(-into);
-        b.car.blow.car = b.car.blow.car.max(-into);
+        let blow = |c: &mut Car| {
+            if -into >= c.blow.car {
+                c.blow.at = Some(point);
+            }
+            c.blow.car = c.blow.car.max(-into);
+        };
+        blow(a.car);
+        blow(b.car);
         let j = -(1.0 + CAR_RESTITUTION) * into / share(n);
         push(n, j, &mut va, &mut wa, &mut vb, &mut wb);
         let t = [-n[1], n[0]];
@@ -4502,6 +4527,9 @@ pub(crate) mod tests {
         // at, the engine's friction, drag and rolling having slowed it on the way.
         assert!((15.0..25.0).contains(&car.blow.wall), "{:?}", car.blow);
         assert_eq!(car.blow.car, 0.0);
+        // Where it struck: the wall's face, before the car, about on its line.
+        let [x, z] = car.blow.at.unwrap();
+        assert!((29.0..30.5).contains(&z) && x.abs() < 1.5, "{x} {z}");
         // Square on, it barely slides along the wall: no scrape to speak of.
         assert!(car.blow.scrape < 1.0, "{:?}", car.blow);
         // Driving on into it keeps it there.

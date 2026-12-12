@@ -78,6 +78,7 @@ impl Fill {
                 scrape: f32::from_bits(c.scrape.swap(0, Ordering::Relaxed)),
                 bursts: c.bursts.swap(0, Ordering::Relaxed),
                 reinflated: c.reinflated.swap(0, Ordering::Relaxed),
+                at: None,
             });
             let skid = Skid {
                 lateral: load(&c.lateral),

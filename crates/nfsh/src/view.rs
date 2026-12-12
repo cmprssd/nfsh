@@ -30,6 +30,7 @@ use frostbite::store::Store;
 use frostbite::terrain::{Chunks, Ground, GroundWalk, Tree};
 use frostbite::texture::{Asset, Textures, decode_workers};
 use nfsh_render::frame::Inputs;
+use nfsh_render::particles::{Particle, Particles};
 use nfsh_render::resource::staging_ring;
 use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
@@ -52,6 +53,7 @@ use crate::engine::Engine;
 use crate::fleet::Fleet;
 use crate::fly::{self, Keys};
 use crate::level::{SUPERBUNDLE, zone_bundle};
+use crate::particles::World;
 use crate::path::{Path as CameraPath, Stats};
 use crate::rotor::Rotor;
 use crate::sirens::Sirens;
@@ -153,6 +155,12 @@ pub struct Options {
     pub burst: bool,
     /// Seconds the drive runs, no pedal held, before its shot.
     pub after: f64,
+    /// The weather held (`--weather dry|drizzle|rain|downpour`), the roads as wet as
+    /// it leaves them; none: a window's runs as Heat's controller does, starting dry,
+    /// and a shot or headless path is dry.
+    pub weather: Option<frostbite::weather::Rain>,
+    /// The driven car's rear tyres smoke as at full slip, to look at the smoke.
+    pub smoke: bool,
 }
 
 /// Parses `X,Y,Z,YAW,PITCH`.
@@ -168,11 +176,12 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--drive [--car CAR] [--orbit DEG] [--burst] [--after SECONDS] [--race RACE]
+/// [--weather dry|drizzle|rain|downpour]
+/// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
 /// [--cop [--roadblock]] [--menu] [--map]] [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
-/// chosen or burst, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
+/// chosen, burst or smoking, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
@@ -181,6 +190,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
     let (mut after, mut menu, mut map) = (None, false, false);
+    let (mut weather, mut smoke) = (None, false);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -210,6 +220,8 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--menu" => menu = true,
             "--map" => map = true,
             "--burst" => burst = true,
+            "--smoke" => smoke = true,
+            "--weather" => weather = Some(frostbite::weather::Rain::parse(it.next()?)?),
             "--after" => {
                 let seconds = it.next()?.parse::<f64>().ok();
                 after = Some(seconds.filter(|s| (0.0..=600.0).contains(s))?);
@@ -233,6 +245,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (roadblock && !cop)
         || (car.is_some() && !drive)
         || (burst && !drive)
+        || (smoke && !drive)
         || (after.is_some() && !(drive && shot.is_some()))
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
@@ -268,6 +281,8 @@ pub fn options(args: &[String]) -> Option<Options> {
         map,
         burst,
         after: after.unwrap_or(0.0),
+        weather,
+        smoke,
     })
 }
 
@@ -746,33 +761,46 @@ fn clock_after(start: Clock, day_minutes: f32, elapsed: f64) -> Clock {
     }
 }
 
-/// What a frame draws: the zone, then the sky behind it, then text over both.
+/// What a frame draws: the zone, then the sky behind it, the particles, then text over
+/// them all.
 struct Drawn {
     zone: ZoneRenderer,
     sky: Option<Sky>,
     text: Option<Text>,
+    particles: Option<Particles>,
+    /// How many particles this frame's [`Drawn::upload_particles`] wrote.
+    drawn: std::cell::Cell<u32>,
 }
 
 impl Drawn {
     /// Records a frame at `extent` into `target`: the zone at `now`, then the pass
-    /// after it, its sky, and `labels` over them.
+    /// after it, its sky, `particles`, and `labels` over them.
     fn render(
         &self,
         target: &mut Target,
         camera: &Camera,
         now: &Now,
         (shapes, labels): (&[Shape], &[Label]),
+        particles: &[Particle],
     ) -> nfsh_render::Result<Vec<u8>> {
         let extent = target.color.extent;
         target.render_layered(
-            |_| {},
+            |cmd| self.upload_particles(cmd, particles),
             |cmd| self.zone.record(cmd, camera, extent, &now.light),
             |cmd, inputs| self.over(cmd, camera, extent, now, (shapes, labels), inputs),
         )
     }
 
+    /// Writes this frame's `particles` for [`Drawn::over`] to draw, outside rendering
+    /// (none without the particle pass).
+    fn upload_particles(&self, cmd: vk::CommandBuffer, particles: &[Particle]) {
+        let n = (self.particles.as_ref()).map_or(0, |p| p.upload(cmd, particles));
+        self.drawn.set(n);
+    }
+
     /// What is drawn after the zone, reading its `inputs`: the pass that fogs,
-    /// tonemaps and grades it at `now`, the sky where it drew nothing, then `labels`.
+    /// tonemaps and grades it at `now`, the sky where it drew nothing, the particles
+    /// uploaded this frame, then `labels`.
     fn over(
         &self,
         cmd: vk::CommandBuffer,
@@ -785,6 +813,9 @@ impl Drawn {
         self.zone.post(cmd, camera, extent, &now.light, inputs);
         if let Some(sky) = &self.sky {
             sky.record_mix(cmd, camera, &now.skies);
+        }
+        if let Some(p) = &self.particles {
+            p.record(cmd, camera, extent, self.drawn.get());
         }
         if let Some(text) = &self.text {
             text.record(cmd, extent, shapes, labels);
@@ -1326,15 +1357,20 @@ fn headless(
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let (mut first, mut ms) = (None, Vec::with_capacity(frames));
+    let mut weather = world(o, store, false);
     for i in 0..frames {
         let at = i as f64 * HEADLESS_STEP;
         let [x, y, z, yaw, pitch] = path.at(at);
         let camera = Camera::new([x, y, z], yaw, pitch, SIZE.0, SIZE.1);
         frostbite::cas::trace_frame();
         let begin = Instant::now();
-        let now = times.at(clock_after(o.clock, o.day_minutes, at), at);
+        let mut now = times.at(clock_after(o.clock, o.day_minutes, at), at);
+        let light = particle_light(&now.light);
+        weather.tick(HEADLESS_STEP as f32, None, drive::Blows::default(), light);
+        now.light.wet = weather.wet();
+        let particles = weather.draw(camera.origin, light);
         let pixels = renderer
-            .render(&mut target, &camera, &now, (&[], &[]))
+            .render(&mut target, &camera, &now, (&[], &[]), particles)
             .map_err(|e| e.to_string())?;
         let end = Instant::now();
         // Written after the frame is timed: the times stay the frames' own.
@@ -1355,6 +1391,35 @@ fn headless(
         gpu.name,
         times.at(o.clock, 0.0).label
     ))
+}
+
+/// The weather and particles `o` asks for: the weather held as `--weather` says, else
+/// Heat's controller running from dry when `running` (a window), else dry.
+fn world(o: &Options, store: &Store, running: bool) -> World {
+    use frostbite::weather::{Rain, Rules, Weather};
+    let rules = Rules::read(store).unwrap_or_else(|e| {
+        eprintln!("weather: {e}; Heat's rules as last read instead");
+        Rules::HEAT
+    });
+    let weather = match o.weather {
+        Some(rain) => Weather::held(rules, rain),
+        None if running => {
+            let seed = o.heat_day.unwrap_or_else(|| {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                now.map_or(0, |d| d.as_nanos() as u64)
+            });
+            Weather::new(rules, seed)
+        }
+        None => Weather::held(rules, Rain::None),
+    };
+    let mut w = World::new(weather);
+    w.smoke = o.smoke;
+    w
+}
+
+/// How bright the particles are in `light`.
+fn particle_light(light: &nfsh_render::Light) -> f32 {
+    crate::particles::brightness(light.sky, light.sun_light)
 }
 
 /// The file the `n`th written frame goes to, in the order a video reads them.
@@ -1424,10 +1489,15 @@ fn renderer(
     for (texture, why) in &renderer.missing {
         eprintln!("  drawn grey: {texture}: {why}");
     }
+    let particles = Particles::new(gpu, format, crate::particles::POOL + crate::particles::RAIN)
+        .map_err(|e| eprintln!("no particles drawn: {e}"))
+        .ok();
     Ok(Drawn {
         zone: renderer,
         sky,
         text: text(gpu, store, format),
+        particles,
+        drawn: std::cell::Cell::new(0),
     })
 }
 
@@ -2002,10 +2072,18 @@ fn shot(
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
     let camera = start_camera(o, scene, driving, SIZE);
     let extent = target.color.extent;
-    let now = times.at(o.clock, 0.0);
+    let mut now = times.at(o.clock, 0.0);
     let (shapes, labels) = overlay(driving, garage, extent);
+    // Two seconds of the car's particles, as it stands, before the shot.
+    let mut weather = world(o, store, false);
+    let light = particle_light(&now.light);
+    for _ in 0..120 {
+        weather.tick(1.0 / 60.0, driving, drive::Blows::default(), light);
+    }
+    now.light.wet = weather.wet();
+    let particles = weather.draw(camera.origin, light);
     let pixels = renderer
-        .render(&mut target, &camera, &now, (&shapes, &labels))
+        .render(&mut target, &camera, &now, (&shapes, &labels), particles)
         .map_err(|e| e.to_string())?;
     write_png(png, SIZE, &pixels)?;
     Ok(format!(
@@ -2129,6 +2207,8 @@ struct View {
     pads: Option<Pads>,
     /// The driven car's engine on the sound output, when driving and there is one.
     speaker: Option<Speaker>,
+    /// The weather and the particles.
+    world: World,
     last_frame: Instant,
     /// Frame times and GPU times since the title was last updated.
     shown: (Instant, Vec<f64>, Vec<f32>),
@@ -2530,6 +2610,7 @@ impl App<'_> {
                 .then(Pads::new)
                 .flatten(),
             speaker: self.driving.as_ref().and_then(|d| speaker(self.store, d)),
+            world: world(self.options, self.store, true),
             driving: self.driving.take(),
             last_frame: now,
             shown: (now, Vec::new(), Vec::new()),
@@ -2558,6 +2639,7 @@ impl View {
         let now = Instant::now();
         let dt = now - self.last_frame;
         self.last_frame = now;
+        let light = particle_light(&lit.light);
         match path {
             Some((path, began)) => {
                 let [x, y, z, yaw, pitch] = path.at((now - began).as_secs_f64());
@@ -2596,6 +2678,8 @@ impl View {
                         }
                     }
                     d.step(input, dt.as_secs_f32().min(0.1));
+                    // The car's own blows throw sparks, before they are taken to be heard.
+                    let own = d.car.blow;
                     let blow = d.take_blow();
                     // Taken every frame, heard or not.
                     let calls = (d.cops.as_mut())
@@ -2633,9 +2717,16 @@ impl View {
                         .is_some();
                     d.fallen.draw(&mut self.renderer.zone, came);
                     d.chase(&mut self.camera);
+                    let still = d.garage.is_some() || d.menu.is_some() || d.map_open();
+                    let dt = if still { 0.0 } else { dt.as_secs_f32() };
+                    self.world.tick(dt, Some(d), own, light);
                 }
                 None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
             },
+        }
+        if self.driving.is_none() {
+            self.world
+                .tick(dt.as_secs_f32(), None, drive::Blows::default(), light);
         }
         let extent = self.swapchain.extent;
         if extent.width == 0 || extent.height == 0 {
@@ -2644,10 +2735,14 @@ impl View {
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
         let moves = self.renderer.zone.take_moves();
         let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
+        let particles = self.world.draw(self.camera.origin, light);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
-            |cmd| renderer.zone.upload_moves(cmd, &moves),
+            |cmd| {
+                renderer.zone.upload_moves(cmd, &moves);
+                renderer.upload_particles(cmd, particles);
+            },
             |cmd, extent| renderer.zone.record(cmd, camera, extent, &lit.light),
             |cmd, extent, inputs| {
                 renderer.over(cmd, camera, extent, lit, (&shapes, &labels), inputs)
@@ -2825,7 +2920,8 @@ impl ApplicationHandler for App<'_> {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let at = self.times.at(self.clock, self.day_seconds);
+                let mut at = self.times.at(self.clock, self.day_seconds);
+                at.light.wet = view.world.wet();
                 let title = format!("{} | {}", self.title, at.label);
                 let now = Instant::now();
                 let path = self
@@ -3369,7 +3465,9 @@ mod tests {
             if let (15, Some(c)) = (k, nearest) {
                 let [x, y, z] = c.position;
                 let beside = Camera::new([x - 6.5, y + 3.5, z - 6.5], 45.0, -15.0, SIZE.0, SIZE.1);
-                let shot = r.render(&mut target, &beside, &now, (&[], &[])).unwrap();
+                let shot = r
+                    .render(&mut target, &beside, &now, (&[], &[]), &[])
+                    .unwrap();
                 save("parked.png", &shot);
                 let (f, _) = c.axes();
                 let behind = [0, 1, 2].map(|k| c.position[k] - 7.0 * f[k]);
@@ -3431,13 +3529,17 @@ mod tests {
         // of the zones two borders away, which a streamed zone doesn't bring.
         let (scene, _) = open(&streamer.zones[here]);
         let mut r = drawn(&scene);
-        let whole = r.render(&mut target, &camera, &now, (&[], &[])).unwrap();
+        let whole = r
+            .render(&mut target, &camera, &now, (&[], &[]), &[])
+            .unwrap();
         save("fresh.png", &whole);
         let edges = scene::zones(&scene).into_iter();
         for edge in edges.filter(|z| z & crate::streaming::EDGE != 0) {
             r.zone.drop_zone(edge);
         }
-        let fresh = r.render(&mut target, &camera, &now, (&[], &[])).unwrap();
+        let fresh = r
+            .render(&mut target, &camera, &now, (&[], &[]), &[])
+            .unwrap();
         save("fresh-own.png", &fresh);
         let off: Vec<u8> = (streamed.as_chunks::<4>().0.iter())
             .zip(fresh.as_chunks::<4>().0)
@@ -4400,6 +4502,16 @@ mod tests {
                 .burst
         );
         assert!(options(&args("store 495 --burst")).is_none());
+        // The weather held by its name; only a driven car smokes.
+        use frostbite::weather::Rain;
+        assert_eq!(o.weather, None);
+        let o = options(&args(
+            "store 495 --drive --smoke --weather drizzle --shot z.png",
+        ))
+        .unwrap();
+        assert_eq!((o.weather, o.smoke), (Some(Rain::Drizzle), true));
+        assert!(options(&args("store 495 --weather snow")).is_none());
+        assert!(options(&args("store 495 --smoke --shot z.png")).is_none());
         // Only a driven shot waits, and not for ever.
         let o = options(&args("store 495 --drive --after 3.5 --shot z.png")).unwrap();
         assert_eq!(o.after, 3.5);

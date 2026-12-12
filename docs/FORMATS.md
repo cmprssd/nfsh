@@ -3394,6 +3394,51 @@ Worked out 2026-12-07; `frostbite::daynight` reads the day. Heat runs no 24-hour
   Day8 and Day9: midday, low sun and overcast, each with its weather variants.
 - **Not found**: how long a change of database takes to blend.
 
+## Weather
+
+Worked out 2026-12-12; `frostbite::weather` reads it. The open world's weather is a logic
+prefab, `gameplay/daynight/presentation/alldriveweathercontroller`, driving two state
+machines (`StateMachineDeclaration`s, their states, events and transitions by name):
+
+- **Rain** (`weather/rainstatemachine`): NoRain, Drizzle, Rain, DownPour. Inputs
+  IncreaseRain (a step up; none past DownPour), MaxIncreaseRain (to DownPour),
+  DecreaseRain (a step down), RemoveRain (to NoRain); each state's `OnEnterEvent` is its name.
+- **Wetness** (`weather/wetnessstatemachine`): Dry, LightWet, MediumWet, Soaked. Inputs
+  DrizzleAdd, RainAdd, DownPourAdd and SunnyTick: from Dry they go to LightWet, MediumWet,
+  Soaked and stay; from LightWet to MediumWet, Soaked, Soaked and Dry; from MediumWet stay,
+  Soaked, Soaked, LightWet; from Soaked stay, except SunnyTick to MediumWet.
+- **The rolls**: a looping `DelayEntityData` (auto-start) fires every
+  `SelectFloatEntityData` "QuickUpdate"/"SlowUpdate" seconds, chosen by the rain's state:
+  while NoRain a `RandomFloatEntityData` between the tweakables
+  `gameplay/daynight/weather_changeratesecondsmin` and `max` (60, 300), else
+  `weather_rainchangerate` (30). Each firing triggers a `RandomMultiEventEntityData`
+  (weights 50, 50): `Out0` sends RemoveRain, `Out1` a second one (weights 25, 50), whose
+  `Out0` sends IncreaseRain and `Out1` MaxIncreaseRain. DecreaseRain is never sent. A
+  console command `SwitchWeather` fires the rolls too; another 4-way roll (25 each) picks
+  the wind (NoWind 1.5, LowWind 4.5, HighWind 10.5, StormWind 15).
+- **The water**: the rain's state goes through a `SelectIntEntityData` (index 0 to 3) whose
+  change resets a delay and fires another at once; that one sends the wetness its rain's
+  event (NoRain SunnyTick, Drizzle DrizzleAdd, Rain RainAdd, DownPour DownPourAdd) and sets
+  the first delay, which sends it again after its rain's wait (a selector: Dry 180,
+  Drizzle 10, Rain 20, Downpour 10, DryNight 480 s, the last unused). A change of rain, at
+  once and once again later; nothing more until the next change.
+- **The amounts**: the interface's float fields feed selectors by input name (the
+  `PropertyConnection`'s `TargetFieldId` is the input name's hash): the rain Dry 0,
+  Drizzle 0.3, Rain 0.7, Downpour 1; the wetness Dry 0, LightWet 0.3, MediumWet 0.7,
+  Soaked 1; the fog by the rain NoFog 0, LightFog 0.3, ThickFog 0.7. Each goes out
+  through a `SyncedFloatEntityData` and a `FloatInterpolatorEntityData` (rain 5 s, the
+  others 10 s, `PropertyInterpolationMode_EaseIn`) to the interface.
+- **The look**: each time of day has `_wetness_dry`, `_wetness_rain`, `_wetness_postrain`
+  (and `_dynamic`) visual environments, priority 30, of `ShaderParamsComponentData`
+  (`IsRaining`; `Smoothness_` 0 dry, 0.45 in rain, 0.9 after; `WaterCycle` 0, 1, 1.3), a
+  `TonemapComponentData` EV of 13.75 in rain, and `EmitterParamGlobalComponentData`s
+  (the rain's particle parameters, their names in `globals/effects/globaleffectparameterlist`).
+  Which of them the controller's outputs blend isn't followed (the level's schematics).
+- **Effects**: the rain emitters (`fx/nfs20/weather/emitters/eg_screen_rain_*`), the wet
+  kick-up (`fx/nfs20/car/wheel/emitters/eg_car_kickup_asphalt_wet_*`), the cars' sparks
+  (`fx/nfs18/car/collision/emitters/em_car_col_swsparks_spray_01_*`) and the tyre smoke
+  vanity items (`items/vanityitems/tiresmokeitems/*`) are emitter graphs, not read.
+
 ## Racing AI
 
 Worked out 2026-12-07; `frostbite::pacing` reads the pacing. Heat's AI racers' tuning is

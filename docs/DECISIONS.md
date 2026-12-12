@@ -5732,3 +5732,44 @@ added to the text pass, `text.rs`'s `Shape`).
   a point and the nearest, the picks, the cursor, marks kept at the edge, distances, the scissor),
   a store test of Heat's roads, and headless shots of zone 495 with the minimap and with `--map`.
   Not seen in a window (no window unattended).
+
+## 2026-12-12: Weather, wet roads and particles (decided by Claude, pending review)
+
+Rain and wet roads as Heat's weather controller runs them, tyre smoke, sparks and spray, in a
+small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`; FORMATS "Weather").
+
+- **The weather is Heat's controller, read** (`AllDriveWeatherController`): its two state machines,
+  its rolls (half stop the rain, a sixth raise it a step, a third to a downpour), its waits (60 to
+  300 s dry, 30 s raining), each state's rain and wetness (0, 0.3, 0.7, 1), the wetness's second
+  step after 10, 20, 10 or 180 s, the eases (rain 5 s, wetness 10 s). It rains about a seventh of
+  the time. A window's drive or flight starts dry as Heat's does; shots and headless paths stay dry
+  unless `--weather` holds a state, so the history views and timings stay comparable. The seed is
+  `--heat-day`'s, else the clock.
+- **Wet roads** (`zone.wgsl`'s `wet_shade`): what faces up, as wet as the wetness, is darkened by
+  up to half and reflects the sky as water does, Schlick from 2% to Heat's rain `Smoothness_`
+  (0.45, its `_wetness_rain_ve` environments), with a sun highlight; ground, asphalt and opaque
+  meshes, not cars or decals. Heat's deferred programs' use of `Smoothness_` isn't read, nor its
+  post-rain (0.9) and `WaterCycle` values, nor puddles. The wetness rides in the push constants'
+  `eye.w` fraction (they are at 128 bytes, the HD 630's limit).
+- **Not yet**: the sky and light in rain stay the time of day's (Heat's rain environments only set an
+  EV of 13.75 and shader values; which look Heat lays under rain isn't followed); rain falls under
+  roofs (no occlusion); the rain's sound; the wind's roll. Each is a later task.
+- **Particles**: one instanced draw over the graded frame, after the sky, depth-tested against the
+  scene (read only) and blended premultiplied, so a spark adds light and smoke covers; a fixed pool of
+  768 (the oldest replaced) and 1,536 raindrops, one 48-byte instance each, written by
+  `vkCmdUpdateBuffer` before the frame's rendering: no allocation per frame. Not fogged or graded,
+  lit by one brightness from the time's sky and sun. Heat's emitters are emitter graphs (FORMATS);
+  their rates, sizes and colours here are ours.
+- **Smoke** from each tyre by its slide or spin (`Skid::by_tyre`, the skid sound's thresholds), up
+  to 60 puffs a second a tyre, rising, growing to about 2.5 m and fading over 2 s; none on a wet
+  road, where the rear tyres throw **spray** as fast as the car goes. **Sparks** from a blow (from
+  3 m/s closing, two per m/s, at most 40) where it struck (`Blows::at`, the hardest touch), and along
+  a wall while scraping; the driven car's only.
+- **Rain** as streaks in a 24 m box round the camera, each drop placed by its index and the time
+  (no state), on the world's grid so it doesn't slide with the camera; none within 1.5 m of it.
+- **Checked**: unit tests (the rules, the machines over hours, holding; the pool's size and
+  replacement, ageing, rates at any frame rate, soft blows, spray, the rain), a store test reading
+  the controller (equal to its values above), a device test (a particle drawn in front, hidden
+  behind), and headless shots of race d7_circuitrace_01's grid with `--smoke` (dry) and in a
+  downpour. Frame time on the HD 630 queued as a timing job (the speedway path dry and in a
+  downpour). Not seen in a window (no window unattended).

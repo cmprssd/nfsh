@@ -43,6 +43,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`, the career's car asked for by `drive_career_car`: the car picked asked of `Streaming::car`, held till it comes, `drive.rs`'s `Swap`, `car_came`, `swap_to`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
 - `menu.rs`: the main and pause menus over a drive (`Menu`, `Choice`; `Driving::menu`, `pause`, `choose`, a new career); keys `view.rs`'s `menu_pick`, `--menu`; `nfsh` alone plays (`main.rs`'s `play_store`, `setup.rs`'s `PLAY`).
 - `map.rs`: the minimap and the full map from Heat's roads (`Roadmap`: lines in plan by grid cell, `near`, `snap`, fewer for the full map, `straighten`; `View`, `plan`; `Map`: open, cursor `steer`, waypoint `act`, `pick`; `Driving::places`, `map_overlay`, `map_act`); keys in `view.rs`, gamepad `Pads::map`; drawn as the text pass's `Shape`s.
+- `particles.rs`: the driven car's particles and the rain (`World`: the weather run, `tick`, `draw`; `Pool`, a fixed pool: tyre `smoke` by `effects.rs`'s `Skid::by_tyre`, blow `sparks` and wall `scrape` at `drive.rs`'s `Blows::at`, wet `spray`; `rain`, stateless streaks round the camera; `brightness`), drawn by `view.rs`'s `Drawn::upload_particles`; `--weather`, `--smoke`.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
@@ -178,6 +179,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   taken on through the finish (`along_path`).
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `giprobes.rs`: Heat's baked local light, the GI grid cells' packed probes (`parse`, `Cell`: its tree and pages, `light`, `probes`; `read` by zone variant) and the light at a point (`Probes::at`, on a regular `grid`).
+- `weather.rs`: Heat's weather controller (`Rules::read`: the rain's rolls and waits, each state's rain and wetness, eases) run as its two state machines (`Weather`: `tick`, `held`; `Rain`).
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `camera_shake.rs`: the chase camera's burst-tyre shake prefab (`BurstShake::read`: noise, hold, damper).
@@ -209,7 +211,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`): fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`), wet roads (`wet_shade`, `Light::wet` in `eye.w`'s fraction) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`): fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
+- `shaders/particles.wgsl`, `src/particles.rs`: particles over the graded frame, one instanced draw of camera-facing quads or streaks, depth-tested (`Particles`: `upload` outside rendering, `record`; `Particle`).
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
 - `src/resource.rs`: buffers, images, the light buffer's format (`LIGHT_FORMAT`), offscreen target (`Target`, `render_layered`) (RAII).

@@ -294,6 +294,9 @@ pub struct Light {
     /// The colour grading: the two times of day whose LUTs ([`Scene::grades`]) are
     /// blended, and how much of the second (0: the first alone).
     pub grade: (u32, u32, f32),
+    /// How wet the ground is, 0 dry to 1 soaked (Heat's wetness): what faces up is
+    /// darker and reflects as water does (zone.wgsl, `wet_shade`).
+    pub wet: f32,
 }
 
 /// The sun's light on a white surface facing it at midday (170,000 lux at EV 15),
@@ -338,6 +341,7 @@ impl Light {
                 lamps
             },
             grade: (0, 0, 0.0),
+            wet: 0.0,
         }
     }
 }
@@ -2124,7 +2128,13 @@ impl ZoneRenderer {
 fn push(view_proj: [[f32; 4]; 4], camera: &Camera, light: &Light) -> Push {
     let [s, l, k] = [light.sun, light.sun_light, light.sky];
     let (first, second, share) = light.grade;
-    let times = (first.min(3) + 4 * second.min(3)) as f32;
+    // The wetness rides in the times' fraction, halved so it never rounds up into them.
+    let wet = if light.wet.is_finite() {
+        light.wet.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let times = (first.min(3) + 4 * second.min(3)) as f32 + wet * 0.499;
     let share = if share.is_finite() {
         share.clamp(0.0, 1.0)
     } else {

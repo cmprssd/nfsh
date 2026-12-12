@@ -20,6 +20,7 @@ const LIGHT: Light = Light {
     ground: 0.05,
     lamps: 0.0,
     grade: (0, 0, 0.0),
+    wet: 0.0,
 };
 
 fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -1797,4 +1798,57 @@ fn a_fog_without_its_gradient_takes_the_light_in_the_air() {
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert_eq!(none, failed);
     assert!(none[2] >= none[0] && none[0] > 30, "{none:?}");
+}
+
+/// The middle pixel of the grey square at 5 m, drawn bare and with a white particle
+/// half a metre across at `z` metres ahead.
+fn particle_over_square(z: f32) -> ([u8; 4], [u8; 4]) {
+    use nfsh_render::particles::{Particle, Particles};
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let scene = scene::build(&zone, |_| Ok(Model::whole(vec![grey(&square)])));
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let particles = Particles::new(&gpu, Target::COLOR_FORMAT, 4).unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let light = LIGHT;
+    let mut draw = |list: &[Particle]| {
+        let n = std::cell::Cell::new(0);
+        let rgba = target
+            .render_layered(
+                |cmd| n.set(particles.upload(cmd, list)),
+                |cmd| renderer.record(cmd, &camera, extent, &light),
+                |cmd, inputs| {
+                    renderer.post(cmd, &camera, extent, &light, inputs);
+                    particles.record(cmd, &camera, extent, n.get());
+                },
+            )
+            .unwrap();
+        pixel(&rgba, W / 2, H / 2)
+    };
+    let white = Particle {
+        at: [0.0, 0.0, z],
+        size: 0.5,
+        colour: [1.0; 4],
+        ..Particle::default()
+    };
+    (draw(&[]), draw(&[white]))
+}
+
+#[test]
+fn a_particle_is_drawn_in_front_and_hidden_behind() {
+    let (bare, front) = particle_over_square(3.0);
+    assert!(front[0] > bare[0].saturating_add(40), "{bare:?} {front:?}");
+    let (_, behind) = particle_over_square(8.0);
+    assert_eq!(behind, bare);
 }

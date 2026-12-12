@@ -20,6 +20,7 @@ const LIGHT: Light = Light {
     ground: 0.05,
     lamps: 0.0,
     grade: (0, 0, 0.0),
+    wet: 0.0,
 };
 
 /// BC1 (plain, unorm), as Heat codes it.

@@ -14,7 +14,9 @@
 #
 # Reads the store at NFSH_STORE (default ~/nfsh-data/nfsh-store). Builds into
 # ~/.nfsh/target-bench (CARGO_TARGET_DIR overrides).
-# Usage: [MODE=window] [RUNS=3] [RINGS=0] bench/baseline.sh [PATH_FILE [ZONE]]
+# VIEW_ARGS adds flags to nfsh view (VIEW_ARGS="--weather downpour": the path in the rain).
+#
+# Usage: [MODE=window] [RUNS=3] [RINGS=0] [VIEW_ARGS=...] bench/baseline.sh [PATH_FILE [ZONE]]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${MODE:-headless}
@@ -24,6 +26,8 @@ path_file=${1:-bench/paths/speedway.path}
 zone=${2:-495}
 store=${NFSH_STORE:-$HOME/nfsh-data/nfsh-store}
 case $mode in headless) flags=(--headless) ;; window) flags=() ;; *) echo "MODE is headless or window" >&2; exit 2 ;; esac
+read -r -a extra <<<"${VIEW_ARGS:-}"
+flags+=("${extra[@]}")
 
 # A window takes over the desktop: only once the owner has said so.
 require_idle() {
