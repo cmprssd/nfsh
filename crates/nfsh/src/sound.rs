@@ -1,7 +1,7 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
-//! blows, wind and scrape ([`Effects`]), the chasing cops' sirens ([`Sirens`]) and the
+//! blows, wind and scrape ([`Effects`]), the rain ([`Rain`]), the chasing cops' sirens ([`Sirens`]) and the
 //! police helicopter ([`Rotor`]) and the cops' radio ([`crate::radio`]) where they could be read, on the system's default output. The frame loop only sets atomics
-//! (rpm, throttle, the skid, the speed, the strongest blow and scrape since the last
+//! (rpm, throttle, the skid, the speed, the rain, the strongest blow and scrape since the last
 //! buffer) and the sirens' and helicopter's latest cues, which the sound thread takes without waiting;
 //! the device's own thread renders. With no device the car drives in silence.
 
@@ -15,6 +15,7 @@ use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
 use crate::radio::{Call, Radio, Voice};
+use crate::rain::Rain;
 use crate::rotor::{Rotor, RotorCue};
 use crate::sirens::{SirenCue, Sirens};
 
@@ -32,6 +33,8 @@ struct Controls {
     car_blow: AtomicU32,
     speed: AtomicU32,
     scrape: AtomicU32,
+    /// How hard it rains, the weather's eased amount, 0 to 1.
+    rain: AtomicU32,
     /// Tyres burst and whole again, not yet heard (counts).
     bursts: AtomicU32,
     reinflated: AtomicU32,
@@ -52,6 +55,7 @@ fn load(a: &AtomicU32) -> f32 {
 struct Fill {
     engine: Engine,
     effects: Option<Effects>,
+    rain: Option<Rain>,
     sirens: Option<Sirens>,
     rotor: Option<Rotor>,
     radio: Option<Voice>,
@@ -87,6 +91,9 @@ impl Fill {
             };
             e.render(skid, load(&c.speed), &mut self.mono);
         }
+        if let Some(r) = &mut self.rain {
+            r.render(load(&c.rain), load(&c.speed), &mut self.mono);
+        }
         if let Some(s) = &mut self.sirens {
             // Never waits on the frame loop: a locked cue is taken next buffer.
             if let Ok(mut cues) = c.cues.try_lock()
@@ -114,11 +121,12 @@ impl Fill {
     }
 }
 
-/// What a speaker plays: the engine, and the effects, sirens, helicopter and radio if
-/// read.
+/// What a speaker plays: the engine, and the effects, rain, sirens, helicopter and
+/// radio if read.
 pub type Voices = (
     Engine,
     Option<Effects>,
+    Option<Rain>,
     Option<Sirens>,
     Option<Rotor>,
     Option<Radio>,
@@ -143,12 +151,13 @@ impl Speaker {
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
         let rate = config.sample_rate;
-        let (engine, effects, sirens, rotor, radio) = make(rate);
+        let (engine, effects, rain, sirens, rotor, radio) = make(rate);
         let (calls, radio) = radio.map(Radio::split).unzip();
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
             effects,
+            rain,
             sirens,
             rotor,
             radio,
@@ -220,6 +229,12 @@ impl Speaker {
             // The radio's thread gone (it can't be), the call is dropped.
             let _ = c.send((call, Instant::now()));
         }
+    }
+
+    /// How hard it rains now (the weather's eased amount, 0 to 1), for the sound
+    /// thread's next buffer.
+    pub fn rain(&self, amount: f32) {
+        (self.controls.rain).store(amount.to_bits(), Ordering::Relaxed);
     }
 
     /// The helicopter as the frame loop sees it now, for the sound thread's next buffer.

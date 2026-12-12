@@ -2447,6 +2447,11 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let effects = frostbite::audio::CarEffects::read(store)
         .inspect_err(|e| eprintln!("  skid, blow, wind and scrape sounds: {e}"))
         .ok();
+    // The rain too: without it the rest still plays.
+    let rain = frostbite::rain_sound::RainSound::read(store)
+        .inspect_err(|e| eprintln!("  rain sound: {e}"))
+        .ok();
+    let rain_loops = rain.as_ref().map_or(0, |r| r.bed.len() + r.hits.len());
     let blows = effects.as_ref().map_or(0, |e| {
         e.car_impacts.len() + e.wall_slow.len() + e.wall_fast.len()
     });
@@ -2484,18 +2489,19 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
     let (idle_rpm, max_rpm) = (d.handling.powertrain.idle, d.handling.powertrain.max_rpm);
     let s = Speaker::open(move |rate| {
         let effects = effects.map(|e| Effects::new(e, rate));
+        let rain = rain.map(|r| crate::rain::Rain::new(r, rate));
         let sirens = siren.map(|s| Sirens::new(s, rate));
         let rotor = heli.map(|h| Rotor::new(h, rate));
         let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
         let exhaust = [overrun, timbre, tone, resonance];
         let engine = engine(sound, (idle_rpm, max_rpm), exhaust, rate);
-        (engine, effects, sirens, rotor, radio)
+        (engine, effects, rain, sirens, rotor, radio)
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;
     eprintln!(
         "  engine sound: {layers} layers, {idle} idle recordings, {blows} blows, \
-         {sirens} siren modes, {rotors} helicopter loops, {radio_lines} radio lines, \
+         {rain_loops} rain loops, {sirens} siren modes, {rotors} helicopter loops, {radio_lines} radio lines, \
          read in {read:.2} s"
     );
     Some(s)
@@ -2895,6 +2901,9 @@ impl View {
                     let still = d.garage.is_some() || d.menu.is_some() || d.map_open();
                     let dt = if still { 0.0 } else { dt.as_secs_f32() };
                     self.world.tick(dt, Some(d), own, light);
+                    if let Some(s) = &self.speaker {
+                        s.rain(self.world.weather.amount);
+                    }
                 }
                 None => fly::fly(&mut self.camera, self.keys, dt.as_secs_f32().min(0.1)),
             },

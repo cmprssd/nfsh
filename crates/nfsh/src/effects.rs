@@ -68,7 +68,7 @@ const BURST_LEVEL: f32 = BLOW_LEVEL;
 /// At most this many tyres' bursts or reinflates are started in one buffer.
 const MOST_AT_ONCE: u32 = 4;
 /// Seconds the skids' levels take to move two thirds of the way to a new value.
-const SMOOTHING: f32 = 0.04;
+pub(crate) const SMOOTHING: f32 = 0.04;
 
 /// What the tyres are doing, for the sound: how loud the sideways skid and the
 /// wheelspin (or lock) are, 0 to 1, and whether the brakes are on (a lock, not a
@@ -153,7 +153,7 @@ pub fn wind(speed: f32) -> (f32, f32) {
 }
 
 /// A recording looped, with a crossfade where it starts over.
-struct Loop {
+pub(crate) struct Loop {
     wave: Wave,
     voice: Voice,
     /// Its level as smoothed.
@@ -161,7 +161,7 @@ struct Loop {
 }
 
 impl Loop {
-    fn new(wave: Wave) -> Self {
+    pub(crate) fn new(wave: Wave) -> Self {
         Self {
             wave,
             voice: Voice {
@@ -173,7 +173,14 @@ impl Loop {
     }
 
     /// Its next sample at `pitch`, the level moved toward `level` by `follow`.
-    fn next(&mut self, level: f32, pitch: f32, out_rate: f32, follow: f32, fade: f32) -> f32 {
+    pub(crate) fn next(
+        &mut self,
+        level: f32,
+        pitch: f32,
+        out_rate: f32,
+        follow: f32,
+        fade: f32,
+    ) -> f32 {
         self.level += (level - self.level) * follow;
         if self.level < 1e-4 {
             return 0.0;

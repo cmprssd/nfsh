@@ -87,7 +87,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   when wrecked; louder nearer, low-passed far, Doppler), cued by `drive.rs`'s `Cops::siren_cues`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
-- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
+- `rain.rs`: the rain heard (`Rain`: the bed, light into medium, its level eased toward half the rain; the hits on the car by the rain and the speed; silent dry), rendered beside the engine.
+- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, the rain's amount, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or over its zones (`Surface` of `Patch`es, `over`: heights by each cell's triangle numbers laid out one after another with their squares, `lay_out`, `Boxed`; walls, `covers` by each patch's `filled` bits, sight `sees`) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`), where each `Driving::step` spends its time (`StepTimes`, `Driving::timed`),
   the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
@@ -163,6 +164,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   variations and the reinflate, each's decibels and random pitch range, `Play`).
 - `cop_radio.rs`: the cops' radio lines (`Radio::read`: an event's sentences from `cops_<l>`, their waves' `Bank`s: lines split from the chunk, selected by the res's keys and levels, a key through a table by its `Key::index`, `lines`, `say`; the keys' `values_at`, the player's `Place` and car, `VEHICLE_BITS`).
 - `places.rs`: the districts and locations the radio names (`Places::read`: each voice-over tag and its outline, linked by `world_spatialdistricts`; `district_at`, `location_at`), the heading as a compass point (`direction`).
+- `rain_sound.rs`: the rain's two patches (`RainSound::read`: the bed's light and medium recordings and crossfade by `Rain`; the hits' recordings by crossfader group, `weights`, their decibels by `RainIntensity` and speed, `hit_gains`; each graph's loudness).
 - `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and
