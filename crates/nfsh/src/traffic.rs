@@ -1254,7 +1254,12 @@ mod tests {
         places[7].at = [f32::NAN, 0.0, 0.0];
         places[9].at[2] = KEPT * 2.0;
         let rows = Rows::of(&places);
-        for at in [[0.0, 0.0, 0.0], [3999.0, 5.0, -3999.0], [17.0, 0.0, KEPT * 2.0 - 1.0], [9e9; 3]] {
+        for at in [
+            [0.0, 0.0, 0.0],
+            [3999.0, 5.0, -3999.0],
+            [17.0, 0.0, KEPT * 2.0 - 1.0],
+            [9e9; 3],
+        ] {
             let near: Vec<usize> = (rows.near(at))
                 .filter(|&i| distance(places[i].at, at) <= KEPT)
                 .collect();

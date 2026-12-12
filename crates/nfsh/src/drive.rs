@@ -3291,7 +3291,8 @@ impl Patch {
                             );
                             let top = low + STEP;
                             let other = under.and_then(|u| u.highest(x, z, top));
-                            if (s.highest_gathered(x, z, top, ground).into_iter().chain(other))
+                            let own = s.highest_gathered(x, z, top, ground);
+                            if (own.into_iter().chain(other))
                                 .reduce(f32::max)
                                 .is_some_and(|g| low > g + HEADROOM)
                             {
@@ -3330,7 +3331,10 @@ impl Patch {
         for (c, cell) in cells.iter().enumerate() {
             let corner = self.corner(c);
             self.over.extend_from_slice(cell);
-            (self.boxes).extend(cell.iter().map(|&i| Boxed::of(&self.triangles[i as usize], corner)));
+            (self.boxes).extend(
+                cell.iter()
+                    .map(|&i| Boxed::of(&self.triangles[i as usize], corner)),
+            );
             self.starts.push(self.over.len());
         }
     }
@@ -3557,7 +3561,10 @@ impl Boxed {
 
     /// The point (`x`, `z`) in the cell whose corner is `corner`, in steps.
     fn point([x, z]: [f32; 2], corner: [f32; 2]) -> [u8; 2] {
-        [Self::step(x, corner[0]) as u8, Self::step(z, corner[1]) as u8]
+        [
+            Self::step(x, corner[0]) as u8,
+            Self::step(z, corner[1]) as u8,
+        ]
     }
 
     /// Whether `point` ([`Boxed::point`]) is in it.
@@ -5973,7 +5980,11 @@ mod laid_out {
         };
         let mut p = Patch::empty([-100.0, 50.0], 40, 40);
         for i in 0..n {
-            let size = if i % 50 == 0 { 2000.0 } else { 1.0 + r() * 12.0 };
+            let size = if i % 50 == 0 {
+                2000.0
+            } else {
+                1.0 + r() * 12.0
+            };
             let (x, z) = (-150.0 + r() * 420.0, r() * 420.0);
             let y = r() * 4.0;
             p.add([
@@ -5996,7 +6007,11 @@ mod laid_out {
         let mut check = |x: f32, z: f32| {
             for ceiling in [f32::INFINITY, 2.0, 0.5] {
                 let want = lists.highest_gathered(x, z, ceiling, usize::MAX);
-                assert_eq!(laid.highest(x, z, ceiling), want, "at {x}, {z} under {ceiling}");
+                assert_eq!(
+                    laid.highest(x, z, ceiling),
+                    want,
+                    "at {x}, {z} under {ceiling}"
+                );
                 found += usize::from(want.is_some());
             }
         };
@@ -6010,7 +6025,10 @@ mod laid_out {
         for t in &lists.triangles {
             for (a, b) in [(0, 1), (1, 2), (2, 0)] {
                 for f in [0.0, 0.5] {
-                    check(t[a][0] + (t[b][0] - t[a][0]) * f, t[a][2] + (t[b][2] - t[a][2]) * f);
+                    check(
+                        t[a][0] + (t[b][0] - t[a][0]) * f,
+                        t[a][2] + (t[b][2] - t[a][2]) * f,
+                    );
                 }
             }
         }
