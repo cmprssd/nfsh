@@ -1548,13 +1548,15 @@ fn soak(
                 _ => "roaming".into(),
             };
             let about = format!(
-                "at {x:.0},{z:.0}, {doing}, {} {}, wet {:.2}, {} jumps, {} races, {} rescues",
+                "at {x:.0},{z:.0}, {doing}, {} {}, wet {:.2}, {} jumps, {} races, {} rescues, {} pursuits again, {} races again",
                 now.label,
                 if is_night(clock) { "night" } else { "day" },
                 now.light.wet,
                 pilot.jumps,
                 pilot.races,
-                pilot.rescues
+                pilot.rescues,
+                pilot.pursuits,
+                pilot.regrids
             );
             eprintln!("{}", log.minute(&about));
         }
