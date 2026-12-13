@@ -1514,6 +1514,7 @@ fn soak(
             .is_some();
         d.fallen.draw(&mut renderer.zone, came);
         d.chase(&mut camera);
+        world.throw(&d.fallen.take_struck(), light);
         world.tick(dt, Some(&d), own, light);
         let moves = renderer.zone.take_moves();
         let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
@@ -2866,8 +2867,10 @@ impl View {
                     let calls = (d.cops.as_mut())
                         .map(|c| c.take_calls())
                         .unwrap_or_default();
-                    // Taken every frame too; heard where their recordings are read.
+                    // Taken every frame too; heard where their recordings are read, and
+                    // seen where their effects are.
                     let struck = d.fallen.take_struck();
+                    self.world.throw(&struck, light);
                     let read = d.streaming.as_ref().and_then(|s| s.crashes.as_ref());
                     if let (Some(s), Some(read)) = (&self.speaker, read) {
                         for hit in &struck {
@@ -3569,6 +3572,157 @@ mod tests {
         save("back.png", &settle(&mut d, &mut |d| frame(d, &mut r).0));
         assert_eq!(d.fallen.count(), 0);
         eprintln!("peak memory {}", peak_memory());
+    }
+
+    /// A tree of zone 495 hit at midday in a free drive, drawn without a window from the
+    /// store `NFSH_STORE` points at: its crash effect, read from its emitter graphs, throws
+    /// its dust and wood chips, which fly, fall and go. What is seen before, just after the
+    /// hit, as they fly and once they have gone goes to the folder `NFSH_SHOTS`. On its own:
+    /// `cargo test --release -- --ignored --nocapture a_tree_hit_in_palm_city`.
+    #[test]
+    #[ignore = "draws Palm City: 4 GiB, minutes"]
+    fn a_tree_hit_in_palm_city_throws_its_effect() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let shots = std::env::var_os("NFSH_SHOTS").map(PathBuf::from);
+        let store = Arc::new(Store::open(std::path::Path::new(&dir)).unwrap());
+        let gpu = Gpu::new_headless().unwrap();
+        let mut target = Target::new(&gpu, SIZE.0, SIZE.1).unwrap();
+        let streamer = crate::streaming::zones(&store).unwrap();
+        let first = zone_bundle("495");
+        let times = Times::read(&store, &first, None);
+        let now = times.at(Clock::new(13.0), 0.0);
+        let light = particle_light(&now.light);
+        let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
+        scene.grades = times.grades.concat();
+        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+        let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
+        let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
+        let (lo, hi) = ([-20_000.0; 2], [20_000.0; 2]);
+        let props: Vec<_> = surface.props_in(lo, hi).cloned().collect();
+        let read: HashMap<[u8; 16], frostbite::emitter::Effect> =
+            scene.effects.iter().map(|e| (e.guid, e.clone())).collect();
+        let with = props
+            .iter()
+            .filter(|p| p.crash().effect.is_some_and(|g| read.contains_key(&g)));
+        eprintln!(
+            "{} props break near the start, {} with an effect read; {} effects: {:?}",
+            props.len(),
+            with.clone().count(),
+            read.len(),
+            (read.keys())
+                .map(|g| store.partition_name(g).unwrap_or("?"))
+                .collect::<Vec<_>>()
+        );
+        // The one with an effect nearest a road, and where a car would come from, 12 m off.
+        let (tree, from) = with
+            .filter_map(|p| {
+                let [x, _, z] = p.origin();
+                let gap = |q: &[f32; 3]| (q[0] - x).hypot(q[2] - z);
+                let near = places.iter().map(|q| q.at).filter(|q| gap(q) > 10.0);
+                let at = near.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+                Some((p.clone(), at, gap(&at)))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(p, at, _)| (p, at))
+            .expect("a prop with an effect near the start");
+        let effect = &read[&tree.crash().effect.unwrap()];
+        eprintln!(
+            "its effect {}: {:?}, left out {:?}, not read {:?}",
+            store.partition_name(&effect.guid).unwrap_or("?"),
+            (effect.emitters.iter())
+                .map(|e| (&e.name, e.count))
+                .collect::<Vec<_>>(),
+            effect.left_out,
+            effect.unread
+        );
+        let [x, y, z] = tree.origin();
+        let way = [x - from[0], z - from[2]];
+        let heading = way[0].atan2(way[1]).to_degrees();
+        eprintln!("the tree at [{x:.1}, {y:.1}, {z:.1}], hit from {from:?}");
+        let car = "car_nissan_gtr_2017";
+        let mut d = Driving::on(&store, &mut scene, (car, car), surface, from, heading).unwrap();
+        d.stream(&store, streamer.clone(), &home, detail, None);
+        let wanted = std::array::from_fn(|_| true);
+        let mut r = renderer(&gpu, &store, &scene, Target::COLOR_FORMAT, &times, wanted).unwrap();
+        (d.streaming.as_mut().unwrap())
+            .draw_with(&mut r.zone, &scene)
+            .unwrap();
+        scene::shed_geometry(&mut scene);
+        let len = way[0].hypot(way[1]);
+        let [f, s] = [[way[0] / len, way[1] / len], [way[1] / len, -way[0] / len]];
+        let eye = [
+            x - 6.0 * f[0] + 10.0 * s[0],
+            y + 3.0,
+            z - 6.0 * f[1] + 10.0 * s[1],
+        ];
+        let yaw = (x - eye[0]).atan2(z - eye[2]).to_degrees();
+        let camera = Camera::new(eye, yaw, -5.0, SIZE.0, SIZE.1);
+        let mut world = World::new(frostbite::weather::Weather::held(
+            frostbite::weather::Rules::HEAT,
+            frostbite::weather::Rain::None,
+        ));
+        let mut frame = |d: &mut Driving, r: &mut Drawn, world: &mut World| {
+            d.step(Input::default(), 1.0 / 60.0);
+            for (i, instance, local) in d.instances() {
+                r.zone.move_instance(i, instance, &local);
+            }
+            let came = d.streaming.as_mut().unwrap().draw(&mut r.zone).is_some();
+            d.fallen.draw(&mut r.zone, came);
+            let struck = d.fallen.take_struck();
+            let thrown = struck.iter().any(|s| s.effect.is_some());
+            world.throw(&struck, light);
+            world.tick(1.0 / 60.0, Some(d), drive::Blows::default(), light);
+            let moves = r.zone.take_moves();
+            let particles = world.draw(camera.origin, light).to_vec();
+            let pixels = r
+                .render(&mut target, &camera, &now, (&[], &[]), &particles, &moves)
+                .unwrap();
+            (pixels, particles.len(), thrown)
+        };
+        let save = |name: &str, pixels: &[u8]| {
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                write_png(&dir.join(name), SIZE, pixels).unwrap();
+            }
+        };
+        let (mut left, put) = (30, Instant::now());
+        let mut pixels = Vec::new();
+        while left > 0 {
+            assert!(put.elapsed() < Duration::from_secs(300), "stuck");
+            pixels = frame(&mut d, &mut r, &mut world).0;
+            assert_eq!(d.fallen.count(), 0);
+            let reading = d.streaming.as_ref().unwrap().reading();
+            left = if reading { 30 } else { left - 1 };
+        }
+        save("tree-before.png", &pixels);
+        d.put(from, heading);
+        d.car.speed = 20.0;
+        let (mut hit, mut most) = (None, 0);
+        for k in 0..240 {
+            let (pixels, n, thrown) = frame(&mut d, &mut r, &mut world);
+            most = most.max(n);
+            if hit.is_none() && thrown {
+                hit = Some(k);
+            }
+            let since = hit.map(|h| k - h);
+            match since {
+                Some(3) => save("tree-hit.png", &pixels),
+                Some(20) => save("tree-flying.png", &pixels),
+                Some(150) => {
+                    save("tree-after.png", &pixels);
+                    // The chips are gone by 2 s; what is left is the dust, fading.
+                    eprintln!("{n} particles 2.5 s after the hit");
+                }
+                _ => {}
+            }
+        }
+        let hit = hit.expect("the tree hit, its effect thrown");
+        eprintln!("hit at frame {hit}; at most {most} particles drawn");
+        let count: u32 = effect.emitters.iter().map(|e| e.count).sum();
+        assert!(most >= count as usize, "{most} of {count}");
     }
 
     /// A free drive from zone 495 as the window draws it, without one, from the store

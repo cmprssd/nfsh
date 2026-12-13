@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
+use frostbite::emitter::Effect;
 use frostbite::level::{Crash, Debris, Meets, Transform};
 use nfsh_render::scene::{self, Draw, Instance, Scene};
 use nfsh_render::zone::ZoneRenderer;
@@ -50,9 +51,19 @@ pub struct Prop {
     /// Where it is placed, and what it breaks into, if that was read.
     placed: Transform,
     debris: Option<Arc<Debris>>,
+    /// The effect it starts as it breaks, if that was read.
+    effect: Option<Arc<Effect>>,
 }
 
 impl Prop {
+    /// Where its effect starts, in the world: its crash's offset in its own space.
+    fn effect_place(&self) -> Transform {
+        Transform {
+            trans: self.placed.apply(self.crash.effect_offset()),
+            ..self.placed
+        }
+    }
+
     /// What is heard as it breaks.
     pub fn crash(&self) -> Crash {
         self.crash
@@ -154,6 +165,9 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
     let debris: HashMap<[u8; 16], Arc<Debris>> = (scene.debris.iter())
         .map(|d| (d.pieces, Arc::new(d.clone())))
         .collect();
+    let effects: HashMap<[u8; 16], Arc<Effect>> = (scene.effects.iter())
+        .map(|e| (e.guid, Arc::new(e.clone())))
+        .collect();
     let mut runs: BTreeMap<u32, Vec<&Draw>> = BTreeMap::new();
     for d in &scene.draws {
         runs.entry(d.first_instance).or_default().push(d);
@@ -191,6 +205,7 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
                 .filter_map(|&i| stand(&shape, scene.instances.get(i)?, crash(i)?))
                 .map(|mut p| {
                     p.debris = p.crash.pieces.and_then(|g| debris.get(&g).cloned());
+                    p.effect = p.crash.effect.and_then(|g| effects.get(&g).cloned());
                     p
                 }),
         );
@@ -227,6 +242,7 @@ fn stand(shape: &Shape, instance: &Instance, crash: Crash) -> Option<Prop> {
         crash,
         placed: t,
         debris: None,
+        effect: None,
     };
     let finite = (foot.iter().flatten().chain([&prop.base, &prop.tip])).all(|v| v.is_finite());
     let (lo, hi) = prop.square();
@@ -330,13 +346,16 @@ impl Prop {
 }
 
 /// A prop just hit: what it plays, where it stands, how fast the car hit it (m/s), and
-/// whether the player's car did.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// whether the player's car did; the effect it starts, if read, where it starts (in the
+/// world, turned as the prop stands), and the car's velocity on the level.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Struck {
     pub crash: Crash,
     pub at: [f32; 3],
     pub speed: f32,
     pub player: bool,
+    pub effect: Option<(Arc<Effect>, Transform)>,
+    pub v: [f32; 2],
 }
 
 /// The most hits kept until they are taken: a car through a row of fence panels at
@@ -434,6 +453,8 @@ impl Fallen {
                             at: prop.origin,
                             speed: v[0].hypot(v[1]),
                             player: n == 0,
+                            effect: prop.effect.clone().map(|e| (e, prop.effect_place())),
+                            v,
                         });
                     }
                 }
@@ -601,18 +622,21 @@ mod tests {
 
     /// The ground, and on it what `list` draws, placed at `at` and meeting a car so.
     fn street(list: &[([[f32; 3]; 4], Shading)], at: [f32; 3], meets: Meets) -> Surface {
-        street_with(list, at, meets, Vec::new())
+        street_with(list, at, meets, Vec::new(), Vec::new())
     }
 
-    /// [`street`], with what its scene's breaking ones break into.
+    /// [`street`], with what its scene's breaking ones break into and the effects they
+    /// start.
     fn street_with(
         list: &[([[f32; 3]; 4], Shading)],
         at: [f32; 3],
         meets: Meets,
         debris: Vec<Debris>,
+        effects: Vec<Effect>,
     ) -> Surface {
         let mut scene = quads(&[ground()]);
         scene.debris = debris;
+        scene.effects = effects;
         let prop = quads(list);
         let (vertices, indices) = (scene.positions.len() as i32, scene.indices.len() as u32);
         scene.positions.extend(prop.positions);
@@ -730,11 +754,21 @@ mod tests {
 
     #[test]
     fn a_hit_is_told_once_with_its_crash() {
+        // It starts its effect 1.5 m up, a little to its side.
         let crash = Crash {
             sound: Some([7; 16]),
             pieces: None,
+            effect: Some([9; 16]),
+            effect_at: [-14, 150, 0],
         };
-        let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks(crash));
+        let effect = Effect {
+            guid: [9; 16],
+            emitters: Vec::new(),
+            left_out: Vec::new(),
+            unread: Default::default(),
+        };
+        let at = [0.5, 0.0, 10.0];
+        let surface = street_with(&lamp(), at, Meets::Breaks(crash), Vec::new(), vec![effect]);
         assert_eq!(
             surface.patches()[0].crash_sounds().collect::<Vec<_>>(),
             [[7; 16]]
@@ -742,9 +776,13 @@ mod tests {
         let mut fallen = driven(&surface, 20.0);
         let struck = fallen.take_struck();
         assert_eq!(struck.len(), 1);
-        let s = struck[0];
-        assert_eq!((s.crash, s.at, s.player), (crash, [0.5, 0.0, 10.0], true));
+        let s = &struck[0];
+        assert_eq!((s.crash, s.at, s.player), (crash, at, true));
         assert!((s.speed - 20.0).abs() < 0.5, "{}", s.speed);
+        let (e, place) = s.effect.as_ref().expect("its effect");
+        assert_eq!(e.guid, [9; 16]);
+        assert!((0..3).all(|k| (place.trans[k] - [0.36, 1.5, 10.0][k]).abs() < 1e-5));
+        assert!((s.v[1] - 20.0).abs() < 0.5, "{:?}", s.v);
         fallen.tick(&surface, std::iter::empty());
         assert!(fallen.take_struck().is_empty());
     }
@@ -753,8 +791,8 @@ mod tests {
     fn what_has_pieces_breaks_into_them() {
         let pieces = [4; 16];
         let crash = Crash {
-            sound: None,
             pieces: Some(pieces),
+            ..Crash::default()
         };
         let debris = Debris {
             pieces,
@@ -772,6 +810,7 @@ mod tests {
             [0.5, 0.0, 10.0],
             Meets::Breaks(crash),
             vec![debris],
+            Vec::new(),
         );
         let mut fallen = driven(&surface, 20.0);
         let Some(Down::Shatters { shatter, slot, .. }) = fallen.down.values().next() else {

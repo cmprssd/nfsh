@@ -649,6 +649,8 @@ pub struct Scene {
     /// What its breaking instances break into ([`Zone::debris`]; their `mesh` is the
     /// zone's).
     pub debris: Vec<Debris>,
+    /// The effects its breaking instances start ([`Zone::effects`]).
+    pub effects: Vec<frostbite::emitter::Effect>,
     /// The zone each instance stands in, by any number the zones are told apart by;
     /// those past its end (the cars, placed last) are in none. Each zone is drawn from
     /// buffers of its own ([`part`]); empty, the scene is drawn whole.
@@ -926,6 +928,7 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
     let mut scene = Scene {
         lights: zone.lights.clone(),
         debris: zone.debris.clone(),
+        effects: zone.effects.clone(),
         ..Scene::default()
     };
     let mut texture_index = HashMap::new();

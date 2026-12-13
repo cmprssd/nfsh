@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.185.0] - 2026-12-13
+
+### Added
+
+- **What breaks throws its debris:** a tree or wooden prop knocked over throws the dust,
+  wood chips and splinters its crash effect's emitters say, as many, as fast and as long-lived
+  as Heat's data has them, falling and bouncing on the ground (docs/DECISIONS.md, "What breaks
+  throws its debris").
+
 ## [0.184.0] - 2026-12-13
 
 ### Added
