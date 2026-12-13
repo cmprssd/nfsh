@@ -3025,23 +3025,29 @@ mod tests {
         // Counted on the owner's store, 2026-10-31; the textures again on 2026-11-01,
         // with the normal maps (109 of them). 2026-12-05: with what only the zone's
         // connections name (its lamps and more), 143 placements more.
-        assert_eq!(zone.placements.len(), 2314);
+        // 2026-12-13: and 876 pieces of what breaks, held until it does.
+        let pieces = (zone.placements.iter())
+            .filter(|p| matches!(p.meets, Meets::Piece { .. }))
+            .count();
+        assert_eq!((zone.placements.len() - pieces, pieces), (2314, 876));
         // 2026-11-16: less the trees' 20 shadow casters (75 over every LOD, 55,508
         // triangles), which shared the foliage's textures; 40 more with the lamps.
         let first: Vec<_> = scene.draws.iter().filter(|d| d.lod == 0).collect();
-        assert_eq!(first.len(), 800);
+        assert_eq!(first.len(), 1297); // 800 before the pieces, 2026-12-13
         // 238 textures at the first LODs; the far roads' baked colours add 37, and
         // the far trees' and bushes' colours and normal maps (2026-11-19) 46, and the
         // wood walls' colours, which their shader presets name (2026-11-19), 3; the
         // lamps and the rest the connections name, 8 (2026-12-05).
-        assert_eq!(scene.textures.len(), 332);
-        assert_eq!(scene.instances.len(), 2314);
-        assert_eq!(scene.triangles(), 4_613_136);
+        // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
+        assert_eq!(scene.textures.len(), 340);
+        assert_eq!(scene.instances.len(), 3190);
+        assert_eq!(scene.triangles(), 5_088_256);
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
         // vertices again as the first LODs' 1,356,354; 2026-12-05, with the lamps.
         let lods = scene.lods.iter().map(|l| usize::from(l.count));
-        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2151, 6490));
-        assert_eq!(scene.positions.len(), 2_097_777);
+        // 2026-12-13, with the pieces: (2151, 6490) and 2,097,777 before.
+        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2648, 7366));
+        assert_eq!(scene.positions.len(), 2_214_003);
     }
 
     /// The speedway's wood walls, from the store `NFSH_STORE` points at: their
@@ -3143,7 +3149,8 @@ mod tests {
         // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
         // and 23 meshes of cat's eyes alone are left out since 2026-12-05. What only
         // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
-        assert_eq!(count, [1064, 0, 0, 88, 130]);
+        // The pieces of what breaks (2026-12-13) add 534 opaque.
+        assert_eq!(count, [1598, 0, 0, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.
@@ -3151,7 +3158,7 @@ mod tests {
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
-        // the zone's connections name add 8 (2026-12-05).
-        assert_eq!(scene.textures.len(), 433);
+        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13).
+        assert_eq!(scene.textures.len(), 441);
     }
 }
