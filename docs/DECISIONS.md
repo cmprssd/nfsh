@@ -6061,3 +6061,46 @@ recording Heat's own data names for it (FORMATS "What breaking sounds like"; `le
   tree's recordings decoding); and the zone 495 lamp hit headless: its hit told, the street-light
   pole's recording read (8 variations), playing at 0.80 with a peak of 0.77. Not heard on a sound
   device (the devbox runs headless).
+
+## 2026-12-13: What is hit breaks into its pieces (decided by Claude, pending review)
+
+What a car knocks over (DECISIONS "What a car hits falls") is now drawn as the pieces Heat's
+data breaks it into, thrown by the hit and lying on the ground, instead of tipping over whole
+(FORMATS "What breaking leaves"; `level.rs`'s `Debris`, `shards.rs`, `props.rs`).
+
+- **Which pieces**: the broken health state's pieces blueprint (`…_dc`): its `DebrisClusterData`'s
+  composite mesh, each part drawn on its own. A lamp's broken state holds nothing else, so the
+  whole lamp becomes its head and its post. 169,827 of the city's 173,948 breaking placements
+  break so, by 766 pieces blueprints; the rest still tip over whole.
+- **Held, not loaded on the hit**: each zone holds 4 instances (`PIECES_HELD`) of each part of
+  each pieces blueprint it has, placed nowhere and drawn only once used, so a hit never waits on a
+  read. A fifth of the same kind in one zone takes the oldest's pieces. They are held at their
+  finest LOD only: they are seen near the car, for seconds.
+- **How they move is ours**: Heat's physics isn't read. Each part is a box of its
+  `PartBoundingBoxes`, starts with its data's `LinearVelocity` and `AngularVelocity`, and a part
+  that reaches down to the car's bumper (0.5 m) takes the car's velocity there times
+  `PushVelocityMul`, as a push on a rigid body, so a post is knocked out at its foot and turns
+  over. They fall, bounce (0.2) and slide (friction 0.6) on the ground by their corners, rock to a
+  stop, and go after `RuntimeClusterLifetime` (6 s for a lamp), as the data says. The random
+  parts (`PushVelocityRndMul`, `InitRotationRndMul`) aren't applied; pieces don't meet each
+  other, walls or cars.
+- **Gone after their lifetime, and the object with them**: nothing stands where it stood until
+  its zone has gone and come back, as before.
+- **Its effect isn't shown yet**: the broken state's `EffectReferenceObjectData` (a tree's
+  `fx_car_col_wood_l`) names an emitter graph (`fx/nfs18/car/collision/emitters/…`), a format
+  of its own; reading it is the next task, not guessed from its name here.
+- **What it costs**: zones take 6 to 20% more GPU memory (zone 495 162 MiB, was 154; 494 114,
+  was 101; 465 64, was 54), the pieces' meshes, held again in each zone that has them; the
+  lamp test's peak memory 2.33 GB, was 2.14. Sharing them across zones is a later task. The
+  fall's part of a frame took at most 0.28 and 0.39 ms in two runs, and 6.4 and 6.5 ms in two
+  others, each time its first draw after the hit (was 0.10 ms on main); timed step by step on
+  a rerun, giving the pieces their place and putting the lamp away took 0.08 and 0.11 ms on
+  that first touch of memory after the load. The driving tick took at most 0.33 ms. Not a
+  queued timing.
+- **Checked**: unit tests (a lamp's head and post thrown, come to lie on the ground and gone at
+  6 s; drawn where they stood before they move; no ground; what has pieces breaks into them,
+  what has none it can read falls whole; a scene holds each part placed nowhere, after what
+  stands); a GPU test (put away, its piece drawn where it stood looks as it did, one not held
+  passed over); the whole city's counts; and the zone 495 lamp hit at night headless: in
+  pieces, its post lying along the road with its head by it, its light out, and standing again
+  after a trip 3 km away. Not seen in a window.

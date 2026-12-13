@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.184.0] - 2026-12-13
+
+### Added
+
+- **What is hit breaks into its pieces:** a lamp, tree, sign or fence knocked over is drawn as
+  the pieces Heat's own data breaks it into, thrown by the hit, landing and lying on the
+  ground until they go after their lifetime (docs/DECISIONS.md, "What is hit breaks into its
+  pieces").
+
 ## [0.183.0] - 2026-12-13
 
 ### Added

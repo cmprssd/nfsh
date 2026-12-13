@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use frostbite::level::{Meets, Mesh, Transform, Zone};
+use frostbite::level::{Debris, Meets, Mesh, Transform, Zone};
 use frostbite::mesh::{Geometry, Meshes, StoredChunk, Switches};
 use frostbite::store::{Entries, Store};
 use frostbite::terrain::{Ground, GroundMap};
@@ -644,7 +644,11 @@ pub struct Scene {
     /// is a surface whatever its shader.
     pub driven: Vec<bool>,
     /// One per instance: what a car that meets it does; those past its end stop it.
+    /// A [`Meets::Piece`] is placed nowhere (all zeros) until something breaks.
     pub meets: Vec<Meets>,
+    /// What its breaking instances break into ([`Zone::debris`]; their `mesh` is the
+    /// zone's).
+    pub debris: Vec<Debris>,
     /// The zone each instance stands in, by any number the zones are told apart by;
     /// those past its end (the cars, placed last) are in none. Each zone is drawn from
     /// buffers of its own ([`part`]); empty, the scene is drawn whole.
@@ -897,11 +901,31 @@ pub fn drawn_meshes(zone: &Zone) -> Vec<usize> {
     (0..placed.len()).filter(|&m| placed[m]).collect()
 }
 
+/// Where a piece not drawn yet is placed: nowhere, its every vertex at the origin.
+pub const HIDDEN: Transform = Transform {
+    right: [0.0; 3],
+    up: [0.0; 3],
+    forward: [0.0; 3],
+    trans: [0.0; 3],
+};
+
+/// `model` at its finest LOD alone, at any distance, and still left out where it
+/// covers too little of the screen: a piece of something broken, seen near the car
+/// for a few seconds, held in every zone.
+fn finest(mut model: Model) -> Model {
+    if let Some(first) = model.sections.iter().map(|s| s.lod).min() {
+        model.sections.retain(|s| s.lod == first);
+    }
+    model.switches.distances = [f32::INFINITY; 6];
+    model
+}
+
 /// The draws for `zone`, its meshes from `load`. A mesh that fails to load, or has no
 /// triangles, is left out and listed.
 pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model>) -> Scene {
     let mut scene = Scene {
         lights: zone.lights.clone(),
+        debris: zone.debris.clone(),
         ..Scene::default()
     };
     let mut texture_index = HashMap::new();
@@ -925,19 +949,49 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
                 continue;
             }
         };
-        if !add_model(
-            &mut scene,
-            &mut texture_index,
-            &mesh.name,
-            model,
-            transforms,
-        ) {
+        let meets = |i: &u32| zone.placements[*i as usize].meets;
+        let part = |i: &u32| match meets(i) {
+            Meets::Piece { part, .. } => Some(part),
+            _ => None,
+        };
+        // Its pieces, each part a model of its own placed nowhere yet; then the rest.
+        let mut parts: Vec<u16> = placed[m].iter().filter_map(part).collect();
+        parts.dedup();
+        for &k in &parts {
+            let of: Vec<u32> = placed[m]
+                .iter()
+                .copied()
+                .filter(|i| part(i) == Some(k))
+                .collect();
+            let hidden = vec![&HIDDEN; of.len()];
+            let piece = finest(model.clone().take_parts(|p| p == k));
+            if add_model(&mut scene, &mut texture_index, &mesh.name, piece, &hidden) {
+                scene.meets.extend(of.iter().map(meets));
+                scene.placed.extend(of);
+            }
+        }
+        let whole: Vec<u32> = placed[m]
+            .iter()
+            .copied()
+            .filter(|i| part(i).is_none())
+            .collect();
+        let transforms: Vec<&Transform> = (whole.iter())
+            .map(|&i| &zone.placements[i as usize].transform)
+            .collect();
+        if whole.is_empty()
+            || !add_model(
+                &mut scene,
+                &mut texture_index,
+                &mesh.name,
+                model,
+                &transforms,
+            )
+        {
             continue;
         }
-        scene.placed.extend_from_slice(&placed[m]);
-        let meets = placed[m].iter().map(|&i| zone.placements[i as usize].meets);
-        scene.meets.extend(meets);
-        for t in transforms {
+        scene.meets.extend(whole.iter().map(meets));
+        scene.placed.extend(whole);
+        for t in &transforms {
             for k in 0..3 {
                 min[k] = min[k].min(t.trans[k]);
                 max[k] = max[k].max(t.trans[k]);
@@ -2391,6 +2445,55 @@ mod tests {
     }
 
     #[test]
+    fn pieces_are_held_by_part_placed_nowhere_after_what_stands() {
+        let two = Section {
+            geometry: Geometry {
+                positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [9.0; 3]],
+                indices: vec![0, 1, 2, 3, 1, 2],
+                parts: Some(vec![0, 0, 0, 1]),
+                ..Geometry::default()
+            },
+            ..Section::default()
+        };
+        let piece = |part: u16| Placement {
+            meets: Meets::Piece {
+                pieces: [5; 16],
+                part,
+            },
+            ..at(1, 7.0)
+        };
+        let zone = Zone {
+            meshes: vec![mesh("lamp"), mesh("lamp_dc_mesh")],
+            placements: vec![at(0, 7.0), piece(0), piece(0), piece(1), piece(1)],
+            ..Zone::default()
+        };
+        let scene = build(&zone, |m| {
+            Ok(Model::whole(vec![if m.name == "lamp" {
+                triangle()
+            } else {
+                two.clone()
+            }]))
+        });
+        assert_eq!(scene.instances.len(), 5);
+        assert_eq!(scene.placed, [0, 1, 2, 3, 4]);
+        assert_eq!(
+            scene.meets[1..],
+            zone.placements[1..]
+                .iter()
+                .map(|p| p.meets)
+                .collect::<Vec<_>>()
+        );
+        assert!(scene.instances[1..].iter().all(|i| *i == instance(&HIDDEN)));
+        // Each part a draw of its own: three indices, then three.
+        let counts: Vec<(u32, u32)> = (scene.draws.iter())
+            .map(|d| (d.index_count, d.instance_count))
+            .collect();
+        assert_eq!(counts, [(3, 1), (3, 2), (3, 2)]);
+        // Where they are held counts for nothing in where the scene's meshes are.
+        assert_eq!(scene.bounds, Some(([7.0, 0.0, 0.0], [7.0, 0.0, 0.0])));
+    }
+
+    #[test]
     fn the_ground_draws_in_its_vertex_colours_after_the_meshes() {
         let zone = Zone {
             meshes: vec![mesh("a")],
@@ -2922,23 +3025,29 @@ mod tests {
         // Counted on the owner's store, 2026-10-31; the textures again on 2026-11-01,
         // with the normal maps (109 of them). 2026-12-05: with what only the zone's
         // connections name (its lamps and more), 143 placements more.
-        assert_eq!(zone.placements.len(), 2314);
+        // 2026-12-13: and 876 pieces of what breaks, held until it does.
+        let pieces = (zone.placements.iter())
+            .filter(|p| matches!(p.meets, Meets::Piece { .. }))
+            .count();
+        assert_eq!((zone.placements.len() - pieces, pieces), (2314, 876));
         // 2026-11-16: less the trees' 20 shadow casters (75 over every LOD, 55,508
         // triangles), which shared the foliage's textures; 40 more with the lamps.
         let first: Vec<_> = scene.draws.iter().filter(|d| d.lod == 0).collect();
-        assert_eq!(first.len(), 800);
+        assert_eq!(first.len(), 1297); // 800 before the pieces, 2026-12-13
         // 238 textures at the first LODs; the far roads' baked colours add 37, and
         // the far trees' and bushes' colours and normal maps (2026-11-19) 46, and the
         // wood walls' colours, which their shader presets name (2026-11-19), 3; the
         // lamps and the rest the connections name, 8 (2026-12-05).
-        assert_eq!(scene.textures.len(), 332);
-        assert_eq!(scene.instances.len(), 2314);
-        assert_eq!(scene.triangles(), 4_613_136);
+        // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
+        assert_eq!(scene.textures.len(), 340);
+        assert_eq!(scene.instances.len(), 3190);
+        assert_eq!(scene.triangles(), 5_088_256);
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
         // vertices again as the first LODs' 1,356,354; 2026-12-05, with the lamps.
         let lods = scene.lods.iter().map(|l| usize::from(l.count));
-        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2151, 6490));
-        assert_eq!(scene.positions.len(), 2_097_777);
+        // 2026-12-13, with the pieces: (2151, 6490) and 2,097,777 before.
+        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2648, 7366));
+        assert_eq!(scene.positions.len(), 2_214_003);
     }
 
     /// The speedway's wood walls, from the store `NFSH_STORE` points at: their
@@ -3040,7 +3149,8 @@ mod tests {
         // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
         // and 23 meshes of cat's eyes alone are left out since 2026-12-05. What only
         // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
-        assert_eq!(count, [1064, 0, 0, 88, 130]);
+        // The pieces of what breaks (2026-12-13) add 534 opaque.
+        assert_eq!(count, [1598, 0, 0, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.
@@ -3048,7 +3158,7 @@ mod tests {
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
-        // the zone's connections name add 8 (2026-12-05).
-        assert_eq!(scene.textures.len(), 433);
+        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13).
+        assert_eq!(scene.textures.len(), 441);
     }
 }

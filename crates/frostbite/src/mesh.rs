@@ -1582,21 +1582,22 @@ mod tests {
             "{normals_agree} of {normals_of}"
         );
         // Counted on the whole install, 2026-10-31: each mesh once, every LOD; with
-        // what only the zones' connections name (the street lamps and more), 2026-12-05.
+        // what only the zones' connections name (the street lamps and more), 2026-12-05; with the pieces of what
+        // breaks (`Zone::debris`), 2026-12-13.
         let count: Vec<(&str, u64)> = count.into_iter().collect();
         assert_eq!(
             count,
             [
-                ("lods", 14_377),
-                ("meshes", 5_562),
-                ("sections", 53_995),
+                ("lods", 15_689),
+                ("meshes", 6_328),
+                ("sections", 57_281),
                 // 2026-11-16: no other shader's name has "shadow" in it; all are
                 // unnamed, with normals alone.
                 ("sections only casting a shadow", 255),
                 ("sections with normals alone", 1_650),
-                ("sections with uvs", 35_650),
-                ("triangles", 49_116_684),
-                ("vertices", 50_797_221),
+                ("sections with uvs", 37_692),
+                ("triangles", 50_579_851),
+                ("vertices", 52_194_755),
             ]
         );
     }

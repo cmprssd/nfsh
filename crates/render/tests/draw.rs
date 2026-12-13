@@ -826,6 +826,91 @@ fn what_breaks_falls_and_its_light_goes_out() {
     }
 }
 
+/// A lamp in a zone, hit, in pieces: put away, and its one piece, held where it stood but
+/// drawn nowhere, drawn where the lamp was looks as the lamp did.
+#[test]
+fn what_breaks_is_drawn_as_its_pieces() {
+    use frostbite::level::Meets;
+    let gpu = Gpu::new_headless().unwrap();
+    let (mut zone, square) = square_zone(&[6.0, 3.0]);
+    zone.meshes.push(zone.meshes[0].clone());
+    zone.meshes.push(frostbite::level::Mesh {
+        name: "lamp_dc_mesh".into(),
+        ..zone.meshes[0].clone()
+    });
+    zone.placements[1].mesh = 1;
+    zone.placements[1].meets = Meets::Breaks(Default::default());
+    let pieces = [3; 16];
+    zone.placements.push(frostbite::level::Placement {
+        mesh: 2,
+        meets: Meets::Piece { pieces, part: 0 },
+        ..zone.placements[1]
+    });
+    let section = Section {
+        geometry: Geometry {
+            colours: Some(vec![[255; 4]; 4]),
+            ..square
+        },
+        shading: Shading::Solid {
+            colour: [0.5, 0.5, 0.5],
+        },
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    let standing = zone.placements[1].transform;
+    let origin = standing.trans;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let mut drawn = |scene: &scene::Scene, act: &dyn Fn(&mut ZoneRenderer)| {
+        let mut r = ZoneRenderer::new(
+            &gpu,
+            scene,
+            Target::COLOR_FORMAT,
+            |_| unreachable!(),
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        act(&mut r);
+        let moves = r.take_moves();
+        target
+            .render_layered(
+                |cmd| r.upload_moves(cmd, &moves),
+                |cmd| r.record(cmd, &camera, extent, &LIGHT),
+                |cmd, inputs| r.post(cmd, &camera, extent, &LIGHT, inputs),
+            )
+            .unwrap()
+    };
+    let mut wall = scene.clone();
+    wall.draws.retain(|d| d.first_instance == 0);
+    let bare = drawn(&wall, &|_| {});
+    for zones in [vec![], vec![0, 1, 1]] {
+        scene.zones = zones;
+        let whole = drawn(&scene, &|_| {});
+        assert!(whole != bare, "the lamp isn't drawn");
+        let put_away = |r: &mut ZoneRenderer| r.fell(origin, &scene::HIDDEN);
+        assert!(
+            drawn(&scene, &put_away) == bare,
+            "its piece is drawn before it is placed"
+        );
+        let in_pieces = |r: &mut ZoneRenderer| {
+            assert_eq!(r.shards_held(origin, pieces), 1);
+            assert_eq!(r.shards_held([9.0; 3], pieces), 0);
+            r.fell(origin, &scene::HIDDEN);
+            r.place_shard(origin, pieces, 0, 0, &standing);
+            // One not held is passed over.
+            r.place_shard(origin, pieces, 0, 1, &standing);
+            r.place_shard(origin, pieces, 1, 0, &standing);
+        };
+        assert!(
+            drawn(&scene, &in_pieces) == whole,
+            "its piece isn't where it stood"
+        );
+    }
+}
+
 /// A car made after the scene was drawn, as a part of its own: drawn where its instance is
 /// moved by its part and index; the same index of the scene's own, which has none, or of a
 /// part not drawn, is passed over.

@@ -2,18 +2,22 @@
 //! fences: [`Meets::Breaks`]) tips over, away from the car, and a lamp's light goes out.
 //! Each zone's patch ([`crate::drive::Patch`]) holds the foot of each such [`Prop`]; what
 //! the player, the chasing cops and the rivals hit is in [`Fallen`] until its zone goes,
-//! and each hit is told ([`Fallen::take_struck`]) to be heard ([`crate::crash`]). The
-//! broken pieces Heat leaves instead aren't drawn. See DECISIONS "What a car hits falls"
-//! and "The crash heard".
+//! and each hit is told ([`Fallen::take_struck`]) to be heard ([`crate::crash`]). What
+//! Heat's data breaks into pieces ([`Debris`]) is drawn as them instead, thrown
+//! ([`crate::shards`]) and gone after their lifetime; the rest tips over whole. See
+//! DECISIONS "What a car hits falls", "The crash heard" and "What is hit breaks into its
+//! pieces".
 
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::FRAC_PI_2;
+use std::sync::Arc;
 
-use frostbite::level::{Crash, Meets, Transform};
+use frostbite::level::{Crash, Debris, Meets, Transform};
 use nfsh_render::scene::{self, Draw, Instance, Scene};
 use nfsh_render::zone::ZoneRenderer;
 
 use crate::drive::{Body, CLIMB, Car, SOLID_LOD, Surface, TICK, overlap, plan, solid};
+use crate::shards::Shatter;
 
 /// How much of a prop from its base up a car can hit, metres: a lamp's post, not its arm
 /// over the road; a trunk, not the crown.
@@ -43,6 +47,9 @@ pub struct Prop {
     tip: f32,
     /// What is heard as it breaks.
     crash: Crash,
+    /// Where it is placed, and what it breaks into, if that was read.
+    placed: Transform,
+    debris: Option<Arc<Debris>>,
 }
 
 impl Prop {
@@ -144,6 +151,9 @@ fn shape(scene: &Scene, draws: &[&Draw]) -> Option<Shape> {
 /// What breaks in `scene` among the instances `near` takes.
 pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
     // A mesh's sections share its placements.
+    let debris: HashMap<[u8; 16], Arc<Debris>> = (scene.debris.iter())
+        .map(|d| (d.pieces, Arc::new(d.clone())))
+        .collect();
     let mut runs: BTreeMap<u32, Vec<&Draw>> = BTreeMap::new();
     for d in &scene.draws {
         runs.entry(d.first_instance).or_default().push(d);
@@ -178,7 +188,11 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
         found.extend(
             breaking
                 .iter()
-                .filter_map(|&i| stand(&shape, scene.instances.get(i)?, crash(i)?)),
+                .filter_map(|&i| stand(&shape, scene.instances.get(i)?, crash(i)?))
+                .map(|mut p| {
+                    p.debris = p.crash.pieces.and_then(|g| debris.get(&g).cloned());
+                    p
+                }),
         );
     }
     found
@@ -211,6 +225,8 @@ fn stand(shape: &Shape, instance: &Instance, crash: Crash) -> Option<Prop> {
         top: height(shape.tip.min(shape.base + FOOT)),
         tip: height(shape.tip),
         crash,
+        placed: t,
+        debris: None,
     };
     let finite = (foot.iter().flatten().chain([&prop.base, &prop.tip])).all(|v| v.is_finite());
     let (lo, hi) = prop.square();
@@ -327,15 +343,60 @@ pub struct Struck {
 /// once is heard as this many.
 const MOST_STRUCK: usize = 8;
 
+/// What became of a prop that was hit.
+#[derive(Debug, Clone, PartialEq)]
+enum Down {
+    /// It tips over whole.
+    Falls(Fall),
+    /// It is in pieces: drawn as the `slot`th of those its zone holds once
+    /// [`Fallen::draw`] has given it one, or tipping over whole `instead` where its zone
+    /// holds none. `shown` once it was put away and its pieces drawn; `done` once its
+    /// pieces have gone, or were taken by another.
+    Shatters {
+        shatter: Shatter,
+        slot: Option<usize>,
+        instead: Fall,
+        shown: bool,
+        done: bool,
+    },
+}
+
+impl Down {
+    fn prop(&self) -> &Prop {
+        match self {
+            Down::Falls(f) | Down::Shatters { instead: f, .. } => &f.prop,
+        }
+    }
+
+    /// One [`TICK`] on `surface`; whether it moved.
+    fn tick(&mut self, surface: &Surface) -> bool {
+        match self {
+            Down::Falls(f) if !f.lies() => {
+                f.tick();
+                true
+            }
+            Down::Falls(_) => false,
+            Down::Shatters { done: true, .. } => false,
+            Down::Shatters { shatter, .. } => {
+                let moving = !shatter.still() || shatter.gone();
+                shatter.tick(surface);
+                moving
+            }
+        }
+    }
+}
+
 /// What has been hit, by its origin's bits.
 #[derive(Debug, Default)]
 pub struct Fallen {
-    down: HashMap<[u32; 3], Fall>,
+    down: HashMap<[u32; 3], Down>,
     /// Those that moved since they were last drawn; all of them with `all`.
     moved: Vec<[u32; 3]>,
     all: bool,
     /// The hits not yet taken to be heard.
     struck: Vec<Struck>,
+    /// The next of the pieces held for each pieces blueprint to draw, round them.
+    next: HashMap<[u8; 16], usize>,
 }
 
 fn key(prop: &Prop) -> [u32; 3] {
@@ -344,7 +405,7 @@ fn key(prop: &Prop) -> [u32; 3] {
 
 impl Fallen {
     /// One [`TICK`]: what `cars` (the player's first) run into on `surface` starts to
-    /// fall, and what is falling falls on.
+    /// fall, or breaks into its pieces, and what is falling falls on.
     pub fn tick<'a>(&mut self, surface: &Surface, cars: impl Iterator<Item = (&'a Car, &'a Body)>) {
         for (n, (car, body)) in cars.enumerate() {
             let (v, _) = car.motion();
@@ -355,7 +416,18 @@ impl Fallen {
             let reach = body.half[0].hypot(body.half[1]);
             for prop in surface.props_in(c.map(|c| c - reach), c.map(|c| c + reach)) {
                 if !self.down.contains_key(&key(prop)) && prop.met(car, body) {
-                    self.down.insert(key(prop), Fall::new(prop, v, surface));
+                    let fall = Fall::new(prop, v, surface);
+                    let down = match &prop.debris {
+                        Some(d) => Down::Shatters {
+                            shatter: Shatter::new(d, &prop.placed, prop.base, v),
+                            slot: None,
+                            instead: fall,
+                            shown: false,
+                            done: false,
+                        },
+                        None => Down::Falls(fall),
+                    };
+                    self.down.insert(key(prop), down);
                     if self.struck.len() < MOST_STRUCK {
                         self.struck.push(Struck {
                             crash: prop.crash,
@@ -367,9 +439,8 @@ impl Fallen {
                 }
             }
         }
-        for (key, fall) in self.down.iter_mut().filter(|(_, f)| !f.lies()) {
-            fall.tick();
-            if !self.moved.contains(key) {
+        for (key, down) in self.down.iter_mut() {
+            if down.tick(surface) && !self.moved.contains(key) {
                 self.moved.push(*key);
             }
         }
@@ -378,8 +449,8 @@ impl Fallen {
     /// Forgets what isn't on `surface` any more: its zone went, and stands whole when it
     /// comes back.
     pub fn keep(&mut self, surface: &Surface) {
-        self.down.retain(|key, fall| {
-            let (lo, hi) = fall.prop.square();
+        self.down.retain(|key, down| {
+            let (lo, hi) = down.prop().square();
             surface.props_in(lo, hi).any(|p| self::key(p) == *key)
         });
     }
@@ -388,14 +459,83 @@ impl Fallen {
     /// fell when a zone `came`, which brought them, or their lights, as they stood.
     pub fn draw(&mut self, zone: &mut ZoneRenderer, came: bool) {
         let moved = std::mem::take(&mut self.moved);
-        if came || std::mem::take(&mut self.all) {
-            for fall in self.down.values() {
-                zone.fell(fall.prop.origin, &fall.transform());
+        let all = came || std::mem::take(&mut self.all);
+        let keys: Vec<[u32; 3]> = if all {
+            self.down.keys().copied().collect()
+        } else {
+            moved
+        };
+        for key in keys {
+            self.slot(zone, key);
+            let Some(down) = self.down.get_mut(&key) else {
+                continue;
+            };
+            let origin = down.prop().origin;
+            match down {
+                Down::Falls(fall) => zone.fell(origin, &fall.transform()),
+                Down::Shatters {
+                    shatter,
+                    slot: Some(slot),
+                    shown,
+                    done,
+                    ..
+                } => {
+                    if all || !*shown {
+                        zone.fell(origin, &scene::HIDDEN);
+                        *shown = true;
+                    }
+                    if *done {
+                        continue;
+                    }
+                    let gone = shatter.gone();
+                    for (part, t) in (0u16..).zip(shatter.transforms()) {
+                        let t = if gone { scene::HIDDEN } else { t };
+                        zone.place_shard(origin, shatter.pieces, part, *slot, &t);
+                    }
+                    *done = gone;
+                }
+                Down::Shatters { slot: None, .. } => {}
             }
+        }
+    }
+
+    /// Gives what `key` holds, if it is in pieces with none yet, the next of those its
+    /// zone in `zone` holds, which the one drawn there before gives up; one whose zone
+    /// holds none tips over whole instead.
+    fn slot(&mut self, zone: &ZoneRenderer, key: [u32; 3]) {
+        let Some(Down::Shatters {
+            shatter,
+            slot: slot @ None,
+            instead,
+            ..
+        }) = self.down.get_mut(&key)
+        else {
+            return;
+        };
+        let pieces = shatter.pieces;
+        let held = zone.shards_held(instead.prop.origin, pieces);
+        if held == 0 {
+            let fall = instead.clone();
+            self.down.insert(key, Down::Falls(fall));
             return;
         }
-        for fall in moved.iter().filter_map(|k| self.down.get(k)) {
-            zone.fell(fall.prop.origin, &fall.transform());
+        let next = self.next.entry(pieces).or_default();
+        let taken = *next % held;
+        *slot = Some(taken);
+        *next = next.wrapping_add(1);
+        for (k, down) in self.down.iter_mut() {
+            if let Down::Shatters {
+                shatter,
+                slot: Some(s),
+                done,
+                ..
+            } = down
+                && *k != key
+                && shatter.pieces == pieces
+                && *s == taken
+            {
+                *done = true;
+            }
         }
     }
 
@@ -419,6 +559,15 @@ impl Fallen {
     #[cfg(test)]
     pub fn holds(&self, prop: &Prop) -> bool {
         self.down.contains_key(&key(prop))
+    }
+
+    /// Whether `prop` is drawn in pieces.
+    #[cfg(test)]
+    pub fn in_pieces(&self, prop: &Prop) -> bool {
+        matches!(
+            self.down.get(&key(prop)),
+            Some(Down::Shatters { slot: Some(_), .. })
+        )
     }
 }
 
@@ -452,7 +601,18 @@ mod tests {
 
     /// The ground, and on it what `list` draws, placed at `at` and meeting a car so.
     fn street(list: &[([[f32; 3]; 4], Shading)], at: [f32; 3], meets: Meets) -> Surface {
+        street_with(list, at, meets, Vec::new())
+    }
+
+    /// [`street`], with what its scene's breaking ones break into.
+    fn street_with(
+        list: &[([[f32; 3]; 4], Shading)],
+        at: [f32; 3],
+        meets: Meets,
+        debris: Vec<Debris>,
+    ) -> Surface {
         let mut scene = quads(&[ground()]);
+        scene.debris = debris;
         let prop = quads(list);
         let (vertices, indices) = (scene.positions.len() as i32, scene.indices.len() as u32);
         scene.positions.extend(prop.positions);
@@ -501,7 +661,9 @@ mod tests {
         for _ in 0..(3.0 / TICK) as usize {
             fallen.tick(&surface, std::iter::empty());
         }
-        let fall = fallen.down.values().next().unwrap();
+        let Some(Down::Falls(fall)) = fallen.down.values().next() else {
+            panic!("not falling whole");
+        };
         assert!(fall.lies());
         // Its top, 8 m up, is 8 m further on, a post's half from the ground.
         let top = fall.transform().apply([0.5, 8.0, 10.0]);
@@ -570,6 +732,7 @@ mod tests {
     fn a_hit_is_told_once_with_its_crash() {
         let crash = Crash {
             sound: Some([7; 16]),
+            pieces: None,
         };
         let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks(crash));
         assert_eq!(
@@ -584,6 +747,48 @@ mod tests {
         assert!((s.speed - 20.0).abs() < 0.5, "{}", s.speed);
         fallen.tick(&surface, std::iter::empty());
         assert!(fallen.take_struck().is_empty());
+    }
+
+    #[test]
+    fn what_has_pieces_breaks_into_them() {
+        let pieces = [4; 16];
+        let crash = Crash {
+            sound: None,
+            pieces: Some(pieces),
+        };
+        let debris = Debris {
+            pieces,
+            mesh: 0,
+            parts: vec![frostbite::level::DebrisPart {
+                bounds: [[-0.1, -0.5, -0.1], [0.1, 8.0, 0.1]],
+                velocity: [0.0; 3],
+                spin: [0.0; 3],
+            }],
+            push: [1.0; 3],
+            lifetime: 6.0,
+        };
+        let surface = street_with(
+            &lamp(),
+            [0.5, 0.0, 10.0],
+            Meets::Breaks(crash),
+            vec![debris],
+        );
+        let mut fallen = driven(&surface, 20.0);
+        let Some(Down::Shatters { shatter, slot, .. }) = fallen.down.values().next() else {
+            panic!("not in pieces");
+        };
+        // Its pieces are given their place when drawn, and are on their way.
+        assert_eq!((shatter.pieces, *slot), (pieces, None));
+        assert!(shatter.transforms().all(|t| t.trans[2] > 10.0));
+        assert_eq!(fallen.take_struck().len(), 1);
+        // What has none it can read falls whole.
+        let other = Crash {
+            pieces: Some([5; 16]),
+            ..crash
+        };
+        let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks(other));
+        let fallen = driven(&surface, 20.0);
+        assert!(matches!(fallen.down.values().next(), Some(Down::Falls(_))));
     }
 
     #[test]

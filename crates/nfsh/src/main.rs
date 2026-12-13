@@ -44,6 +44,7 @@ mod rotor;
 mod safehouse;
 mod setup;
 mod shake;
+mod shards;
 mod shots;
 mod sirens;
 mod sizes;

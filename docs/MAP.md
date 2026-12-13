@@ -76,7 +76,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
   their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into, the player, cops and rivals (`free`) included: `drive`, `meet`), held by `Driving::add_traffic`; the places near the player kept by `Rows`; sight is `drive.rs`'s `Surface::sees`.
 - `props.rs`: `view --drive`: what breaks (lamps, trees, benches, fences): each zone patch's `Prop`s (`of`: a mesh's foot)
-  and those the player, cops and rivals hit (`Fallen`: `tick`, `keep` until their zone goes, `draw` through `ZoneRenderer::fell`; each hit told, `Struck`, `take_struck`).
+  and those the player, cops and rivals hit (`Fallen`: `tick`, `keep` until their zone goes, `draw` through `ZoneRenderer::fell`, in pieces through `place_shard`, `Down`; each hit told, `Struck`, `take_struck`).
+- `shards.rs`: `view --drive`: what is hit breaks into (`Shatter`: each part of its `Debris` a box pushed where the car met it, falling, bouncing and sliding on the ground by its corners, gone after its lifetime).
 - `crash.rs`: `view --drive`: what breaks heard (`Recordings`: each zone's crash recordings read on a thread of their own as it comes, held by `Streaming::crashes`; `gain` by speed and distance; `Crashes`, played on the sound thread).
 - `fleet.rs`: the streets'' cars, parked and traffic, placed in the scene (`Fleet::add`): each model read once (`drive.rs`'s `Fitted`), its other cars sharing its meshes (`scene::place_again`) in their own paint.
 - `traffic/knocked.rs`: a traffic car hit off its lane (`Knocked`, `Vehicle::knock`): sliding to rest (`slide`), back to a lane (`way_back`, `drive_back`) or left standing.
@@ -134,7 +135,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
-  with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`), what breaking is heard as (`Crash`, `Level::crash`: `patch_wave`, `pieces_wave`); a
+  with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`), what breaking is heard as (`Crash`, `Level::crash`: `patch_wave`, `pieces_wave`), what it breaks into (`Debris`, `Level::add_debris`, `read_debris`; `PIECES_HELD` placements of each part, `Meets::Piece`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
   zone streamer (`Streamer`: `around`, the zones a route passes `along`).
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
@@ -224,9 +225,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/frame.rs`: `FrameLoop`, frames in flight, GPU timing, presenting; `Layers`, the scene's light and depth, and the two renderings (scene, then the pass after, sky and text).
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling, LOD and screen-area selection.
-- `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section;
+- `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section; a pieces mesh split by part, its instances placed nowhere (`build`, `HIDDEN`, `Scene::debris`);
   `place` adds one more model (the car), `place_again` draws one placed once more from the same vertices; `zones`, `part`, `lights_by_zone`, `only_used`: a scene split by zone (`Scene::zones`, set by `streaming.rs`'s `owners`); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; the helicopter's rotor blurs `Blend`, its slow-motion blades not drawn, `rotor_slow_motion_blur`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row and its flakes, `CAR_PAINT_FLAKES`; zone.wgsl `car_paint`, `flakes`).
-- `src/zone.rs`: draws a `Scene`, a `Part` a zone with its own buffers (`part`, `part_bytes`), what is in none (the cars) first in `parts` and drawn last; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`, or a part's, `move_in`); the pass after it (`post`);
+- `src/zone.rs`: draws a `Scene`, a `Part` a zone with its own buffers (`part`, `part_bytes`), what is in none (the cars) first in `parts` and drawn last; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`, or a part's, `move_in`); what breaks put away or tipped (`fell`) and its pieces drawn (`Shard`, `shards_held`, `place_shard`); the pass after it (`post`);
   zones that come and go: made on a thread (`ZoneMaker::make`), taken in a piece a frame (`advance`, `upload_moves`), dropped (`drop_zone`, `Trash`).
 - `src/pieces.rs`: a coming zone's upload cut into pieces of staging memory (`Pieces`, `Piece`, `PIECE`); `Fill`, what fills buffers and images, at the load or streamed.
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z

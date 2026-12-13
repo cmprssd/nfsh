@@ -22,6 +22,13 @@ use crate::{Location, Result, bail};
 /// How deep blueprints may nest inside each other before the walk gives up on a
 /// branch (real ones nest a few levels; this only stops a cycle the walk missed).
 const MAX_DEPTH: usize = 32;
+/// How many of each kind of thing broken a zone draws in pieces at once: the next
+/// takes the place of the oldest.
+pub const PIECES_HELD: usize = 4;
+/// The most parts a [`Debris`] is read with.
+const MAX_PIECES: usize = 64;
+/// How long pieces last where their data doesn't say, seconds: a lamp's.
+const DEBRIS_LIFETIME: f32 = 6.0;
 
 /// The bundles a sub-level link names are listed with this prefix.
 const PLATFORM: &str = "win32/";
@@ -120,6 +127,10 @@ pub enum Meets {
     Breaks(Crash),
     /// The car goes through it as it stands: only debris meets it, as hedges.
     Through,
+    /// One of what something breaks into ([`Debris`]): its part `part` of the pieces
+    /// blueprint `pieces`, drawn only once something has broken. Never in a zone's
+    /// placements: a scene's spare instances for them.
+    Piece { pieces: [u8; 16], part: u16 },
 }
 
 /// What is heard when a placed object breaks (FORMATS "What a car goes through").
@@ -129,14 +140,47 @@ pub struct Crash {
     /// state's sound names, or else its broken pieces' collision sound map. None where
     /// neither is read.
     pub sound: Option<[u8; 16]>,
+    /// The partition GUID of the blueprint of the pieces it breaks into (`…_dc`), whose
+    /// [`Debris`] the zone has. None where it names none.
+    pub pieces: Option<[u8; 16]>,
+}
+
+/// What something breaks into, from its pieces blueprint's `DebrisClusterData`
+/// (FORMATS "What breaking sounds like"): a composite mesh whose parts, already in
+/// place, are the whole object, each thrown on its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Debris {
+    /// The pieces blueprint's partition GUID ([`Crash::pieces`]).
+    pub pieces: [u8; 16],
+    /// Index into [`Zone::meshes`]: the `…_dc_mesh`, placed nowhere.
+    pub mesh: usize,
+    /// One per composite part, by its index.
+    pub parts: Vec<DebrisPart>,
+    /// How much of the velocity of what hit it each piece takes, along x, y and z.
+    pub push: [f32; 3],
+    /// How long the pieces last, seconds (`RuntimeClusterLifetime`).
+    pub lifetime: f32,
+}
+
+/// One part of [`Debris`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DebrisPart {
+    /// Its box in the mesh's space (`PartBoundingBoxes`).
+    pub bounds: [[f32; 3]; 2],
+    /// The velocity it starts with besides the push, m/s and rad/s, in the object's
+    /// space (`PartHierarchy`'s `LinearVelocity` and `AngularVelocity`).
+    pub velocity: [f32; 3],
+    pub spin: [f32; 3],
 }
 
 /// What one zone places.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Zone {
-    /// Every mesh placed, each once.
+    /// Every mesh placed, each once, and those [`Zone::debris`] names.
     pub meshes: Vec<Mesh>,
     pub placements: Vec<Placement>,
+    /// What its breaking placements break into, one per pieces blueprint.
+    pub debris: Vec<Debris>,
     /// Every light placed ([`crate::lights`]).
     pub lights: Vec<Light>,
     /// Objects the walk met but does not follow, by type name.
@@ -200,6 +244,19 @@ pub fn add_within(zone: &mut Zone, other: &Zone, lo: [f32; 2], hi: [f32; 2]) -> 
         let [x, _, z] = l.position;
         if lo[0] <= x && x <= hi[0] && lo[1] <= z && z <= hi[1] {
             zone.lights.push(*l);
+        }
+    }
+    // What the pieces taken are of.
+    for d in &other.debris {
+        let had = zone.debris.iter().any(|z| z.pieces == d.pieces);
+        let taken = (zone.placements.iter())
+            .any(|p| matches!(p.meets, Meets::Piece { pieces, .. } if pieces == d.pieces));
+        let mesh = other
+            .meshes
+            .get(d.mesh)
+            .and_then(|m| index.get(&m.partition));
+        if let (false, true, Some(&mesh)) = (had, taken, mesh) {
+            zone.debris.push(Debris { mesh, ..d.clone() });
         }
     }
     added
@@ -286,6 +343,8 @@ pub struct Level<'s> {
     meets: HashMap<[u8; 16], Meets>,
     /// The crash of a breaking blueprint, by its partition's name.
     crashes: HashMap<String, Crash>,
+    /// What a pieces blueprint breaks into, by its partition GUID, with its mesh.
+    debris: HashMap<[u8; 16], Option<(Mesh, Debris)>>,
     /// Blueprints being expanded, to stop a cycle.
     open: HashSet<([u8; 16], [u8; 16])>,
 }
@@ -509,6 +568,7 @@ impl<'s> Level<'s> {
             meshes: HashMap::new(),
             meets: HashMap::new(),
             crashes: HashMap::new(),
+            debris: HashMap::new(),
             open: HashSet::new(),
         })
     }
@@ -574,7 +634,138 @@ impl<'s> Level<'s> {
         let mut walk = Walk::default();
         self.blueprint(&p, root, Transform::IDENTITY, &mut walk, 0)?;
         self.connected(&p, root, &mut walk)?;
-        Ok(walk.into_zone())
+        let mut zone = walk.into_zone();
+        self.add_debris(&mut zone);
+        Ok(zone)
+    }
+
+    /// Adds to `zone` what its breaking placements break into, each pieces blueprint
+    /// once, with its mesh, and [`PIECES_HELD`] placements of each of its parts
+    /// ([`Meets::Piece`]) where the first that breaks into it stands, to be drawn when
+    /// one breaks. Those that don't read are left out (they fall whole).
+    fn add_debris(&mut self, zone: &mut Zone) {
+        let mut named: Vec<([u8; 16], Transform)> = Vec::new();
+        for p in &zone.placements {
+            if let Meets::Breaks(Crash {
+                pieces: Some(g), ..
+            }) = p.meets
+                && !named.iter().any(|(n, _)| *n == g)
+            {
+                named.push((g, p.transform));
+            }
+        }
+        for (guid, transform) in named {
+            let Some((mesh, debris)) = self.debris(&guid) else {
+                continue;
+            };
+            let at = match zone.meshes.iter().position(|m| *m == mesh) {
+                Some(at) => at,
+                None => {
+                    zone.meshes.push(mesh);
+                    zone.meshes.len() - 1
+                }
+            };
+            for part in 0..debris.parts.len() as u16 {
+                for _ in 0..PIECES_HELD {
+                    zone.placements.push(Placement {
+                        mesh: at,
+                        transform,
+                        meets: Meets::Piece { pieces: guid, part },
+                    });
+                }
+            }
+            zone.debris.push(Debris { mesh: at, ..debris });
+        }
+    }
+
+    /// What the pieces blueprint `guid` breaks into, and its mesh (its [`Debris::mesh`]
+    /// left 0); none where it has no `DebrisClusterData` that reads.
+    fn debris(&mut self, guid: &[u8; 16]) -> Option<(Mesh, Debris)> {
+        if let Some(known) = self.debris.get(guid) {
+            return known.clone();
+        }
+        let read = self.read_debris(guid);
+        self.debris.insert(*guid, read.clone());
+        read
+    }
+
+    fn read_debris(&mut self, guid: &[u8; 16]) -> Option<(Mesh, Debris)> {
+        let loaded = self.load(guid).ok()??;
+        let p = Partition::parse(&loaded.data).ok()?;
+        let o = (p.instances.iter().map(|i| p.object(i)))
+            .find(|o| p.type_name(o.type_index) == "DebrisClusterData")?;
+        let count = match field(&p, o, "CompositePartCount").ok()?? {
+            Value::Int(n) => usize::try_from(n).ok()?,
+            Value::UInt(n) => usize::try_from(n).ok()?,
+            _ => return None,
+        };
+        // A lamp's two, a fence's handful; more is not something that was read right.
+        if count == 0 || count > MAX_PIECES {
+            return None;
+        }
+        let boxes = elements(&p, o, "PartBoundingBoxes").ok()?;
+        let mut parts = Vec::with_capacity(count);
+        for b in boxes.iter().take(count) {
+            let Value::Struct(b) = *b else { return None };
+            let bounds = [
+                vec3(&p, field(&p, b, "min").ok()?).ok()?,
+                vec3(&p, field(&p, b, "max").ok()?).ok()?,
+            ];
+            parts.push(DebrisPart {
+                bounds,
+                velocity: [0.0; 3],
+                spin: [0.0; 3],
+            });
+        }
+        if parts.len() != count
+            || !parts
+                .iter()
+                .flat_map(|d| d.bounds)
+                .flatten()
+                .all(|v| v.is_finite())
+        {
+            return None;
+        }
+        // The hierarchy's leaves are the parts; its inner nodes hold the rest.
+        for e in elements(&p, o, "PartHierarchy").unwrap_or_default() {
+            let Value::Struct(e) = e else { continue };
+            let int = |name: &str| match field(&p, e, name).ok().flatten() {
+                Some(Value::Int(n)) => Some(n),
+                Some(Value::UInt(n)) => i64::try_from(n).ok(),
+                _ => None,
+            };
+            if int("NumberOfChildren") != Some(0) {
+                continue;
+            }
+            let Some(part) = int("PartIndex").and_then(|i| usize::try_from(i).ok()) else {
+                continue;
+            };
+            let read = |name: &str| vec3(&p, field(&p, e, name).ok()?).ok();
+            if let Some(d) = parts.get_mut(part) {
+                d.velocity = read("LinearVelocity").unwrap_or_default();
+                d.spin = read("AngularVelocity").unwrap_or_default();
+            }
+        }
+        let push = vec3(&p, field(&p, o, "PushVelocityMul").ok()?).unwrap_or([1.0; 3]);
+        let lifetime = float(&p, o, "RuntimeClusterLifetime").unwrap_or(DEBRIS_LIFETIME);
+        let r = class_ref(&p, o, "Mesh").ok()?;
+        let mesh = self.mesh(&p, r, &mut Walk::default()).ok()??;
+        let finite = (push.iter().chain(&[lifetime])).all(|v| v.is_finite())
+            && (parts.iter().flat_map(|d| d.velocity.iter().chain(&d.spin))).all(|v| v.is_finite());
+        finite.then_some((
+            mesh,
+            Debris {
+                pieces: *guid,
+                mesh: 0,
+                parts,
+                push,
+                lifetime: if lifetime > 0.0 {
+                    lifetime.min(60.0)
+                } else {
+                    DEBRIS_LIFETIME
+                },
+            },
+        ))
     }
 
     /// Places what only the sub world `root`'s connections name: objects of its
@@ -1151,7 +1342,10 @@ impl<'s> Level<'s> {
         }
         let sound = (sounds.iter().find_map(|c| self.patch_wave(c)))
             .or_else(|| pieces.iter().find_map(|d| self.pieces_wave(d)));
-        let crash = Crash { sound };
+        let crash = Crash {
+            sound,
+            pieces: pieces.first().copied(),
+        };
         self.crashes.insert(p.name.to_string(), crash);
         crash
     }
@@ -1826,18 +2020,45 @@ mod tests {
         // The breaking ones heard, and the recordings they play.
         let (mut heard, mut sounds) = (0, BTreeSet::new());
         let mut named = [BTreeSet::new(), BTreeSet::new()];
+        // Those that break into pieces read, the pieces held, and the pieces blueprints.
+        let (mut in_pieces, mut held, mut debris) = (0, 0, BTreeSet::new());
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
         for z in &zones {
             let zone = level.zone(&z.name).unwrap();
-            placements += zone.placements.len();
-            meshes += zone.meshes.len();
+            // The meshes placed standing, as before pieces were held.
+            let standing: BTreeSet<usize> = (zone.placements.iter())
+                .filter(|q| !matches!(q.meets, Meets::Piece { .. }))
+                .map(|q| q.mesh)
+                .collect();
+            meshes += standing.len();
             missing += zone.missing;
+            for d in &zone.debris {
+                debris.insert(d.pieces);
+                assert!(!d.parts.is_empty());
+                assert!(
+                    zone.meshes[d.mesh].name.contains("_dc"),
+                    "{}",
+                    zone.meshes[d.mesh].name
+                );
+            }
             for q in &zone.placements {
+                if matches!(q.meets, Meets::Piece { .. }) {
+                    held += 1;
+                    continue;
+                }
+                placements += 1;
+                if let Meets::Breaks(Crash {
+                    pieces: Some(g), ..
+                }) = q.meets
+                    && zone.debris.iter().any(|d| d.pieces == g)
+                {
+                    in_pieces += 1;
+                }
                 let soft = q.meets != Meets::Stops;
                 yielding += usize::from(soft);
                 breaking += usize::from(matches!(q.meets, Meets::Breaks(_)));
-                if let Meets::Breaks(Crash { sound: Some(s) }) = q.meets {
+                if let Meets::Breaks(Crash { sound: Some(s), .. }) = q.meets {
                     heard += 1;
                     sounds.insert(s);
                 }
@@ -1845,8 +2066,8 @@ mod tests {
                 let file = name.rsplit('/').next().unwrap_or(name);
                 named[usize::from(soft)].insert(file.to_owned());
             }
-            for m in &zone.meshes {
-                *kinds.entry(m.kind.clone()).or_default() += 1;
+            for &m in &standing {
+                *kinds.entry(zone.meshes[m].kind.clone()).or_default() += 1;
             }
             for (what, n) in zone.skipped {
                 *skipped.entry(what).or_default() += n;
@@ -1863,6 +2084,10 @@ mod tests {
             "{breaking} break, {heard} heard, {} recordings: {names:?}",
             sounds.len()
         );
+        eprintln!(
+            "{in_pieces} break into pieces, {} pieces blueprints, {held} pieces held",
+            debris.len()
+        );
         assert_eq!(all.iter().filter(|s| s.found).count(), 2034);
         assert!(all.iter().all(|s| s.found));
         assert_eq!(zones.len(), 232);
@@ -1877,6 +2102,9 @@ mod tests {
         assert_eq!((heard, sounds.len()), (118_590, 78));
         // The rest meet only debris.
         assert_eq!(breaking, 173_948);
+        // In pieces (2026-12-13): all but those whose pieces name no DebrisClusterData,
+        // each pieces blueprint's parts held PIECES_HELD times in each zone that has it.
+        assert_eq!((in_pieces, debris.len(), held), (169_827, 766, 131_160));
         let [solid, soft] = named;
         let breakable = solid.iter().filter(|n| n.contains("_brk_"));
         assert_eq!(
@@ -2110,13 +2338,18 @@ mod tests {
             missing += zone.missing;
         }
         assert_eq!(missing, 0);
-        // Counted on the whole install, 2026-11-01.
-        assert_eq!(placements, 11_836);
+        // Counted on the whole install, 2026-11-01; with the pieces of what breaks
+        // ([`Meets::Piece`]), 2026-12-13.
+        assert_eq!(placements, 11_920);
         let mut speedway = level.zone("levels/mainlevel/worldart_zs_495").unwrap();
-        assert_eq!(speedway.placements.len(), 2_314);
+        // 2,314 placed and 876 pieces ([`PIECES_HELD`] of each part), 2026-12-13.
+        let pieces = (speedway.placements.iter())
+            .filter(|p| matches!(p.meets, Meets::Piece { .. }))
+            .count();
+        assert_eq!((speedway.placements.len() - pieces, pieces), (2_314, 876));
         assert_eq!(
             level.add_drivable_surfaces(&mut speedway, 150.0).unwrap(),
-            341
+            413 // 341 before the pieces, 2026-12-13
         );
     }
 }
