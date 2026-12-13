@@ -2338,13 +2338,18 @@ mod tests {
             missing += zone.missing;
         }
         assert_eq!(missing, 0);
-        // Counted on the whole install, 2026-11-01.
-        assert_eq!(placements, 11_836);
+        // Counted on the whole install, 2026-11-01; with the pieces of what breaks
+        // ([`Meets::Piece`]), 2026-12-13.
+        assert_eq!(placements, 11_920);
         let mut speedway = level.zone("levels/mainlevel/worldart_zs_495").unwrap();
-        assert_eq!(speedway.placements.len(), 2_314);
+        // 2,314 placed and 876 pieces ([`PIECES_HELD`] of each part), 2026-12-13.
+        let pieces = (speedway.placements.iter())
+            .filter(|p| matches!(p.meets, Meets::Piece { .. }))
+            .count();
+        assert_eq!((speedway.placements.len() - pieces, pieces), (2_314, 876));
         assert_eq!(
             level.add_drivable_surfaces(&mut speedway, 150.0).unwrap(),
-            341
+            413 // 341 before the pieces, 2026-12-13
         );
     }
 }

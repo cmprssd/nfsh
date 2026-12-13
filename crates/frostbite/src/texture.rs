@@ -1259,16 +1259,17 @@ mod tests {
         eprintln!("{count:?}");
         eprintln!("{formats:?}");
         // Counted on the whole install, 2026-10-31: each texture once; with what only
-        // the zones' connections name (the street lamps and more), 2026-12-05.
+        // the zones' connections name (the street lamps and more), 2026-12-05; with the pieces of
+        // what breaks (`Zone::debris`), 2026-12-13.
         let count: Vec<(&str, u64)> = count.into_iter().collect();
         assert_eq!(
             count,
             [
-                ("bundle tails", 7_044),
-                ("bytes", 5_043_595_184),
-                ("materials", 15_008),
-                ("texture parameters", 37_667),
-                ("textures", 8_061),
+                ("bundle tails", 7_050),
+                ("bytes", 5_045_157_272),
+                ("materials", 16_126),
+                ("texture parameters", 40_829),
+                ("textures", 8_069),
             ]
         );
         let formats: Vec<(&str, u64)> = formats
@@ -1283,15 +1284,15 @@ mod tests {
             [
                 ("BC1A_SRGB", 13),
                 ("BC1A_UNORM", 1),
-                ("BC1_SRGB", 1_075),
-                ("BC1_UNORM", 1_264),
+                ("BC1_SRGB", 1_077),
+                ("BC1_UNORM", 1_267),
                 ("BC3_SRGB", 778),
-                ("BC3_UNORM", 643),
+                ("BC3_UNORM", 644),
                 ("BC4_UNORM", 728),
                 ("BC5_UNORM", 14),
                 ("BC6H_UF16", 590),
                 ("BC7_SRGB", 1_538),
-                ("BC7_UNORM", 1_417),
+                ("BC7_UNORM", 1_419),
             ]
         );
     }
