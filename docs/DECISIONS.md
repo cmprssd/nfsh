@@ -6104,3 +6104,40 @@ data breaks it into, thrown by the hit and lying on the ground, instead of tippi
   passed over); the whole city's counts; and the zone 495 lamp hit at night headless: in
   pieces, its post lying along the road with its head by it, its light out, and standing again
   after a trip 3 km away. Not seen in a window.
+
+## 2026-12-13: What breaks throws its debris (decided by Claude, pending review)
+
+What a car knocks over now throws its crash effect: the broken health state's
+`EffectReferenceObjectData` (a tree's `fx_car_col_wood_m`), read from its emitters' own graphs
+(FORMATS "What breaking throws"; `frostbite::emitter`, `particles.rs`'s `Pool::effect`), not
+guessed from its name. Heat itself isn't run; this follows its data.
+
+- **Read once, with the zone**: each zone reads the effects its breaking placements name, as it
+  reads their pieces, so a hit never waits on a read. A hit carries its effect, placed by its
+  `BlueprintTransform` in the object's space and turned as the object stands.
+- **What is followed**: each emitter's count (its `SpawnRate` over its `Lifetime`, at most
+  `MaxCount`, 64 at most of ours), `StartDelay`, `SpawnProbability`, the particles' life and its
+  random share, size, speed, direction (turned as the object stands), the share of the car's
+  velocity they take (`InheritSpeedAmount`), the sphere or box they start in, gravity, drag,
+  colour (`SpawnColorRandomData` times `UpdateColorData`), opacity and size over their life,
+  and the bounce off the ground (`Restitution`; below 0.7 m/s they lie, and slide to a stop,
+  0.8 kept a bounce, ours). They are the particle pool's (`POOL`), drawn as its other
+  particles are: soft quads of one colour.
+- **A cubic is scaled, then clamped**: `PolynomialData`'s order isn't written; clamped first,
+  the crash dust would grow tenfold, to 30 m. Spawn processors read their evaluator at 1
+  (`EfOne`).
+- **Textures aren't in the store**: the debris atlases (`tx_dbr_…`) and smoke textures the
+  emitters name have no res in the store (the import kept none). A solid particle (constant
+  opacity) is drawn at its colour times an 18% grey card (`SOLID_TEXTURE`), since Heat's debris
+  colours (up to 2.5) multiply dark atlases; drawn at its colour alone, a palm's burst was a
+  white blob. Dust and smoke keep their colour. Re-importing those textures is a later task.
+- **Left out**: emitters on the camera's lens (`CameraSpace`), meshes animated by their
+  vertices (the sparks, `UpdateVertexAnimData`), and the palms' `NeutrinoEmitterEntityData`
+  branches and leaves (another format). Mesh emitters (splinters) are drawn as quads of their
+  size. Rotation, texture frames, `UpdateClipScaleData` and `WorldWindData` aren't applied;
+  a car's lights don't light them.
+- **Checked**: unit tests of the cubic and of the pool (counts, delay, bounce, the way thrown,
+  the car's speed carried); the birch's effect read from the store; a GPU test that drives
+  into a palm in zone 495 at midday headless: its effect thrown at the hit, 51 particles at
+  most, its chips gone by 2.5 s (shots seen: a dark burst round the palm). Around zone 495,
+  9,795 of 92,445 breaking placements start one of 11 effects that read. Not seen in a window.

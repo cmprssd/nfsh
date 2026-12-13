@@ -335,6 +335,40 @@ the fast debris layer, a lamp's head 2.5 kg and post 10 kg. Of the city's 173,94
 placements, 169,827 break into pieces read so, by 766 pieces blueprints; the rest name pieces
 with no `DebrisClusterData` that reads, or none.
 
+**What breaking throws** (read 2026-12-13; `frostbite::emitter`). A broken health state's
+`EffectReferenceObjectData` names an `EffectBlueprint` (`fx/nfs18/car/collision/fx_car_col_wood_m`
+for a birch) placed by its `BlueprintTransform` in the object's space (1.5 m up the trunk,
+unturned). The blueprint's `Object` is an `EffectEntityData` (`CullDistance` 150,
+`MaxActiveInstanceCount` 8, as `QualityScalable…` structs of Low to Ultra) whose `Components`
+are `EmitterEntityData`s: each a `Transform`, `StartDelay`, `SpawnProbability` and an
+`Emitter`, a `ScalableEmitterDocument` partition whose `TemplateDataLow` to `…Ultra` name one
+`EmitterTemplateData` (all four the same in the crash effects). The template holds the
+emitter's `Lifetime` (how long it throws: 0.15 to 0.2 s for a crash), `MaxCount`,
+`EmittableType` (`_Quad`, or `_Mesh` with a `Mesh`), `CameraSpace`, `Emissive`, `DebugName`
+and its `RootProcessor`: a chain of processors linked by `NextProcessor`, each with an
+`EvaluatorInput` (`EfOne`, `EfNormTime` the share of its life, `EfNormSpeed`) and a `Pre`
+evaluator that scales its value. Spawn processors: `SpawnRateData` (`SpawnRate` a second,
+`DistributeOverTime`), `SpawnSizeData` (`Size`), `SpawnSpeedData` (`Speed`),
+`SpawnDirectionData` (its `Pre` a `RandomXYZEvaluatorData`, `MinX` to `MaxZ`;
+`InheritSpeedAmount`), `SpawnPositionData` (a `SphereEvaluatorData` `Radius` and `Scale`, or
+a `BoxEvaluatorData` `Dimensions`), `SpawnColorRandomData` (`Color0`, `Color1`, linear, up
+to 2.5), `SpawnRotation…`, `SpawnAnimation…`. Update processors: `UpdateAgeData`
+(`Lifetime` of each particle, `RandomLifetimeScale`), `GravityData` (`Gravity`, m/s² down;
+-1.2 lifts dust), `AirResistanceData` (`DragFactor`), `UpdateColorData` (`Color`),
+`UpdateTransparencyData` and `UpdateSizeData` (their curve), `UpdateCollisionData`
+(`CollisionType` `_Bounce`, `Restitution` 0.4, `RestSpeedThreshold` 0.7),
+`UpdateTextureCoordsData` (`BaseTexture`, an atlas such as `tx_dbr_woodsplinters_8x4_d`),
+`UpdateClipScaleData`, `WorldWindData`, `UpdateVertexAnimData`. Evaluators:
+`RandomEvaluatorData` (`Min`, `Max`), `PolynomialData` (`Coefficients` x·t³ + y·t² + z·t + w,
+`ScaleValueX`, `ScaleValue`, `MinClamp`, `MaxClamp`). The birch's effect throws two dust
+puffs (1 to 1.9 m, 3 s, rising, at most 0.17 opaque), ten wood chips and ten splinter meshes
+(10.9 m/s back along the effect's -z, falling at 18 m/s², 2 s); its sparks are a mesh animated
+by its vertices and its lens debris is `CameraSpace`. Around zone 495, 9,795 of 92,445
+breaking placements start one of 11 effects that read; palm trees' also name
+`NeutrinoEmitterEntityData` components (`fx/nfs20/prototype/emitters/neg_dst_mesh_…`, their
+branches and leaves), not read. The textures the emitters name aren't in the store: the import
+keeps no res for them.
+
 **Objects only the zone's connections name** (read 2026-12-05). The `LayerData`'s
 `Objects` list leaves some of the layer's objects out: in zone 494, 44 listed of 110
 `ObjectReferenceObjectData`, the street lamps among those left out. The zone's

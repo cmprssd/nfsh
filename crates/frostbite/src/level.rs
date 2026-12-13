@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::ebx::{Object, Partition, Ref, Value};
+use crate::emitter::Effect;
 use crate::lights::{Interface, Light};
 use crate::store::{EbxRef, Entries, Store};
 use crate::{Location, Result, bail};
@@ -133,7 +134,7 @@ pub enum Meets {
     Piece { pieces: [u8; 16], part: u16 },
 }
 
-/// What is heard when a placed object breaks (FORMATS "What a car goes through").
+/// What is heard and seen when a placed object breaks (FORMATS "What a car goes through").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Crash {
     /// The partition GUID of the wave asset its crash plays: the one its broken health
@@ -143,6 +144,18 @@ pub struct Crash {
     /// The partition GUID of the blueprint of the pieces it breaks into (`…_dc`), whose
     /// [`Debris`] the zone has. None where it names none.
     pub pieces: Option<[u8; 16]>,
+    /// The partition GUID of the effect it starts as it breaks (a tree's
+    /// `fx_car_col_wood_m`), whose [`Effect`] the zone has, and where in the object's space,
+    /// in centimetres (so a crash stays hashable). None where it names none.
+    pub effect: Option<[u8; 16]>,
+    pub effect_at: [i16; 3],
+}
+
+impl Crash {
+    /// Where its effect starts in the object's space, metres.
+    pub fn effect_offset(&self) -> [f32; 3] {
+        self.effect_at.map(|c| f32::from(c) / 100.0)
+    }
 }
 
 /// What something breaks into, from its pieces blueprint's `DebrisClusterData`
@@ -181,6 +194,8 @@ pub struct Zone {
     pub placements: Vec<Placement>,
     /// What its breaking placements break into, one per pieces blueprint.
     pub debris: Vec<Debris>,
+    /// The effects its breaking placements start ([`Crash::effect`]), each once.
+    pub effects: Vec<Effect>,
     /// Every light placed ([`crate::lights`]).
     pub lights: Vec<Light>,
     /// Objects the walk met but does not follow, by type name.
@@ -345,6 +360,8 @@ pub struct Level<'s> {
     crashes: HashMap<String, Crash>,
     /// What a pieces blueprint breaks into, by its partition GUID, with its mesh.
     debris: HashMap<[u8; 16], Option<(Mesh, Debris)>>,
+    /// An effect, by its partition GUID.
+    effects: HashMap<[u8; 16], Option<Effect>>,
     /// Blueprints being expanded, to stop a cycle.
     open: HashSet<([u8; 16], [u8; 16])>,
 }
@@ -569,6 +586,7 @@ impl<'s> Level<'s> {
             meets: HashMap::new(),
             crashes: HashMap::new(),
             debris: HashMap::new(),
+            effects: HashMap::new(),
             open: HashSet::new(),
         })
     }
@@ -636,6 +654,7 @@ impl<'s> Level<'s> {
         self.connected(&p, root, &mut walk)?;
         let mut zone = walk.into_zone();
         self.add_debris(&mut zone);
+        self.add_effects(&mut zone);
         Ok(zone)
     }
 
@@ -676,6 +695,35 @@ impl<'s> Level<'s> {
             }
             zone.debris.push(Debris { mesh: at, ..debris });
         }
+    }
+
+    /// Adds to `zone` the effects its breaking placements start, each once; those that
+    /// don't read are left out.
+    fn add_effects(&mut self, zone: &mut Zone) {
+        for p in &zone.placements {
+            let Meets::Breaks(Crash {
+                effect: Some(g), ..
+            }) = p.meets
+            else {
+                continue;
+            };
+            if zone.effects.iter().any(|e| e.guid == g) {
+                continue;
+            }
+            if let Some(e) = self.effect(&g) {
+                zone.effects.push(e);
+            }
+        }
+    }
+
+    /// The effect `guid`, read once.
+    pub fn effect(&mut self, guid: &[u8; 16]) -> Option<Effect> {
+        if let Some(known) = self.effects.get(guid) {
+            return known.clone();
+        }
+        let read = crate::emitter::read(guid, &mut |g| self.load(g).ok().flatten().map(|l| l.data));
+        self.effects.insert(*guid, read.clone());
+        read
     }
 
     /// What the pieces blueprint `guid` breaks into, and its mesh (its [`Debris::mesh`]
@@ -1320,7 +1368,7 @@ impl<'s> Level<'s> {
             Ok(Ref::Import(i)) => p.imports.get(i).map(|i| i.partition),
             _ => None,
         };
-        let (mut sounds, mut pieces) = (Vec::new(), Vec::new());
+        let (mut sounds, mut pieces, mut effects) = (Vec::new(), Vec::new(), Vec::new());
         for index in 0..p.instances.len() {
             let Ok(part) = instance_object(p, index) else {
                 continue;
@@ -1335,6 +1383,11 @@ impl<'s> Level<'s> {
                     match p.type_name(o.type_index).as_str() {
                         "SoundEffectEntityData" => sounds.extend(import(o, "Sound")),
                         "ObjectReferenceObjectData" => pieces.extend(import(o, "Blueprint")),
+                        "EffectReferenceObjectData" => {
+                            let at = transform(p, field(p, o, "BlueprintTransform").ok().flatten())
+                                .map_or([0.0; 3], |t| t.trans);
+                            effects.extend(import(o, "Blueprint").map(|g| (g, at)));
+                        }
                         _ => {}
                     }
                 }
@@ -1342,9 +1395,15 @@ impl<'s> Level<'s> {
         }
         let sound = (sounds.iter().find_map(|c| self.patch_wave(c)))
             .or_else(|| pieces.iter().find_map(|d| self.pieces_wave(d)));
+        let (effect, at) = effects.first().copied().unzip();
+        let cm = |v: f32| (v * 100.0).round().clamp(-30_000.0, 30_000.0) as i16;
         let crash = Crash {
             sound,
             pieces: pieces.first().copied(),
+            effect,
+            effect_at: at
+                .filter(|a| a.iter().all(|v| v.is_finite()))
+                .map_or([0; 3], |a| a.map(cm)),
         };
         self.crashes.insert(p.name.to_string(), crash);
         crash
@@ -2400,5 +2459,68 @@ mod light_store_tests {
             assert!(post, "{l:?}");
         }
         assert!(zone.lights.len() >= 100, "{}", zone.lights.len());
+    }
+}
+
+#[cfg(test)]
+mod effect_store_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn guid(hex: &str) -> [u8; 16] {
+        let mut g = [0; 16];
+        for (k, b) in g.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap();
+        }
+        g
+    }
+
+    /// The effect a birch's broken state starts (`fx/nfs18/car/collision/fx_car_col_wood_m`,
+    /// read 2026-12-13): its emitters as their graphs say.
+    #[test]
+    fn a_trees_crash_effect_reads_from_its_emitter_graphs() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(Path::new(&dir)).unwrap();
+        let mut level = Level::new(&store, "Win32/levels/mainlevel/mainlevel").unwrap();
+        let effect = level
+            .effect(&guid("6cc10c665a047148b809fcdcce4f4dad"))
+            .unwrap();
+        let names: Vec<&str> = effect.emitters.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "em_CAR_Col_SmokePuff_M",
+                "em_CAR_Col_WoodDebris_M",
+                "EM_CAR_Col_WoodSplinter_MeshP_M"
+            ]
+        );
+        assert_eq!(effect.left_out.len(), 2, "{:?}", effect.left_out);
+        let [smoke, debris, splinters] = &effect.emitters[..] else {
+            unreachable!()
+        };
+        // Two puffs of dust, 1 to 1.9 m across, that rise slowly (gravity -1.2) and are
+        // held back by the air, living 3 s; half-clear at most.
+        assert_eq!(
+            (smoke.count, smoke.life, smoke.gravity, smoke.drag),
+            (2, 3.0, -1.2, 2.0)
+        );
+        assert_eq!(smoke.size, [0.999, 1.875]);
+        assert_eq!(smoke.spread, [0.33; 3]);
+        assert!(smoke.opacity.at(0.33, 0.0) < 0.2 && !smoke.mesh);
+        // Ten chips of wood and ten splinters, thrown at 10.9 m/s back along -z, falling
+        // at 18 m/s², bouncing (0.4) and gone in 2 s.
+        for e in [debris, splinters] {
+            assert_eq!(
+                (e.count, e.life, e.gravity, e.bounce),
+                (10, 2.0, 18.0, Some(0.4))
+            );
+            assert!((e.speed[0] - 10.94).abs() < 0.01, "{:?}", e.speed);
+            assert!(e.direction[2][1] < 0.0);
+        }
+        assert_eq!(debris.colour[1], [0.465, 0.331, 0.249]);
+        assert!(splinters.mesh);
     }
 }

@@ -44,7 +44,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `safehouse.rs`: `view --drive`: the safehouse a free drive is at (`Driving::safehouse`), gone into (`enter_safehouse`: banks, opens `Driving::garage`, all held) and left (`leave_safehouse`, the career's car asked for by `drive_career_car`: the car picked asked of `Streaming::car`, held till it comes, `drive.rs`'s `Swap`, `car_came`, `swap_to`); its keys `view.rs`'s `safehouse_pick`, its places in `Events`.
 - `menu.rs`: the main and pause menus over a drive (`Menu`, `Choice`; `Driving::menu`, `pause`, `choose`, a new career); keys `view.rs`'s `menu_pick`, `--menu`; `nfsh` alone plays (`main.rs`'s `play_store`, `setup.rs`'s `PLAY`).
 - `map.rs`: the minimap and the full map from Heat's roads (`Roadmap`: lines in plan by grid cell, `near`, `snap`, fewer for the full map, `straighten`; `View`, `plan`; `Map`: open, cursor `steer`, waypoint `act`, `pick`; its route along the roads `Roadmap::route`, kept by `Map::follow`, `to_go`; `Driving::places`, `map_overlay`, `map_act`); keys in `view.rs`, gamepad `Pads::map`; drawn as the text pass's `Shape`s.
-- `particles.rs`: the driven car's particles and the rain (`World`: the weather run, `tick`, `draw`; `Pool`, a fixed pool: tyre `smoke` by `effects.rs`'s `Skid::by_tyre`, blow `sparks` and wall `scrape` at `drive.rs`'s `Blows::at`, wet `spray`; `rain`, stateless streaks round the camera; `brightness`), drawn by `view.rs`'s `Drawn::upload_particles`; `--weather`, `--smoke`.
+- `particles.rs`: the driven car's particles and the rain (`World`: the weather run, `tick`, `draw`; `Pool`, a fixed pool: tyre `smoke` by `effects.rs`'s `Skid::by_tyre`, blow `sparks` and wall `scrape` at `drive.rs`'s `Blows::at`, wet `spray`; `rain`, stateless streaks round the camera; `brightness`), drawn by `view.rs`'s `Drawn::upload_particles`; what breaks throws (`Pool::effect`, `World::throw`, from `props.rs`'s `Struck`); `--weather`, `--smoke`.
 - `exhaust_fx.rs`: the exhaust customisation's filters (`ExhaustFx`: the tone's peaks, the
   timbre's noise shelf and gain, the resonance's comb; cookbook `Biquad`s).
 - `shots.rs`: the engine's one-shots played (`Player`): the limiter's cuts (click, pops), a
@@ -115,6 +115,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `oodle.rs`: Oodle decompression through the install's own oo2core DLL (Windows only).
 - `install.rs`: an installed game, `Data/` with `Patch/` over it.
 - `ebx.rs`: ebx partitions, types, instances, fields, arrays, references, boxed values (`Partition::boxed`).
+- `emitter.rs`: an effect's emitters from their graphs (`read`, `Effect`, `Emitter`, `Curve`): what a breaking prop throws; read per zone by `level.rs`'s `Level::effect` (`Zone::effects`, `Crash::effect`).
 - `mesh.rs`: RigidMesh/CompositeMesh assets, MeshSetResource, LOD chunks; tangent frames (four bytes, cars' eight: `Frame`); a composite mesh's parts (`PART_INDEX`, `Geometry::of_parts`).
 - `texture.rs`: texture res header, block-compressed mips and layers, material references,
   shader presets.

@@ -177,6 +177,8 @@ mod tests {
             at,
             speed,
             player,
+            effect: None,
+            v: [0.0; 2],
         }
     }
 

@@ -1,16 +1,20 @@
 //! The driven car's particles and the rain: tyre smoke from its slip, sparks from its
 //! blows, spray off its tyres on a wet road, as a fixed [`Pool`] that never allocates
 //! after it is made; and the rain around the camera, a fixed set of streaks placed by
-//! their index and the time, with no state at all ([`rain`]). Both are written as
-//! [`Particle`] instances for the renderer's one instanced draw
+//! their index and the time, with no state at all ([`rain`]). What breaks throws its
+//! effect's particles into the same pool, as its emitters' graphs say ([`Pool::effect`]).
+//! Both are written as [`Particle`] instances for the renderer's one instanced draw
 //! (`nfsh_render::particles`).
 
 use nfsh_render::particles::Particle;
 
+use frostbite::emitter::{Curve, Effect};
+use frostbite::level::Transform;
 use frostbite::weather::Weather;
 
 use crate::drive::{Blows, Car, Driving};
 use crate::effects::Skid;
+use crate::props::Struck;
 
 /// The most particles alive at once: a new one past this replaces the oldest
 /// (decided by Claude, pending review: what the HD 630 draws at full screen within a
@@ -24,7 +28,7 @@ const SPARK: [f32; 4] = [1.0, 0.75, 0.4, 0.0];
 const GRAVITY: f32 = 9.81;
 
 /// What a particle is: how it moves and how it looks as it ages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     /// Rises a little, slows, grows and fades: a tyre's smoke.
     Smoke,
@@ -32,7 +36,35 @@ pub enum Kind {
     Spark,
     /// Thrown up off a wet road, falls, fades: a tyre's spray.
     Spray,
+    /// Thrown by an effect's emitter, moving and fading as its graph says.
+    Thrown(Thrown),
 }
+
+/// How a particle an emitter threw moves and looks ([`frostbite::emitter::Emitter`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thrown {
+    gravity: f32,
+    drag: f32,
+    /// What it keeps of its speed as it bounces on the ground at `floor` (m up), if it
+    /// does; else it falls through.
+    bounce: Option<f32>,
+    floor: f32,
+    /// Its opacity, and its size against its size at birth, over its life.
+    opacity: Curve,
+    grow: Curve,
+    /// It glows: added to what is behind.
+    glows: bool,
+}
+
+/// What a solid particle's colour is multiplied by for its texture, which the store
+/// doesn't hold (decided by Claude, pending review: an 18% grey card; Heat's crash debris
+/// colours, up to 2.5, multiply dark debris atlases). Soft ones, whose opacity changes over
+/// their life (dust and smoke), keep their own colour.
+const SOLID_TEXTURE: f32 = 0.18;
+
+/// Below this, m/s, a bounce stops it on the ground (`RestSpeedThreshold` of Heat's crash
+/// debris).
+const REST: f32 = 0.7;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Live {
@@ -120,9 +152,15 @@ impl Pool {
         let mut k = 0;
         while k < self.live.len() {
             let p = &mut self.live[k];
+            // One whose emitter starts later waits, unseen.
+            let waiting = p.age < 0.0;
             p.age += dt;
             if p.age >= p.life {
                 self.live.swap_remove(k);
+                continue;
+            }
+            k += 1;
+            if waiting {
                 continue;
             }
             let (drag, fall) = match p.kind {
@@ -130,13 +168,29 @@ impl Pool {
                 Kind::Smoke => (2.5, -0.6),
                 Kind::Spark => (0.6, GRAVITY),
                 Kind::Spray => (1.8, GRAVITY * 0.5),
+                Kind::Thrown(t) => (t.drag, t.gravity),
             };
             let keep = (-drag * dt).exp();
             p.v = [p.v[0] * keep, p.v[1] * keep - fall * dt, p.v[2] * keep];
             for (a, v) in p.at.iter_mut().zip(p.v) {
                 *a += v * dt;
             }
-            k += 1;
+            if let Kind::Thrown(Thrown {
+                bounce: Some(b),
+                floor,
+                ..
+            }) = p.kind
+                && p.at[1] < floor
+            {
+                p.at[1] = floor;
+                p.v[1] = if -p.v[1] * b < REST { 0.0 } else { -p.v[1] * b };
+                // It slides to a stop on the ground (decided by Claude, pending review:
+                // Heat's friction for them isn't read).
+                if p.v[1] == 0.0 {
+                    p.v[0] *= 0.8;
+                    p.v[2] *= 0.8;
+                }
+            }
         }
     }
 
@@ -277,6 +331,70 @@ impl Pool {
         }
     }
 
+    /// The particles of `effect` started at `place` (its emitters' offsets and ways
+    /// turned as it stands) by a car going `v` (m/s on the level), bouncing on the
+    /// ground at `floor` m up, lit by `light`: each emitter's count, alike but for their
+    /// random numbers.
+    pub fn effect(
+        &mut self,
+        effect: &Effect,
+        place: &Transform,
+        floor: f32,
+        v: [f32; 2],
+        light: f32,
+    ) {
+        let light = light.clamp(0.05, 1.0);
+        for e in &effect.emitters {
+            if self.random() >= e.probability {
+                continue;
+            }
+            let thrown = Thrown {
+                gravity: e.gravity,
+                drag: e.drag,
+                bounce: e.bounce,
+                floor,
+                opacity: e.opacity,
+                grow: e.grow,
+                glows: e.emissive,
+            };
+            let texture = match e.opacity {
+                Curve::Const(_) if !e.emissive => SOLID_TEXTURE,
+                _ => 1.0,
+            };
+            for _ in 0..e.count {
+                let mut between = |r: [f32; 2]| r[0] + (r[1] - r[0]) * self.random();
+                let way = e.direction.map(&mut between);
+                let speed = between(e.speed);
+                let size = between(e.size);
+                let len = way.iter().map(|w| w * w).sum::<f32>().sqrt();
+                let way = if len > 1e-4 {
+                    way.map(|w| w / len)
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                let life = e.life * (1.0 - e.life_random * self.random());
+                let start = [0, 1, 2].map(|k| e.offset[k] + e.spread[k] * self.spread());
+                let out = place.rotate(way.map(|w| w * speed));
+                let shade = self.random();
+                let colour = [0, 1, 2].map(|k| {
+                    let [a, b] = [e.colour[0][k], e.colour[1][k]];
+                    let lit = if e.emissive { 1.0 } else { light };
+                    ((a + (b - a) * shade) * texture * lit).clamp(0.0, 1.0)
+                });
+                self.add(Live {
+                    kind: Kind::Thrown(thrown),
+                    at: place.apply(start),
+                    v: [out[0] + e.inherit * v[0], out[1], out[2] + e.inherit * v[1]],
+                    age: -e.delay,
+                    life,
+                    // Heat's sizes are across; ours half across.
+                    size: [size / 2.0; 2],
+                    colour: [colour[0], colour[1], colour[2], 1.0],
+                });
+            }
+        }
+    }
+
     /// The whole particles owed to emitter `e` after `more`, the fraction kept.
     fn owe(&mut self, e: usize, more: f32) -> usize {
         let owed = self.owed[e] + if more.is_finite() { more.max(0.0) } else { 0.0 };
@@ -290,8 +408,11 @@ impl Pool {
     pub fn draw(&self, out: &mut Vec<Particle>) {
         out.clear();
         for p in &self.live {
+            if p.age < 0.0 {
+                continue;
+            }
             let t = (p.age / p.life).clamp(0.0, 1.0);
-            let size = p.size[0] + (p.size[1] - p.size[0]) * t;
+            let mut size = p.size[0] + (p.size[1] - p.size[0]) * t;
             let [r, g, b, a] = p.colour;
             let (colour, stretch) = match p.kind {
                 // Fades in fast, out slowly.
@@ -307,6 +428,12 @@ impl Pool {
                         [r * glow, g * glow * glow, b * glow * glow * glow, 0.0],
                         [p.v[0] * s, p.v[1] * s, p.v[2] * s],
                     )
+                }
+                Kind::Thrown(k) => {
+                    size *= k.grow.at(t, 0.5).max(0.0);
+                    let a = k.opacity.at(t, 0.5).clamp(0.0, 1.0);
+                    let alpha = if k.glows { 0.0 } else { a };
+                    ([r * a, g * a, b * a, alpha], [0.0; 3])
                 }
             };
             out.push(Particle {
@@ -418,6 +545,15 @@ impl World {
             drawn: Vec::with_capacity(POOL + RAIN),
             seconds: 0.0,
             smoke: false,
+        }
+    }
+
+    /// The effects of the props `struck` (those whose effect was read), lit by `light`.
+    pub fn throw(&mut self, struck: &[Struck], light: f32) {
+        for s in struck {
+            if let Some((effect, place)) = &s.effect {
+                self.pool.effect(effect, place, s.at[1], s.v, light);
+            }
         }
     }
 
@@ -604,6 +740,99 @@ mod tests {
         assert_eq!(pool.live.len(), 0);
         pool.spray(&moving(30.0), [[0.0; 3]; 4], 0.5, wet);
         assert_eq!(pool.live.len(), 50);
+    }
+
+    /// Wood chips as a tree's crash effect throws them (`em_CAR_Col_WoodDebris_M`),
+    /// thrown along -z, and a puff of dust that starts later.
+    fn crash_effect() -> Effect {
+        let chips = frostbite::emitter::Emitter {
+            name: "chips".into(),
+            count: 10,
+            delay: 0.0,
+            probability: 1.0,
+            offset: [0.0; 3],
+            life: 2.0,
+            life_random: 0.22,
+            size: [0.03, 0.15],
+            speed: [10.9; 2],
+            direction: [[-1.0, 1.0], [-0.2, 0.2], [-1.0, -0.333]],
+            inherit: 1.1,
+            spread: [0.3, 0.3, 0.6],
+            gravity: 18.0,
+            drag: 0.5,
+            colour: [[1.0; 3], [0.465, 0.331, 0.249]],
+            opacity: Curve::Const(1.0),
+            grow: Curve::Const(1.0),
+            bounce: Some(0.4),
+            mesh: false,
+            emissive: false,
+        };
+        let dust = frostbite::emitter::Emitter {
+            name: "dust".into(),
+            count: 2,
+            delay: 0.5,
+            gravity: -1.2,
+            drag: 2.0,
+            speed: [1.0; 2],
+            direction: [[0.0; 2], [1.0; 2], [0.0; 2]],
+            inherit: 0.8,
+            bounce: None,
+            opacity: Curve::Const(0.4),
+            ..chips.clone()
+        };
+        Effect {
+            guid: [1; 16],
+            emitters: vec![chips, dust],
+            left_out: Vec::new(),
+            unread: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_effect_throws_its_emitters_counts_which_bounce_and_go() {
+        let mut pool = Pool::new();
+        // 1.5 m up a tree standing on ground 2 m up, turned half round: its -z is +z.
+        let place = Transform {
+            right: [-1.0, 0.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            trans: [10.0, 3.5, 20.0],
+            ..Transform::IDENTITY
+        };
+        pool.effect(&crash_effect(), &place, 2.0, [0.0; 2], 1.0);
+        assert_eq!(pool.live.len(), 12);
+        let mut out = Vec::new();
+        pool.draw(&mut out);
+        // The dust waits for its emitter's start, unseen.
+        assert_eq!(out.len(), 10);
+        // The chips go the way the tree's -z faces, opaque, sized as thrown.
+        pool.tick(0.05);
+        pool.draw(&mut out);
+        assert!(out.iter().all(|p| p.colour[3] == 1.0));
+        let chips = pool.live.iter().filter(|p| p.age > 0.0);
+        assert!(chips.clone().all(|p| p.v[2] > 3.0), "{:?}", pool.live);
+        assert_eq!(chips.count(), 10);
+        assert!(out.iter().all(|p| (0.015..=0.075).contains(&p.size)));
+        // They fall, bounce and lie on the ground, never under it.
+        for _ in 0..60 {
+            pool.tick(1.0 / 60.0);
+            assert!(pool.live.iter().all(|p| p.at[1] >= 2.0 || p.age < 0.0));
+        }
+        // The dust has started, rising; the chips have gone by 2 s.
+        pool.draw(&mut out);
+        assert_eq!(out.len(), 12);
+        for _ in 0..120 {
+            pool.tick(1.0 / 60.0);
+        }
+        assert!(
+            pool.live
+                .iter()
+                .all(|p| matches!(p.kind, Kind::Thrown(t) if t.gravity < 0.0))
+        );
+        assert!(pool.live.iter().all(|p| p.at[1] > 3.0));
+        // A car's speed carries what it throws along with it.
+        let mut moving = Pool::new();
+        moving.effect(&crash_effect(), &Transform::IDENTITY, 0.0, [0.0, 30.0], 1.0);
+        assert!(moving.live.iter().all(|p| p.v[2] > 30.0 * 0.8 - 11.0));
     }
 
     #[test]
