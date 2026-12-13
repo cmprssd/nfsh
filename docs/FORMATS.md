@@ -317,6 +317,24 @@ part's bodies are `RigidBodyMotionType_Fixed` with `Mass` 0 (a lamp's on the deb
 the pieces' are dynamic, 1.7 kg each for a lamp. Nothing found says what speed a car
 loses.
 
+**What breaking leaves** (read 2026-12-13). The broken health state (`Health` 0) of a
+breaking part holds, for a street lamp, only the `ObjectReferenceObjectData` to its pieces
+(`…_dc`), placed with an identity `BlueprintTransform`: the whole object becomes its pieces,
+nothing stands. The pieces blueprint's `DebrisClusterData` names its `Mesh` (a
+`CompositeMeshAsset`, `…_dc_mesh` or `…_dc_01_mesh`), whose parts are already in place, so
+each part drawn where the object stood looks as the object did. `CompositePartCount` and
+`PartBoundingBoxes` (an `AxisAlignedBox` per part, in the mesh's space) give the parts; a
+lamp has two, its head (0: x 0.05 to 3.2, y 6.8 to 7.5) and its post (1: y 0.07 to 7.2).
+`PartHierarchy` is a tree in pre-order (`DebrisClusterPartInfoData`: `NumberOfChildren`,
+`PartIndex`): the root (2 children) holds nothing, and each leaf its part's
+`LinearVelocity` and `AngularVelocity` (a lamp's two: 0.71, -0.69, -0.13 m/s, no spin) and a
+`SplitSpeedThreshold` (0.5). Also `PushVelocityMul` (1, 1, 1), `PushVelocityRndMul` (0),
+`InitRotationRndMul` (1, 0, 1), `ActivationPushForceMul` (1), `MaxActivePartsCount` (5),
+`RuntimeClusterLifetime` (6 s) and `DeactivatePartsOnSleep`. The pieces' rigid bodies are on
+the fast debris layer, a lamp's head 2.5 kg and post 10 kg. Of the city's 173,948 breaking
+placements, 169,827 break into pieces read so, by 766 pieces blueprints; the rest name pieces
+with no `DebrisClusterData` that reads, or none.
+
 **Objects only the zone's connections name** (read 2026-12-05). The `LayerData`'s
 `Objects` list leaves some of the layer's objects out: in zone 494, 44 listed of 110
 `ObjectReferenceObjectData`, the street lamps among those left out. The zone's

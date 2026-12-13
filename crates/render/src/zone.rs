@@ -604,6 +604,8 @@ struct Part {
     lods: Vec<Lods>,
     /// Those that break, as placed ([`ZoneRenderer::fell`]).
     breaks: Vec<Breaks>,
+    /// The instances held for what they break into ([`ZoneRenderer::place_shard`]).
+    shards: Vec<Shard>,
     /// `None` when it draws nothing (Vulkan has no empty buffers to bind).
     buffers: Option<[Arc<Buffer>; 10]>,
     /// The looks, each at a multiple of [`LOOK_STRIDE`].
@@ -652,6 +654,34 @@ impl Breaks {
                 index,
                 standing: scene::transform(instance),
                 bounds: *bounds,
+            })
+            .collect()
+    }
+}
+
+/// An instance held for a piece of something broken ([`Meets::Piece`]): which pieces
+/// blueprint's, which of its parts, and its box in its own space.
+struct Shard {
+    index: usize,
+    pieces: [u8; 16],
+    part: u16,
+    local: Option<Bounds>,
+}
+
+impl Shard {
+    /// Those of `scene`, in its order.
+    fn of(scene: &Scene) -> Vec<Self> {
+        let mut local: HashMap<([u8; 16], u16), Option<Bounds>> = HashMap::new();
+        (scene.meets.iter().enumerate())
+            .filter_map(|(index, m)| match *m {
+                Meets::Piece { pieces, part } => Some(Self {
+                    index,
+                    pieces,
+                    part,
+                    local: *(local.entry((pieces, part)))
+                        .or_insert_with(|| cull::local_bounds(scene, index)),
+                }),
+                _ => None,
             })
             .collect()
     }
@@ -1351,6 +1381,7 @@ impl Maker {
             draws: Vec::new(),
             passes: Default::default(),
             breaks: Breaks::of(scene, &bounds),
+            shards: Shard::of(scene),
             bounds,
             lods,
             buffers: None,
@@ -1788,6 +1819,49 @@ impl ZoneRenderer {
         self.put_out.push(origin);
     }
 
+    /// How many of each part of the pieces blueprint `pieces` can be drawn at once
+    /// for what breaks and stands at `origin` ([`Self::place_shard`]): those its own
+    /// zone holds; none where that zone holds none, or nothing stands there.
+    pub fn shards_held(&self, origin: [f32; 3], pieces: [u8; 16]) -> usize {
+        (self.parts.iter())
+            .find(|(_, p)| p.breaks.iter().any(|b| b.origin() == origin))
+            .map_or(0, |(_, p)| {
+                (p.shards.iter())
+                    .filter(|s| s.pieces == pieces && s.part == 0)
+                    .count()
+            })
+    }
+
+    /// Draws the `slot`th piece held for part `part` of the pieces blueprint `pieces`,
+    /// in the zone of what stands at `origin`, placed by `t` (its mesh's space to the
+    /// world; [`scene::HIDDEN`] puts it away), from the next [`Self::upload_moves`] on.
+    /// One not held is passed over.
+    pub fn place_shard(
+        &mut self,
+        origin: [f32; 3],
+        pieces: [u8; 16],
+        part: u16,
+        slot: usize,
+        t: &Transform,
+    ) {
+        let Some((zone, p)) =
+            (self.parts.iter_mut()).find(|(_, p)| p.breaks.iter().any(|b| b.origin() == origin))
+        else {
+            return;
+        };
+        let Some(s) = (p.shards.iter())
+            .filter(|s| s.pieces == pieces && s.part == part)
+            .nth(slot)
+        else {
+            return;
+        };
+        let instance = scene::instance(t);
+        if let Some(b) = p.bounds.get_mut(s.index) {
+            *b = s.local.map(|l| cull::place(&l, &instance));
+        }
+        self.moved.insert((*zone, s.index), instance);
+    }
+
     /// Moves the scene's moving light `i` ([`Scene::moving_lights`]) to `light`; one
     /// it doesn't have is ignored.
     pub fn move_light(&mut self, i: usize, light: &frostbite::lights::Light) {
@@ -1956,7 +2030,8 @@ impl ZoneRenderer {
                 .map(|(_, part)| {
                     let chosen = (part.bounds.iter().zip(&part.lods))
                         .map(|(b, lods)| match b {
-                            Some(b) if !frustum.sees(b) => None,
+                            // A box that is a point is a piece put away (scene::HIDDEN).
+                            Some(b) if !frustum.sees(b) || b[0] == b[1] => None,
                             b => cull::choose(b.as_ref(), lods, camera.origin, tangents),
                         })
                         .collect();

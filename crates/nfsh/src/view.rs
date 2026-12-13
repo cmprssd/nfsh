@@ -3530,6 +3530,7 @@ mod tests {
             }
         }
         assert!(d.fallen.holds(&lamp), "{} fell", d.fallen.count());
+        assert!(d.fallen.in_pieces(&lamp), "the lamp isn't in pieces");
         // Its crash told, its recording read by then, and heard.
         let struck = d.fallen.take_struck();
         let hit = (struck.iter().find(|s| s.at == lamp.origin())).expect("the lamp's hit told");
