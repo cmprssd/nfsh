@@ -117,9 +117,18 @@ pub enum Meets {
     #[default]
     Stops,
     /// The object breaks, and the car goes on: street lamps, trees, benches, fences.
-    Breaks,
+    Breaks(Crash),
     /// The car goes through it as it stands: only debris meets it, as hedges.
     Through,
+}
+
+/// What is heard when a placed object breaks (FORMATS "What a car goes through").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Crash {
+    /// The partition GUID of the wave asset its crash plays: the one its broken health
+    /// state's sound names, or else its broken pieces' collision sound map. None where
+    /// neither is read.
+    pub sound: Option<[u8; 16]>,
 }
 
 /// What one zone places.
@@ -273,8 +282,10 @@ pub struct Level<'s> {
     /// A blueprint's walk in its own space, by (partition, instance) GUID.
     blueprints: HashMap<([u8; 16], [u8; 16]), Rc<Walk>>,
     meshes: HashMap<([u8; 16], [u8; 16]), Option<Mesh>>,
-    /// What [`meets`] says of the blueprints that group members name.
+    /// What [`meets`] says of the blueprints that group members name, with their crash.
     meets: HashMap<[u8; 16], Meets>,
+    /// The crash of a breaking blueprint, by its partition's name.
+    crashes: HashMap<String, Crash>,
     /// Blueprints being expanded, to stop a cycle.
     open: HashSet<([u8; 16], [u8; 16])>,
 }
@@ -409,7 +420,7 @@ fn meets(p: &Partition) -> Meets {
         match p.type_name(o.type_index).as_str() {
             "PartComponentData" => {
                 if elements(p, o, "HealthStates").is_ok_and(|s| s.len() > 1) {
-                    return Meets::Breaks;
+                    return Meets::Breaks(Crash::default());
                 }
             }
             "RigidBodyData" => {
@@ -497,6 +508,7 @@ impl<'s> Level<'s> {
             blueprints: HashMap::new(),
             meshes: HashMap::new(),
             meets: HashMap::new(),
+            crashes: HashMap::new(),
             open: HashSet::new(),
         })
     }
@@ -980,7 +992,8 @@ impl<'s> Level<'s> {
             "StaticModelEntityData" => {
                 let t = transform(p, field(p, o, "Transform")?)?.then(&at);
                 if let Some(mesh) = self.mesh(p, class_ref(p, o, "Mesh")?, walk)? {
-                    walk.placed.push((mesh, t, meets(p)));
+                    let meets = self.meets_heard(p);
+                    walk.placed.push((mesh, t, meets));
                 }
                 // A light that can't be read is left out, never the zone.
                 match crate::lights::of_model(p, o, &t, &walk.interface) {
@@ -1076,18 +1089,121 @@ impl<'s> Level<'s> {
     fn member_meets(&mut self, p: &Partition, r: Ref) -> Result<Meets> {
         let partition = match r {
             Ref::Null => return Ok(Meets::Stops),
-            Ref::Internal(_) => return Ok(meets(p)),
+            Ref::Internal(_) => return Ok(self.meets_heard(p)),
             Ref::Import(i) => p.imports[i].partition,
         };
         if let Some(&known) = self.meets.get(&partition) {
             return Ok(known);
         }
         let is = match self.load(&partition)? {
-            Some(loaded) => Partition::parse(&loaded.data).map_or(Meets::Stops, |q| meets(&q)),
+            Some(loaded) => match Partition::parse(&loaded.data) {
+                Ok(q) => self.meets_heard(&q),
+                Err(_) => Meets::Stops,
+            },
             None => Meets::Stops,
         };
         self.meets.insert(partition, is);
         Ok(is)
+    }
+
+    /// [`meets`] of the blueprint partition `p`, with its [`Crash`] where it breaks.
+    fn meets_heard(&mut self, p: &Partition) -> Meets {
+        match meets(p) {
+            Meets::Breaks(_) => Meets::Breaks(self.crash(p)),
+            other => other,
+        }
+    }
+
+    /// What is heard when the breaking blueprint `p` breaks: the recording a sound in its
+    /// broken health states' `Objects` plays (a tree's), or else the one its broken
+    /// pieces' (`…_dc`) collision sound map names (a lamp's). Nothing where neither reads.
+    fn crash(&mut self, p: &Partition) -> Crash {
+        if let Some(&known) = self.crashes.get(p.name) {
+            return known;
+        }
+        let internal = |v: &Value| match v {
+            Value::Class(Ref::Internal(i)) => p.instances.get(*i).map(|x| p.object(x)),
+            _ => None,
+        };
+        let import = |o: Object, name: &str| match class_ref(p, o, name) {
+            Ok(Ref::Import(i)) => p.imports.get(i).map(|i| i.partition),
+            _ => None,
+        };
+        let (mut sounds, mut pieces) = (Vec::new(), Vec::new());
+        for index in 0..p.instances.len() {
+            let Ok(part) = instance_object(p, index) else {
+                continue;
+            };
+            if p.type_name(part.type_index) != "PartComponentData" {
+                continue;
+            }
+            let states = elements(p, part, "HealthStates").unwrap_or_default();
+            for state in states.iter().skip(1).filter_map(internal) {
+                let objects = elements(p, state, "Objects").unwrap_or_default();
+                for o in objects.iter().filter_map(internal) {
+                    match p.type_name(o.type_index).as_str() {
+                        "SoundEffectEntityData" => sounds.extend(import(o, "Sound")),
+                        "ObjectReferenceObjectData" => pieces.extend(import(o, "Blueprint")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let sound = (sounds.iter().find_map(|c| self.patch_wave(c)))
+            .or_else(|| pieces.iter().find_map(|d| self.pieces_wave(d)));
+        let crash = Crash { sound };
+        self.crashes.insert(p.name.to_string(), crash);
+        crash
+    }
+
+    /// The partition `guid` parsed, if the store has it and it reads.
+    fn with<T>(&mut self, guid: &[u8; 16], f: impl FnOnce(&Partition) -> Option<T>) -> Option<T> {
+        let loaded = self.load(guid).ok()??;
+        f(&Partition::parse(&loaded.data).ok()?)
+    }
+
+    /// The wave asset the sound patch configuration `guid` plays: its first
+    /// `ReferencedData`'s `SoundData`.
+    fn patch_wave(&mut self, guid: &[u8; 16]) -> Option<[u8; 16]> {
+        self.with(guid, |q| {
+            let o = q.object(q.instances.first()?);
+            let first = elements(q, o, "ReferencedData").ok()?.into_iter().next()?;
+            let Value::Struct(r) = first else {
+                return None;
+            };
+            match class_ref(q, r, "SoundData").ok()? {
+                Ref::Import(i) => Some(q.imports.get(i)?.partition),
+                _ => None,
+            }
+        })
+    }
+
+    /// The wave asset a broken pieces' blueprint `guid` plays as it lands: its
+    /// `RaceCollisionSoundEffectSpawnComponentData`'s `CollisionSoundMap`, followed up
+    /// its `Parent`s to the first that names a `CollisionSound` patch.
+    fn pieces_wave(&mut self, guid: &[u8; 16]) -> Option<[u8; 16]> {
+        let import = |q: &Partition, o: Object, name: &str| match class_ref(q, o, name) {
+            Ok(Ref::Import(i)) => q.imports.get(i).map(|i| i.partition),
+            _ => None,
+        };
+        let mut map = self.with(guid, |q| {
+            let spawn = (q.instances.iter().map(|i| q.object(i))).find(|o| {
+                q.type_name(o.type_index) == "RaceCollisionSoundEffectSpawnComponentData"
+            })?;
+            import(q, spawn, "CollisionSoundMap")
+        })?;
+        // A map's parents are a few deep; this only stops a cycle.
+        for _ in 0..MAX_DEPTH {
+            let (patch, parent) = self.with(&map, |q| {
+                let o = q.object(q.instances.first()?);
+                Some((import(q, o, "CollisionSound"), import(q, o, "Parent")))
+            })?;
+            if let Some(patch) = patch {
+                return self.patch_wave(&patch);
+            }
+            map = parent?;
+        }
+        None
     }
 
     /// The mesh `r` (from `p`) refers to; `None`, counted as missing, if the store
@@ -1508,7 +1624,7 @@ mod tests {
                 .build("props/lamp", [0x60; 16])
         };
         for (states, want) in [
-            (&[2, 3][..], Meets::Breaks),
+            (&[2, 3][..], Meets::Breaks(Crash::default())),
             (&[2], Meets::Stops),
             (&[], Meets::Stops),
         ] {
@@ -1707,6 +1823,8 @@ mod tests {
         let (mut placements, mut meshes, mut missing) = (0, 0, 0);
         // What a car goes through, and the meshes of them and of the rest.
         let (mut yielding, mut breaking) = (0, 0);
+        // The breaking ones heard, and the recordings they play.
+        let (mut heard, mut sounds) = (0, BTreeSet::new());
         let mut named = [BTreeSet::new(), BTreeSet::new()];
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
@@ -1718,7 +1836,11 @@ mod tests {
             for q in &zone.placements {
                 let soft = q.meets != Meets::Stops;
                 yielding += usize::from(soft);
-                breaking += usize::from(q.meets == Meets::Breaks);
+                breaking += usize::from(matches!(q.meets, Meets::Breaks(_)));
+                if let Meets::Breaks(Crash { sound: Some(s) }) = q.meets {
+                    heard += 1;
+                    sounds.insert(s);
+                }
                 let name = &zone.meshes[q.mesh].name;
                 let file = name.rsplit('/').next().unwrap_or(name);
                 named[usize::from(soft)].insert(file.to_owned());
@@ -1733,6 +1855,14 @@ mod tests {
         eprintln!("{placements} placements of {meshes} meshes, {missing} missing");
         eprintln!("meshes {kinds:?}");
         eprintln!("not followed {skipped:?}");
+        let names: BTreeSet<&str> = sounds
+            .iter()
+            .filter_map(|g| store.partition_name(g))
+            .collect();
+        eprintln!(
+            "{breaking} break, {heard} heard, {} recordings: {names:?}",
+            sounds.len()
+        );
         assert_eq!(all.iter().filter(|s| s.found).count(), 2034);
         assert!(all.iter().all(|s| s.found));
         assert_eq!(zones.len(), 232);
@@ -1743,6 +1873,8 @@ mod tests {
         assert_eq!(meshes, 28_902);
         // Two of three (2026-12-11): all the breakables but two, fences, bushes; never a barrier.
         assert_eq!(yielding, 188_236);
+        // Heard when they break (2026-12-12): by their broken state's sound or their pieces'.
+        assert_eq!((heard, sounds.len()), (118_590, 78));
         // The rest meet only debris.
         assert_eq!(breaking, 173_948);
         let [solid, soft] = named;

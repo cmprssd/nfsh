@@ -6026,3 +6026,38 @@ with the weather's 5 s ease.
   standing, 18 dB down at 100 mph) and the player (silent dry, louder with the rain, fading
   out, quieter at speed, finite on bad input); a store test reading both patches and their
   four recordings from the owner's data. Not heard on a sound device (the devbox runs headless).
+
+## 2026-12-12: The crash heard (decided by Claude, pending review)
+
+What a car knocks over (DECISIONS "What a car hits falls") is now heard as it breaks, with the
+recording Heat's own data names for it (FORMATS "What breaking sounds like"; `level.rs`'s
+`Crash`, `crash.rs`).
+
+- **Which recording**: the sound in the broken health state's `Objects` where there is one (trees),
+  else the one the broken pieces' (`…_dc`) collision sound map names, followed up its parents
+  (lamps, signs, bins). 118,590 of the city's 173,948 breaking placements are heard so, by 78
+  recordings; the rest name neither and stay silent.
+- **Read as the zones come**, on a thread of their own (`Recordings`), so a hit never waits: the
+  start's zones at once, each later zone's when its ground arrives. In the zone 495 test the lamp's
+  recording was in before the car reached it. Reading what breaks sounds like adds about 10 ms to
+  that zone's walk (~300 to ~310 ms, three runs each, not a queued timing).
+- **How loud**: as a blow, by how fast the car hit it (`blow_gain`), at the blows' level; another
+  car's crash fades with distance as the square of the way, to nothing 60 m off. Heat's own
+  crash parameters (the patch's 556 parameter configs) aren't read. Variations take turns; at
+  most six play at once.
+- **EA layer 3 fixed on the way**: three of the 78 (tree trunks, a stone wall) code granules above
+  the rebuilt frames' 320 kbit/s; the main data is now laid out as one stream with the full bit
+  reservoir, so they decode. Every earlier store test still passes.
+- **The car loses no speed**, from the data: the standing part is fixed and massless (a lamp's on
+  the debris layer, which cars pass through), and its pieces are 1.7 kg each for a lamp. Nothing
+  found says otherwise.
+- **Not yet**: the broken pieces (`DebrisClusterData`: the `…_dc_mesh` parts, their velocities and
+  6 s lifetime) are not drawn, the prop still tips over whole; the crash's effect
+  (`EffectReferenceObjectData`, `fx_car_col_wood_l` for a tree) isn't shown; the pieces' contact
+  sounds as they land aren't played.
+- **Checked**: unit tests (the gain by speed and distance, the player plays once, takes turns,
+  ends, refuses silent or empty, caps; a hit told once with its crash and whether the player's;
+  cops' and rivals' told as not); store tests (the whole city's crash counts, the lamp's and the
+  tree's recordings decoding); and the zone 495 lamp hit headless: its hit told, the street-light
+  pole's recording read (8 variations), playing at 0.80 with a peak of 0.77. Not heard on a sound
+  device (the devbox runs headless).

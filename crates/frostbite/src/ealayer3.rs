@@ -214,12 +214,20 @@ fn granule(data: &[u8]) -> Result<(Granule, usize)> {
     ))
 }
 
-/// Builds standard MPEG layer III frames from EA granules, carrying main data that
-/// overflows a frame back into the previous one's free tail (`main_data_begin`).
+/// Builds standard MPEG layer III frames from EA granules. Their main data is laid out
+/// as one stream, each frame's as early as `main_data_begin` reaches back (the bit
+/// reservoir, over as many frames as it spans), so a granule coded above the frames'
+/// 320 kbit/s fits where the ones before were smaller (a crash's recording).
+#[derive(Default)]
 struct Frames {
+    /// Each frame's header and side information, at its full size.
     frames: Vec<Vec<u8>>,
-    /// Bytes free at the end of the last frame's main data.
-    free: usize,
+    /// The main data so far, as one stream.
+    stream: Vec<u8>,
+    /// Per frame, where its main data slot starts in the stream, and in the frame.
+    slots: Vec<(usize, usize)>,
+    /// How much of the stream the frames so far hold: where the next one's slot starts.
+    held: usize,
 }
 
 impl Frames {
@@ -239,8 +247,13 @@ impl Frames {
         let size = h.frame_bytes();
         let room = size - 4 - h.side_bytes();
         let need = main.bytes.len();
-        let begin = need.saturating_sub(room);
-        if begin > self.free.min(h.most_reservoir()) {
+        // The stream never runs past what the frames hold, so `start <= held`.
+        let start = self
+            .stream
+            .len()
+            .max(self.held.saturating_sub(h.most_reservoir()));
+        let begin = self.held - start;
+        if start + need > self.held + room {
             bail!("EA layer 3: a frame's {need} bytes of main data don't fit");
         }
         let mut frame = Writer::default();
@@ -272,19 +285,23 @@ impl Frames {
             }
         }
         let mut bytes = frame.bytes;
-        if begin > 0 {
-            let last = self
-                .frames
-                .last_mut()
-                .expect("free is 0 before the first frame");
-            let end = last.len() - self.free;
-            last[end..end + begin].copy_from_slice(&main.bytes[..begin]);
-        }
-        bytes.extend_from_slice(&main.bytes[begin..]);
-        self.free = size - bytes.len();
+        self.stream.resize(start, 0);
+        self.stream.extend_from_slice(&main.bytes);
+        self.slots.push((self.held, bytes.len()));
+        self.held += room;
         bytes.resize(size, 0);
         self.frames.push(bytes);
         Ok(())
+    }
+
+    /// The frames, each with its slot of the main data stream.
+    fn finish(mut self) -> Vec<Vec<u8>> {
+        for (frame, &(at, from)) in self.frames.iter_mut().zip(&self.slots) {
+            let held = self.stream.get(at..).unwrap_or_default();
+            let n = (frame.len() - from).min(held.len());
+            frame[from..from + n].copy_from_slice(&held[..n]);
+        }
+        self.frames
     }
 }
 
@@ -377,10 +394,7 @@ fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32
     }
     let channels = first.channels();
     let per_frame = if first.mpeg1() { 2 } else { 1 };
-    let mut frames = Frames {
-        frames: Vec::new(),
-        free: 0,
-    };
+    let mut frames = Frames::default();
     let tail = silent(first);
     let mut groups: Vec<Vec<&Granule>> = Vec::new();
     for g in &granules {
@@ -409,7 +423,7 @@ fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32
         .map_err(|e| crate::Error(format!("EA layer 3: {e}")))?;
     let mut out = Vec::with_capacity(granules.len() * GRANULE * channels);
     let mut decoded: Vec<i16> = Vec::new();
-    for (frame, group) in frames.frames.into_iter().zip(&groups) {
+    for (frame, group) in frames.finish().into_iter().zip(&groups) {
         let packet = Packet::new(
             0,
             Timestamp::from(0),
@@ -475,15 +489,13 @@ mod tests {
         let data = frame(0, &[]);
         let (g, size) = granule(&data).unwrap();
         assert_eq!(size, data.len());
-        let mut frames = Frames {
-            frames: Vec::new(),
-            free: 0,
-        };
+        let mut frames = Frames::default();
         let tail = silent(g.header);
         frames.push(&[(&g, &data[..]), (&tail, &[][..])]).unwrap();
+        let frames = frames.finish();
         // Sync, MPEG-1 layer III with no CRC, 320 kbit/s at 48,000 Hz, mono.
-        assert_eq!(frames.frames[0][..4], [0xFF, 0xFB, 0xE4, 0xC0]);
-        assert_eq!(frames.frames[0].len(), 960);
+        assert_eq!(frames[0][..4], [0xFF, 0xFB, 0xE4, 0xC0]);
+        assert_eq!(frames[0].len(), 960);
     }
 
     #[test]

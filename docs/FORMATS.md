@@ -297,6 +297,26 @@ bins and signs (`…_brk_…`, all but two meshes), fences (`fnc_…`), bushes, 
 no barrier (`barr_…`) is. 173,948 of them break; the other 14,288 are only on the debris layer.
 The shapes themselves (`….physics`) aren't read.
 
+**What breaking sounds like** (read 2026-12-12). A broken health state's `Objects` hold what
+replaces the part: an `ObjectReferenceObjectData` to the broken pieces' blueprint (`…_dc`), and
+for some (trees) a `SoundEffectEntityData` whose `Sound` is a `SoundPatchConfigurationAsset`
+and an `EffectReferenceObjectData` (`fx/nfs18/car/collision/fx_car_col_wood_l`). A lamp has
+only the pieces. The pieces' blueprint holds a `DebrisClusterData` (its `Mesh`, `…_dc_mesh`,
+of `CompositePartCount` parts with their `PartBoundingBoxes`; `PartHierarchy` with each
+part's `LinearVelocity`, 6 m/s along z for a lamp's heads; `PushVelocityMul`,
+`ActivationPushForceMul`; `RuntimeClusterLifetime`, 6 s) and a
+`RaceCollisionSoundEffectSpawnComponentData` whose `CollisionSoundMap` (one per part in
+`PartMaps`, and one for all) is a `RaceCollisionSoundMap`: `CollisionSound` (a patch
+configuration), `CollisionSoundEffect`, `ContactSoundEffect` and a `Parent` map to inherit
+from (the generated `csm_…_dc` maps name none themselves; their parent, as
+`collisionsoundmapprop_metal_polesolid`, does). A patch configuration's first
+`ReferencedData`'s `SoundData` is the wave asset it plays. nfsh takes the broken state's
+sound, else the pieces' map's: of the city's 173,948 breaking placements 118,590 are heard
+so, by 78 recordings (`propnewwave_…`, `destructibles_…`), all of which decode. The standing
+part's bodies are `RigidBodyMotionType_Fixed` with `Mass` 0 (a lamp's on the debris layer);
+the pieces' are dynamic, 1.7 kg each for a lamp. Nothing found says what speed a car
+loses.
+
 **Objects only the zone's connections name** (read 2026-12-05). The `LayerData`'s
 `Objects` list leaves some of the layer's objects out: in zone 494, 44 listed of 110
 `ObjectReferenceObjectData`, the street lamps among those left out. The zone's
@@ -2568,8 +2588,11 @@ count is its granules' samples. Read most significant bit first, a frame is:
 
 So a granule is self-contained: no bit reservoir. Put back into a standard frame (the
 header, `main_data_begin`, the side information of both granules, their main data) it
-decodes as plain MPEG audio; nfsh rebuilds every frame at the top bitrate and reaches
-back into the last frame's free tail only when a frame's main data doesn't fit.
+decodes as plain MPEG audio; nfsh rebuilds every frame at the top bitrate and lays the
+main data out as one stream, each frame's as early as `main_data_begin` reaches (up to 511
+bytes back, over as many frames as that spans). Some granules are coded above 320 kbit/s
+(a tree trunk's crash: 960 bytes of main data in a 924-byte slot at 48 kHz); they fit
+because the ones before were smaller (2026-12-12).
 
 Every one of Heat's impacts starts with two extended frames of 576 PCM samples each,
 offset mode 0: **the PCM stands in for those granules' decoded output** (the decoder's

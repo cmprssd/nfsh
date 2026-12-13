@@ -76,7 +76,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `advance` through segments and nodes, `ways_on`; where they join and leave: `places`, `wanted`, `joins`, `View`, `Vehicle::leaves`;
   their spacing: `Vehicle::most`, `keeping`; `cruise`, bends and slower roads: `Vehicle::road`; intersections: `Crossing`, `goes_first`, `give_way`; a tick of them all, with what they run into, the player, cops and rivals (`free`) included: `drive`, `meet`), held by `Driving::add_traffic`; the places near the player kept by `Rows`; sight is `drive.rs`'s `Surface::sees`.
 - `props.rs`: `view --drive`: what breaks (lamps, trees, benches, fences): each zone patch's `Prop`s (`of`: a mesh's foot)
-  and those the player, cops and rivals hit (`Fallen`: `tick`, `keep` until their zone goes, `draw` through `ZoneRenderer::fell`).
+  and those the player, cops and rivals hit (`Fallen`: `tick`, `keep` until their zone goes, `draw` through `ZoneRenderer::fell`; each hit told, `Struck`, `take_struck`).
+- `crash.rs`: `view --drive`: what breaks heard (`Recordings`: each zone's crash recordings read on a thread of their own as it comes, held by `Streaming::crashes`; `gain` by speed and distance; `Crashes`, played on the sound thread).
 - `fleet.rs`: the streets'' cars, parked and traffic, placed in the scene (`Fleet::add`): each model read once (`drive.rs`'s `Fitted`), its other cars sharing its meshes (`scene::place_again`) in their own paint.
 - `traffic/knocked.rs`: a traffic car hit off its lane (`Knocked`, `Vehicle::knock`): sliding to rest (`slide`), back to a lane (`way_back`, `drive_back`) or left standing.
 - `radio.rs`: the cops' radio heard (`Radio`: a thread saying each call as a sentence, `join`; `Voice`: one at a time on the sound thread, stale ones dropped); the pursuit's events (`PURSUIT_EVENTS`), called in by `drive.rs`'s `Cops::tick` (side calls `CHATTER_GAP` apart, `collision_call`) with the player's place (`Cops::place`); the busting run out told as its location update (`said_as`).
@@ -88,7 +89,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `rotor.rs`: the police helicopter heard (`Rotor`: its eight loops while it flies, by distance and
   facing, pulsing, faded in and out, settling; low-passed far, Doppler), cued by `Helicopter::sound_cue`.
 - `rain.rs`: the rain heard (`Rain`: the bed, light into medium, its level eased toward half the rain; the hits on the car by the rain and the speed; silent dry), rendered beside the engine.
-- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, the rain's amount, blows, scrape, the sirens' and helicopter's cues and the radio's calls by `view.rs`.
+- `sound.rs`: the sound device through cpal (`Speaker`), fed rpm, throttle, skid, speed, the rain's amount, blows, scrape, crashes (`Speaker::crash`), the sirens' and helicopter's cues and the radio's calls by `view.rs`.
 - `drive.rs`: `view --drive`: the car as a rigid body on four tyres (`Car::step`, fixed `TICK`s: powertrain, tyre forces, yaw; burst tyres on their rims, `burst_tyre`, `RIM_GRIP`, `REINFLATE`, sunk by `flats`), the solid surfaces around it or over its zones (`Surface` of `Patch`es, `over`: heights by each cell's triangle numbers laid out one after another with their squares, `lay_out`, `Boxed`; walls, `covers` by each patch's `filled` bits, sight `sees`) and its collisions with walls (`Car::collide`, `Body`), its body on its springs (`Car::suspend`: heave, pitch, roll), chase camera (`Driving::chase`), where each `Driving::step` spends its time (`StepTimes`, `Driving::timed`),
   the car's parts and wheels placed each frame (`place_part`; a car mesh's +x its left, `Car::transform`, `drawn`), its materials dressed (`dressed`), a cop's light bar flashing (`Bar`, `bar`, `BAR_CYCLE`: its bulbs placed once per phase, one shown),
   analog `Input` from keys and the gamepad mapping (`pad`; gilrs read in `view.rs`'s `Pads`), the chasing
@@ -133,7 +134,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
-  with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`); a
+  with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`), what breaking is heard as (`Crash`, `Level::crash`: `patch_wave`, `pieces_wave`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
   zone streamer (`Streamer`: `around`, the zones a route passes `along`).
 - `zonegrid.rs`: a zone streamer's grid resource, each zone's outline (`Outline`: `contains`, `distance`).
@@ -153,7 +154,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`, any channels mixed down), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings, the noise
   tiers it plays; `read_octane`),
-  its tyre loops, blow sounds, wind and scrape (`CarEffects::read`).
+  its tyre loops, blow sounds, wind and scrape (`CarEffects::read`); a crash's recordings by GUID (`crash_waves`).
 - `engine_patch.rs`: a car's engine mix from its patch configuration over the shared graph
   (`EngineMix::read`: race curves `RaceCurve`, each layer's `LayerMix::gain` by rpm and load;
   the exhaust noise's tiers, `NoiseTiers::weights`, `set_timbre`; the exhaust customisation's

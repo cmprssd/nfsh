@@ -2866,6 +2866,18 @@ impl View {
                     let calls = (d.cops.as_mut())
                         .map(|c| c.take_calls())
                         .unwrap_or_default();
+                    // Taken every frame too; heard where their recordings are read.
+                    let struck = d.fallen.take_struck();
+                    let read = d.streaming.as_ref().and_then(|s| s.crashes.as_ref());
+                    if let (Some(s), Some(read)) = (&self.speaker, read) {
+                        for hit in &struck {
+                            let Some(waves) = hit.crash.sound.and_then(|g| read.get(&g)) else {
+                                continue;
+                            };
+                            let gain = crate::crash::gain(hit, d.car.position);
+                            s.crash(crate::crash::Hit { waves, gain });
+                        }
+                    }
                     if let Some(s) = &self.speaker {
                         for call in calls {
                             s.radio(call);
@@ -3393,7 +3405,7 @@ mod tests {
     }
 
     /// A street lamp of zone 495 hit at night in a free drive, drawn without a window from
-    /// the store `NFSH_STORE` points at: down with its light out, still so as zones come,
+    /// the store `NFSH_STORE` points at: down with its light out, its crash heard, still so as zones come,
     /// and up again once the player has been 3 km away. What is seen before, as it falls,
     /// after and back goes to the folder `NFSH_SHOTS`. Prints how many props break and
     /// what the frame loop's part took at most. On its own, as the next:
@@ -3518,6 +3530,27 @@ mod tests {
             }
         }
         assert!(d.fallen.holds(&lamp), "{} fell", d.fallen.count());
+        // Its crash told, its recording read by then, and heard.
+        let struck = d.fallen.take_struck();
+        let hit = (struck.iter().find(|s| s.at == lamp.origin())).expect("the lamp's hit told");
+        let sound = hit.crash.sound.expect("the lamp's crash read");
+        let read = (d.streaming.as_ref().unwrap().crashes.as_ref()).unwrap();
+        let waves = read.get(&sound).expect("its recording read by the hit");
+        let gain = crate::crash::gain(hit, d.car.position);
+        let mut crashes = crate::crash::Crashes::new(48_000);
+        crashes.start(crate::crash::Hit {
+            waves: waves.clone(),
+            gain,
+        });
+        let mut out = vec![0.0; 48_000];
+        crashes.render(&mut out);
+        let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        eprintln!(
+            "its crash {}: {} variations, at {gain:.2}, peak {peak:.2}",
+            store.partition_name(&sound).unwrap_or("?"),
+            waves.len()
+        );
+        assert!(peak > 0.05 && peak <= 1.0, "{peak}");
         eprintln!(
             "{} fell; the longest frame {:?}, tick and fall at most {:?}",
             d.fallen.count(),

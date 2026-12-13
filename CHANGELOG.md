@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.183.0] - 2026-12-13
+
+### Added
+
+- **The crash heard:** a lamp, tree, sign or bin knocked over by the player, a cop or a rival
+  plays the crash Heat's own data names for it, louder the harder it was hit and fainter the
+  further off another car's was (docs/DECISIONS.md, "The crash heard").
+
+### Fixed
+
+- EA layer 3 recordings coded above 320 kbit/s (some tree and wall crashes) now decode.
+
 ## [0.182.0] - 2026-12-12
 
 ### Added

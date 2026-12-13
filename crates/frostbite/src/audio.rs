@@ -456,6 +456,26 @@ pub(crate) fn variations(
     Ok(out)
 }
 
+/// The most variations read of a crash's recording ([`crash_waves`]).
+pub const MOST_CRASHES: usize = 8;
+
+/// The recordings of what breaks when a car hits it: the wave asset whose partition is
+/// `guid` ([`crate::level::Crash`]), up to [`MOST_CRASHES`] of its variations, each mixed
+/// down to one channel; `chunks` is [`Store::whole_chunks`], read once for them all.
+pub fn crash_waves(
+    store: &Store,
+    entries: &mut crate::store::Entries,
+    chunks: &HashMap<[u8; 16], Location>,
+    guid: &[u8; 16],
+) -> Result<Vec<Wave>> {
+    let Some(name) = store.partition_name(guid) else {
+        bail!("no wave asset {guid:02x?}");
+    };
+    (variations(store, entries, chunks, name, MOST_CRASHES)?.iter())
+        .map(|b| decode_sps(b).map_err(|e| crate::Error(format!("{name}: {e}"))))
+        .collect()
+}
+
 /// The wave assets of a car's tyre skids on dry asphalt: sliding sideways, spinning
 /// up and locked.
 pub const SKID_LATERAL: &str = "audio/cars/tires/1_hashtag/asphalt/wheel_asphalt_dry_lat1";
@@ -823,6 +843,37 @@ mod tests {
                 .unwrap()
                 .ends_with("nissan_gtr_2017_ignition")
         );
+    }
+
+    /// A lamp's and a tree's crash recordings decode from the store `NFSH_STORE` points
+    /// at, found by their partitions' GUIDs as the level gives them.
+    #[test]
+    fn reads_a_lamps_and_a_trees_crash_from_the_store() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut entries = store.entries().unwrap();
+        let chunks = store.whole_chunks();
+        for name in [
+            "audio/collisions/props/propnewwave/propnewwave_metal_pole_solid_nwa",
+            "audio/collisions/props/destructibles_vegetation_treetrunk_small",
+        ] {
+            let data = entries.read(store.ebx(name).unwrap().location).unwrap();
+            let guid = Partition::parse(&data).unwrap().header.guid;
+            let waves = crash_waves(&store, &mut entries, &chunks, &guid).unwrap();
+            let lens: Vec<_> = waves.iter().map(|w| (w.rate, w.samples.len())).collect();
+            eprintln!("{name}: {lens:?}");
+            assert!(!waves.is_empty() && waves.len() <= MOST_CRASHES, "{name}");
+            assert!(
+                waves
+                    .iter()
+                    .all(|w| w.rate >= 22_050 && w.samples.len() > 1000),
+                "{name}"
+            );
+        }
+        assert!(crash_waves(&store, &mut entries, &chunks, &[0; 16]).is_err());
     }
 
     /// Heat's skid loops, blows, wind and scrape decode from the store `NFSH_STORE` points at.

@@ -8,6 +8,7 @@
 
 mod camera;
 mod career;
+mod crash;
 mod disc;
 mod disc_check;
 mod disc_root;
