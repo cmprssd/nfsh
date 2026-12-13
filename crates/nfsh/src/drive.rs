@@ -3388,6 +3388,11 @@ impl Patch {
         self.props.push(prop);
     }
 
+    /// The crash recordings of what breaks on it.
+    pub fn crash_sounds(&self) -> impl Iterator<Item = [u8; 16]> + '_ {
+        self.props.iter().filter_map(|p| p.crash().sound)
+    }
+
     /// What breaks over the cells that the square from `lo` to `hi` (x, z) touches; one
     /// over several cells, once for each.
     pub fn props_in(&self, lo: [f32; 2], hi: [f32; 2]) -> impl Iterator<Item = &Prop> {
@@ -4535,7 +4540,11 @@ pub(crate) mod tests {
             (s.wall_count(), s.height(0.0, 10.0, 5.0))
         };
         assert_eq!(found(&scene), (2, Some(1.0)));
-        scene.meets = vec![Meets::Stops, Meets::Through, Meets::Breaks];
+        scene.meets = vec![
+            Meets::Stops,
+            Meets::Through,
+            Meets::Breaks(Default::default()),
+        ];
         assert_eq!(found(&scene), (0, Some(0.0)));
     }
 

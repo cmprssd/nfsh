@@ -757,7 +757,7 @@ fn what_breaks_falls_and_its_light_goes_out() {
     let (mut zone, square) = square_zone(&[6.0, 3.0]);
     zone.meshes.push(zone.meshes[0].clone());
     zone.placements[1].mesh = 1;
-    zone.placements[1].meets = frostbite::level::Meets::Breaks;
+    zone.placements[1].meets = frostbite::level::Meets::Breaks(Default::default());
     let section = Section {
         geometry: Geometry {
             colours: Some(vec![[255; 4]; 4]),

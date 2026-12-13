@@ -1,14 +1,15 @@
 //! `view --drive`: what breaks in Heat when a car hits it (street lamps, trees, benches,
 //! fences: [`Meets::Breaks`]) tips over, away from the car, and a lamp's light goes out.
 //! Each zone's patch ([`crate::drive::Patch`]) holds the foot of each such [`Prop`]; what
-//! the player, the chasing cops and the rivals hit is in [`Fallen`] until its zone goes.
-//! The broken pieces Heat leaves instead aren't drawn. See DECISIONS "What a car hits
-//! falls".
+//! the player, the chasing cops and the rivals hit is in [`Fallen`] until its zone goes,
+//! and each hit is told ([`Fallen::take_struck`]) to be heard ([`crate::crash`]). The
+//! broken pieces Heat leaves instead aren't drawn. See DECISIONS "What a car hits falls"
+//! and "The crash heard".
 
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::FRAC_PI_2;
 
-use frostbite::level::{Meets, Transform};
+use frostbite::level::{Crash, Meets, Transform};
 use nfsh_render::scene::{self, Draw, Instance, Scene};
 use nfsh_render::zone::ZoneRenderer;
 
@@ -40,9 +41,16 @@ pub struct Prop {
     base: f32,
     top: f32,
     tip: f32,
+    /// What is heard as it breaks.
+    crash: Crash,
 }
 
 impl Prop {
+    /// What is heard as it breaks.
+    pub fn crash(&self) -> Crash {
+        self.crash
+    }
+
     /// Where it is placed.
     #[cfg(test)]
     pub fn origin(&self) -> [f32; 3] {
@@ -143,8 +151,12 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
     let mut found = Vec::new();
     for (first, draws) in runs {
         let count = draws.iter().map(|d| d.instance_count).max().unwrap_or(0);
+        let crash = |i: usize| match scene.meets.get(i) {
+            Some(Meets::Breaks(c)) => Some(*c),
+            _ => None,
+        };
         let breaking: Vec<usize> = (first as usize..first as usize + count as usize)
-            .filter(|&i| scene.meets.get(i) == Some(&Meets::Breaks) && near(i))
+            .filter(|&i| crash(i).is_some() && near(i))
             .collect();
         let Some(&one) = breaking.first() else {
             continue;
@@ -166,7 +178,7 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
         found.extend(
             breaking
                 .iter()
-                .filter_map(|&i| stand(&shape, scene.instances.get(i)?)),
+                .filter_map(|&i| stand(&shape, scene.instances.get(i)?, crash(i)?)),
         );
     }
     found
@@ -174,7 +186,7 @@ pub fn of(scene: &Scene, near: impl Fn(usize) -> bool) -> Vec<Prop> {
 
 /// What has `shape` as `instance` places it; none where that isn't upright, or its
 /// origin is far off it, shared with who knows what.
-fn stand(shape: &Shape, instance: &Instance) -> Option<Prop> {
+fn stand(shape: &Shape, instance: &Instance, crash: Crash) -> Option<Prop> {
     let t = scene::transform(instance);
     let up = t.up[1];
     if t.up[0].hypot(t.up[2]) > 0.5 * up {
@@ -198,6 +210,7 @@ fn stand(shape: &Shape, instance: &Instance) -> Option<Prop> {
         base: height(shape.base),
         top: height(shape.tip.min(shape.base + FOOT)),
         tip: height(shape.tip),
+        crash,
     };
     let finite = (foot.iter().flatten().chain([&prop.base, &prop.tip])).all(|v| v.is_finite());
     let (lo, hi) = prop.square();
@@ -300,6 +313,20 @@ impl Prop {
     }
 }
 
+/// A prop just hit: what it plays, where it stands, how fast the car hit it (m/s), and
+/// whether the player's car did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Struck {
+    pub crash: Crash,
+    pub at: [f32; 3],
+    pub speed: f32,
+    pub player: bool,
+}
+
+/// The most hits kept until they are taken: a car through a row of fence panels at
+/// once is heard as this many.
+const MOST_STRUCK: usize = 8;
+
 /// What has been hit, by its origin's bits.
 #[derive(Debug, Default)]
 pub struct Fallen {
@@ -307,6 +334,8 @@ pub struct Fallen {
     /// Those that moved since they were last drawn; all of them with `all`.
     moved: Vec<[u32; 3]>,
     all: bool,
+    /// The hits not yet taken to be heard.
+    struck: Vec<Struck>,
 }
 
 fn key(prop: &Prop) -> [u32; 3] {
@@ -314,10 +343,10 @@ fn key(prop: &Prop) -> [u32; 3] {
 }
 
 impl Fallen {
-    /// One [`TICK`]: what `cars` run into on `surface` starts to fall, and what is
-    /// falling falls on.
+    /// One [`TICK`]: what `cars` (the player's first) run into on `surface` starts to
+    /// fall, and what is falling falls on.
     pub fn tick<'a>(&mut self, surface: &Surface, cars: impl Iterator<Item = (&'a Car, &'a Body)>) {
-        for (car, body) in cars {
+        for (n, (car, body)) in cars.enumerate() {
             let (v, _) = car.motion();
             if v[0].hypot(v[1]).is_nan() || v[0].hypot(v[1]) < LEAST {
                 continue;
@@ -327,6 +356,14 @@ impl Fallen {
             for prop in surface.props_in(c.map(|c| c - reach), c.map(|c| c + reach)) {
                 if !self.down.contains_key(&key(prop)) && prop.met(car, body) {
                     self.down.insert(key(prop), Fall::new(prop, v, surface));
+                    if self.struck.len() < MOST_STRUCK {
+                        self.struck.push(Struck {
+                            crash: prop.crash,
+                            at: prop.origin,
+                            speed: v[0].hypot(v[1]),
+                            player: n == 0,
+                        });
+                    }
                 }
             }
         }
@@ -360,6 +397,11 @@ impl Fallen {
         for fall in moved.iter().filter_map(|k| self.down.get(k)) {
             zone.fell(fall.prop.origin, &fall.transform());
         }
+    }
+
+    /// The hits since this was last called, to be heard.
+    pub fn take_struck(&mut self) -> Vec<Struck> {
+        std::mem::take(&mut self.struck)
     }
 
     /// Draws all of them again: the last frame's moves were lost.
@@ -452,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_lamp_hit_falls_away_from_the_car_and_lies() {
-        let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks);
+        let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks(Crash::default()));
         assert_eq!(surface.wall_count(), 0);
         let mut fallen = driven(&surface, 20.0);
         assert_eq!(fallen.count(), 1);
@@ -482,7 +524,7 @@ mod tests {
             Shading::Ground,
         );
         let surface = Surface::new(&quads(&[slope]), [0.0; 2], 90.0);
-        let lamp = street(&lamp(), [0.0, 2.5, 10.0], Meets::Breaks);
+        let lamp = street(&lamp(), [0.0, 2.5, 10.0], Meets::Breaks(Crash::default()));
         let prop = lamp.props_in([0.0, 10.0], [0.0, 10.0]).next().unwrap();
         for (v, rise) in [([0.0, 9.0], 2.0), ([0.0, -9.0], -2.0)] {
             let mut fall = Fall::new(prop, v, &surface);
@@ -496,7 +538,11 @@ mod tests {
 
     #[test]
     fn a_rival_and_a_cop_knock_one_down_too() {
-        let surface = std::sync::Arc::new(street(&lamp(), [0.5, 0.0, 30.0], Meets::Breaks));
+        let surface = std::sync::Arc::new(street(
+            &lamp(),
+            [0.5, 0.0, 30.0],
+            Meets::Breaks(Crash::default()),
+        ));
         let at_it = |z: f32| {
             let mut d = still();
             d.surface = surface.clone();
@@ -506,6 +552,9 @@ mod tests {
         };
         let fell = |mut d: crate::drive::Driving| {
             d.step(crate::drive::Input::default(), 2.0 * TICK);
+            // Told as not the player's.
+            let struck = d.fallen.take_struck();
+            assert!(struck.iter().all(|s| !s.player), "{struck:?}");
             d.fallen.count()
         };
         assert_eq!(fell(at_it(0.0)), 0);
@@ -518,22 +567,64 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_is_told_once_with_its_crash() {
+        let crash = Crash {
+            sound: Some([7; 16]),
+        };
+        let surface = street(&lamp(), [0.5, 0.0, 10.0], Meets::Breaks(crash));
+        assert_eq!(
+            surface.patches()[0].crash_sounds().collect::<Vec<_>>(),
+            [[7; 16]]
+        );
+        let mut fallen = driven(&surface, 20.0);
+        let struck = fallen.take_struck();
+        assert_eq!(struck.len(), 1);
+        let s = struck[0];
+        assert_eq!((s.crash, s.at, s.player), (crash, [0.5, 0.0, 10.0], true));
+        assert!((s.speed - 20.0).abs() < 0.5, "{}", s.speed);
+        fallen.tick(&surface, std::iter::empty());
+        assert!(fallen.take_struck().is_empty());
+    }
+
+    #[test]
     fn only_what_a_car_runs_into_falls() {
         let hit = |list: &[_], at, meets, speed| driven(&street(list, at, meets), speed).count();
         let ahead = [0.0, 0.0, 10.0];
-        assert_eq!(hit(&lamp(), ahead, Meets::Breaks, 20.0), 1);
+        assert_eq!(
+            hit(&lamp(), ahead, Meets::Breaks(Crash::default()), 20.0),
+            1
+        );
         // Under its arm, the post 3 m to the right.
-        assert_eq!(hit(&lamp(), [3.0, 0.0, 10.0], Meets::Breaks, 20.0), 0);
+        assert_eq!(
+            hit(
+                &lamp(),
+                [3.0, 0.0, 10.0],
+                Meets::Breaks(Crash::default()),
+                20.0
+            ),
+            0
+        );
         // On a bridge overhead; a hedge; and by a car standing in it.
-        assert_eq!(hit(&lamp(), [0.0, 6.0, 10.0], Meets::Breaks, 20.0), 0);
+        assert_eq!(
+            hit(
+                &lamp(),
+                [0.0, 6.0, 10.0],
+                Meets::Breaks(Crash::default()),
+                20.0
+            ),
+            0
+        );
         assert_eq!(hit(&lamp(), ahead, Meets::Through, 20.0), 0);
-        assert_eq!(hit(&lamp(), [0.0; 3], Meets::Breaks, 0.0), 0);
+        assert_eq!(
+            hit(&lamp(), [0.0; 3], Meets::Breaks(Crash::default()), 0.0),
+            0
+        );
     }
 
     #[test]
     fn a_fence_falls_on_its_face_however_it_is_hit() {
         let fence = sides([-2.0, 0.0, -0.05], [2.0, 2.0, 0.05]);
-        let surface = street(&fence, [0.0, 0.0, 10.0], Meets::Breaks);
+        let surface = street(&fence, [0.0, 0.0, 10.0], Meets::Breaks(Crash::default()));
         let prop = surface.props_in([0.0, 10.0], [0.0, 10.0]).next().unwrap();
         for (v, want) in [([9.0, 1.0], 1.0), ([9.0, -1.0], -1.0), ([0.0, 9.0], 1.0)] {
             let fall = Fall::new(prop, v, &surface);
@@ -544,7 +635,7 @@ mod tests {
 
     #[test]
     fn what_fell_stands_again_once_its_zone_has_gone() {
-        let surface = street(&lamp(), [0.0, 0.0, 10.0], Meets::Breaks);
+        let surface = street(&lamp(), [0.0, 0.0, 10.0], Meets::Breaks(Crash::default()));
         let mut fallen = driven(&surface, 20.0);
         fallen.keep(&surface);
         assert_eq!(fallen.count(), 1);

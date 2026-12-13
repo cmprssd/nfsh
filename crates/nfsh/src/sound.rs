@@ -1,5 +1,5 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
-//! blows, wind and scrape ([`Effects`]), the rain ([`Rain`]), the chasing cops' sirens ([`Sirens`]) and the
+//! blows, wind and scrape ([`Effects`]), what breaks ([`Crashes`]), the rain ([`Rain`]), the chasing cops' sirens ([`Sirens`]) and the
 //! police helicopter ([`Rotor`]) and the cops' radio ([`crate::radio`]) where they could be read, on the system's default output. The frame loop only sets atomics
 //! (rpm, throttle, the skid, the speed, the rain, the strongest blow and scrape since the last
 //! buffer) and the sirens' and helicopter's latest cues, which the sound thread takes without waiting;
@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use crate::crash::{Crashes, Hit};
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
@@ -44,7 +45,12 @@ struct Controls {
     rotor: Mutex<Option<RotorCue>>,
     /// Another car's engine, to play from the next buffer on.
     engine: Mutex<Option<Engine>>,
+    /// Crashes not yet started.
+    crashes: Mutex<Vec<Hit>>,
 }
+
+/// The most crashes waiting for the sound thread: more are dropped.
+const MOST_WAITING: usize = 8;
 
 fn load(a: &AtomicU32) -> f32 {
     f32::from_bits(a.load(Ordering::Relaxed))
@@ -59,6 +65,7 @@ struct Fill {
     sirens: Option<Sirens>,
     rotor: Option<Rotor>,
     radio: Option<Voice>,
+    crashes: Crashes,
     controls: Arc<Controls>,
     mono: Vec<f32>,
 }
@@ -91,6 +98,12 @@ impl Fill {
             };
             e.render(skid, load(&c.speed), &mut self.mono);
         }
+        if let Ok(mut hits) = c.crashes.try_lock() {
+            for hit in hits.drain(..) {
+                self.crashes.start(hit);
+            }
+        }
+        self.crashes.render(&mut self.mono);
         if let Some(r) = &mut self.rain {
             r.render(load(&c.rain), load(&c.speed), &mut self.mono);
         }
@@ -161,6 +174,7 @@ impl Speaker {
             sirens,
             rotor,
             radio,
+            crashes: Crashes::new(rate),
             controls: Arc::clone(&controls),
             mono: Vec::new(),
         };
@@ -235,6 +249,15 @@ impl Speaker {
     /// thread's next buffer.
     pub fn rain(&self, amount: f32) {
         (self.controls.rain).store(amount.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Something broken by a car, to be heard from the sound thread's next buffer.
+    pub fn crash(&self, hit: Hit) {
+        if let Ok(mut hits) = self.controls.crashes.lock()
+            && hits.len() < MOST_WAITING
+        {
+            hits.push(hit);
+        }
     }
 
     /// The helicopter as the frame loop sees it now, for the sound thread's next buffer.

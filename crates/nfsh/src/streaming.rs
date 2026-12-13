@@ -204,6 +204,8 @@ pub struct Streaming {
     settling: u32,
     ask: Sender<Ask>,
     done: Receiver<Done>,
+    /// The crash recordings of what breaks in the zones held, read as they come.
+    pub crashes: Option<crate::crash::Recordings>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -295,6 +297,7 @@ impl Streaming {
             settling: 0,
             ask,
             done,
+            crashes: None,
             thread: Some(thread),
         }
     }
@@ -442,6 +445,9 @@ impl Streaming {
         loop {
             match (self.done.try_recv(), self.asked) {
                 (Ok(Done::Ground(Ok(patch))), Some(Asked::Zone(zone))) => {
+                    if let Some(c) = &self.crashes {
+                        c.want(patch.crash_sounds());
+                    }
                     self.held.push(Held {
                         zone,
                         patch,
@@ -460,6 +466,9 @@ impl Streaming {
                         match patches {
                             Ok(patches) => {
                                 for (zone, patch) in patches {
+                                    if let Some(c) = &self.crashes {
+                                        c.want(patch.crash_sounds());
+                                    }
                                     if let Some(h) = self.held.iter_mut().find(|h| h.zone == zone) {
                                         h.props = Some(Arc::new(patch));
                                     }
@@ -698,7 +707,11 @@ pub fn palm_city(
         noise: None,
     };
     let borders = streamer.borders();
-    Streaming::new(streamer.outlines, borders, surface, home, zones)
+    let mut streaming = Streaming::new(streamer.outlines, borders, surface, home, zones);
+    let crashes = crate::crash::Recordings::open(store.clone());
+    crashes.want(surface.patches().iter().flat_map(|p| p.crash_sounds()));
+    streaming.crashes = Some(crashes);
+    streaming
 }
 
 /// In [`Scene::zones`], beside a zone's number in the streamer: the roads and ground by

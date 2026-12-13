@@ -647,7 +647,7 @@ impl Breaks {
     fn of(scene: &Scene, bounds: &[Option<Bounds>]) -> Vec<Self> {
         let breaks = scene.meets.iter().zip(&scene.instances).zip(bounds);
         (breaks.enumerate())
-            .filter(|(_, ((meets, _), _))| **meets == Meets::Breaks)
+            .filter(|(_, ((meets, _), _))| matches!(meets, Meets::Breaks(_)))
             .map(|(index, ((_, instance), bounds))| Self {
                 index,
                 standing: scene::transform(instance),
