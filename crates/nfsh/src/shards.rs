@@ -275,6 +275,7 @@ impl Shatter {
     }
 
     /// How many parts it has.
+    #[cfg(test)]
     pub fn parts(&self) -> usize {
         self.shards.len()
     }
