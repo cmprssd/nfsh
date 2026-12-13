@@ -29,7 +29,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); a race started in its grid's zone; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); the fog in the rain look (`Times::fog`, `RainFog`, sent through `zone.rs`'s `ZoneRenderer::set_fogs`); a race started in its grid's zone; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `soak.rs`: `view --drive --soak MINUTES [--seed N]`, the crash check: a long headless drive (`view.rs`'s `soak`, the window's frame without sound) by a seeded `Pilot` (toward road places, `Follower` in races, `Unstick`, put back on a road when stuck, a jump every `JUMP_EVERY`, every other to a race's start: `Driving::race_starts`; a pursuit over started again, `Cops::rearm`, after `REARM_AFTER`; a `--race` race finished gridded again, `Driving::regrid`); `Log` a line a minute (longest frame and step, where that step's time went: `drive.rs`'s `StepTimes`, `memory`), `trend`; `watchdog` exits 3 on a hang.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by
@@ -130,9 +130,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned), all outputs' sources in one pass (`outputs_sources`),
   overlays, what an output is made from, the constants a read or an output comes from.
 - `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
-  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`), the overcast look off the clock (`OVERCAST`); each time's colour
+  (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`), the overcast look off the clock (`OVERCAST`), each time's rain look (`RAIN_LOOKS`); each time's colour
   grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake; each
-  time's fog (`Fog`: read over its layers, `amount`).
+  time's fog (`Fog`: read over its layers, `blend`, `amount`).
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
   blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
@@ -185,7 +185,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   taken on through the finish (`along_path`).
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `giprobes.rs`: Heat's baked local light, the GI grid cells' packed probes (`parse`, `Cell`: its tree and pages, `light`, `probes`; `read` by zone variant) and the light at a point (`Probes::at`, on a regular `grid`).
-- `weather.rs`: Heat's weather controller (`Rules::read`: the rain's rolls and waits, each state's rain and wetness, eases) run as its two state machines (`Weather`: `tick`, `held`; `Rain`).
+- `weather.rs`: Heat's weather controller (`Rules::read`: the rain's rolls and waits, each state's rain and wetness, eases) run as its two state machines (`Weather`: `tick`, `held`; `Rain`), and the rain look's visibility (`Weather::look`, `LOOK_ONSET`).
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
 - `camera_shake.rs`: the chase camera's burst-tyre shake prefab (`BurstShake::read`: noise, hold, damper).

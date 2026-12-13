@@ -258,6 +258,8 @@ pub struct Moves {
     pub instances: BTreeMap<(Option<u32>, usize), Instance>,
     pub lights: Vec<(usize, Lamp)>,
     pub put_out: Vec<[f32; 3]>,
+    /// The times of day's fogs, all of them, when they changed ([`ZoneRenderer::set_fogs`]).
+    pub fogs: Option<Vec<crate::fog::Fog>>,
 }
 
 /// The shader's push constants (128 bytes, the most Vulkan 1.3 guarantees).
@@ -455,6 +457,8 @@ pub struct ZoneRenderer {
     moved_lights: Vec<(usize, Lamp)>,
     /// The models whose lights went out since then, by their origins.
     put_out: Vec<[f32; 3]>,
+    /// The times' fogs set since then.
+    fogs: Option<Vec<crate::fog::Fog>>,
     /// Textures drawn grey, with why.
     pub missing: Vec<(String, String)>,
     /// The pixels uploaded, in bytes, and the time their images took to make and fill.
@@ -492,6 +496,9 @@ impl Drop for Layouts {
 /// their grading and the fogs' gradients.
 struct TimesOfDay {
     buffers: [Arc<Buffer>; 2],
+    /// Each fog's sky gradient made (one a fog, in the buffer's order); a fog whose
+    /// gradient didn't make it in takes the light in the air.
+    gradients_made: Vec<bool>,
     grades: Image,
     gradients: Image,
 }
@@ -891,6 +898,7 @@ impl ZoneRenderer {
             retired: Vec::new(),
             moved: BTreeMap::new(),
             moved_lights: Vec::new(),
+            fogs: None,
             put_out: Vec::new(),
             missing: Vec::new(),
             texture_bytes: 0,
@@ -1011,7 +1019,7 @@ impl ZoneRenderer {
             })
             .collect();
         let (gradients, made) = crate::fog::gradients(gpu, &loaded, &mut r.maker.missing)?;
-        for (fog, made) in fogs.iter_mut().zip(made) {
+        for (fog, &made) in fogs.iter_mut().zip(&made) {
             if !made {
                 fog.sky[2] = 0.0;
             }
@@ -1032,6 +1040,7 @@ impl ZoneRenderer {
         )?;
         let times = TimesOfDay {
             buffers: buffers.map(Arc::new),
+            gradients_made: made,
             grades: crate::grade::image(gpu, &scene.grades)?,
             gradients,
         };
@@ -1878,7 +1887,14 @@ impl ZoneRenderer {
             instances: std::mem::take(&mut self.moved),
             lights: std::mem::take(&mut self.moved_lights),
             put_out: std::mem::take(&mut self.put_out),
+            fogs: self.fogs.take(),
         }
+    }
+
+    /// The times of day's fogs from the next upload on, in the order the scene gave
+    /// them ([`Scene::fogs`]); as many as it gave, or they are left as they are.
+    pub fn set_fogs(&mut self, fogs: Vec<crate::fog::Fog>) {
+        self.fogs = Some(fogs);
     }
 
     /// Records `moves` into the instance buffer, in the command stream's order: frames
@@ -1894,6 +1910,9 @@ impl ZoneRenderer {
             piece.record(cmd);
         }
         self.upload_lights(cmd, moves);
+        if let Some(fogs) = &moves.fogs {
+            self.upload_fogs(cmd, fogs);
+        }
         let moves = &moves.instances;
         if moves.is_empty() {
             return;
@@ -1938,6 +1957,50 @@ impl ZoneRenderer {
             }
             // ...and this frame reads the new one.
             let after = barrier(transfer, vertex);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
+        }
+    }
+
+    /// Records the times' fogs into their buffer, as [`Self::upload_lights`] does the
+    /// lamps; a fog whose sky gradient isn't in takes the light in the air, as when
+    /// the renderer was made. Nothing when they aren't as many as it holds.
+    fn upload_fogs(&self, cmd: vk::CommandBuffer, fogs: &[crate::fog::Fog]) {
+        let Some(times) = self.lamps.as_ref().map(|l| &l.times) else {
+            return;
+        };
+        let buffer = &times.buffers[0];
+        let size = std::mem::size_of_val(fogs) as u64;
+        if fogs.len() != times.gradients_made.len() || size != buffer.size || size > 65_536 {
+            return;
+        }
+        let mut fogs = fogs.to_vec();
+        for (fog, &made) in fogs.iter_mut().zip(&times.gradients_made) {
+            if !made {
+                fog.sky[2] = 0.0;
+            }
+        }
+        let d = &self.gpu.device;
+        let barrier = |src: (vk::PipelineStageFlags2, vk::AccessFlags2),
+                       dst: (vk::PipelineStageFlags2, vk::AccessFlags2)| {
+            [vk::MemoryBarrier2::default()
+                .src_stage_mask(src.0)
+                .src_access_mask(src.1)
+                .dst_stage_mask(dst.0)
+                .dst_access_mask(dst.1)]
+        };
+        let read = (
+            vk::PipelineStageFlags2::VERTEX_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_READ,
+        );
+        let transfer = (
+            vk::PipelineStageFlags2::ALL_TRANSFER,
+            vk::AccessFlags2::TRANSFER_WRITE,
+        );
+        unsafe {
+            let before = barrier(read, transfer);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
+            d.cmd_update_buffer(cmd, buffer.buffer, 0, bytemuck::cast_slice(&fogs));
+            let after = barrier(transfer, read);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
         }
     }

@@ -6168,3 +6168,36 @@ first soak"). Both legs now keep doing what they are for:
   one cop behind, all repaired; after an escape its heat carried), the pilot's pause before it,
   and `Driving::regrid` (nothing unfinished; the car and rival back on their slots, fresh runs).
   Not yet soaked: `bench/soak.sh` is queued on autopilot after the release.
+
+## 2026-12-13: The look in rain (decided by Claude, pending review)
+
+The handoff asked which look Heat lays under its rain, and to darken the sky, sun and fog as
+it says. Heat isn't run; all of this is read from its ebx (`docs/FORMATS.md`, "Weather": "How
+the look is laid", "What the look changes").
+
+- **Heat darkens nothing by day.** Each database lays its `_wetness_rain` look over its own
+  neutral and post effects, blended by its visibility, and only the fields a component lists
+  count. By day those are shader values (`IsRaining`, `Smoothness_`, `WaterCycle`), the bloom's
+  sharpness, the wind and `EV` 13.75. `EV` is the manual exposure: every look runs automatic
+  exposure clamped to its `MinEV` to `MaxEV`, which the rain look doesn't touch, and the
+  midday post effects already set 13.75. So the day's sky, sun, light, fog and exposure stay as
+  they are in rain, and nfsh leaves them. The overcast look stays one of Heat's day's picks, not
+  a weather.
+- **The night closes its fog in.** The night's rain look also sets its fog: 25 to 400 m
+  (from 50 to 3,200), its own curve, the height fog's visibility 2,500 m (from 5,500).
+  nfsh reads each time's fog with its rain look over it (`lighting::RAIN_LOOKS`) and blends
+  the two (`Fog::blend`: numbers and curves linearly, switches at half way) by the look's
+  visibility.
+- **The visibility follows Heat's timelines** (`Weather::look`): when the eased rain is above
+  0.1 the look waits about 34 s, then comes in over 42 s; once it is at or below 0.1 it goes
+  over 28 s. The numbers are `tod_day09_schematic`'s (onset and drying timelines, their
+  `PlaybackRate`s 0.03 and 0.06); the other databases' schematics weren't compared. nfsh's
+  ramps are linear (Heat's curves ease in and out), and the drying starts at once (Heat's
+  hold loop gates it; how its external time track places the drying wasn't followed). A held
+  `--weather` rain has it in full from the start, so a shot shows it.
+- **Sent when it moves**: the fogs live in one buffer read by the zone and post passes; the
+  window and soak send them again (`ZoneRenderer::set_fogs`, recorded with the frame's moves)
+  when the look has moved a 64th or reached either end, at most about 110 times in a rise.
+- **Not done**: the post-rain look (its `Smoothness_` 0.9, wetter roads after the rain); the
+  `WaterCycle` vector's animation; the bloom's sharpness and the wind (nfsh reads neither yet);
+  the `Fog` amount the controller sends, which only Heat's debug sublevel shows.
