@@ -3,6 +3,8 @@
 //! drives toward places on Heat's roads, enters the races it meets and drives them on
 //! their path, backs off what it is stuck on, is put back on a road when it can't, and
 //! every [`JUMP_EVERY`] is put somewhere else in the city, so the zones keep streaming.
+//! A pursuit over starts another [`REARM_AFTER`] later, and a `--race` race finished is
+//! raced again from its grid [`RACE_GAP`] later, so a chase or race soak does so throughout.
 //! [`Log`] says each minute how long the longest frame and car step took and how much
 //! memory the process holds; [`watchdog`] ends the process when no frame comes.
 
@@ -28,6 +30,9 @@ const RESCUE: f32 = 30.0;
 const RACE_AT_MOST: f32 = 480.0;
 /// Seconds after a race before another is entered.
 const RACE_GAP: f32 = 60.0;
+/// Seconds after a pursuit ends, busted or escaped, before the next starts: long
+/// enough for its cops to pull up and the helicopter to leave.
+pub const REARM_AFTER: f32 = 30.0;
 /// The speed driven between places, m/s.
 const CRUISE: f32 = 22.0;
 /// How near a place counts as reached, and how far the next is looked for, metres.
@@ -50,7 +55,14 @@ pub struct Pilot {
     since_race: f32,
     /// Where the car was put and how long it has been held there for its zones.
     settling: Option<([f32; 3], f32, f32)>,
+    /// Whether the finished race is gridded again once the car has settled at its start.
+    regrid: bool,
+    /// Seconds since the pursuit ended.
+    over_for: f32,
     pub jumps: u32,
+    /// Pursuits started again after one ended; races gridded again after a finish.
+    pub pursuits: u32,
+    pub regrids: u32,
     pub races: u32,
     pub rescues: u32,
 }
@@ -68,7 +80,11 @@ impl Pilot {
             racing: 0.0,
             since_race: 0.0,
             settling: None,
+            regrid: false,
+            over_for: 0.0,
             jumps: 0,
+            pursuits: 0,
+            regrids: 0,
             races: 0,
             rescues: 0,
         }
@@ -121,11 +137,17 @@ impl Pilot {
             d.put(*at, *heading);
             if !reading || *held > SETTLE_AT_MOST {
                 self.settling = None;
+                if std::mem::take(&mut self.regrid) && d.regrid() {
+                    self.regrids += 1;
+                    let name = d.race.as_ref().map_or("", |r| r.race.name.as_str());
+                    eprintln!("soak: gridded again for {name}");
+                }
             }
             return Input::default();
         }
         self.since_jump += dt;
         let at = d.car.position;
+        self.rearm(d, dt);
         self.still = if distance(at, self.still.0) < STUCK_WITHIN {
             (self.still.0, self.still.1 + dt)
         } else {
@@ -155,6 +177,17 @@ impl Pilot {
             (self.racing, self.since_race, self.follow) = (0.0, 0.0, None);
         }
         self.since_race += dt;
+        // A `--race` race finished: back to its start, gridded once the zones are in.
+        if self.since_race > RACE_GAP
+            && let Some(run) = d.race.as_ref().filter(|r| r.finished.is_some())
+        {
+            let (start, heading) = (run.race.start().trans, run.race.heading());
+            d.put(start, heading);
+            self.settling = Some((start, heading, 0.0));
+            (self.target, self.still, self.unstick) = (None, (start, 0.0), Unstick::default());
+            (self.regrid, self.since_race) = (true, 0.0);
+            return Input::default();
+        }
         if self.since_race > RACE_GAP && d.offered().is_some() {
             d.start_race();
             self.races += 1;
@@ -193,6 +226,29 @@ impl Pilot {
                 self.unstick.input(&d.car, raw)
             }
             None => Input::default(),
+        }
+    }
+}
+
+impl Pilot {
+    /// Starts another pursuit [`REARM_AFTER`] seconds after the last ended, not while a
+    /// race is driven (its entry takes the cops off the grid).
+    fn rearm(&mut self, d: &mut Driving, dt: f32) {
+        let racing = (d.race.as_ref()).is_some_and(|r| r.finished.is_none());
+        let Some(cops) = d.cops.as_mut().filter(|_| !racing) else {
+            return;
+        };
+        if !cops.pursuit.over() {
+            self.over_for = 0.0;
+            return;
+        }
+        self.over_for += dt;
+        if self.over_for > REARM_AFTER
+            && let Some(line) = cops.rearm(&d.car)
+        {
+            self.pursuits += 1;
+            self.over_for = 0.0;
+            eprintln!("{line}");
         }
     }
 }
@@ -468,6 +524,24 @@ mod tests {
             assert_eq!(p.pick(&roads, [0.0; 3], JUMP).unwrap().at[0], 600.0);
         }
         assert!(p.pick(&[], [0.0; 3], JUMP).is_none());
+    }
+
+    #[test]
+    fn a_pursuit_over_starts_again_after_a_pause() {
+        let mut d = crate::drive::tests::still();
+        let mut cops = crate::drive::tests::lone_cops(1);
+        cops.reinforce(&d.car, true);
+        cops.pursuit.phase = crate::pursuit::Phase::Busted;
+        d.cops = Some(Box::new(cops));
+        let mut p = Pilot::new(1);
+        p.rearm(&mut d, REARM_AFTER - 1.0);
+        assert!(d.cops.as_ref().unwrap().pursuit.over());
+        p.rearm(&mut d, 2.0);
+        assert!(!d.cops.as_ref().unwrap().pursuit.over());
+        assert_eq!(p.pursuits, 1);
+        // Running, it waits for the next end.
+        p.rearm(&mut d, REARM_AFTER * 2.0);
+        assert_eq!((p.pursuits, p.over_for), (1, 0.0));
     }
 
     #[test]

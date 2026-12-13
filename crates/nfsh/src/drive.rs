@@ -866,6 +866,36 @@ impl Driving {
         Ok(())
     }
 
+    /// Puts a finished race's cars back on its grid for another run: the car at its start,
+    /// each rival on its slot with a fresh run, the cops off the grid (as a met race's
+    /// entry does). False, and nothing moved, without a finished race.
+    pub fn regrid(&mut self) -> bool {
+        let Some(run) = &self.race else {
+            return false;
+        };
+        if run.finished.is_none() {
+            return false;
+        }
+        let fresh = crate::race::Run::new(run.race.clone()).with_countdown(run.countdown);
+        for (r, s) in self.rivals.iter_mut().zip(fresh.race.rival_slots()) {
+            let f = s.forward;
+            r.d.put(s.trans, f[0].atan2(f[2]).to_degrees());
+            r.follow = crate::race::Follower::new(&fresh.race);
+            r.run = fresh.clone();
+            (r.unstick, r.recover, r.riding) = Default::default();
+        }
+        if let Some(p) = &mut self.pacer {
+            p.player = crate::race::Follower::new(&fresh.race);
+        }
+        let (start, heading) = (fresh.race.start().trans, fresh.race.heading());
+        self.race = Some(fresh);
+        self.put(start, heading);
+        if let Some(cops) = &mut self.cops {
+            cops.chasing = 0;
+        }
+        true
+    }
+
     /// Places a car at each of `at` (where, and its heading) on the car's surface, driving
     /// `models` (folder and model) in turn, each read once; one that can't be read is left
     /// out.
@@ -1605,6 +1635,36 @@ impl Cops {
             wave.cops,
             wave.every
         ))
+    }
+
+    /// After a pursuit is over, starts another behind `player`: those the last left
+    /// standing parked, every car repaired, and the cops the new one's start sends
+    /// joining behind. An escape carries its heat into the next (as Heat's night
+    /// does), a bust starts again from none. The line saying it started; none, and
+    /// nothing changed, while the pursuit runs.
+    pub fn rearm(&mut self, player: &Car) -> Option<String> {
+        let carried = match self.pursuit.phase {
+            Phase::Escaped => self.pursuit.score,
+            Phase::Busted => 0,
+            _ => return None,
+        };
+        let mut pursuit = Pursuit::with(self.pursuit.rules.take());
+        let carry = pursuit.carry(carried);
+        self.pursuit = pursuit;
+        for (_, d) in &mut self.cars {
+            d.lights = None;
+        }
+        for w in &mut self.wear {
+            *w = Wear::full(w.full);
+        }
+        self.chasing = 0;
+        (self.held_back, self.wave_clock, self.wave_extra) = (0.0, 0.0, 0);
+        self.calls.clear();
+        self.quiet = f32::INFINITY;
+        self.reinforce(player, true);
+        let first = self.cars.first().map_or(vehicle::COP_CAR, |(_, d)| &d.name);
+        let start = self.pursuit.start_line(first, self.gap(player));
+        Some(carry.map_or(start.clone(), |c| format!("{start}\n{c}")))
     }
 
     /// Brings in the cars the escalation wants that aren't chasing yet, repaired
@@ -5124,6 +5184,97 @@ pub(crate) mod tests {
         assert!((d.spin[0] - rolled / 0.34).abs() < 1e-5, "{:?}", d.spin);
         // The car stands its ride height above where it is.
         assert!((d.world.trans[1] - 0.15).abs() < 1e-6);
+    }
+
+    /// `n` still cars, none chasing, with neither an escalation (the first alone
+    /// chases) nor Heat's heat values.
+    pub(crate) fn lone_cops(n: usize) -> Cops {
+        Cops {
+            cars: (0..n).map(|_| ("t".to_string(), still())).collect(),
+            chasing: 0,
+            pursuit: Pursuit::default(),
+            escalation: None,
+            night: true,
+            wear: Vec::new(),
+            damage: None,
+            held_back: 0.0,
+            wave_clock: 0.0,
+            wave_extra: 0,
+            ids: Vec::new(),
+            calls: Vec::new(),
+            quiet: f32::INFINITY,
+            places: None,
+            vehicle: 0,
+            player: None,
+            roadblocks: None,
+            helicopter: None,
+        }
+    }
+
+    #[test]
+    fn a_pursuit_over_starts_again_carrying_an_escapes_heat() {
+        let player = still().car;
+        let mut cops = lone_cops(2);
+        cops.reinforce(&player, true);
+        // Still running: nothing changes.
+        assert!(cops.rearm(&player).is_none());
+        // Busted, the second car left standing and worn: a fresh pursuit from no heat, the
+        // first car alone behind the player, every car repaired.
+        (cops.chasing, cops.held_back) = (2, 5.0);
+        cops.wear = vec![Wear::full(100.0), Wear::full(100.0)];
+        cops.wear[1].health = 10.0;
+        cops.cars[1].1.put([500.0, 0.0, 500.0], 0.0);
+        cops.pursuit.score = 900;
+        cops.pursuit.phase = Phase::Busted;
+        let line = cops.rearm(&player).unwrap();
+        assert!(line.starts_with("pursuit: started"), "{line}");
+        assert!(!cops.pursuit.over());
+        assert_eq!(
+            (cops.chasing, cops.pursuit.score, cops.held_back),
+            (1, 0, 0.0)
+        );
+        assert!((cops.gap(&player) - COP_BEHIND).abs() < 0.5);
+        assert_eq!(cops.wear[1].health, 100.0);
+        assert!(cops.instances().iter().all(|(_, i, _)| i[7].is_finite()));
+        // Escaped: its heat carried into the next.
+        cops.pursuit.score = 900;
+        cops.pursuit.phase = Phase::Escaped;
+        let line = cops.rearm(&player).unwrap();
+        assert!(line.contains("the night's heat carried, 900"), "{line}");
+        assert_eq!((cops.pursuit.score, cops.pursuit.carried), (900, 900));
+    }
+
+    #[test]
+    fn a_finished_race_is_gridded_again() {
+        let at = |z: f32| Transform {
+            trans: [0.0, 0.0, z],
+            ..Transform::IDENTITY
+        };
+        let race = frostbite::race::Race {
+            slots: vec![at(-5.0), at(-10.0)],
+            racers: 2,
+            ..crate::race::tests::sprint()
+        };
+        let mut d = still();
+        let run = crate::race::Run::new(race).with_countdown(3.0);
+        d.rivals.push(crate::race::Rival::new(still(), run.clone()));
+        d.race = Some(run);
+        // Not finished: left alone.
+        assert!(!d.regrid());
+        d.car = Car::new([0.0, 0.0, 400.0], 0.0);
+        d.race.as_mut().unwrap().finished = Some(60.0);
+        let r = &mut d.rivals[0];
+        r.d.put([3.0, 0.0, 390.0], 0.0);
+        r.run.finished = Some(61.0);
+        r.riding = true;
+        assert!(d.regrid());
+        let run = d.race.as_ref().unwrap();
+        assert_eq!((run.finished, run.ticks, run.countdown), (None, 0, 3.0));
+        assert!(pursuit::distance(d.car.position, [0.0, 0.0, -5.0]) < 1.0);
+        let r = &d.rivals[0];
+        assert_eq!((r.run.finished, r.run.ticks, r.riding), (None, 0, false));
+        let p = r.d.car.position;
+        assert!(pursuit::distance(p, [0.0, 0.0, -10.0]) < 1.0, "{p:?}");
     }
 
     #[test]

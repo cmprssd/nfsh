@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.186.0] - 2026-12-13
+
+### Added
+
+- **The soak chases and races throughout:** in `view --drive --soak`, a pursuit busted or
+  escaped starts again 30 s later behind the car (an escape's heat carried into the next), and a
+  `--race` race finished is raced again from its grid a minute later; the minute lines count
+  both (docs/DECISIONS.md, "The soak chases and races throughout").
+
 ## [0.185.0] - 2026-12-13
 
 ### Added

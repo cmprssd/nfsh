@@ -6141,3 +6141,30 @@ guessed from its name. Heat itself isn't run; this follows its data.
   into a palm in zone 495 at midday headless: its effect thrown at the hit, 51 particles at
   most, its chips gone by 2.5 s (shots seen: a dark burst round the palm). Around zone 495,
   9,795 of 92,445 breaking placements start one of 11 effects that read. Not seen in a window.
+
+## 2026-12-13: The soak chases and races throughout (decided by Claude, pending review)
+
+The first soak's chase leg was busted at 93 s and drove the other 38 minutes with no cop, and its
+race leg finished its race at 4:48 and roamed for 35 minutes (2026-12-12, "The crash check's
+first soak"). Both legs now keep doing what they are for:
+
+- **A pursuit over starts again** `REARM_AFTER` (30 s) after it ends, busted or escaped, unless a
+  race is being driven: long enough for the cops to pull up and the helicopter to leave, so those
+  ends are soaked too. `Cops::rearm` parks the cars left standing, repairs every car, clears the
+  waves, the takedown hold and the calls, and sends the new pursuit's first cops behind the car,
+  as `add_cop` does (the cars placed at the start are reused; the scene is fixed once drawn).
+- **An escape carries its heat, a bust doesn't:** the next pursuit starts at the escaped one's
+  score (`Pursuit::carry`, Heat's night heat), so a long chase leg climbs the heat levels
+  (more cops, waves, roadblocks, the helicopter) instead of replaying level 1; a bust starts from
+  none. Heat clears the heat on a bust; whether its night keeps an escape's score exactly so is
+  not read from its code, only from its heat values' naming (carried heat).
+- **A `--race` race finished is raced again:** `RACE_GAP` (60 s) after the finish the car is put
+  on the race's start, held there till its zones are in (as a jump is), then `Driving::regrid`
+  puts each rival on its slot with a fresh run and the countdown runs again. A met race is still
+  left after its finish, as before.
+- **Seen in the minute lines** as "N pursuits again, N races again"; `bench/soak.sh` now keeps the
+  pursuits' start and carried-heat lines.
+- **Checked:** unit tests of `Cops::rearm` (nothing while running; after a bust a fresh pursuit,
+  one cop behind, all repaired; after an escape its heat carried), the pilot's pause before it,
+  and `Driving::regrid` (nothing unfinished; the car and rival back on their slots, fresh runs).
+  Not yet soaked: `bench/soak.sh` is queued on autopilot after the release.

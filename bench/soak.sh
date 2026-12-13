@@ -35,7 +35,7 @@ leg() { # name minutes args...
 	rm -f "$save"
 	echo "== $name: $length minutes ($*)"
 	NFSH_SAVE=$save "$nfsh" view "$store" 495 --drive --soak "$length" --seed "$seed" "$@" </dev/null 2>&1 |
-		grep -E '^(soak|pursuit: (busted|escaped)|  race: [^g]|career: (busted|escaped)|thread .* panicked|error)'
+		grep -E '^(soak|pursuit: (busted|escaped|started|the night)|  race: [^g]|career: (busted|escaped)|thread .* panicked|error)'
 	local status=${PIPESTATUS[0]}
 	rm -f "$save"
 	if [ "$status" -ne 0 ]; then
