@@ -6425,6 +6425,8 @@ isn't run). Ranked by how much of the screen, and how many of the views, each ga
    are placed by the same layer. Not fixed here: it needs two textures, the bitmap and the
    post pass's bindings (`fs_post` can draw it as the view ray's crossing of y = 62 where the
    scene's depth is farther and the bitmap says water, so no new geometry).
+   **Drawn in 0.194.0** ("The sea", below); its shoreline meshes, foam, waves and the sea past
+   the streamed world's edge are still to come.
 2. **No sun shadows.** Nothing casts one (nfsh has no shadow pass): the stands' roofs, the
    barrels, the cars and the trees sit on the ground unshaded in every daytime view
    (track-low). The casters Heat uses for vegetation are already known and left out
@@ -6444,3 +6446,35 @@ The look's lines already in the later file come after these, in this order: the 
 normal maps and cat's eyes' glint; the asphalt's occlusion and the wet look's rest; the freeway
 signs' lettering; the road's close-up light and the sky's panorama light (both waiting on a
 baseline the game's data can give).
+
+## 2026-12-14: The sea (decided by Claude, pending review)
+
+Gap 1 of "The look's gaps, ranked". Heat's sea (docs/FORMATS.md, "The sea") is drawn by the pass
+after the scene (`zone.wgsl`'s `sea_at`), with no new geometry: where the view ray from above
+crosses the plane at 62 m nearer than what the scene drew, and the finest visibility map says
+water there, that pixel is the sea, fogged over the way to it. Settled from the game's data, as
+Heat isn't run:
+
+- **Where the map lies:** centred on the origin, rows along +z, columns along +x. Held against
+  the level's ground height grid, that placement marks none of the 2,610 squares of ground above
+  the sea as water; the square starting at the origin, or the map turned, marks 401 to 760.
+- **Its colour:** `ocean_masks_tint`, which covers the same square in the same layout, sampled
+  at the point and lit as a surface facing up (baked sky light and sun). It is the water's own
+  colour; what the sea floor sends up fades into it with the way the light travels under the
+  surface (a little under 0.5 of red, 0.1 of green and blue taken each metre; the water's colour
+  comes in at 0.15 a metre), so the shallows show the floor and deep water its tint.
+- **Its surface:** Fresnel's term (Schlick's, 2% face on) mixes in the sky along the reflected
+  ray, each time's fog gradient as the fog takes it, and a narrow sun highlight (normalised
+  Blinn-Phong, exponent 600). `ut_oceanwater_n` is sampled twice, on 16 m and 43 m tiles,
+  averaged (the program's `Overall_NormalIntensity` is 1), drifting with the ocean simulation's
+  wind (5 m/s at 135°) at 0.6 and 0.3 m/s, its mip by the pixel's footprint on the plane. The
+  tile sizes, drift and highlight are ours: the program's constants for them aren't read.
+- **What it leaves out:** the waves' heights (the ocean simulation), the shore's foam and
+  `slm_*` meshes, `ocean_masks_global`'s masks, the reflections of the city and lamps (only the
+  sky's), anything seen from under the surface, and the sea past the last streamed zone, where
+  the post pass doesn't run (gap 5). The ripples drift by the window's and the soak's clock; a
+  shot is drawn at 0 s, so it comes out the same each time.
+
+Cost: a few texture reads and one storage read per pixel the sea covers, the map 128 KiB and
+the two textures 1.05 MiB on the GPU; its frame time not measured apart (the speedway's
+baseline path sees little of the sea).

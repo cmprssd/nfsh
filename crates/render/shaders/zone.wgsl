@@ -324,6 +324,14 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
 // (frame.rs, Layers), read by the pass after it.
 @group(3) @binding(0) var scene_light: texture_2d<f32>;
 @group(3) @binding(1) var scene_depth: texture_depth_2d;
+// The sea (sea.rs, words): its height, its square's least x and z, one over a cell's
+// side and over the square's (f32 bits), its cells to a side (0: no sea), its words a
+// row and which of its textures were made (1 the tint, 2 the ripples); then its map,
+// a bit a cell, set where it is drawn. Its tint over the same square, and its ripples'
+// normal map, tiling.
+@group(3) @binding(2) var<storage, read> sea: array<u32>;
+@group(3) @binding(3) var sea_tint: texture_2d<f32>;
+@group(3) @binding(4) var sea_ripples: texture_2d<f32>;
 
 // One triangle over the screen at depth 0, infinitely far: its depth test passes only
 // where the scene drew (zone.rs, the post pipeline), so the sky is left to sky.wgsl.
@@ -348,7 +356,115 @@ fn fs_post(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let along = m[3].x / depth;
     // Clip y points down the screen.
     let to_point = along * (m[0].xyz + ndc.x * m[1].xyz - ndc.y * m[2].xyz);
+    // The sea, where its plane is nearer than what the scene drew: its light, and the
+    // fog over the way to it instead.
+    let pixel = 2.0 * length(m[2].xyz) / f32(textureDimensions(scene_light).y);
+    let water = sea_at(to_point, light, pixel);
+    if water.w > 0.0 {
+        return vec4(graded(filmic(fogged(water.rgb, normalize(to_point) * water.w))), 1.0);
+    }
     return vec4(graded(filmic(fogged(light, to_point))), 1.0);
+}
+
+// Heat's sea (sea.rs; DECISIONS "The sea"): the view ray's crossing of the sea's
+// plane, from above, where that is nearer than the scene's point `to_point` (from the
+// eye; its light `under`) and the map says water. Its light in rgb and the distance to
+// it in w; w 0 where there is none. `pixel` is a pixel's height over the distance, in
+// radians, for the ripples' mip.
+//
+// The surface reflects the sky's colour along the reflected ray (each time's fog
+// gradient, as the fog takes its colour) and the sun as a narrow highlight, by
+// Schlick's Fresnel term from water's 2% face on; what it lets through is the sea
+// floor's light, fading with the way it travels under the surface into the water's
+// own colour (its tint, lit by the sky and the sun). The ripples are the normal map
+// twice, at two scales, drifting with the ocean simulation's wind.
+fn sea_at(to_point: vec3<f32>, under: vec3<f32>, pixel: f32) -> vec4<f32> {
+    if arrayLength(&sea) < 8u || sea[5] == 0u {
+        return vec4(0.0);
+    }
+    let height = bitcast<f32>(sea[0]);
+    let eye = push.eye.xyz;
+    let d = length(to_point);
+    let ray = to_point / max(d, 1e-3);
+    if eye.y <= height || ray.y >= -1e-4 {
+        return vec4(0.0);
+    }
+    let t = (height - eye.y) / ray.y;
+    if t >= d {
+        return vec4(0.0);
+    }
+    let hit = eye + ray * t;
+    let corner = vec2(bitcast<f32>(sea[1]), bitcast<f32>(sea[2]));
+    let cells = (hit.xz - corner) * bitcast<f32>(sea[3]);
+    let side = sea[5];
+    if any(cells < vec2(0.0)) || any(cells >= vec2(f32(side))) {
+        return vec4(0.0);
+    }
+    let cell = vec2<u32>(cells);
+    let word = cell.y * sea[6] + cell.x / 32u;
+    if 8u + word >= arrayLength(&sea) || ((sea[8u + word] >> (cell.x % 32u)) & 1u) == 0u {
+        return vec4(0.0);
+    }
+    let flags = sea[7];
+
+    // The ripples: tangent along x, bitangent along -z (as the ground's maps).
+    var n = vec3(0.0, 1.0, 0.0);
+    if (flags & 2u) != 0u {
+        let drift = SEA_WIND * push.view_proj[3].y;
+        // The footprint of a pixel on the plane, stretched as the ray grazes it.
+        let foot = t * pixel / sqrt(max(-ray.y, 0.02));
+        let size = f32(textureDimensions(sea_ripples).x);
+        let a = ripple((hit.xz + drift * 0.12) / SEA_TILE, foot / SEA_TILE * size);
+        let b = ripple((hit.xz - drift.yx * 0.06) / (SEA_TILE * 2.7), foot / (SEA_TILE * 2.7) * size);
+        let xy = (a + b) * 0.5;
+        n = normalize(vec3(xy.x, 1.0, -xy.y));
+    }
+    let view = -ray;
+    let cos_v = saturate(dot(n, view));
+    let fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
+    var r = reflect(ray, n);
+    r.y = abs(r.y);
+
+    // The sky along the reflected ray, the clock's two times blended.
+    let air = (push.sky.rgb + push.sun_light.rgb * max(push.sun.y, 0.0)) * 0.5;
+    var sky = fog_colour(u32(times() % 4.0), r, air);
+    if push.sun.w > 0.0 {
+        sky = mix(sky, fog_colour(u32(floor(times() / 4.0)), r, air), push.sun.w);
+    }
+    // The sun's highlight: normalised Blinn-Phong, as sharp as calm water's.
+    let h = normalize(push.sun.xyz + view);
+    let spec = (SEA_SHINE + 8.0) / (8.0 * PI) * pow(saturate(dot(n, h)), SEA_SHINE);
+    let glint = push.sun_light.rgb * spec * fresnel * saturate(push.sun.y * 4.0);
+
+    // The water's own colour, lit from above, and the floor seen through it.
+    var tint = vec3(0.02, 0.06, 0.07);
+    if (flags & 1u) != 0u {
+        let uv = (hit.xz - corner) * bitcast<f32>(sea[4]);
+        tint = textureSampleLevel(sea_tint, filtered, uv, 0.0).rgb;
+    }
+    let up = vec3(0.0, 1.0, 0.0);
+    let body = tint * (ambient_of(hit, up) + push.sun_light.rgb * max(push.sun.y, 0.0));
+    let through = d - t;
+    let kept = exp(-SEA_ABSORB * through);
+    let below = under * kept + body * (1.0 - exp(-SEA_SCATTER * through));
+    return vec4(mix(below, sky, fresnel) + glint, t);
+}
+
+// The ripples' normal map's side in metres, the wind (the ocean simulation's 5 m/s at
+// 135°, in x and z; the ripples drift at a few hundredths of it), the highlight's sharpness, and how much of the floor's
+// light each metre of water takes (red most) and how fast the water's own colour
+// comes in: our choices where Heat's program isn't read (DECISIONS "The sea").
+const SEA_TILE: f32 = 16.0;
+const SEA_WIND: vec2<f32> = vec2(-3.54, 3.54);
+const SEA_SHINE: f32 = 600.0;
+const SEA_ABSORB: vec3<f32> = vec3(0.45, 0.12, 0.09);
+const SEA_SCATTER: f32 = 0.15;
+
+// The ripples' normal map at `uv`, its red and green as a slope (-1 to 1), at the mip
+// a footprint of `texels` takes.
+fn ripple(uv: vec2<f32>, texels: f32) -> vec2<f32> {
+    let level = log2(max(texels, 1.0));
+    return textureSampleLevel(sea_ripples, filtered, uv, level).rg * 2.0 - 1.0;
 }
 
 // Heat's fog over the light `light` of the point `to_point` from the eye, the clock's

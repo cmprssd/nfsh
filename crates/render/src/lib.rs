@@ -12,6 +12,7 @@ pub mod particles;
 pub mod pieces;
 pub mod resource;
 pub mod scene;
+pub mod sea;
 pub mod sky;
 pub mod swapchain;
 pub mod text;

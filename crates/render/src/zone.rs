@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CStr;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -437,6 +437,11 @@ pub struct ZoneRenderer {
     post_pipeline: vk::Pipeline,
     post_set: vk::DescriptorSet,
     post_inputs: Mutex<Option<Inputs>>,
+    /// The sea the pass after draws ([`crate::sea`]): its map and its tint's and
+    /// ripples' images (grey for one not made), bound in the post set; and the seconds
+    /// its ripples have drifted for ([`ZoneRenderer::set_clock`]), as f32 bits.
+    _sea: Option<(Buffer, [Arc<Image>; 2])>,
+    clock: AtomicU32,
     pool: vk::DescriptorPool,
     /// The scene's zones' ([`Scene::zones`]), after one for what is in none (the cars),
     /// whose instances are those that move; that one alone when none is in a zone.
@@ -841,7 +846,8 @@ impl Layouts {
                 None,
             )?
         };
-        let post_bindings = [image(0), image(1)];
+        // The scene's light and depth; the sea's map, tint and ripples (crate::sea).
+        let post_bindings = [image(0), image(1), storage(2), image(3), image(4)];
         r.post = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&post_bindings),
@@ -889,6 +895,8 @@ impl ZoneRenderer {
             post_pipeline: vk::Pipeline::null(),
             post_set: vk::DescriptorSet::null(),
             post_inputs: Mutex::new(None),
+            _sea: None,
+            clock: AtomicU32::new(0),
             pool: vk::DescriptorPool::null(),
             parts: Vec::new(),
             textures: HashMap::new(),
@@ -993,12 +1001,19 @@ impl ZoneRenderer {
         uploader.finish()?;
         r.maker.texture_upload += start.elapsed();
 
-        // The scene's light and depth for the pass after.
-        let sizes = [vk::DescriptorPoolSize {
-            ty: vk::DescriptorType::SAMPLED_IMAGE,
-            descriptor_count: 2,
-        }];
+        // The scene's light and depth for the pass after, and the sea it draws.
+        let sizes = [
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: 4,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: 1,
+            },
+        ];
         (r.pool, r.post_set) = set_of(gpu, l.post, &sizes)?;
+        r._sea = Some(r.maker.sea(r.post_set, scene.sea.as_ref(), &mut load)?);
 
         // The lamps: always a set, with one dark light where the zone has none; and
         // the times' fogs beside them, with no fog where there are none.
@@ -1332,7 +1347,74 @@ impl ZoneMaker {
 }
 
 impl Maker {
-    /// The image of each of `guids`: the one in `have`, or `load`ed and uploaded, those in
+    /// The sea's map, as a buffer, and its tint's and ripples' images, `load`ed and
+    /// written into the post set `set` (bindings 2 to 4); a texture that can't be made
+    /// is grey, listed in `missing` and left out of the map's flags.
+    fn sea(
+        &mut self,
+        set: vk::DescriptorSet,
+        sea: Option<&crate::sea::Sea>,
+        mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
+    ) -> Result<(Buffer, [Arc<Image>; 2])> {
+        let gpu = self.layouts.gpu.clone();
+        let grey = (self.grey.clone()).ok_or_else(|| Error("no grey image".into()))?;
+        let mut flags = 0;
+        let mut image = |guid: Option<[u8; 16]>, flag: u32| -> Arc<Image> {
+            let Some(guid) = guid else {
+                return grey.clone();
+            };
+            let made = load(&guid).map_err(|e| ("sea".to_owned(), e.0)).and_then(
+                |(name, texture, data)| {
+                    let make = || -> std::result::Result<Image, String> {
+                        let format = sampled_format(&gpu, &texture)?;
+                        let m = mips(&texture, data.len())?;
+                        Image::sampled(&gpu, format, &m, &data).map_err(|e| e.to_string())
+                    };
+                    make().map_err(|why| (name, why))
+                },
+            );
+            match made {
+                Ok(i) => {
+                    flags |= flag;
+                    Arc::new(i)
+                }
+                Err(m) => {
+                    self.missing.push(m);
+                    grey.clone()
+                }
+            }
+        };
+        let tint = image(sea.and_then(|s| s.tint), crate::sea::HAS_TINT);
+        let ripples = image(sea.and_then(|s| s.ripples), crate::sea::HAS_RIPPLES);
+        let words = crate::sea::words(sea.map(|s| &s.water), flags);
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let map = Buffer::upload(&gpu, usage, bytemuck::cast_slice(&words))?;
+        let d = &gpu.device;
+        let info = [vk::DescriptorBufferInfo::default()
+            .buffer(map.buffer)
+            .offset(0)
+            .range(vk::WHOLE_SIZE)];
+        let write = vk::WriteDescriptorSet::default()
+            .dst_set(set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&info);
+        unsafe { d.update_descriptor_sets(&[write], &[]) };
+        for (binding, image) in [(3, &tint), (4, &ripples)] {
+            let info = [vk::DescriptorImageInfo::default()
+                .image_view(image.view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let write = vk::WriteDescriptorSet::default()
+                .dst_set(set)
+                .dst_binding(binding)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&info);
+            unsafe { d.update_descriptor_sets(&[write], &[]) };
+        }
+        Ok((map, [tint, ripples]))
+    }
+
+    /// The image of each of `guids`:the one in `have`, or `load`ed and uploaded, those in
     /// `order` first, and added there; none for those that failed, listed in `missing`.
     fn textures(
         &mut self,
@@ -2175,6 +2257,22 @@ impl ZoneRenderer {
         }
     }
 
+    /// Sets how many seconds the sea's ripples have drifted for: a window's frames
+    /// set it by the clock, a shot leaves it at 0 so it comes out the same each time.
+    pub fn set_clock(&self, seconds: f32) {
+        // Wrapped well inside f32's precision; the ripples' tiles repeat sooner.
+        let s = if seconds.is_finite() {
+            seconds.rem_euclid(3600.0)
+        } else {
+            0.0
+        };
+        self.clock.store(s.to_bits(), Ordering::Relaxed);
+    }
+
+    fn clock(&self) -> f32 {
+        f32::from_bits(self.clock.load(Ordering::Relaxed))
+    }
+
     /// The pass after the scene, inside the rendering [`crate::frame::Layers::record`]
     /// begins after it: each pixel the scene drew, read from `inputs`, fogged,
     /// tonemapped and graded as `light` has it from `camera`, into the target; where
@@ -2235,7 +2333,7 @@ impl ZoneRenderer {
             [f[0], f[1], f[2], 0.0],
             [r[0] * tx, r[1] * tx, r[2] * tx, 0.0],
             [u[0] * ty, u[1] * ty, u[2] * ty, 0.0],
-            [camera.z_near, 0.0, 0.0, 0.0],
+            [camera.z_near, self.clock(), 0.0, 0.0],
         ];
         let push = push(rays, camera, light);
         unsafe {

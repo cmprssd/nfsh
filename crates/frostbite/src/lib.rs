@@ -60,6 +60,7 @@ pub mod texture;
 pub mod toc;
 pub mod tyre;
 pub mod vehicle;
+pub mod water;
 pub mod weather;
 pub mod zonegrid;
 
