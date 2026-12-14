@@ -6275,3 +6275,32 @@ nothing above them known (2026-12-12, "Weather, wet roads and particles").
   any division (0.76 s), and the race tests' pacing (`Racer::pace`) stops their clock while
   the ground a second ahead of the player is still being read, so they check the order zones
   come in, not how loaded the machine is. Alone, the test passes either way (186 s).
+
+## 2026-12-14: A road's skirt is no wall on a climb (decided by Claude, pending review)
+
+The 0.186.0 soak put a rival (the F-150 Raptor, the 370Z twice) back on d1_circuitrace_07's path
+at [3642.1, 67.2, 1774.0] 31 times. That point is where `Recover` puts a car back before the race's
+7th gate (path point 475). A headless 3-lap run of the race, with the put-back line now saying where
+from and why (`race::Put`), showed the F-150 there 7 times, each time stuck for 10 s just before
+that gate. It never missed the gate.
+
+- **Why:** the gate stands at the foot of a hill (the road climbs 8 m in 60 m, up to 18%). There the
+  road's strips meet at seams a hand's width apart, closed by near-vertical slivers: two corners
+  on the road, one 1.4 m under it. `Car::collide` counted a wall from [`CLIMB`] above the car's own
+  height. Under a car's nose on the climb the road is already 0.5 m higher than that, so the sliver's
+  top edge counted as a wall. Every rival hit it, at 30 to 40 m/s down to 8. The others went on;
+  the F-150, long and turned across the road, wedged against the kerbs and stalled.
+- **Fixed:** a wall is measured from the ground just before it on the car's side (0.3 m toward the
+  car, as the wheels could stand on it, up to `STEP` above them), where that is higher than the car:
+  `drive::ground_before`. It takes the higher of the segment's two ends, because one end of a seam
+  may lie over the gap, where the ground found is the terrain under the road. A barrier or kerb
+  still counts from the road before it, so it stops a car as before. A unit test drives up a
+  climb past a skirt and into a barrier standing on it.
+- **Checked against the game's data, not the original** (it isn't run): the walls are the race's
+  own road meshes as the store holds them, probed along the path. After the fix, a headless 3-lap
+  run (`view --drive --soak 6 --seed 1 --race d1_circuitrace_07 --weather rain`) put no car back at
+  the hill, and no rival lost speed within points 465 to 482 over two logged laps. The F-150 finished
+  in 4:31 (6:13 before) and the soak's driver in 4:00 (4:55 to 6:16 before).
+- **Seen, not fixed here:** other stalls on that race at points 159, 307 and 430 (one each a run, other
+  cars), and the car model has no pull of gravity along a slope (a start up 25% is as quick as on
+  the level). Both go to the later file.

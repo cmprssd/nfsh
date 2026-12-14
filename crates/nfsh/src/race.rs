@@ -106,12 +106,52 @@ impl Rival {
     }
 
     /// Puts the car back on its path when [`Recover`] says it is stuck; where, if so.
-    pub fn recovered(&mut self) -> Option<[f32; 3]> {
+    pub fn recovered(&mut self) -> Option<Put> {
+        let from = self.d.car.position;
+        let (along, idle) = (self.follow.along, self.recover.idle + TICK);
         let (at, heading) = self.recover.tick(&mut self.follow, &self.run)?;
         self.d.put(at, heading);
         self.run.moved();
         self.unstick = Unstick::default();
-        Some(at)
+        let stuck = idle >= RECOVER_TIME;
+        Some(Put {
+            at,
+            from,
+            along,
+            gate: self.run.next,
+            stuck,
+        })
+    }
+}
+
+/// A rival put back on its path ([`Rival::recovered`]): where to, where from, the path
+/// point it had reached there, the gate it was to go through next, and whether it was
+/// stuck ([`RECOVER_TIME`] without a new point) rather than past that gate unpassed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Put {
+    pub at: [f32; 3],
+    pub from: [f32; 3],
+    pub along: usize,
+    pub gate: usize,
+    pub stuck: bool,
+}
+
+impl std::fmt::Display for Put {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let [x, y, z] = self.at;
+        let [fx, fy, fz] = self.from;
+        let why = if self.stuck {
+            "stuck"
+        } else {
+            "past it unpassed"
+        };
+        write!(
+            f,
+            "put back on its path at [{x:.1}, {y:.1}, {z:.1}] from [{fx:.1}, {fy:.1}, {fz:.1}] \
+             (point {}, gate {} next: {why})",
+            self.along,
+            self.gate + 1
+        )
     }
 }
 

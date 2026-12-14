@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.189.0] - 2026-12-14
+
+### Fixed
+
+- **A road's skirt is no wall on a climb:** at the foot of d1_circuitrace_07's hill a long car
+  (the F-150 Raptor) hit the skirts that hang under the road's own edge, stopped dead and was
+  put back on its path every lap. A wall's height now counts from the ground just before it
+  where that is higher than the car, not from the car's own height (docs/DECISIONS.md, "A
+  road's skirt is no wall on a climb").
+
+### Changed
+
+- A rival put back on its path says where it was, the gate it had next, and why: stuck, or past
+  that gate without going through it.
+
 ## [0.188.0] - 2026-12-14
 
 ### Added
