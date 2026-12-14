@@ -118,6 +118,20 @@ pub enum Phase {
     Escaped,
 }
 
+/// The highest heat score still at heat `level` (`view --heat`): just under the next
+/// level's threshold, or at the top level the last of the `escalation` thresholds (where
+/// its last cops and the helicopter come), so a pursuit started there meets all that
+/// heat sends at once. Never under the level's own threshold.
+pub fn top_of(heat: &Heat, escalation: &[i64], level: u32) -> i64 {
+    let level = level.clamp(1, frostbite::heat::MAX_LEVEL);
+    let top = if level < frostbite::heat::MAX_LEVEL {
+        heat.least(level + 1) - 1
+    } else {
+        escalation.last().copied().unwrap_or(0)
+    };
+    top.max(heat.least(level))
+}
+
 /// The pursuit's clock, where it stands, how far the busting has run, the heat it has
 /// built, and when it last said how far the cop is.
 #[derive(Debug, Clone, Default)]
@@ -135,6 +149,9 @@ pub struct Pursuit {
     /// The heat score it started at: the night's carried heat, converted to rep by the
     /// pursuit that built it, not again.
     pub carried: i64,
+    /// The least heat score each pursuit starts at (`view --heat`): a carried heat
+    /// under it is raised to it ([`Pursuit::carry`]). 0: none.
+    pub least: i64,
     /// The rep the player's hits on cops and takedowns have scored ([`Pursuit::hit`],
     /// [`Pursuit::takedown`]), banked with the escape's.
     pub hit_rep: i64,
@@ -161,10 +178,11 @@ impl Pursuit {
         }
     }
 
-    /// Starts the pursuit at the night's carried heat `score` (none below 0): its level
-    /// and cops from there. The line to say, if there was heat to carry.
+    /// Starts the pursuit at the night's carried heat `score` (none below 0, nor below
+    /// [`Pursuit::least`]): its level and cops from there. The line to say, if there
+    /// was heat to carry.
     pub fn carry(&mut self, score: i64) -> Option<String> {
-        let score = score.max(0);
+        let score = score.max(self.least).max(0);
         self.score = self.score.saturating_add(score - self.carried);
         self.carried = score;
         (score > 0).then(|| {
@@ -447,6 +465,21 @@ pub(crate) mod tests {
         p.phase = Phase::Busted;
         assert_eq!(p.hit(20.0), None);
         assert_eq!(Pursuit::default().hit(20.0), None);
+    }
+
+    #[test]
+    fn a_heats_top_is_its_highest_score() {
+        let h = rules();
+        let esc = [0, 3000, 15650, 86300, 117_550, 148_800];
+        assert_eq!(top_of(&h, &esc, 1), 2999);
+        assert_eq!(top_of(&h, &esc, 4), 86_299);
+        assert_eq!((h.level(2999), h.level(86_299)), (1, 4));
+        // Heat 5: the escalation's last threshold, the helicopter's level included.
+        assert_eq!(top_of(&h, &esc, 5), 148_800);
+        assert_eq!(h.level(148_800), 5);
+        // No escalation: the level's own threshold.
+        assert_eq!(top_of(&h, &[], 5), 86_300);
+        assert_eq!(top_of(&h, &esc, 0), 2999);
     }
 
     #[test]

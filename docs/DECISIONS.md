@@ -6333,3 +6333,27 @@ as on the level, and cars coasted up hills at full speed.
   0.2 m/s. The ramp, kerb and skirt tests pass unchanged. A headless 3-lap
   `view --drive --soak 6 --seed 1 --race d1_circuitrace_07 --weather rain` put no car back at all
   (the hill at point 474 included); the soak's driver won in 3:55, the Impreza 4:15, the F-150 4:19.
+
+## 2026-12-14: The soak chases from heat 5 (decided by Claude, pending review)
+
+The 0.186.0 soak's 16 pursuits all stayed at heat 1 ("The soak at 0.186.0"): the pilot is busted
+before the score climbs, so waves past the first, roadblocks at their higher chances, the Corvettes,
+the killswitch cars and the helicopter were never soaked.
+
+- **Done:** `view --cop --heat LEVEL` (1 to 5) starts every pursuit, the first and each one the
+  soak starts again (`Cops::rearm`), at the top of that heat at least (`pursuit::top_of`): just
+  under the next heat's threshold, or at heat 5 the escalation table's last threshold (148,800 in
+  the store), where its last cops and the helicopter come (it joins from 117,550, the second
+  half of heat 5). The top rather than the start of a heat, so all that heat sends comes at once;
+  the start of heat 5 (86,300) needs about 95 s more chase before the helicopter, longer than
+  most of the soak's pursuits last. The heat so forced is carried heat (`Pursuit::carried`): it
+  earns no rep on an escape, as the night's carried heat doesn't. An escape carries more, as before.
+- **`bench/soak.sh`'s chase leg** now runs `--heat 5`. The day and race legs don't chase.
+- **The soak's minute line** said "chased at heat N" with the escalation level (1 to 10) as N; it
+  now says both: "chased at heat 5, escalation 9".
+- **Checked:** unit tests for `Heat::least`, `top_of`, the rearm's floor and the option's parsing
+  (1 to 5, with `--cop` only). A headless 2-minute `view --drive --soak 2 --seed 1 --night --cop
+  --heat 5 --weather downpour`: the helicopter joined at once, waves of 7 cops every 30 s,
+  escalation 9; the pilot escaped at 72 s (heat 162,828 carried into the next pursuit, the
+  helicopter leaving and joining again); exit 0, longest frame 99 ms, cops' step 10.7 ms of 16.1.
+  The full 40-minute leg runs with the next soak.

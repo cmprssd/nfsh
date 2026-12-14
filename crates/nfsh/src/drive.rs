@@ -1646,6 +1646,7 @@ impl Cops {
             _ => return None,
         };
         let mut pursuit = Pursuit::with(self.pursuit.rules.take());
+        pursuit.least = self.pursuit.least;
         let carry = pursuit.carry(carried);
         self.pursuit = pursuit;
         for (_, d) in &mut self.cars {
@@ -5525,6 +5526,23 @@ pub(crate) mod tests {
         let line = cops.rearm(&player).unwrap();
         assert!(line.contains("the night's heat carried, 900"), "{line}");
         assert_eq!((cops.pursuit.score, cops.pursuit.carried), (900, 900));
+    }
+
+    #[test]
+    fn a_pursuit_over_starts_again_at_no_less_than_its_least_heat() {
+        let player = still().car;
+        let mut cops = lone_cops(1);
+        cops.reinforce(&player, true);
+        cops.pursuit.least = 23_700;
+        // Busted: the fresh pursuit starts at the least heat, not at none.
+        cops.pursuit.phase = Phase::Busted;
+        let line = cops.rearm(&player).unwrap();
+        assert!(line.contains("the night's heat carried, 23700"), "{line}");
+        assert_eq!((cops.pursuit.score, cops.pursuit.least), (23_700, 23_700));
+        // Escaped with more: the more is carried.
+        (cops.pursuit.score, cops.pursuit.phase) = (90_000, Phase::Escaped);
+        cops.rearm(&player).unwrap();
+        assert_eq!(cops.pursuit.score, 90_000);
     }
 
     #[test]

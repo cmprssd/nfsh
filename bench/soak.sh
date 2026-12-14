@@ -3,7 +3,7 @@
 # (nfsh view --drive --soak, crates/nfsh/src/soak.rs), in three legs one after another:
 #   day:   a free drive by day, the clock running (a game day every DAY_MINUTES) and
 #          Heat's weather coming and going; races met on the way are driven;
-#   chase: by night, a cop chasing, in a downpour;
+#   chase: by night, a cop chasing from heat 5 (every pursuit starts there), in a downpour;
 #   race:  by day, in the rain, from a race's grid.
 # Each leg prints a line a minute (longest frame and car step, resident and peak memory,
 # where the car is and what it does) and a summary with the memory's trend; a leg
@@ -45,6 +45,6 @@ leg() { # name minutes args...
 }
 
 leg day "$minutes" --day-minutes "$day_minutes"
-leg chase "$third" --night --cop --weather downpour
+leg chase "$third" --night --cop --heat 5 --weather downpour
 leg race "$third" --race d1_circuitrace_07 --weather rain
 exit $failed

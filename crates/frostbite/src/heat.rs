@@ -156,6 +156,13 @@ impl Heat {
         (reached as u32).clamp(1, MAX_LEVEL)
     }
 
+    /// The least heat score at heat `level` (clamped to 1..=[`MAX_LEVEL`]): the score
+    /// [`Heat::level`] reaches it at; 0 where the table has no such row.
+    pub fn least(&self, level: u32) -> i64 {
+        let i = level.clamp(1, MAX_LEVEL) as usize - 1;
+        self.thresholds.get(i).copied().unwrap_or(0).max(0)
+    }
+
     /// The heat score a second of chase adds at heat `level`: the chase score times
     /// the level to the [`CHASE_POWER`] times its multiplier, rounded.
     pub fn chase(&self, level: u32) -> i64 {
@@ -553,6 +560,21 @@ mod tests {
         assert_eq!(h.level(86_300), 5);
         // Past the table's end, still heat 5.
         assert_eq!(h.level(10_000_000), 5);
+    }
+
+    #[test]
+    fn each_heat_level_starts_at_its_threshold() {
+        let h = sample();
+        for level in 1..=MAX_LEVEL {
+            assert_eq!(h.level(h.least(level)), level);
+            assert_eq!(h.level(h.least(level) - 1), level.saturating_sub(1).max(1));
+        }
+        assert_eq!((h.least(0), h.least(4), h.least(99)), (0, 23_700, 86_300));
+        let short = Heat {
+            thresholds: vec![],
+            ..sample()
+        };
+        assert_eq!(short.least(3), 0);
     }
 
     #[test]

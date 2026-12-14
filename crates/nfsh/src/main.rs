@@ -153,7 +153,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
                  [--weather dry|drizzle|rain|downpour]
-                 [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--cop [--roadblock]] [--menu] [--map]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
@@ -214,6 +214,9 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   say; each wave is printed. By night, Heat's roadblocks rise ahead at the heat's chance; one hit or avoided is
   printed. With --drive only.
   --roadblock raises every roadblock spot ahead, to look at them. With --cop only.
+  --heat starts every pursuit at the top of heat LEVEL (1 to 5) at least, as if that heat
+  were carried in, so all its cops, waves, roadblocks and (at 5) the helicopter come at
+  once. With --cop only.
   --race draws the checkpoints of the race RACE (d7_circuitrace_01, in zone 544); with
   --drive the car starts on its grid rather than at the camera and the run is timed:
   each gate driven through in turn and the finish are printed with the clock, from

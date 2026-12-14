@@ -140,6 +140,10 @@ pub struct Options {
     pub race: Option<String>,
     /// A police car chases the driven car ([`crate::pursuit`]).
     pub cop: bool,
+    /// Each pursuit starts at the top of this heat level at least (`--heat 1..5`,
+    /// [`crate::pursuit::top_of`]; the soak's chase leg uses it to reach waves,
+    /// roadblocks and the helicopter).
+    pub heat: Option<u32>,
     /// Every roadblock spot rolled for is raised, to look at them ([`crate::roadblock`]).
     pub roadblock: bool,
     /// The car driven (`car_ford_mustang_1965`); default: the career's (a new one's
@@ -184,7 +188,7 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--weather dry|drizzle|rain|downpour]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
-/// [--cop [--roadblock]] [--menu] [--map] [--waypoint X,Z] [--soak MINUTES [--seed N]]]
+/// [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map] [--waypoint X,Z] [--soak MINUTES [--seed N]]]
 /// [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
@@ -199,6 +203,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut after, mut menu, mut map, mut waypoint) = (None, false, false, None);
     let (mut weather, mut smoke) = (None, false);
     let (mut soak, mut seed) = (None, None);
+    let mut heat = None;
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -223,6 +228,11 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
             "--drive" => drive = true,
             "--cop" => cop = true,
+            "--heat" => {
+                let level = it.next()?.parse::<u32>().ok()?;
+                heat = Some(level).filter(|l| (1..=frostbite::heat::MAX_LEVEL).contains(l));
+                heat?;
+            }
             "--roadblock" => roadblock = true,
             "--garage" => garage = true,
             "--menu" => menu = true,
@@ -264,6 +274,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (orbit.is_some() && !drive)
         || (cop && !drive)
         || (roadblock && !cop)
+        || (heat.is_some() && !cop)
         || (car.is_some() && !drive)
         || (burst && !drive)
         || (smoke && !drive)
@@ -297,6 +308,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         orbit: orbit.unwrap_or(0.0),
         race,
         cop,
+        heat,
         roadblock,
         car,
         garage,
@@ -1305,6 +1317,18 @@ pub fn run(o: &Options) -> Result<String, String> {
         }
         if o.cop {
             d.add_cop(&store, &mut scene, is_night(o.clock))?;
+            if let Some(cops) = d.cops.as_mut()
+                && let Some(level) = o.heat
+            {
+                let escalation = cops.escalation.as_ref().map(|e| &e.thresholds[..]);
+                let p = &mut cops.pursuit;
+                p.least = (p.rules.as_ref()).map_or(0, |h| {
+                    crate::pursuit::top_of(h, escalation.unwrap_or(&[]), level)
+                });
+                if let Some(line) = p.carry(0) {
+                    eprintln!("{line}");
+                }
+            }
             d.add_roadblocks(&store, &mut scene, o.roadblock);
         }
         match met {
@@ -1623,7 +1647,11 @@ fn soak(
             let doing = match (&d.race, &d.cops) {
                 (Some(r), _) if r.finished.is_none() => format!("racing {}", r.race.name),
                 (Some(r), _) => format!("roaming after {}", r.race.name),
-                (None, Some(c)) if !c.pursuit.over() => format!("chased at heat {}", c.level()),
+                (None, Some(c)) if !c.pursuit.over() => format!(
+                    "chased at heat {}, escalation {}",
+                    c.pursuit.level(),
+                    c.level()
+                ),
                 _ => "roaming".into(),
             };
             let about = format!(
@@ -5138,6 +5166,14 @@ mod tests {
                 .cop
         );
         assert!(!options(&args("store 495 --drive")).unwrap().cop);
+        // A pursuit's least heat, 1 to 5, with a chase only.
+        let heat = |a: &str| options(&args(a)).map(|o| o.heat);
+        assert_eq!(heat("store 495 --drive --cop --heat 5"), Some(Some(5)));
+        assert_eq!(heat("store 495 --drive --cop"), Some(None));
+        assert_eq!(heat("store 495 --drive --heat 3"), None);
+        assert_eq!(heat("store 495 --drive --cop --heat 0"), None);
+        assert_eq!(heat("store 495 --drive --cop --heat 6"), None);
+        assert_eq!(heat("store 495 --drive --cop --heat"), None);
         assert!(
             options(&args("store 495 --garage --shot z.png"))
                 .unwrap()
