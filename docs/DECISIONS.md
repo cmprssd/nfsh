@@ -6267,3 +6267,11 @@ nothing above them known (2026-12-12, "Weather, wet roads and particles").
   the highway ramps at [3409, 101, -1211] (no streaks under the deck) and 61 m east in the open
   (streaks). Not compared with Heat running (no original running); that Heat keeps its rain
   off what is under a roof is read only from that shader's name.
+- **Under load:** the first `local-ci` failed one race test (`a_race_is_entered_from_a_free_drive_and_driven_on_from`):
+  the player drove off the ground that had come. On a loaded run zones gathered about three times
+  slower than on an idle machine (zone 514's 20.5 s against 6.3 s), and the roof added about
+  23% to an unoptimized build's gather (180,000 small triangles: 0.81 s against 0.66 s). So
+  `raise_roof` is plain arithmetic that leaves a triangle holding no square's middle before
+  any division (0.76 s), and the race tests' pacing (`Racer::pace`) stops their clock while
+  the ground a second ahead of the player is still being read, so they check the order zones
+  come in, not how loaded the machine is. Alone, the test passes either way (186 s).

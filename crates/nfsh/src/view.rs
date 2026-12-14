@@ -4186,6 +4186,33 @@ mod tests {
             }
         }
 
+        /// Holds the clock while a zone is read: at a quarter of the frames' while it
+        /// is, as the other tests hold the processor too, and stopped while the ground
+        /// a second ahead of the player isn't in yet (on 2026-12-14 a loaded `local-ci`
+        /// gathered zones three times slower than an idle machine, and the player drove
+        /// off what had come).
+        fn pace(d: &mut Driving, dt: f32) {
+            let reading = |d: &Driving| d.streaming.as_ref().is_some_and(|s| s.reading());
+            if !reading(d) {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs_f32(4.0 * dt));
+            let (forward, _) = d.car.axes();
+            let [x, _, z] = d.car.position;
+            let ahead = d.car.speed.abs().max(10.0);
+            let (x, z) = (x + forward[0] * ahead, z + forward[2] * ahead);
+            let waited = Instant::now();
+            while !d.surface.covers(x, z) && reading(d) {
+                assert!(
+                    waited.elapsed() < Duration::from_secs(120),
+                    "no ground came"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+                // No time passes: only what was read is taken in.
+                d.step(Input::default(), 0.0);
+            }
+        }
+
         /// Whether everyone has finished.
         fn done(&self, d: &Driving) -> bool {
             d.race.as_ref().is_some_and(|r| r.finished.is_some())
@@ -4230,11 +4257,7 @@ mod tests {
         const DT: f32 = 1.0 / 60.0;
         while racer.seconds < 900.0 && !racer.done(&d) {
             racer.step(&mut d, DT);
-            // Driven faster than the clock, but at a quarter of it while a zone is read, as
-            // the other tests hold the processor too.
-            if d.streaming.as_ref().is_some_and(|s| s.reading()) {
-                std::thread::sleep(Duration::from_secs_f32(4.0 * DT));
-            }
+            Racer::pace(&mut d, DT);
         }
         racer.check(&d);
         // 4:28 on 2026-12-11; 8:30 while lamps and hedges stopped the cars.
@@ -4301,13 +4324,12 @@ mod tests {
         let mut racer = Racer::new(&d);
         while racer.seconds < 600.0 && d.race.as_ref().is_some_and(|r| r.finished.is_none()) {
             racer.step(&mut d, DT);
-            if d.streaming.as_ref().is_some_and(|s| s.reading()) {
-                std::thread::sleep(Duration::from_secs_f32(4.0 * DT));
-            }
+            Racer::pace(&mut d, DT);
         }
         let run = d.race.as_ref().unwrap();
         eprintln!("finished {:?}, {:?}", run.finished, d.place());
-        assert!(run.finished.is_some() && racer.bare == 0.0);
+        assert!(run.finished.is_some());
+        assert_eq!(racer.bare, 0.0, "seconds the player had no ground under it");
         assert!(d.career.as_ref().unwrap().save.bank > bank);
 
         // On from the finish: the race goes, and its rivals once they are far.

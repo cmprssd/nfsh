@@ -3427,28 +3427,34 @@ impl Patch {
     /// Raises the roof squares whose middles triangle `t` (in world space) covers to its
     /// height there, rounded up.
     fn raise_roof(&mut self, t: &[[f32; 3]; 3]) {
-        if t.iter().flatten().any(|v| !v.is_finite()) {
+        // Called for every solid triangle of a zone, so kept to plain arithmetic: most
+        // are small and hold no square's middle, and return before any division.
+        let [a, b, c] = t;
+        let (cols, rows) = (self.cols * ROOFS, self.rows * ROOFS);
+        // The squares whose middles may be in it, lo to hi inclusive: square k's middle
+        // is at min + (k + 0.5)·ROOF.
+        let at = |v: f32, m: usize| (v - self.min[m]) / ROOF - 0.5;
+        let x0 = at(a[0].min(b[0]).min(c[0]), 0).max(0.0).ceil();
+        let x1 = at(a[0].max(b[0]).max(c[0]), 0)
+            .min(cols as f32 - 1.0)
+            .floor();
+        let z0 = at(a[2].min(b[2]).min(c[2]), 1).max(0.0).ceil();
+        let z1 = at(a[2].max(b[2]).max(c[2]), 1)
+            .min(rows as f32 - 1.0)
+            .floor();
+        // Written so NaN (a vertex not finite) fails it too.
+        if !(x0 <= x1 && z0 <= z1) || !t.iter().flatten().all(|v| v.is_finite()) {
             return;
         }
-        let side = [self.cols * ROOFS, self.rows * ROOFS];
-        // The squares whose middles may be in it, along x (m 0) or z (m 1).
-        let range = |k: usize, m: usize| {
-            let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
-            let hi = t.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max);
-            let at = |v: f32| ((v - self.min[m]) / ROOF - 0.5).clamp(-1.0, side[m] as f32);
-            let (lo, hi) = (at(lo).ceil(), at(hi).floor());
-            (lo as usize)..(hi + 1.0).max(lo).min(side[m] as f32) as usize
-        };
-        let (xs, zs) = (range(0, 0), range(2, 1));
-        for row in zs {
+        for row in z0 as usize..=z1 as usize {
             let z = self.min[1] + (row as f32 + 0.5) * ROOF;
-            for column in xs.clone() {
+            for column in x0 as usize..=x1 as usize {
                 let x = self.min[0] + (column as f32 + 0.5) * ROOF;
                 if let Some(y) = on(t, x, z) {
                     let y = (y * 10.0)
                         .ceil()
                         .clamp(f32::from(NO_ROOF + 1), f32::from(i16::MAX));
-                    let r = &mut self.roof[row * side[0] + column];
+                    let r = &mut self.roof[row * cols + column];
                     *r = (*r).max(y as i16);
                 }
             }
