@@ -6201,3 +6201,38 @@ the look is laid", "What the look changes").
 - **Not done**: the post-rain look (its `Smoothness_` 0.9, wetter roads after the rain); the
   `WaterCycle` vector's animation; the bloom's sharpness and the wind (nfsh reads neither yet);
   the `Fog` amount the controller sends, which only Heat's debug sublevel shows.
+
+## 2026-12-14: The soak at 0.186.0, chasing and racing throughout (decided by Claude, pending review)
+
+`bench/soak.sh` at e695285 (0.186.0, the pursuits and races re-armed), seed 1, headless on the
+devbox's HD 630 (job 2026-12-13-012-soak-e695285, 3 h 23 min of wall time for 200 minutes of
+driving), against the first soak at 013da9e (2026-12-12, "The crash check's first soak"):
+
+| leg | frames | longest frame | longest car step | peak | resident floor, first → last quarter | trend | then |
+|---|---|---|---|---|---|---|---|
+| day, 120 min | 182,225 | 390 ms | 29.3 ms | 2,121 MiB | 884 → 978 MiB | +63 MiB/h | 175,941 frames, −4 MiB/h |
+| night chase, 40 min | 53,177 | 139 ms | 31.5 ms | 2,655 MiB | 690 → 698 MiB | +16 MiB/h | 59,974 frames, −2 MiB/h |
+| race d1_circuitrace_07, 40 min | 65,316 | 454 ms | 26.3 ms | 3,231 MiB | 592 → 530 MiB | −124 MiB/h | 79,678 frames, +57 MiB/h |
+
+- **No crash, no hang, no panic;** every leg exited 0.
+- **The chase leg chased throughout:** 16 pursuits again in 40 minutes (15 busted, 2 escaped, one
+  escape's heat carried), where the first soak's one pursuit ended at 93 s. Every pursuit stayed at
+  heat 1: the pilot is busted before the score climbs, so the higher heat levels (waves,
+  roadblocks, the helicopter) are still not soaked. Left so: the pilot is a crash check, not a
+  getaway driver; a higher starting heat for the leg is a later task.
+- **The race leg raced throughout:** 5 races again, finishing 2nd three times and 3rd twice, where
+  the first soak's race was over at 4:48.
+- **No memory growth.** Every trend is within the minute-to-minute swing (resident memory moves
+  between 900 and 1,500 MiB in the day leg as zones come and go); the day leg's floors are two
+  single minutes 94 MiB apart, and its last minutes are back at 1,000 to 1,250 MiB, where its
+  first were. The race leg's peak (3,231 MiB, the load) is 214 MiB over the first soak's, its
+  chase leg's 268 MiB: the pursuit and race re-arming keep more cars standing.
+- **Hitches:** the day leg's 390 ms frame is the one just after a jump (minute 34), as before.
+  The race leg's 431 ms (minute 9, mid-race, no jump) came with a 14 ms car step, so it is not
+  the game's step: swap was 1,075 MiB used at the end, and a first pass over memory paged out to
+  zram stalls like this (seen before). The other minutes' longest frames are under 150 ms.
+- **Found:** one rival (the F-150 Raptor, also the 370Z twice) is put back on its path at the same
+  spot of d1_circuitrace_07 ([3642.1, 67.2, 1774.0]) 31 times in the race leg: it leaves the
+  path there every lap. A later task looks at that corner.
+- **What to do with it:** nothing to fix for crashes. Nothing goes in BASELINE or results.tsv:
+  the soak is a crash check, its frame times are those of a headless run with swap in use.
