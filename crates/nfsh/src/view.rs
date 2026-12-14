@@ -1490,7 +1490,7 @@ fn headless(
         let light = particle_light(&now.light);
         weather.tick(HEADLESS_STEP as f32, None, drive::Blows::default(), light);
         now.light.wet = weather.wet();
-        let particles = weather.draw(camera.origin, light);
+        let particles = weather.draw(camera.origin, light, None);
         let pixels = renderer
             .render(
                 &mut target,
@@ -1597,7 +1597,7 @@ fn soak(
         }
         let moves = renderer.zone.take_moves();
         let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
-        let particles = world.draw(camera.origin, light);
+        let particles = world.draw(camera.origin, light, Some(&d.surface));
         renderer
             .render(
                 &mut target,
@@ -2338,7 +2338,14 @@ fn shot(
         weather.tick(1.0 / 60.0, driving, drive::Blows::default(), light);
     }
     now.light.wet = weather.wet();
-    let particles = weather.draw(camera.origin, light);
+    // With no car, the solid round the camera is gathered for the shot alone, so its
+    // rain stops on the roofs there too.
+    let own = (driving.is_none() && weather.weather.amount > 0.0).then(|| {
+        let [x, _, z] = camera.origin;
+        drive::Surface::new(scene, [x, z], 16.0)
+    });
+    let surface = driving.map(|d| &*d.surface).or(own.as_ref());
+    let particles = weather.draw(camera.origin, light, surface);
     let pixels = renderer
         .render(
             &mut target,
@@ -3030,7 +3037,8 @@ impl View {
         }
         let moves = self.renderer.zone.take_moves();
         let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
-        let particles = self.world.draw(self.camera.origin, light);
+        let surface = self.driving.as_ref().map(|d| &*d.surface);
+        let particles = self.world.draw(self.camera.origin, light, surface);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
@@ -3772,7 +3780,7 @@ mod tests {
             world.throw(&struck, light);
             world.tick(1.0 / 60.0, Some(d), drive::Blows::default(), light);
             let moves = r.zone.take_moves();
-            let particles = world.draw(camera.origin, light).to_vec();
+            let particles = world.draw(camera.origin, light, Some(&d.surface)).to_vec();
             let pixels = r
                 .render(&mut target, &camera, &now, (&[], &[]), &particles, &moves)
                 .unwrap();

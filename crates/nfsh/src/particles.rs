@@ -12,7 +12,7 @@ use frostbite::emitter::{Curve, Effect};
 use frostbite::level::Transform;
 use frostbite::weather::Weather;
 
-use crate::drive::{Blows, Car, Driving};
+use crate::drive::{Blows, Car, Driving, Surface};
 use crate::effects::Skid;
 use crate::props::Struck;
 
@@ -451,7 +451,9 @@ impl Pool {
 /// [`RAIN`] drops), falling at `fall` m/s with the wind `wind` (m/s on the level), lit
 /// by `light`: written after what `out` holds. Each drop is placed by its index alone
 /// in a box round the camera, falling through it and wrapping round, so the rain
-/// keeps no state and moves with the camera.
+/// keeps no state and moves with the camera. A drop under the top of what `roof` says
+/// is solid at its x, z (a roof, a deck, a tunnel's ceiling, the ground) isn't drawn:
+/// the rain stops on it.
 pub fn rain(
     out: &mut Vec<Particle>,
     camera: [f32; 3],
@@ -459,6 +461,7 @@ pub fn rain(
     amount: f32,
     wind: [f32; 2],
     light: f32,
+    roof: impl Fn(f32, f32) -> Option<f32>,
 ) {
     // The box: 24 m across, 14 m tall, its top 8 m over the camera (decided by
     // Claude, pending review).
@@ -505,7 +508,7 @@ pub fn rain(
         ];
         // A drop at the lens would be a wide smear across the frame.
         let near: f32 = (0..3).map(|k| (at[k] - camera[k]).powi(2)).sum();
-        if near < NEAREST * NEAREST {
+        if near < NEAREST * NEAREST || roof(at[0], at[2]).is_some_and(|r| at[1] < r) {
             continue;
         }
         out.push(Particle {
@@ -603,8 +606,9 @@ impl World {
     }
 
     /// The particles to draw seen from `eye`, lit by `light`: the pool's, then the
-    /// rain's.
-    pub fn draw(&mut self, eye: [f32; 3], light: f32) -> &[Particle] {
+    /// rain's, kept off what `surface` holds over it (roofs, bridges, tunnels), if
+    /// given (a flight has none, and its rain falls through).
+    pub fn draw(&mut self, eye: [f32; 3], light: f32, surface: Option<&Surface>) -> &[Particle] {
         self.pool.draw(&mut self.drawn);
         let amount = self.weather.amount;
         if amount > 0.0 {
@@ -615,6 +619,7 @@ impl World {
                 amount,
                 [1.2, 0.6],
                 light,
+                |x, z| surface.and_then(|s| s.roof(x, z)),
             );
         }
         &self.drawn
@@ -838,9 +843,25 @@ mod tests {
     #[test]
     fn rain_is_as_heavy_as_its_amount_round_the_camera_and_keeps_no_state() {
         let mut out = Vec::new();
-        rain(&mut out, [100.0, 50.0, -40.0], 12.5, 0.0, [0.0; 2], 1.0);
+        rain(
+            &mut out,
+            [100.0, 50.0, -40.0],
+            12.5,
+            0.0,
+            [0.0; 2],
+            1.0,
+            |_, _| None,
+        );
         assert!(out.is_empty());
-        rain(&mut out, [100.0, 50.0, -40.0], 12.5, 1.0, [0.0; 2], 1.0);
+        rain(
+            &mut out,
+            [100.0, 50.0, -40.0],
+            12.5,
+            1.0,
+            [0.0; 2],
+            1.0,
+            |_, _| None,
+        );
         let heavy = out.len();
         // All but those too near the lens.
         assert!(heavy > RAIN * 98 / 100 && heavy <= RAIN, "{heavy}");
@@ -850,19 +871,76 @@ mod tests {
             assert!(p.stretch[1] < 0.0);
         }
         let mut again = Vec::new();
-        rain(&mut again, [100.0, 50.0, -40.0], 12.5, 1.0, [0.0; 2], 1.0);
+        rain(
+            &mut again,
+            [100.0, 50.0, -40.0],
+            12.5,
+            1.0,
+            [0.0; 2],
+            1.0,
+            |_, _| None,
+        );
         assert_eq!(out, again);
         let mut drizzle = Vec::new();
-        rain(&mut drizzle, [0.0; 3], 0.0, 0.3, [0.0; 2], 1.0);
+        rain(&mut drizzle, [0.0; 3], 0.0, 0.3, [0.0; 2], 1.0, |_, _| None);
         assert!(drizzle.len() < heavy / 3 + 10);
         // A camera moving along the world's grid sees the same drops where they were.
         let mut moved = Vec::new();
-        rain(&mut moved, [101.0, 50.0, -40.0], 12.5, 1.0, [0.0; 2], 1.0);
+        rain(
+            &mut moved,
+            [101.0, 50.0, -40.0],
+            12.5,
+            1.0,
+            [0.0; 2],
+            1.0,
+            |_, _| None,
+        );
         let same = moved
             .iter()
             .filter(|p| out.iter().any(|q| q.at == p.at))
             .count();
         assert!(same > heavy * 9 / 10, "{same} of {heavy}");
+    }
+
+    #[test]
+    fn rain_stops_on_the_roof_over_it() {
+        // A roof 3 m over the camera on the x < 100 side, the ground 1.5 m under it.
+        let roof = |x: f32, _z: f32| Some(if x < 100.0 { 53.0 } else { 48.5 });
+        let mut out = Vec::new();
+        rain(
+            &mut out,
+            [100.0, 50.0, -40.0],
+            12.5,
+            1.0,
+            [0.0; 2],
+            1.0,
+            roof,
+        );
+        assert!(!out.is_empty());
+        for p in &out {
+            assert!(p.at[1] >= roof(p.at[0], p.at[2]).unwrap(), "{:?}", p.at);
+        }
+        // Under the roof, none; beside it, all those over the ground.
+        let under = out.iter().filter(|p| p.at[0] < 100.0).count();
+        assert!(
+            out.iter()
+                .filter(|p| p.at[0] < 100.0)
+                .all(|p| p.at[1] >= 53.0)
+        );
+        let open = out.len() - under;
+        assert!(open > RAIN / 2 * 60 / 100, "{open}");
+        // Indoors, under a roof over the whole box, none at all.
+        let mut indoors = Vec::new();
+        rain(
+            &mut indoors,
+            [100.0, 50.0, -40.0],
+            12.5,
+            1.0,
+            [0.0; 2],
+            1.0,
+            |_, _| Some(58.5),
+        );
+        assert!(indoors.is_empty());
     }
 
     #[test]

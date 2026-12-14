@@ -5754,7 +5754,7 @@ small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`
   `eye.w` fraction (they are at 128 bytes, the HD 630's limit).
 - **Not yet**: the sky and light in rain stay the time of day's (Heat's rain environments only set an
   EV of 13.75 and shader values; which look Heat lays under rain isn't followed); rain falls under
-  roofs (no occlusion); the rain's sound (since 0.182.0, "The rain heard"); the wind's roll. Each is a later task.
+  roofs (kept off them since 0.188.0, "Rain kept off what is under a roof"); the rain's sound (since 0.182.0, "The rain heard"); the wind's roll. Each is a later task.
 - **Particles**: one instanced draw over the graded frame, after the sky, depth-tested against the
   scene (read only) and blended premultiplied, so a spark adds light and smoke covers; a fixed pool of
   768 (the oldest replaced) and 1,536 raindrops, one 48-byte instance each, written by
@@ -6236,3 +6236,34 @@ driving), against the first soak at 013da9e (2026-12-12, "The crash check's firs
   path there every lap. A later task looks at that corner.
 - **What to do with it:** nothing to fix for crashes. Nothing goes in BASELINE or results.tsv:
   the soak is a crash check, its frame times are those of a headless run with swap in use.
+
+## 2026-12-14: Rain kept off what is under a roof (decided by Claude, pending review)
+
+The rain fell through bridges, garages and tunnels: its streaks are placed round the camera with
+nothing above them known (2026-12-12, "Weather, wet roads and particles").
+
+- **Heat's own way isn't read.** Its rain is the emitter graphs `fx/nfs20/weather/emitters/eg_screen_rain_*`
+  (FORMATS "Weather", not read); the only occlusion named among the emitter systems is the
+  shader graph `systems/emitter/shaders/zocclusion`, whose ebx holds its name alone (the graph
+  is compiled away). Nothing in the weather, the time-of-day databases or the render settings
+  names a rain mask or height map. So nfsh keeps its own, as Heat's name suggests: a top-down
+  height over the camera.
+- **The roof:** each surface patch (`drive.rs`'s `Patch`, a zone's, gathered as the car drives)
+  keeps the top of every solid triangle over each 2 m square's middle, in tenths of a metre
+  (`Patch::raise_roof`, `Surface::roof`): the ground, roads and decks, and the overhead parts
+  (roofs, upper floors, ceilings, signs) the driven surface leaves out. Leaves aren't solid, so
+  trees don't shelter. A raindrop under the roof at its x, z isn't drawn (`particles::rain`):
+  the rain stops on the top surface, wherever it is. 2 m squares leave at most a 2 m band of
+  rain or dry at an edge; a 2 m square is 2 bytes, a zone's grid about 0.2 MB.
+- **Where:** a drive (window and soak) and a still shot (with no car, the solid within 16 m of
+  the camera is gathered for the shot). A camera path's flight has no surface and still rains
+  through: it is dry unless `--weather` holds rain.
+- **Cost:** gathering the start's 7 zones took 2.7 to 2.9 s with and without the roof (zone
+  495, two runs each, the same build tree touched between); the rain's 1,536 drops each look the
+  roof up once a frame.
+- **Checked:** unit tests (a roof over the ground is the roof but not driven on, the ground
+  beside it, nothing off the patch, a slope's height at the square's middle; no drop under a
+  roof, all over the open ground, none indoors) and headless downpour shots in zone 459 under
+  the highway ramps at [3409, 101, -1211] (no streaks under the deck) and 61 m east in the open
+  (streaks). Not compared with Heat running (no original running); that Heat keeps its rain
+  off what is under a roof is read only from that shader's name.

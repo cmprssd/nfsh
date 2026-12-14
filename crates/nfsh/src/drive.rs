@@ -3206,6 +3206,15 @@ impl Surface {
             .reduce(f32::max)
     }
 
+    /// The top of everything solid at (`x`, `z`), roofs, decks and ceilings with the
+    /// ground (to 2 m squares, rounded up to a tenth of a metre), if anything is there:
+    /// what rain falls onto.
+    pub fn roof(&self, x: f32, z: f32) -> Option<f32> {
+        (self.patches.iter())
+            .filter_map(|p| p.roof(x, z))
+            .reduce(f32::max)
+    }
+
     /// How many triangles it holds.
     pub fn len(&self) -> usize {
         self.patches.iter().map(|p| p.triangles.len()).sum()
@@ -3239,7 +3248,18 @@ pub struct Patch {
     /// What breaks when a car meets it, and those over each cell that has any.
     props: Vec<Prop>,
     prop_cells: HashMap<usize, Vec<u32>>,
+    /// The top of everything solid over each [`ROOF`] square, row by row, in tenths of a
+    /// metre ([`NO_ROOF`] where nothing is): roofs, decks and ceilings too, which the
+    /// car never reaches and `triangles` leaves out. What keeps the rain off
+    /// ([`Surface::roof`]).
+    roof: Vec<i16>,
 }
+
+/// The side of a [`Patch`]'s roof squares, in metres: four to a [`CELL`]'s side.
+const ROOF: f32 = 2.0;
+const ROOFS: usize = (CELL / ROOF) as usize;
+/// A roof square with nothing over it.
+const NO_ROOF: i16 = i16::MIN;
 
 impl Patch {
     /// The surfaces of `scene` over the rectangle `lo`..`hi` (x, z): a zone's. None for
@@ -3280,6 +3300,7 @@ impl Patch {
             wall_cells: vec![Vec::new(); cols * rows],
             props: Vec::new(),
             prop_cells: HashMap::new(),
+            roof: vec![NO_ROOF; cols * rows * ROOFS * ROOFS],
         }
     }
 
@@ -3346,6 +3367,7 @@ impl Patch {
                             continue;
                         };
                         let t = [place(a), place(b), place(c)];
+                        s.raise_roof(&t);
                         if !pass {
                             let low = t.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
                             let (x, z) = (
@@ -3400,6 +3422,50 @@ impl Patch {
             );
             self.starts.push(self.over.len());
         }
+    }
+
+    /// Raises the roof squares whose middles triangle `t` (in world space) covers to its
+    /// height there, rounded up.
+    fn raise_roof(&mut self, t: &[[f32; 3]; 3]) {
+        if t.iter().flatten().any(|v| !v.is_finite()) {
+            return;
+        }
+        let side = [self.cols * ROOFS, self.rows * ROOFS];
+        // The squares whose middles may be in it, along x (m 0) or z (m 1).
+        let range = |k: usize, m: usize| {
+            let lo = t.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min);
+            let hi = t.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max);
+            let at = |v: f32| ((v - self.min[m]) / ROOF - 0.5).clamp(-1.0, side[m] as f32);
+            let (lo, hi) = (at(lo).ceil(), at(hi).floor());
+            (lo as usize)..(hi + 1.0).max(lo).min(side[m] as f32) as usize
+        };
+        let (xs, zs) = (range(0, 0), range(2, 1));
+        for row in zs {
+            let z = self.min[1] + (row as f32 + 0.5) * ROOF;
+            for column in xs.clone() {
+                let x = self.min[0] + (column as f32 + 0.5) * ROOF;
+                if let Some(y) = on(t, x, z) {
+                    let y = (y * 10.0)
+                        .ceil()
+                        .clamp(f32::from(NO_ROOF + 1), f32::from(i16::MAX));
+                    let r = &mut self.roof[row * side[0] + column];
+                    *r = (*r).max(y as i16);
+                }
+            }
+        }
+    }
+
+    /// The top of what is solid at (`x`, `z`) on it, to its roof square; none off it or
+    /// where nothing is.
+    fn roof(&self, x: f32, z: f32) -> Option<f32> {
+        let side = [self.cols * ROOFS, self.rows * ROOFS];
+        let column = ((x - self.min[0]) / ROOF).floor();
+        let row = ((z - self.min[1]) / ROOF).floor();
+        if !((0.0..side[0] as f32).contains(&column) && (0.0..side[1] as f32).contains(&row)) {
+            return None;
+        }
+        let r = *self.roof.get(row as usize * side[0] + column as usize)?;
+        (r != NO_ROOF).then(|| f32::from(r) / 10.0)
     }
 
     /// Adds triangle `t` (in world space) to the cells under it, as a wall if it is
@@ -3532,7 +3598,8 @@ impl Patch {
             .sum::<usize>()
             + size_of::<usize>() * self.starts.capacity()
             + (4 + size_of::<Boxed>()) * self.over.capacity()
-            + 8 * self.filled.len();
+            + 8 * self.filled.len()
+            + 2 * self.roof.capacity();
         let by_prop: usize = (self.prop_cells.values())
             .map(|c| 32 + 4 * c.capacity())
             .sum();
@@ -4544,6 +4611,38 @@ pub(crate) mod tests {
         assert!(!nfsh_render::scene::driven(
             "worldassets_roboto/palmerabeach/infrastructure/plot_drv_pbh_infra_drawbridge/brdg_pbh_infra_drawbridge_02_mesh"
         ));
+    }
+
+    #[test]
+    fn the_roof_is_the_top_of_what_is_solid_overhead_too() {
+        // A roof 20 m over the ground, in a concrete shader: the car never reaches it, so
+        // it is no height driven on, but it is the roof rain stops on.
+        let roof = [
+            [0.0, 20.0, -5.0],
+            [40.0, 20.0, -5.0],
+            [40.0, 20.0, 5.0],
+            [0.0, 20.0, 5.0],
+        ];
+        let mut scene = quads(&[ground()]);
+        placed_quad(&mut scene, (roof, Shading::Colour), [0.0; 2], false);
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        assert_eq!(surface.height(20.0, 0.0, 100.0), Some(0.0));
+        assert_eq!(surface.roof(20.0, 0.0), Some(20.0));
+        assert_eq!(surface.roof(39.0, 4.0), Some(20.0));
+        // Beside it, the ground; off the patch, nothing.
+        assert_eq!(surface.roof(-20.0, 0.0), Some(0.0));
+        assert_eq!(surface.roof(20.0, 9.0), Some(0.0));
+        assert_eq!(surface.roof(500.0, 0.0), None);
+        // A slope's roof is its height at the square's middle, rounded up a tenth.
+        let slope = [
+            [-10.0, 0.0, -10.0],
+            [10.0, 0.0, -10.0],
+            [10.0, 5.0, 10.0],
+            [-10.0, 5.0, 10.0],
+        ];
+        let surface = Surface::new(&quads(&[(slope, Shading::Ground)]), [0.0; 2], 10.0);
+        // The square from z 0 to 2: its middle z 1, 2.75 m up.
+        assert_eq!(surface.roof(0.5, 0.2), Some(2.8));
     }
 
     #[test]
