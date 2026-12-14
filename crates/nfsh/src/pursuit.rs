@@ -49,7 +49,7 @@ pub fn chase(cop: &Car, h: &Handling, target: &Car) -> Input {
 
 /// What a car holds this tick to drive to `point` at `wanted` m/s: steering toward
 /// it, the throttle or brake to reach that speed (at most its top speed), slower where
-/// it must turn round. It never brakes from a stop (that would put it in reverse).
+/// it must turn round or where the point lies inside the circle it can turn at speed. It never brakes from a stop (that would put it in reverse).
 /// The cops' controller ([`chase`]), and the rivals' ([`crate::race::Follower`]).
 pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
     let (dx, dz) = (point[0] - car.position[0], point[2] - car.position[2]);
@@ -60,6 +60,13 @@ pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
     let mut wanted = wanted.clamp(0.0, h.top_speed);
     if off.abs() > WIDE {
         wanted = wanted.min(TURNING);
+    }
+    // Steering at full lock, no faster than it turns the circle from here, along its
+    // heading, through the point (a point behind it: the half turn round to it); faster,
+    // it circles the point. Short of full lock it is still closing on its line.
+    if off.abs() >= FULL_LOCK_AT {
+        let circle = dx.hypot(dz) / (2.0 * off.abs().min(90.0).to_radians().sin());
+        wanted = wanted.min(turns_within(h, circle));
     }
     let error = wanted - car.speed;
     let brake = if car.speed.abs() < STOPPED {
@@ -77,6 +84,26 @@ pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
     } else {
         Input::default()
     }
+}
+
+/// The least a car slows to for a tight turn, m/s: a point it can't turn to at all
+/// is circled slowly (until [`crate::race::Recover`] puts a rival back).
+pub const TIGHTEST: f32 = 4.0;
+/// How much wider than its steering's geometry a car turns at full lock: it understeers
+/// (about 1.35 times at 7 m/s, measured).
+const UNDERSTEER: f32 = 1.5;
+
+/// The fastest `h` turns a circle of `r` metres at, m/s: within its tyres' grip
+/// ([`crate::race::cornering`]) and within its lock, which narrows with speed
+/// ([`crate::drive::STEER_HALVED_AT`]); at least [`TIGHTEST`].
+pub fn turns_within(h: &Handling, r: f32) -> f32 {
+    let grip = (crate::race::cornering(h) * r).sqrt();
+    // Lock at speed v: max_steer / (1 + v / STEER_HALVED_AT); the circle it steers,
+    // the wheelbase over that angle's tangent, UNDERSTEER times wider.
+    let lock = (UNDERSTEER * h.wheelbase.max(0.5) / r).atan().to_degrees();
+    let steer = crate::drive::STEER_HALVED_AT * (h.max_steer / lock - 1.0);
+    let v = grip.min(steer).max(TIGHTEST);
+    if v.is_nan() { f32::INFINITY } else { v }
 }
 
 /// The player is being busted once within this many metres of the cop and slower
@@ -381,6 +408,26 @@ pub(crate) mod tests {
         }
         let end = distance(cop.position, target.position);
         assert!(end < FOLLOW + 6.0, "{end} m from {start}");
+    }
+
+    #[test]
+    fn a_car_slows_to_reach_a_point_inside_its_turning_circle() {
+        // d1_circuitrace_07's 370Z, knocked 20 m off its path: the point it aimed for lay
+        // beside it, nearer than it could turn at 14 m/s, and it circled it for 10 s
+        // (9.5 m from it at best). Within 3 m it has come by it: the path's points are 5 m apart.
+        let h = handling();
+        for (point, speed) in [([10.0, 0.0, 4.0], 14.0), ([-14.0, 0.0, 2.0], 20.0)] {
+            for wanted in [30.0, TURNING] {
+                let mut car = Car::new([0.0, 0.0, 0.0], 0.0);
+                car.speed = speed;
+                let mut closest = f32::INFINITY;
+                for _ in 0..(10.0 / TICK) as usize {
+                    car.step(&h, toward(&car, &h, point, wanted), TICK);
+                    closest = closest.min(distance(car.position, point));
+                }
+                assert!(closest < 3.0, "{point:?} at {speed} m/s: {closest} m at best");
+            }
+        }
     }
 
     #[test]

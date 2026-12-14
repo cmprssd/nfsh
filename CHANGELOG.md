@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.193.0] - 2026-12-14
+
+### Fixed
+
+- **Rivals no longer circle a point beside them:** knocked off their line, they slowed only
+  past 45° off and could go round the point they aimed for at 14 m/s until put back as stuck
+  (d1_circuitrace_07, three times in three runs). At full lock a car driven by `toward` (rivals,
+  cops, the soak's driver) now goes no faster than it can turn to the point, by its grip and its
+  lock at speed (docs/DECISIONS.md, "A rival slows to turn in to its line").
+
 ## [0.192.0] - 2026-12-14
 
 ### Changed
