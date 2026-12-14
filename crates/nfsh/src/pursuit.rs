@@ -425,7 +425,10 @@ pub(crate) mod tests {
                     car.step(&h, toward(&car, &h, point, wanted), TICK);
                     closest = closest.min(distance(car.position, point));
                 }
-                assert!(closest < 3.0, "{point:?} at {speed} m/s: {closest} m at best");
+                assert!(
+                    closest < 3.0,
+                    "{point:?} at {speed} m/s: {closest} m at best"
+                );
             }
         }
     }
