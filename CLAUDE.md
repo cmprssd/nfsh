@@ -7,7 +7,8 @@ same nature as `cmprssd/swjkja` (`~/organizations/cmprssd/swjkja`), whose toolin
 and adapted here. It ships no game data: it reads the owner's install, which on the devbox is at
 `~/nfsh-data/Need for Speed Heat`, with the store imported from it at
 `~/nfsh-data/nfsh-store` (`$NFSH_INSTALL`, `$NFSH_STORE`; copies of the owner's USB drive,
-`vol_003`, which also holds older stores and installs).
+`vol_003`, which now holds only that store's copy and the Steam install: the older stores
+were deleted on 2026-12-11).
 
 Where each format, decoder, system and tool lives is `docs/MAP.md`: read it before
 searching the tree, and update it in any PR that adds, moves or renames a module.
@@ -62,7 +63,9 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 
 - Long jobs and timings go on autopilot's queue (`autopilot add`, `--timing` for a
   measurement); never wait for a result, park the task in the night handoff. Heavy jobs run under
-  `machine-guard run`.
+  `machine-guard run`. A job's worktree and build folder are removed when its result is
+  written (a `trap … EXIT` in its script); builds that outlive a job share
+  `~/.cache/claude-worktrees/nfsh-target`, which `scripts/disk.sh prune` keeps under budget.
 - `bench/baseline.sh` builds nfsh and flies a camera path (headless by default;
   `MODE=window` opens a window on the devbox's desktop, so it refuses unless
   `NFSH_ALLOW_WINDOW=1`). `RINGS=0` keeps numbers comparable across releases. Warm loads need the PC

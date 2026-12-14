@@ -245,7 +245,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `.local-ci`: the checks every PR passes (fmt, syntax, results.tsv, overview numbers,
   clippy and tests on Linux and Windows, `disk.sh prune`).
 - `scripts/cargo-msvc.sh`: Windows-host cargo from WSL (the old setup; unused on the devbox).
-- `scripts/disk.sh`: build-folder disk use against budgets.
+- `scripts/disk.sh`: build-folder disk use against budgets; prunes old releases' media.
 - `scripts/progress.py`: writes or `--check`s the generated blocks of `docs/OVERVIEW.md`.
 - `scripts/progress_page.py`, `progress_page.html`: build the progress page.
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
