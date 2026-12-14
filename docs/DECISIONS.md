@@ -6304,3 +6304,32 @@ that gate. It never missed the gate.
 - **Seen, not fixed here:** other stalls on that race at points 159, 307 and 430 (one each a run, other
   cars), and the car model has no pull of gravity along a slope (a start up 25% is as quick as on
   the level). Both go to the later file.
+
+## 2026-12-14: A car's weight pulls it down a slope (decided by Claude, pending review)
+
+`Car::step` moved a car as if the ground were always level: a GT-R started up a 25% grade as fast
+as on the level, and cars coasted up hills at full speed.
+
+- **Done:** `Car::suspend` now keeps the ground's slope under the wheels (`Car::slope`: sines along
+  the heading and across it, from the four wheels' ground heights, not from the body's pitch, so
+  squat and dive don't count as a hill). `Car::step` takes g·sin of each off the car's velocity
+  along and across itself *before* the tyres and brakes act, so they act against what is left:
+  a car braked or rolling slowly enough is held where its tyres can hold it, rather than creeping.
+  `Car::accel`, which pitches and rolls the body, stays the tyres' and drag's alone: gravity acts at
+  the centre of mass and tips nothing.
+- **Who:** every car moved by `Car::step`: the player's, rivals, cops, knocked traffic and shoved
+  parked cars. Traffic on its lane keeps its lane speed, as drivers holding the throttle up a hill
+  do; parked cars at rest stay parked (under `STOPPED` they are stilled, as before).
+- **Across a slope** the pull goes to the tyres' slip angles: on a 10% side slope at 20 m/s a GT-R
+  crabs at about 0.1 m/s and turns slowly downhill (its weight is forward), as a car does on a
+  cambered road; unheld it would slide at 1 m/s after a second.
+- **Heat's own data, not the original** (it isn't run): each tuning's chassis config has
+  `GravityScale`, 1 in 159 tunings and 0.61 in the G63's. nfsh reads it (`Powertrain::gravity`, 1
+  where missing or outside 0 to 4) and scales the pull by it. It isn't applied to the body's fall
+  on its springs: the springs carry the weight shares the tuning gives, and scaling one without
+  the other would change the G63's ride height.
+- **Checked:** a unit test coasts a GT-R at 20 m/s for a second on the level, up a 10% grade and
+  down it: the speeds differ by g·sin(slope) within 10%; across the grade its slide stays under
+  0.2 m/s. The ramp, kerb and skirt tests pass unchanged. A headless 3-lap
+  `view --drive --soak 6 --seed 1 --race d1_circuitrace_07 --weather rain` put no car back at all
+  (the hill at point 474 included); the soak's driver won in 3:55, the Impreza 4:15, the F-150 4:19.

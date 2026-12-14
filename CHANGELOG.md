@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.190.0] - 2026-12-14
+
+### Added
+
+- **A car's weight pulls it down a slope:** cars slow up a hill and gain speed down one, by
+  g·sin(slope) (a 10% grade takes about 1 m/s off each second), and lean on their tyres across
+  one; the player's car, rivals, cops and knocked traffic alike, each scaled by its tuning's
+  `GravityScale` (docs/DECISIONS.md, "A car's weight pulls it down a slope").
+
 ## [0.189.0] - 2026-12-14
 
 ### Fixed
