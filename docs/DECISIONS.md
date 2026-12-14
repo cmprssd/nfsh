@@ -6401,3 +6401,46 @@ at points 441, 42 and 373, a different place each time.
   put the 370Z back on seed 3 at point 438.
 - **Left as it is:** a point inside the car's tightest circle at 4 m/s is still circled slowly,
   until `Recover` puts a rival back; none was in these runs.
+
+## 2026-12-14: The look's gaps, ranked (decided by Claude, pending review)
+
+Each of the gallery's views at 0.191.0 (`~/.nfsh/media/v0.191.0`: the speedway and garage
+overviews, palms, track-low, barrels-night, garage-night) and bench/history.sh's fixed views,
+held against what the game's own data says they should show (CLAUDE.md "Autopilot": Heat
+isn't run). Ranked by how much of the screen, and how many of the views, each gap takes.
+
+1. **The sea isn't drawn.** Where Palm City meets the water, nfsh shows the sea floor's
+   terrain lit as land, and the breakwaters' and islands' faces run down to it as long
+   vertical streaks (palms, garage-night, both overviews). Heat's sea is one
+   `WaterSurfaceEntityData` (`levels/mainlevel/world_water`): a plane at y = 62 m, 16,384 m
+   square (its transform's scale; its query box is ±8,192 m about the origin, so whether it
+   starts at the origin or is centred on it is for the bitmap to settle), with a `VisibilityMap` of 10 levels (the finest 1024 × 1024 bits,
+   16 m cells, 32 words a row) saying where it is drawn, `ShoreDepth` 2,
+   `MaskTexture` `ocean_masks_global` (1024², format 0x14, 4 bytes a texel, not worked out).
+   Its shader `shaders/world/water/water_ocean` binds `ut_oceanwater_n` (512², BC7) and
+   `ocean_masks_tint` (1024², BC1 sRGB) and names only `Overall_NormalIntensity_VE` (1) besides
+   its tile and clip constants: the colours are in the tint texture or the program.
+   `levels/mainlevel/ocean_simulation` sets the waves (`WaterOceanSimulationEntityData`: wind
+   5 m/s at 135°, choppiness 2, a 32 grid on PC); the shoreline's `slm_*` meshes (112 imports)
+   are placed by the same layer. Not fixed here: it needs two textures, the bitmap and the
+   post pass's bindings (`fs_post` can draw it as the view ray's crossing of y = 62 where the
+   scene's depth is farther and the bitmap says water, so no new geometry).
+2. **No sun shadows.** Nothing casts one (nfsh has no shadow pass): the stands' roofs, the
+   barrels, the cars and the trees sit on the ground unshaded in every daytime view
+   (track-low). The casters Heat uses for vegetation are already known and left out
+   (`shaders/shadowmeshalpha`, "Shadow casters left out"); the sun's direction is the clock's.
+3. **The night is too saturated close up.** At `tealnight` the grass by the barrels is a flat
+   olive and the stands orange (barrels-night), brighter and more coloured than the lamps and
+   the baked night sky light alone would light them. To be checked against the night's grading
+   LUT, exposure and baked sky light, which `fs_post` and `ambient_of` apply.
+4. **Steep terrain faces stretch.** The ground's textures are laid in plan, so the breakwaters'
+   and islands' faces show them as vertical streaks (palms). Most of it lies below 62 m and
+   goes under the sea with gap 1; what stays above is to be looked at then.
+5. **The streamed world ends in a straight cut** seen from above (both overviews): the sky
+   shows past the last zones. The sea's plane will fill most of it; what's left is far
+   terrain, seen only from the air.
+
+The look's lines already in the later file come after these, in this order: the left-out
+normal maps and cat's eyes' glint; the asphalt's occlusion and the wet look's rest; the freeway
+signs' lettering; the road's close-up light and the sky's panorama light (both waiting on a
+baseline the game's data can give).
