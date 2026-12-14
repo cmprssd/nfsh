@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.188.0] - 2026-12-14
+
+### Added
+
+- **Rain kept off what is under a roof:** under a bridge, a roof or in a tunnel the rain no
+  longer falls; each zone keeps the top of everything solid over it on a 2 m grid (roofs,
+  decks and ceilings too, which the car never reaches), and a raindrop under that top isn't
+  drawn. On a drive and in a still shot; a camera path's flight still rains through. Heat's
+  own rain is an emitter graph, not read (docs/DECISIONS.md, "Rain kept off what is under a
+  roof").
+
+### Changed
+
+- docs/DECISIONS.md reads the soak at 0.186.0: no crash in 200 minutes, 16 pursuits and 5 races
+  again, no memory growth ("The soak at 0.186.0, chasing and racing throughout").
+
 ## [0.187.0] - 2026-12-13
 
 ### Added

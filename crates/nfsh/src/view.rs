@@ -1490,7 +1490,7 @@ fn headless(
         let light = particle_light(&now.light);
         weather.tick(HEADLESS_STEP as f32, None, drive::Blows::default(), light);
         now.light.wet = weather.wet();
-        let particles = weather.draw(camera.origin, light);
+        let particles = weather.draw(camera.origin, light, None);
         let pixels = renderer
             .render(
                 &mut target,
@@ -1597,7 +1597,7 @@ fn soak(
         }
         let moves = renderer.zone.take_moves();
         let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
-        let particles = world.draw(camera.origin, light);
+        let particles = world.draw(camera.origin, light, Some(&d.surface));
         renderer
             .render(
                 &mut target,
@@ -2338,7 +2338,14 @@ fn shot(
         weather.tick(1.0 / 60.0, driving, drive::Blows::default(), light);
     }
     now.light.wet = weather.wet();
-    let particles = weather.draw(camera.origin, light);
+    // With no car, the solid round the camera is gathered for the shot alone, so its
+    // rain stops on the roofs there too.
+    let own = (driving.is_none() && weather.weather.amount > 0.0).then(|| {
+        let [x, _, z] = camera.origin;
+        drive::Surface::new(scene, [x, z], 16.0)
+    });
+    let surface = driving.map(|d| &*d.surface).or(own.as_ref());
+    let particles = weather.draw(camera.origin, light, surface);
     let pixels = renderer
         .render(
             &mut target,
@@ -3030,7 +3037,8 @@ impl View {
         }
         let moves = self.renderer.zone.take_moves();
         let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
-        let particles = self.world.draw(self.camera.origin, light);
+        let surface = self.driving.as_ref().map(|d| &*d.surface);
+        let particles = self.world.draw(self.camera.origin, light, surface);
         let (renderer, camera) = (&self.renderer, &self.camera);
         match self.frames.present(
             &self.swapchain,
@@ -3772,7 +3780,7 @@ mod tests {
             world.throw(&struck, light);
             world.tick(1.0 / 60.0, Some(d), drive::Blows::default(), light);
             let moves = r.zone.take_moves();
-            let particles = world.draw(camera.origin, light).to_vec();
+            let particles = world.draw(camera.origin, light, Some(&d.surface)).to_vec();
             let pixels = r
                 .render(&mut target, &camera, &now, (&[], &[]), &particles, &moves)
                 .unwrap();
@@ -4178,6 +4186,33 @@ mod tests {
             }
         }
 
+        /// Holds the clock while a zone is read: at a quarter of the frames' while it
+        /// is, as the other tests hold the processor too, and stopped while the ground
+        /// a second ahead of the player isn't in yet (on 2026-12-14 a loaded `local-ci`
+        /// gathered zones three times slower than an idle machine, and the player drove
+        /// off what had come).
+        fn pace(d: &mut Driving, dt: f32) {
+            let reading = |d: &Driving| d.streaming.as_ref().is_some_and(|s| s.reading());
+            if !reading(d) {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs_f32(4.0 * dt));
+            let (forward, _) = d.car.axes();
+            let [x, _, z] = d.car.position;
+            let ahead = d.car.speed.abs().max(10.0);
+            let (x, z) = (x + forward[0] * ahead, z + forward[2] * ahead);
+            let waited = Instant::now();
+            while !d.surface.covers(x, z) && reading(d) {
+                assert!(
+                    waited.elapsed() < Duration::from_secs(120),
+                    "no ground came"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+                // No time passes: only what was read is taken in.
+                d.step(Input::default(), 0.0);
+            }
+        }
+
         /// Whether everyone has finished.
         fn done(&self, d: &Driving) -> bool {
             d.race.as_ref().is_some_and(|r| r.finished.is_some())
@@ -4222,11 +4257,7 @@ mod tests {
         const DT: f32 = 1.0 / 60.0;
         while racer.seconds < 900.0 && !racer.done(&d) {
             racer.step(&mut d, DT);
-            // Driven faster than the clock, but at a quarter of it while a zone is read, as
-            // the other tests hold the processor too.
-            if d.streaming.as_ref().is_some_and(|s| s.reading()) {
-                std::thread::sleep(Duration::from_secs_f32(4.0 * DT));
-            }
+            Racer::pace(&mut d, DT);
         }
         racer.check(&d);
         // 4:28 on 2026-12-11; 8:30 while lamps and hedges stopped the cars.
@@ -4293,13 +4324,12 @@ mod tests {
         let mut racer = Racer::new(&d);
         while racer.seconds < 600.0 && d.race.as_ref().is_some_and(|r| r.finished.is_none()) {
             racer.step(&mut d, DT);
-            if d.streaming.as_ref().is_some_and(|s| s.reading()) {
-                std::thread::sleep(Duration::from_secs_f32(4.0 * DT));
-            }
+            Racer::pace(&mut d, DT);
         }
         let run = d.race.as_ref().unwrap();
         eprintln!("finished {:?}, {:?}", run.finished, d.place());
-        assert!(run.finished.is_some() && racer.bare == 0.0);
+        assert!(run.finished.is_some());
+        assert_eq!(racer.bare, 0.0, "seconds the player had no ground under it");
         assert!(d.career.as_ref().unwrap().save.bank > bank);
 
         // On from the finish: the race goes, and its rivals once they are far.
