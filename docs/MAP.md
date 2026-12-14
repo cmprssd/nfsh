@@ -61,7 +61,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
   `enter` drives or buys, an owned car's exhaust `next_setting`, `adjust`, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
-  target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too) and the pursuit's clock, bust and escape (`Pursuit`,
+  target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too, slowed at full lock to `turns_within` the circle to it) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr; `view --heat` its least heat, `Pursuit::least`, at a heat's top, `top_of`. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed

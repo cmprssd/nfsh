@@ -6371,3 +6371,33 @@ the killswitch cars and the helicopter were never soaked.
 - **The jobs' shared build folder, `~/.cache/claude-worktrees/nfsh-target`, gets the same
   3 GB budget** as the other build folders, and each job script removes its own worktree
   and build folder when its result is written.
+
+## 2026-12-14: A rival slows to turn in to its line (decided by Claude, pending review)
+
+The 0.190.0 run of d1_circuitrace_07 (3 laps in rain, seeds 1 to 3) still put rivals back as stuck
+at points 441, 42 and 373, a different place each time.
+
+- **Why:** none of them was against a wall. A trace of the rival's car each 0.15 s while it reached
+  no new path point (seed 2) showed the 370Z 15 to 28 m off its path after a bump, at 14 m/s in
+  first gear on full lock, its heading going steadily round: it circled the point it aimed for.
+  `pursuit::toward` steers to full lock beyond 20° off and only slowed (to 15 m/s) beyond 45°;
+  a point beside the car, nearer than the circle it turns at that speed, is never reached, and
+  the nearest path point stays the same, so after 10 s `Recover` put it back.
+- **Fixed, for every car `toward` drives (rivals, cops, the soak's driver):** at full lock, it goes
+  no faster than it can turn the circle from where it is, along its heading, through the point
+  (`pursuit::turns_within`): within its tyres' planned grip (`race::cornering`) and within its
+  lock, which narrows with speed (`max_steer / (1 + v / STEER_HALVED_AT)`), taken 1.5 times wider
+  than its geometry for understeer (1.35 measured at 7 m/s), and never under 4 m/s. Short of full
+  lock it is still closing on its line and is not slowed: slowing it then (tried first) cost the
+  rivals about 10% on every lap.
+- **Checked against the game's data, not the original** (it isn't run): a unit test starts a GT-R
+  at 14 m/s with the point 10 m to its side and 4 m ahead, and at 20 m/s with one behind and to
+  the other side: it comes within 3 m of each (9.5 m at best before). Three headless 3-lap runs
+  (`view --drive --soak 6 --seed N --race d1_circuitrace_07 --weather rain`, seeds 1 to 3) put no
+  car back, and no rival went longer than 6.4 s without reaching a new path point. The 370Z
+  finished seed 2 in 4:52 (5:36 before, after being put back); on seeds 1 and 3 it was still
+  racing when the 6 minutes ended, as it was at 0.190.0. The soak's driver finished in 4:40, 4:31 and 4:30. The same runs vary run to
+  run as much: main at 0.192.0 finished seed 1 in 4:40 (4:04 at 0.190.0) and seed 3 in 4:19, and
+  put the 370Z back on seed 3 at point 438.
+- **Left as it is:** a point inside the car's tightest circle at 4 m/s is still circled slowly,
+  until `Recover` puts a rival back; none was in these runs.
