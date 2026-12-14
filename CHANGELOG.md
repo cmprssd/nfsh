@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.191.0] - 2026-12-14
+
+### Added
+
+- **`view --cop --heat LEVEL`:** every pursuit starts at the top of that heat (1 to 5) at
+  least: all its cops, waves and roadblocks, and at heat 5 the helicopter, at once. The soak's chase leg (`bench/soak.sh`) now chases
+  from heat 5, so the higher heats are soaked too, where every pursuit used to stay at heat 1
+  (docs/DECISIONS.md, "The soak chases from heat 5").
+
+### Fixed
+
+- The soak's minute line called the escalation level the heat; it says both now.
+
 ## [0.190.0] - 2026-12-14
 
 ### Added

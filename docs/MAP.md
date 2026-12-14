@@ -62,7 +62,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `enter` drives or buys, an owned car's exhaust `next_setting`, `adjust`, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too) and the pursuit's clock, bust and escape (`Pursuit`,
-  `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr. Car-to-car collisions are `drive::collide_cars`.
+  `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr; `view --heat` its least heat, `Pursuit::least`, at a heat's top, `top_of`. Car-to-car collisions are `drive::collide_cars`.
 - `effects.rs`: the driven car's skids by its tyres' slip (`Skid::of`), blows by their closing
   speed and kind (`Effects::strike`: a guardrail or car impact over a thump), the wind by its speed
   (`wind`), the scrape along a wall and a tyre's deflate and reinflate (`play_drawn`), rendered beside the engine.
@@ -251,7 +251,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
 - `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
 - `bench/game.sh`: the whole game timed: free drive, chase, race with cops (traffic, streaming), soak legs' load and frame-time rows, `MINUTES`, `ROUNDS`.
-- `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase in a downpour, a race in the rain), `MINUTES`, `SEED`.
+- `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase from heat 5 in a downpour, a race in the rain), `MINUTES`, `SEED`.
 - `bench/history.sh`: history views with each release since 0.10.0.
 - `bench/media.sh`: gallery and film media, headless, for a release (`TAG=` builds it in a worktree).
 - `bench/paths/*.path`: recorded camera paths (speedway = zone 495, garage-drive).
