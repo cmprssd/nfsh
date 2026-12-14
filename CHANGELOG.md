@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.192.0] - 2026-12-14
+
+### Changed
+
+- **`scripts/disk.sh prune` keeps only the newest 2 releases' media** in `~/.nfsh/media`
+  (about 51 MB each; the page shows the newest), keeps the jobs' build folder
+  (`~/.cache/claude-worktrees/nfsh-target`) under budget, and lists what it would remove
+  with `--dry-run` (docs/DECISIONS.md, "Old media pruned").
+
 ## [0.191.0] - 2026-12-14
 
 ### Added

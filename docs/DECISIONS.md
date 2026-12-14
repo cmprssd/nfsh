@@ -1592,6 +1592,8 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
 - **`D:\nfsh-store-0.4.0` (28 GiB, the old v3 store) is kept, by the owner's choice
   (2026-11-09).** Don't delete it when cleaning up `D:`; `nfsh-store` is the current one.
   The bench procedure now lives in CLAUDE.md ("Measuring") and `bench/baseline.sh`.
+  Later: the owner had it deleted on 2026-12-11 as unused; `vol_003` now holds only the
+  current store's copy and the Steam install (2026-12-14, "Old media pruned").
 
 ## 2026-11-17: SHA-1s checked (decided by Claude, pending review)
 
@@ -6357,3 +6359,15 @@ the killswitch cars and the helicopter were never soaked.
   escalation 9; the pilot escaped at 72 s (heat 162,828 carried into the next pursuit, the
   helicopter leaving and joining again); exit 0, longest frame 99 ms, cops' step 10.7 ms of 16.1.
   The full 40-minute leg runs with the next soak.
+
+## 2026-12-14: Old media pruned (decided by Claude, pending review)
+
+- **`scripts/disk.sh prune` keeps only the newest 2 releases' folders in `~/.nfsh/media`**
+  (`NFSH_MEDIA_KEEP`): each release's gallery and films take about 51 MB, and the folder
+  had grown to 28 releases (1.4 GB) while the progress page shows only the newest. The one
+  before is kept as a fallback in case a render fails. `dev` and anything not named
+  `vX.Y.Z` are left alone, as are the current store and install: prune touches only old
+  media and build folders. `prune --dry-run` lists what would go.
+- **The jobs' shared build folder, `~/.cache/claude-worktrees/nfsh-target`, gets the same
+  3 GB budget** as the other build folders, and each job script removes its own worktree
+  and build folder when its result is written.

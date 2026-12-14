@@ -6,18 +6,25 @@
 #                              first drop incremental-compilation caches (the part
 #                              that grows without limit), then `cargo clean` if it
 #                              is still over. Run by .local-ci after every check.
+#                              Then keep only the newest NFSH_MEDIA_KEEP (default 2)
+#                              releases' folders in ~/.nfsh/media: the page shows the
+#                              newest alone, the one before is kept as a fallback.
+#   scripts/disk.sh prune --dry-run   list what prune would remove, remove nothing
 #   scripts/disk.sh clean-all  delete every build folder and cache listed below
 #
 # Budget per build folder: NFSH_TARGET_BUDGET_MB (default 3072).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 budget_mb=${NFSH_TARGET_BUDGET_MB:-3072}
+media_keep=${NFSH_MEDIA_KEEP:-2}
+dry=0
 work=$HOME/.nfsh  # the bench scripts' work folder
 
 # name|path|what it is
 places=(
 	"Linux build|$ROOT/target|cargo output"
 	"Bench build|$work/target-bench|bench/baseline.sh and media.sh's release build"
+	"Job build|$HOME/.cache/claude-worktrees/nfsh-target|autopilot jobs' release build"
 	"History build|$work/target-history|bench/history.sh's build, removed when it ends"
 	"History renders|$work/history|each release's shots for the progress page"
 	"Media|$work/media|each release's gallery and videos for the page"
@@ -43,6 +50,10 @@ prune_target() { # name dir cargo-cmd...
 	local mb
 	mb=$(size_mb "$dir")
 	[ "$mb" -le "$budget_mb" ] && return 0
+	if [ "$dry" = 1 ]; then
+		echo "$name: ${mb} MB is over the ${budget_mb} MB budget; would drop its incremental caches"
+		return 0
+	fi
 	echo "$name: ${mb} MB is over the ${budget_mb} MB budget; dropping incremental caches"
 	rm -rf "$dir"/*/incremental "$dir"/*/*/incremental
 	mb=$(size_mb "$dir")
@@ -53,17 +64,37 @@ prune_target() { # name dir cargo-cmd...
 	echo "$name: now $(size_mb "$dir") MB"
 }
 
+prune_media() { # all but the newest $media_keep release folders (vX.Y.Z); dev and the rest stay
+	local dir=$work/media old
+	[ -d "$dir" ] || return 0
+	old=$(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -printf '%f\n' |
+		sort -V | head -n "-$media_keep")
+	for tag in $old; do
+		if [ "$dry" = 1 ]; then
+			echo "Media: would remove $tag ($(size_mb "$dir/$tag") MB)"
+		else
+			echo "Media: removing $tag ($(size_mb "$dir/$tag") MB)"
+			rm -rf "${dir:?}/$tag"
+		fi
+	done
+}
+
+[ "${2:-}" = --dry-run ] && dry=1
+
 case "${1:-status}" in
 	status) status ;;
 	prune)
 		prune_target "Linux build" "$ROOT/target" cargo
 		CARGO_TARGET_DIR="$work/target-bench" prune_target "Bench build" "$work/target-bench" cargo
+		jobs=$HOME/.cache/claude-worktrees/nfsh-target
+		CARGO_TARGET_DIR="$jobs" prune_target "Job build" "$jobs" cargo
+		prune_media
 		;;
 	clean-all)
 		(cd "$ROOT" && cargo clean)
-		rm -rf "$work/target-bench" "$work/target-history"
+		rm -rf "$work/target-bench" "$work/target-history" "$HOME/.cache/claude-worktrees/nfsh-target"
 		rm -rf "$HOME/.cache/local-ci/cmprssd/nfsh"
 		status
 		;;
-	*) echo "usage: scripts/disk.sh [status | prune | clean-all]" >&2; exit 2 ;;
+	*) echo "usage: scripts/disk.sh [status | prune [--dry-run] | clean-all]" >&2; exit 2 ;;
 esac
