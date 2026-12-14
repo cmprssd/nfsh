@@ -183,6 +183,9 @@ pub struct Powertrain {
     /// something (the GT-R's 2.5 × 1 × 5 m), width, height and length, metres;
     /// `inertia_box` where the tuning has none.
     pub collision_box: [f32; 3],
+    /// `GravityScale`: how much of its weight pulls it down a slope (1 for all but the
+    /// G63's 0.61; 1 where the tuning has none or makes no sense).
+    pub gravity: f32,
 }
 
 /// The first instance of `p`.
@@ -343,6 +346,10 @@ impl Powertrain {
             tyres: [Tyre::parse(t.tire_front)?, Tyre::parse(t.tire_rear)?],
             inertia_box,
             collision_box,
+            gravity: value(t.chassis, "GravityScale")
+                .ok()
+                .filter(|g| (0.0..=4.0).contains(g))
+                .unwrap_or(1.0),
         };
         if p.torque.peak() <= 0.0 || p.max_rpm <= p.idle || drag_area.is_nan() || drag_area <= 0.0 {
             bail!("{}: no torque, rev range or drag", t.engine.name);
@@ -445,6 +452,7 @@ impl Powertrain {
             tyres: [Tyre::gtr_front(), Tyre::gtr_rear()],
             inertia_box: [1.906, 1.358, 4.675],
             collision_box: [2.5, 1.0, 5.0],
+            gravity: 1.0,
         }
     }
 }

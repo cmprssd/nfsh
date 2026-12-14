@@ -2090,6 +2090,8 @@ A car (`car_nissan_gtr_2017`) is three groups of ebx:
     `InertiaBoxCollision` (2.5 × 1 × 5 m) is the box whose turning it is when it hits
     something: larger than the body, so a blow turns it less. Neither is the car's
     shape; nfsh takes that from the drawn body and its parts.
+    `GravityScale` (chassis config) is 1 in 159 tunings and 0.61 in the G63's: nfsh
+    scales the weight's pull down a slope by it.
   - **Driver aids** are in `vehicles/tuning/default_car/`: `defaultescconfig` (its
     `ESCOverSteerFrontBrake` all zero, so off), `defaultabsconfig` (a torque-ratio
     anti-lock, `ABSTorqueRatioLowerBound` 0.98 and `…UpperBound` 1.02; the slip-ratio

@@ -2231,6 +2231,10 @@ pub struct Car {
     /// The body's roll, radians, its right side up; and how fast it rolls, rad/s.
     pub roll: f32,
     pub roll_rate: f32,
+    /// The ground's slope under the wheels at the last [`Car::suspend`], as sines:
+    /// along the heading (nose up) and across it (right side up). Its weight pulls
+    /// the car down it in [`Car::step`].
+    pub slope: [f32; 2],
     /// How far each wheel's spring is compressed past where it stands at rest,
     /// metres (negative extended), front left, front right, rear left, rear right.
     pub travel: [f32; 4],
@@ -2309,6 +2313,7 @@ impl Car {
             pitch_rate: 0.0,
             roll: 0.0,
             roll_rate: 0.0,
+            slope: [0.0; 2],
             travel: [0.0; 4],
             heading,
             speed: 0.0,
@@ -2384,11 +2389,20 @@ impl Car {
     /// itself as its grip at its slip angle allows, each taking from the other as its
     /// tuning says, on its share of the weight by the tuning's front weight bias at
     /// this speed (no load transfer: see DECISIONS "2026-12-04: The driven car's tyres
-    /// and body"). Stopped, the brake held selects reverse, where it drives and the
+    /// and body"). Its weight (by the tuning's `GravityScale`) pulls it down the
+    /// ground's slope ([`Car::slope`]): added
+    /// to its velocity before the tyres and brakes act, so they can hold it there.
+    /// Stopped, the brake held selects reverse, where it drives and the
     /// throttle brakes.
     pub fn step(&mut self, h: &Handling, input: Input, dt: f32) {
         let p = &h.powertrain;
         let input = Input::default().with(input);
+        // The weight's pull down the slope, first: what the tyres then do is
+        // against the velocity it leaves, so a braked car stands on a hill.
+        let g = G * h.powertrain.gravity;
+        let [along, across] = self.slope.map(|s| if s.is_finite() { s } else { 0.0 });
+        self.speed -= g * along * dt;
+        self.slide -= g * across * dt;
         let u = self.speed;
         if u.abs() < STOPPED {
             if input.brake > input.throttle && self.gear > 0 {
@@ -2683,6 +2697,7 @@ impl Car {
         let [x, y, z] = self.position;
         let mut ground = [0.0f32; 4];
         let mut compression = [0.0f32; 4];
+        let mut under = [0.0f32; 4];
         for k in 0..4 {
             let [cx, cz] = wheels.at[k];
             let corner = y + cz * sp + cx * sr;
@@ -2691,12 +2706,14 @@ impl Car {
                 z + forward[2] * cz + right[2] * cx,
             );
             ground[k] = surface.height(px, pz, corner + STEP).unwrap_or(y);
+            under[k] = ground[k];
             // A burst tyre's wheel stands on its rim: as if the ground there were lower.
             if self.burst[k] > 0.0 {
                 ground[k] -= self.flat[k];
             }
             compression[k] = ground[k] - corner;
         }
+        self.slope = slope(&wheels.at, under);
         let (mut lift, mut pitching, mut rolling) = (0.0f32, 0.0f32, 0.0f32);
         for k in 0..4 {
             let axle = k / 2;
@@ -2789,6 +2806,24 @@ impl Car {
         camera.yaw = yaw.rem_euclid(360.0);
         camera.pitch = CHASE_PITCH;
     }
+}
+
+/// The ground's slope under wheels at `at` (x right, z forward; front left, front
+/// right, rear left, rear right) standing at heights `ground`, as sines along z (front
+/// up) and along x (right up); level where the wheels give no length.
+fn slope(at: &[[f32; 2]; 4], ground: [f32; 4]) -> [f32; 2] {
+    let mean = |a: usize, b: usize, i: usize| (at[a][i] + at[b][i]) / 2.0;
+    let rise = |a: usize, b: usize, c: usize, d: usize, i: usize| {
+        let run = mean(a, b, i) - mean(c, d, i);
+        let up = (ground[a] + ground[b] - ground[c] - ground[d]) / 2.0;
+        let s = up / run.hypot(up);
+        if run.abs() > 0.1 && s.is_finite() {
+            s
+        } else {
+            0.0
+        }
+    };
+    [rise(0, 1, 2, 3, 1), rise(1, 3, 0, 2, 0)]
 }
 
 /// The most the body pitches or rolls, radians: past this a car would tip over,
@@ -5128,6 +5163,66 @@ pub(crate) mod tests {
         car.speed = 20.0;
         let nose = drive(&mut car, &surface, climb, 3.0);
         assert!(nose < 30.0 + 0.1, "{nose}");
+    }
+
+    /// A ramp across the whole surface rising `grade` (rise over run) along +z, or
+    /// along +x `sideways`, level at the origin.
+    fn slope_of(grade: f32, sideways: bool) -> Surface {
+        let e = 60.0;
+        let at = |x: f32, z: f32| [x, grade * if sideways { x } else { z }, z];
+        let q = [at(-e, -e), at(e, -e), at(e, e), at(-e, e)];
+        Surface::new(&quads(&[(q, Shading::Ground)]), [0.0; 2], e)
+    }
+
+    /// How fast a GT-R at 20 m/s on `surface`, from `at` facing `heading`, coasts
+    /// after a second.
+    fn coasted(surface: &Surface, at: [f32; 3], heading: f32) -> f32 {
+        let mut car = Car::new(at, heading);
+        settle(&mut car, surface, 1.0);
+        car.speed = 20.0;
+        drive(&mut car, surface, Input::default(), 1.0);
+        car.speed
+    }
+
+    /// Measured before this: a GT-R started up a 25% grade as fast as on the level.
+    #[test]
+    fn its_weight_slows_a_car_up_a_slope_and_speeds_it_down_one() {
+        let grade = 0.1f32;
+        let pull = G * grade / grade.hypot(1.0);
+        let level = coasted(&slope_of(0.0, false), [0.0, 0.0, -10.0], 0.0);
+        let hill = slope_of(grade, false);
+        let up = coasted(&hill, [0.0, -1.0, -10.0], 0.0);
+        let down = coasted(&hill, [0.0, 1.0, 10.0], 180.0);
+        assert!(
+            (level - up - pull).abs() < 0.1 * pull,
+            "{level} {up} {pull}"
+        );
+        assert!(
+            (down - level - pull).abs() < 0.1 * pull,
+            "{level} {down} {pull}"
+        );
+        // Across a slope: at heading 0 the right is -x, so its left side is up.
+        let side = slope_of(grade, true);
+        let mut car = Car::new([0.0; 3], 0.0);
+        settle(&mut car, &side, 1.0);
+        assert!(
+            (car.slope[1] + grade / grade.hypot(1.0)).abs() < 1e-3,
+            "{:?}",
+            car.slope
+        );
+        car.speed = 20.0;
+        // Unheld it would slide at 1 m/s after a second; its tyres hold it to a slow
+        // crab, at a slip angle, and (more of its weight on the front) it turns
+        // downhill a little, as a car does on a cambered road.
+        for _ in 0..4 {
+            drive(&mut car, &side, Input::default(), 0.25);
+            assert!(car.slide.abs() < 0.2, "{}", car.slide);
+        }
+        assert!(
+            car.position[0] < 0.0 && car.position[0] > -0.5,
+            "{:?}",
+            car.position
+        );
     }
 
     #[test]
