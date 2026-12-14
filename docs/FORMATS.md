@@ -3540,7 +3540,28 @@ machines (`StateMachineDeclaration`s, their states, events and transitions by na
   (`IsRaining`; `Smoothness_` 0 dry, 0.45 in rain, 0.9 after; `WaterCycle` 0, 1, 1.3), a
   `TonemapComponentData` EV of 13.75 in rain, and `EmitterParamGlobalComponentData`s
   (the rain's particle parameters, their names in `globals/effects/globaleffectparameterlist`).
-  Which of them the controller's outputs blend isn't followed (the level's schematics).
+- **How the look is laid** (worked out 2026-12-13, `lighting::RAIN_LOOKS`, `weather::Weather::look`):
+  the controller's eased amounts leave through the feature `robotofeatures/daynightweather`
+  (property channels `Rain`, `Wetness`, `Fog`, `Wind`, `WindStrength`) into
+  `levels/mainlevel/timeofday_databases`. There `Rain` meets a `CompareFloatEntityData`
+  (B 0.1) whose `AGreaterThanB`/`ALessThanB` set and clear a `BoolEntityData`, passed to every
+  `tod_<name>` sublevel. In each (read in `tod_day9` and `tod_day09_schematic`) a
+  `CompareBoolEntityData` on it opens one of two `EventGateEntityData`s: raining plays an
+  onset timeline (`PlaybackRate` 0.03; its `Rain` track 0 to 1.0167, 1 by 2.2833), whose
+  end plays a looping hold (1 throughout); dry plays the drying (0.06; 1 at 6.3667, 0 by
+  8.05). A `FloatHubEntityData` takes the three tracks to the rain look's
+  `VisualEnvironmentReferenceObjectData` `Visibility`; the drying also brings the post-rain
+  look in (0 at 7, 1 by 8.98), and other tracks build the `WaterCycle` vector both get. So
+  the look takes about 34 s to start, 42 s to come in, and 28 s to go. `Wetness` and `Fog`
+  go only to the debug sublevel's on-screen values.
+- **What the look changes**: a rain look is blended in `Lerp` over the database's neutral and
+  post effects, and only the fields its components list count. By day (midday, low sun,
+  overcast) that is the shader values above, `GaussianSharpness` and the wind, and `EV`
+  13.75, which does nothing: every look runs automatic exposure (`AutomaticExposure`,
+  `ClampEV`, `MinEV` to `MaxEV`) and the midday post effects already set the same `EV`. No
+  day's sky, sun, light or fog changes in rain. The night's (`twilight_02_wetness_rain_ve`)
+  also sets its fog: `Start` 25 m, `End` 400 m (from 50 and 3,200), its `Curve`, and the
+  height fog's `HeightFogVisibilityRange` 2,500 m (from 5,500), the height fog left on.
 - **Effects**: the rain emitters (`fx/nfs20/weather/emitters/eg_screen_rain_*`), the wet
   kick-up (`fx/nfs20/car/wheel/emitters/eg_car_kickup_asphalt_wet_*`), the cars' sparks
   (`fx/nfs18/car/collision/emitters/em_car_col_swsparks_spray_01_*`) and the tyre smoke

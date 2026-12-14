@@ -328,6 +328,10 @@ pub struct Weather {
     /// How much it rains and how wet the roads are now, eased, 0 to 1.
     pub amount: f32,
     pub wetness: f32,
+    /// The rain look's visibility, 0 to 1 ([`crate::lighting::RAIN_LOOKS`]), and how
+    /// long it has rained towards its onset.
+    pub look: f32,
+    look_wait: f32,
     seed: u64,
     /// Held as it is: no changes (a shot's `--weather`).
     pub held: bool,
@@ -344,6 +348,8 @@ impl Weather {
             next_wet: None,
             amount: 0.0,
             wetness: 0.0,
+            look: 0.0,
+            look_wait: 0.0,
             seed,
             held: false,
         };
@@ -363,6 +369,9 @@ impl Weather {
         };
         w.amount = w.rules.amount[rain as usize];
         w.wetness = w.rules.wetness[w.wet_state];
+        if w.amount > LOOK_RAIN {
+            (w.look, w.look_wait) = (1.0, LOOK_ONSET);
+        }
         w.held = true;
         w
     }
@@ -459,8 +468,29 @@ impl Weather {
             self.rules.wetness[self.wet_state.min(3)],
             self.rules.wet_ease,
         );
+        if self.amount > LOOK_RAIN {
+            self.look_wait = (self.look_wait + dt).min(LOOK_ONSET);
+            if self.look_wait >= LOOK_ONSET {
+                self.look = (self.look + dt / LOOK_RISE).min(1.0);
+            }
+        } else {
+            self.look_wait = 0.0;
+            self.look = (self.look - dt / LOOK_FALL).max(0.0);
+        }
     }
 }
+
+/// The rain above which Heat lays its rain look (`levels/mainlevel/timeofday_databases`:
+/// a `CompareFloatEntityData` of the weather's `Rain` against 0.1 sets a bool each
+/// database's schematic starts and stops its rain timelines by).
+pub const LOOK_RAIN: f32 = 0.1;
+/// The rain look's onset, rise and fall in seconds, as `levels/mainlevel/tod_day09_schematic`'s
+/// timelines play its visibility: the onset (`PlaybackRate` 0.03) keeps it 0 to
+/// 1.0167 and brings it to 1 by 2.2833; the drying (0.06) takes it from 1 at 6.3667
+/// to 0 by 8.05. Linear here (Heat's curves ease in and out).
+pub const LOOK_ONSET: f32 = 1.016_666_7 / 0.03;
+pub const LOOK_RISE: f32 = (2.283_333_3 - 1.016_666_7) / 0.03;
+pub const LOOK_FALL: f32 = (8.05 - 6.366_667) / 0.06;
 
 #[cfg(test)]
 mod tests {

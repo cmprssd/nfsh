@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.187.0] - 2026-12-13
+
+### Added
+
+- **The night's fog in rain:** at night the rain closes the fog in as Heat's night rain look
+  does (400 m instead of 3,200, the height fog's visibility halved), coming in about 34 s after
+  the rain starts, over 42 s, and lifting over 28 s once it stops; a `--weather` shot at night
+  shows it at once. By day Heat's rain looks change no sky, sun or fog, so neither does nfsh
+  (docs/DECISIONS.md, "The look in rain").
+
 ## [0.186.0] - 2026-12-13
 
 ### Added

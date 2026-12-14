@@ -503,8 +503,10 @@ struct Times {
     skies: [Option<SkyData>; N],
     /// Each time's colour grading baked into a LUT ([`lighting::Grading::bake`]).
     grades: [Vec<u32>; N],
-    /// Each time's fog, its neutral environment's with its post effects' over it.
+    /// Each time's fog, its neutral environment's with its post effects' over it;
+    /// and in its rain look, that look's over both ([`lighting::RAIN_LOOKS`]).
     fogs: [lighting::Fog; N],
+    rain_fogs: [lighting::Fog; N],
     /// Each time's baked sky light (its GI grid's default probe); none where it
     /// can't be read, and that time is lit by its sky's colour.
     probes: [Option<frostbite::gigrid::Probe>; N],
@@ -516,6 +518,43 @@ struct Times {
     locals: [Option<frostbite::giprobes::Grid>; N],
     /// Heat's day, when it sets the look by day.
     day: Option<HeatDay>,
+}
+
+/// The rain look's fog as the window and soak show it: the fogs sent on the first
+/// frame, then again when the look has moved on by a step (or reached either end),
+/// not every frame.
+struct RainFog {
+    /// The scene's fogs with no rain look, and the look last sent (none yet: NaN).
+    dry: Vec<nfsh_render::fog::Fog>,
+    shown: f32,
+}
+
+impl RainFog {
+    /// A 64th of the way between dry and the full look: under a visible change of
+    /// fog, and at most about 110 sends in its 42 s rise.
+    const STEP: f32 = 1.0 / 64.0;
+
+    fn new(dry: &[nfsh_render::fog::Fog]) -> Self {
+        Self {
+            dry: dry.to_vec(),
+            shown: f32::NAN,
+        }
+    }
+
+    /// The fogs to send at `look`, if they are due.
+    fn next(&mut self, times: &Times, look: f32) -> Option<Vec<nfsh_render::fog::Fog>> {
+        let look = if look.is_finite() {
+            look.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let ends = (look == 0.0 || look == 1.0) && look != self.shown;
+        if !ends && (look - self.shown).abs() < Self::STEP {
+            return None;
+        }
+        self.shown = look;
+        Some(times.fogs_in_rain(&self.dry, look))
+    }
 }
 
 /// Heat's day ([`frostbite::daynight::Day`]), each of its looks as one of
@@ -614,6 +653,17 @@ impl Times {
                     lighting::Fog::NONE
                 })
         });
+        let rain_fogs = std::array::from_fn(|i| {
+            let layers = [
+                lighting::TIMES[i].1,
+                lighting::GRADINGS[i],
+                lighting::RAIN_LOOKS[i],
+            ];
+            lighting::Fog::read(store, &layers).unwrap_or_else(|e| {
+                eprintln!("  {}'s fog in rain: {e}; as dry", names[i]);
+                fogs[i]
+            })
+        });
         let probes = match frostbite::gigrid::probes(store, zone) {
             Ok(p) => {
                 let mut i = 0;
@@ -667,6 +717,7 @@ impl Times {
             skies: read.map(|r| r.2),
             grades,
             fogs,
+            rain_fogs,
             probes,
             bounces,
             locals,
@@ -736,22 +787,14 @@ impl Times {
     /// Each time's fog for the shader, coloured by its sky's gradient where it asks
     /// for that and the time has one, with that gradient; and the times' local light
     /// grids for the scene ([`nfsh_render::scene::Scene::local_light`]), each point
-    /// its light over the time's default probe's.
-    fn fog(&self) -> FogParts {
+    /// its light over the time's default probe's. Dry, or in the rain look as far as
+    /// `look` (0 to 1, [`frostbite::weather::Weather::look`]).
+    fn fog(&self, look: f32) -> FogParts {
         let mut local = Vec::new();
         let (fogs, gradients) = (0..N)
             .map(|i| {
-                let fog = nfsh_render::fog::Fog::of(&self.fogs[i]);
-                let exposure = self.lightings[i].exposure();
-                let (fog, gradient) = match self.skies[i].as_ref().filter(|s| s.gradient.is_some())
-                {
-                    Some(s) => (
-                        fog.with_sky(&self.fogs[i], &sky::Look::new(s, &self.lightings[i]))
-                            .with_exposure(exposure),
-                        s.gradient,
-                    ),
-                    None => (fog.with_exposure(exposure), None),
-                };
+                let fog = self.shader_fog(i, look);
+                let gradient = self.skies[i].as_ref().and_then(|s| s.gradient);
                 match (&self.probes[i], &self.locals[i]) {
                     (Some(p), Some(g)) => {
                         let first = local.len();
@@ -765,6 +808,38 @@ impl Times {
             })
             .unzip();
         (fogs, gradients, local)
+    }
+
+    /// Time `i`'s fog for the shader as far into its rain look as `look`, coloured by
+    /// its sky and exposed, without its sky light ([`Times::fog`] adds that).
+    fn shader_fog(&self, i: usize, look: f32) -> nfsh_render::fog::Fog {
+        let f = lighting::Fog::blend(&self.fogs[i], &self.rain_fogs[i], look);
+        let fog = nfsh_render::fog::Fog::of(&f);
+        let exposure = self.lightings[i].exposure();
+        match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
+            Some(s) => fog
+                .with_sky(&f, &sky::Look::new(s, &self.lightings[i]))
+                .with_exposure(exposure),
+            None => fog.with_exposure(exposure),
+        }
+    }
+
+    /// `dry`, the scene's fogs as [`Times::fog`] made them with no rain look, as far
+    /// into it as `look`: each time's own numbers blended, its sky light kept.
+    fn fogs_in_rain(&self, dry: &[nfsh_render::fog::Fog], look: f32) -> Vec<nfsh_render::fog::Fog> {
+        (dry.iter().enumerate())
+            .map(|(i, d)| {
+                if i >= N {
+                    return *d;
+                }
+                nfsh_render::fog::Fog {
+                    probe: d.probe,
+                    grid: d.grid,
+                    grid_size: d.grid_size,
+                    ..self.shader_fog(i, look)
+                }
+            })
+            .collect()
     }
 
     /// Which times' skies a viewer at `o`'s clock needs: the one or two it is
@@ -1317,7 +1392,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     };
     let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
-    (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+    (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(held_look(o));
     // A race's shot shows its countdown's first step: the car held on the grid till then;
     // a burst car's, the car settled on its rims; `--after`, as long again as it says.
     if o.shot.is_some()
@@ -1471,6 +1546,7 @@ fn soak(
         s.draw_with(&mut renderer.zone, &scene)
             .unwrap_or_else(|e| eprintln!("  the zones that come not drawn: {e}"));
     }
+    let mut rain_fog = RainFog::new(&scene.fogs);
     scene::shed_geometry(&mut scene);
     let mut camera = start_camera(o, &scene, Some(&d), SIZE);
     let mut world = world(o, store, true);
@@ -1516,6 +1592,9 @@ fn soak(
         d.chase(&mut camera);
         world.throw(&d.fallen.take_struck(), light);
         world.tick(dt, Some(&d), own, light);
+        if let Some(fogs) = rain_fog.next(times, world.weather.look) {
+            renderer.zone.set_fogs(fogs);
+        }
         let moves = renderer.zone.take_moves();
         let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
         let particles = world.draw(camera.origin, light);
@@ -1562,6 +1641,13 @@ fn soak(
         }
     }
     Ok(log.summary())
+}
+
+/// The rain look `o`'s weather starts in: all of it when `--weather` holds a rain
+/// (as [`frostbite::weather::Weather::held`] has it), else none (Heat's starts dry).
+fn held_look(o: &Options) -> f32 {
+    use frostbite::weather::{Rain, Rules, Weather};
+    Weather::held(Rules::HEAT, o.weather.unwrap_or(Rain::None)).look
 }
 
 /// The weather and particles `o` asks for: the weather held as `--weather` says, else
@@ -2387,6 +2473,8 @@ struct View {
     speaker: Option<Speaker>,
     /// The weather and the particles.
     world: World,
+    /// The fog in the weather's rain look.
+    rain_fog: RainFog,
     last_frame: Instant,
     /// Frame times and GPU times since the title was last updated.
     shown: (Instant, Vec<f64>, Vec<f32>),
@@ -2795,6 +2883,7 @@ impl App<'_> {
                 .flatten(),
             speaker: self.driving.as_ref().and_then(|d| speaker(self.store, d)),
             world: world(self.options, self.store, true),
+            rain_fog: RainFog::new(&self.scene.fogs),
             driving: self.driving.take(),
             last_frame: now,
             shown: (now, Vec::new(), Vec::new()),
@@ -2811,13 +2900,15 @@ impl View {
     /// Moves the camera, draws and presents a frame lit as `lit`, and updates
     /// the title. Returns the time since the previous frame.
     /// With `path` (the path and when its first frame began), the camera is where the
-    /// path is at this time instead of where the keys take it.
+    /// path is at this time instead of where the keys take it. `times` give the fog
+    /// in the weather's rain look.
     fn frame(
         &mut self,
         title: &str,
         lit: &Now,
         path: Option<(&CameraPath, Instant)>,
         garage: Option<&crate::garage::Garage>,
+        times: &Times,
     ) -> nfsh_render::Result<Duration> {
         frostbite::cas::trace_frame();
         let now = Instant::now();
@@ -2934,6 +3025,9 @@ impl View {
             return Ok(dt);
         }
         (self.camera.width, self.camera.height) = (extent.width, extent.height);
+        if let Some(fogs) = self.rain_fog.next(times, self.world.weather.look) {
+            self.renderer.zone.set_fogs(fogs);
+        }
         let moves = self.renderer.zone.take_moves();
         let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
         let particles = self.world.draw(self.camera.origin, light);
@@ -3150,7 +3244,7 @@ impl ApplicationHandler for App<'_> {
                 if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
                     e.night = is_night(self.clock);
                 }
-                let dt = match view.frame(&title, &at, path, self.garage.as_ref()) {
+                let dt = match view.frame(&title, &at, path, self.garage.as_ref(), self.times) {
                     Ok(dt) => dt,
                     Err(e) => return self.fail(event_loop, e),
                 };
@@ -3432,7 +3526,7 @@ mod tests {
         let now = times.at(Clock::new(23.0), 0.0);
         let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
         scene.grades = times.grades.concat();
-        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
         let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let all = |s: &crate::drive::Surface| {
@@ -3599,7 +3693,7 @@ mod tests {
         let light = particle_light(&now.light);
         let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
         scene.grades = times.grades.concat();
-        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
         let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let (lo, hi) = ([-20_000.0; 2], [20_000.0; 2]);
@@ -3751,7 +3845,7 @@ mod tests {
         let open = |name: &str| {
             let (mut scene, detail) = load(&store, name, 1, None, Some(&streamer)).unwrap();
             scene.grades = times.grades.concat();
-            (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+            (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
             (scene, detail)
         };
         let drawn = |scene: &Scene| {
@@ -4485,7 +4579,7 @@ mod tests {
         let times = Times::read(&store, &first, None);
         let now = times.at(Clock::new(13.0), 0.0);
         scene.grades = times.grades.concat();
-        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog();
+        (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
         let wanted = std::array::from_fn(|_| true);
         let mut r = renderer(&gpu, &store, &scene, Target::COLOR_FORMAT, &times, wanted).unwrap();
         (d.streaming.as_mut().unwrap())
@@ -4741,6 +4835,67 @@ mod tests {
     }
 
     #[test]
+    fn the_rain_looks_fog_is_sent_in_steps_with_its_sky_light_kept() {
+        let night = lighting::Fog {
+            enable: true,
+            start: 50.0,
+            end: 3200.0,
+            curve: [0.0, 0.0, 1.0, 0.0],
+            ..lighting::Fog::NONE
+        };
+        let rain = lighting::Fog {
+            start: 25.0,
+            end: 400.0,
+            ..night
+        };
+        let mut fogs = [lighting::Fog::NONE; N];
+        let mut rain_fogs = [lighting::Fog::NONE; N];
+        (fogs[1], rain_fogs[1]) = (night, rain);
+        let times = Times {
+            names: lighting::TIMES.map(|t| t.0),
+            lightings: [Lighting::FALLBACK; N],
+            skies: [None, None, None, None],
+            grades: std::array::from_fn(|_| Vec::new()),
+            fogs,
+            rain_fogs,
+            probes: [None; N],
+            bounces: [0.0; N],
+            locals: [const { None }; N],
+            day: None,
+        };
+        let (mut dry, _, _) = times.fog(0.0);
+        // The scene's sky light, which the blend must keep.
+        dry[1].probe[0] = [0.5, 0.5, 0.5, 1.0];
+        dry[1].grid_size = [2.0, 2.0, 2.0, 0.0];
+        let mut r = RainFog::new(&dry);
+        // The first frame sends them; then nothing until the look moves a step.
+        let first = r.next(&times, 0.0).unwrap();
+        assert_eq!(first, dry);
+        assert!(r.next(&times, 0.0).is_none());
+        assert!(r.next(&times, RainFog::STEP / 2.0).is_none());
+        let half = r.next(&times, 0.5).unwrap();
+        assert_eq!(half[1].ramp[..2], [37.5, 1800.0]);
+        assert_eq!(
+            (half[1].probe, half[1].grid_size),
+            (dry[1].probe, dry[1].grid_size)
+        );
+        // Days with no rain fog stay as they were.
+        assert_eq!(half[0], dry[0]);
+        // Either end is always reached, however small the last move.
+        assert!(r.next(&times, 1.0).is_some());
+        assert!(r.next(&times, 1.0).is_none());
+        let full = r.next(&times, 1.0 - RainFog::STEP / 2.0);
+        assert!(full.is_none());
+        assert_eq!(
+            r.next(&times, f32::NAN).unwrap()[1].ramp[..2],
+            [50.0, 3200.0]
+        );
+        // The full look's fog, as made at the start (a held `--weather`).
+        let (wet, _, _) = times.fog(1.0);
+        assert_eq!(wet[1].ramp[..2], [25.0, 400.0]);
+    }
+
+    #[test]
     fn by_day_heats_day_sets_the_look_and_by_night_the_clock_does() {
         use frostbite::daynight::{Day, Look};
         let look = |t: usize| Look {
@@ -4761,6 +4916,7 @@ mod tests {
             skies: [None, None, None, None],
             grades: std::array::from_fn(|_| Vec::new()),
             fogs: [lighting::Fog::NONE; N],
+            rain_fogs: [lighting::Fog::NONE; N],
             probes: [None; N],
             bounces: [0.0; N],
             locals: [const { None }; N],

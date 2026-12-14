@@ -312,6 +312,18 @@ pub const GRADINGS: [&str; 4] = [
     "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_04_overcast_posteffects_var_01_ve",
 ];
 
+/// Each of [`TIMES`]' rain look, in the same order: the `_wetness_rain` visual
+/// environment its database lays over its post effects (priority 30), blended in
+/// `Lerp` by its visibility ([`crate::weather::Weather::look`]). By day they set only
+/// shader values, the bloom's sharpness, the wind and an `EV` that the automatic
+/// exposure leaves unused; the night's also sets its fog (`docs/FORMATS.md`, "Weather").
+pub const RAIN_LOOKS: [&str; 4] = [
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_02_wetness_rain_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_twilight_02_wetness_rain_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_05_morning_wetness_rain_ve",
+    "levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_day_04_overcast_wetness_rain_ve",
+];
+
 /// A grading LUT's size along each of its three axes.
 pub const LUT_SIZE: usize = 33;
 /// A grading LUT's texels.
@@ -609,6 +621,36 @@ impl Fog {
             .collect::<Result<Vec<_>>>()?;
         let layers: Vec<&Partition> = parts.iter().collect();
         Self::parse(&layers)
+    }
+
+    /// Between `a` (at `t` = 0) and `b` (at 1), as a visual environment blended in
+    /// `Lerp` takes it: each number and curve linearly, each switch from the nearer
+    /// end. A `t` that isn't finite is 0.
+    pub fn blend(a: &Self, b: &Self, t: f32) -> Self {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mix = |x: f32, y: f32| x + (y - x) * t;
+        let mix4 = |x: [f32; 4], y: [f32; 4]| [0, 1, 2, 3].map(|k| mix(x[k], y[k]));
+        let pick = |x: bool, y: bool| if t < 0.5 { x } else { y };
+        Self {
+            enable: pick(a.enable, b.enable),
+            start: mix(a.start, b.start),
+            end: mix(a.end, b.end),
+            curve: mix4(a.curve, b.curve),
+            distance_multiplier: mix(a.distance_multiplier, b.distance_multiplier),
+            height_enable: pick(a.height_enable, b.height_enable),
+            height_start: mix(a.height_start, b.height_start),
+            height_end: mix(a.height_end, b.height_end),
+            height_curve: mix4(a.height_curve, b.height_curve),
+            height_altitude: mix(a.height_altitude, b.height_altitude),
+            height_depth: mix(a.height_depth, b.height_depth),
+            height_visibility: mix(a.height_visibility, b.height_visibility),
+            height_follow_camera: mix(a.height_follow_camera, b.height_follow_camera),
+            gradient: pick(a.gradient, b.gradient),
+        }
     }
 
     /// How much of a surface's light the fog takes over the `d` m from an eye at
@@ -1176,6 +1218,74 @@ mod tests {
             assert!(f.amount(0.0, 10.0, 0.0) < 0.02);
             assert!(f.amount(20_000.0, 10.0, 0.0) > 0.85);
         }
+    }
+
+    /// Each time's fog in its rain look, from the store `NFSH_STORE` points at.
+    #[test]
+    fn reads_the_fogs_in_rain() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let dry: [Fog; 4] =
+            std::array::from_fn(|i| Fog::read(&store, &[TIMES[i].1, GRADINGS[i]]).unwrap());
+        let wet: [Fog; 4] = std::array::from_fn(|i| {
+            Fog::read(&store, &[TIMES[i].1, GRADINGS[i], RAIN_LOOKS[i]]).unwrap()
+        });
+        // Read on the owner's store, 2026-12-13: by day the rain looks have no fog,
+        // so each day's stands.
+        for i in [0, 2, 3] {
+            assert_eq!(wet[i], dry[i], "{}", TIMES[i].0);
+        }
+        // The night's pulls its fog in from 3,200 m to 400 m and halves the height
+        // fog's visibility; the height fog stays on (the rain look doesn't set it).
+        let night = wet[1];
+        assert_eq!((night.start, night.end), (25.0, 400.0));
+        assert_eq!(night.height_visibility, 2500.0);
+        assert_eq!(
+            night.curve,
+            [-0.48109865, 1.1595583, 0.11570561, 0.015000105]
+        );
+        assert!(night.enable && night.height_enable);
+        assert_eq!(night.height_altitude, dry[1].height_altitude);
+        assert!(night.amount(300.0, 10.0, 0.0) > dry[1].amount(300.0, 10.0, 0.0) + 0.3);
+    }
+
+    #[test]
+    fn fog_blends_toward_the_rain_look() {
+        let a = Fog {
+            enable: true,
+            start: 50.0,
+            end: 3200.0,
+            curve: [0.0, 0.0, 1.0, 0.0],
+            height_enable: true,
+            height_visibility: 5500.0,
+            gradient: true,
+            ..Fog::NONE
+        };
+        let b = Fog {
+            start: 25.0,
+            end: 400.0,
+            curve: [0.0, 0.0, 0.0, 1.0],
+            height_visibility: 2500.0,
+            gradient: false,
+            ..a
+        };
+        assert_eq!(Fog::blend(&a, &b, 0.0), a);
+        assert_eq!(Fog::blend(&a, &b, 1.0), b);
+        let half = Fog::blend(&a, &b, 0.5);
+        assert_eq!((half.start, half.end), (37.5, 1800.0));
+        assert_eq!(half.curve, [0.0, 0.0, 0.5, 0.5]);
+        assert_eq!(half.height_visibility, 4000.0);
+        // Switches flip half way.
+        assert!(Fog::blend(&a, &b, 0.49).gradient && !half.gradient);
+        // Out of range or not a number: held to the ends.
+        assert_eq!(Fog::blend(&a, &b, 7.0), b);
+        assert_eq!(Fog::blend(&a, &b, f32::NAN), a);
+        // More of the rain look, more fog at a middle distance.
+        let at = |t| Fog::blend(&a, &b, t).amount(300.0, 10.0, 0.0);
+        assert!(at(0.0) < at(0.5) && at(0.5) < at(1.0));
     }
 
     #[test]
