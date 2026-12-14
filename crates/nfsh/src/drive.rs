@@ -963,11 +963,8 @@ impl Driving {
             let input = r.input();
             r.d.tick(input);
             r.ride(self.car.position);
-            if let Some(at) = r.recovered() {
-                eprintln!(
-                    "  race: {} put back on its path at [{:.1}, {:.1}, {:.1}]",
-                    r.d.name, at[0], at[1], at[2]
-                );
+            if let Some(put) = r.recovered() {
+                eprintln!("  race: {} {put}", r.d.name);
             }
             collide_cars(
                 Meeting {
@@ -2548,7 +2545,10 @@ impl Car {
     /// of contact ([`RESTITUTION`] of it back), with [`WALL_FRICTION`] along it,
     /// turning the car as the blow's place says against its tuning's collision
     /// inertia box. A wall is seen in plan, across the car's height band: a
-    /// segment. Returns how many walls it touched.
+    /// segment. Where the ground on the car's side of it is higher than the car
+    /// (up a slope, under its nose), the band starts [`CLIMB`] above that ground
+    /// instead ([`ground_before`]): a road's skirt hanging under its own edge
+    /// is no wall. Returns how many walls it touched.
     pub fn collide(&mut self, surface: &Surface, body: &Body, h: &Handling) -> usize {
         let (forward, right) = self.axes();
         let (f, r) = ([forward[0], forward[2]], [right[0], right[2]]);
@@ -2574,6 +2574,19 @@ impl Car {
                 continue;
             };
             let c = centre(self);
+            if overlap(c, f, r, body.half, seg).is_none() {
+                continue;
+            }
+            let ground = ground_before(surface, seg, c, y);
+            let seg = if ground > y {
+                let low = ground + CLIMB.max(body.bottom);
+                let Some(seg) = across(wall, [low, band[1]]) else {
+                    continue;
+                };
+                seg
+            } else {
+                seg
+            };
             let Some((n, depth)) = overlap(c, f, r, body.half, seg) else {
                 continue;
             };
@@ -3028,6 +3041,27 @@ impl Body {
 
 fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
     a[0] * b[0] + a[1] * b[1]
+}
+
+/// How far before a wall the ground under a car is looked for, metres.
+const BEFORE: f32 = 0.3;
+
+/// The ground just on the side of the wall segment `seg` (in plan) that faces the
+/// car's centre `c`, the higher of the two at its ends, as wheels at height `y` could
+/// stand on it (up to [`STEP`] above them); `y` where there is none. The higher: a road's
+/// strips may leave a hand's width between them, over lower ground, at one end.
+fn ground_before(surface: &Surface, seg: [[f32; 2]; 2], c: [f32; 2], y: f32) -> f32 {
+    let at = |p: [f32; 2]| {
+        let (dx, dz) = (c[0] - p[0], c[1] - p[1]);
+        let l = dx.hypot(dz);
+        let (x, z) = if l > BEFORE {
+            (p[0] + dx / l * BEFORE, p[1] + dz / l * BEFORE)
+        } else {
+            (c[0], c[1])
+        };
+        surface.height(x, z, y + STEP).unwrap_or(y)
+    };
+    at(seg[0]).max(at(seg[1]))
 }
 
 /// Wall triangle `t` cut to the heights `band`, seen in plan: the segment (x, z)
@@ -5045,6 +5079,55 @@ pub(crate) mod tests {
         car.speed = 10.0;
         let nose = drive(&mut car, &surface, Input::default(), 3.0);
         assert!(nose < 20.0 + 0.1, "{nose}");
+    }
+
+    /// d1_circuitrace_07's hill (point 474 of its path): the road climbs 15% from a level
+    /// stretch, and its tiles' skirts hang from their top edges, on the road, to 1.4 m
+    /// under it. Measured from the car's own height they stood half a metre over it under
+    /// a long car's nose: an F-150 stopped dead there every lap.
+    #[test]
+    fn a_skirt_under_a_climbing_road_is_no_wall_and_a_barrier_on_it_is() {
+        let ramp = (
+            [
+                [-20.0, 0.0, 20.0],
+                [20.0, 0.0, 20.0],
+                [20.0, 6.0, 60.0],
+                [-20.0, 6.0, 60.0],
+            ],
+            Shading::Colour,
+        );
+        // At z = 26 the road is 0.9 m up; the skirt goes from there to 1.4 m under.
+        let skirt = (
+            [
+                [-20.0, 0.9, 26.0],
+                [20.0, 0.9, 26.0],
+                [20.0, -0.5, 25.9],
+                [-20.0, -0.5, 25.9],
+            ],
+            Shading::Colour,
+        );
+        let climb = Input {
+            throttle: 1.0,
+            ..Input::default()
+        };
+        let surface = Surface::new(&quads(&[ground(), ramp, skirt]), [0.0; 2], 60.0);
+        assert!(surface.wall_count() > 0);
+        let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+        car.speed = 20.0;
+        let (h, b) = (gtr(), body());
+        for _ in 0..(1.5 / TICK) as usize {
+            car.step(&h, climb, TICK);
+            assert_eq!(car.collide(&surface, &b, &h), 0, "{:?}", car.position);
+            car.suspend(&surface, &h, RIDE, TICK);
+        }
+        assert!(car.position[2] > 35.0, "{:?}", car.position);
+        // A barrier a metre high standing on the climbing road still stops it.
+        let barrier = wall_at(30.0, 20.0, 1.5, 2.5);
+        let surface = Surface::new(&quads(&[ground(), ramp, barrier]), [0.0; 2], 60.0);
+        let mut car = Car::new([0.0, 0.0, 10.0], 0.0);
+        car.speed = 20.0;
+        let nose = drive(&mut car, &surface, climb, 3.0);
+        assert!(nose < 30.0 + 0.1, "{nose}");
     }
 
     #[test]
