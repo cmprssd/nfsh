@@ -235,7 +235,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
   listing each cell's lights (`grid`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
 - `src/sky.rs`: sky upload and the one-triangle draw.
-- `src/shadow.rs`: the sun's shadow slices (`cascades`: `CASCADES`, `ENDS`, `TILE`, `tile_corner`) and what the shaders read of them (`Shadows`).
+- `src/shadow.rs`: the sun's shadow slices (`cascades`: `CASCADES`, `ENDS`, `TILE`, `tile_corner`; casters culled to each slice's outline, `Cascade::holds`; the far slices drawn in turn, `schedule`) and what the shaders read of them (`Shadows`).
 - `src/sea.rs`: a scene's sea (`Sea`: Heat's plane and map, its textures' partitions) as the post pass reads it (`words`), bound by `zone.rs`'s `Maker::sea`; its ripples' clock `ZoneRenderer::set_clock`, set by `view.rs`'s loops.
 - `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).

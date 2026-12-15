@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.198.0] - 2026-12-15
+
+### Changed
+
+- **Sun shadows cost far less:** 37.30 to 23.01 ms a frame at the median on the speedway
+  path, 45.55 to 28.60 at the 1% low (27 to 43 FPS on the HD 630). Each shadow slice draws
+  only what can shadow the view, and the middle and far slices are redrawn every other frame
+  while the view holds (docs/BASELINE.md, "Sun shadows made cheaper").
+
+### Fixed
+
+- **Meshes' grey depth-only copies are no longer drawn:** they showed through in places
+  (the floodlight posts white, the stands' boards plain grey) and made those meshes cast
+  every shadow twice (docs/DECISIONS.md, "Sun shadows").
+
 ## [0.197.0] - 2026-12-15
 
 ### Added
