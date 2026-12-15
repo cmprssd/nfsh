@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.195.0] - 2026-12-15
+
+### Added
+
+- **Sun shadows:** what stands in the sun casts its shadow by day: stands, roofs, barrels, cars,
+  walls and trees' leaves, on the ground and on each other. The sun's view of the nearest 220 m
+  is drawn into a shadow map each frame in three slices (15, 60 and 220 m, 2048 texels a side
+  each), softened at their edges, fading out at the far end; the moon casts none
+  (docs/DECISIONS.md, "Sun shadows").
+
 ## [0.194.0] - 2026-12-14
 
 ### Added

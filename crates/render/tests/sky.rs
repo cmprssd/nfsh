@@ -21,6 +21,7 @@ const LIGHT: Light = Light {
     lamps: 0.0,
     grade: (0, 0, 0.0),
     wet: 0.0,
+    shadows: false,
 };
 
 /// BC1 (plain, unorm), as Heat codes it.

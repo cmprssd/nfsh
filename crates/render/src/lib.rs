@@ -13,6 +13,7 @@ pub mod pieces;
 pub mod resource;
 pub mod scene;
 pub mod sea;
+pub mod shadow;
 pub mod sky;
 pub mod swapchain;
 pub mod text;
