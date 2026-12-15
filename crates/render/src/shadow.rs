@@ -28,27 +28,116 @@ pub struct Cascade {
     pub view_proj: [[f32; 4]; 4],
     pub texel: f32,
     pub per_metre: f32,
+    /// What of the view the slice holds, as the sun sees it: its corners' outline
+    /// across the sun's view, each side as its outward normal and how far out it lies,
+    /// the margin added ([`Cascade::reaches`]).
+    sides: [[f32; 3]; 8],
+    count: usize,
+    /// The slice's least height towards the sun.
+    lowest: f32,
+    /// Across the sun's view (x, y), and towards it.
+    axes: [Vec3; 3],
+}
+
+/// How far past the slice's outline casters are kept, in its texels: the shaders'
+/// offset along the normal (1.5) and their taps between texels, with room to spare.
+const MARGIN_TEXELS: f32 = 4.0;
+
+impl Cascade {
+    /// Whether a caster in the box `b` (world space) can shadow any of the view the
+    /// slice holds: some of it lies over the slice's outline as the sun sees it, and
+    /// not wholly further from the sun than the slice. The slice's square holds much
+    /// more than the view does (behind the eye, beside it), and what is only there
+    /// shadows nothing that is seen.
+    pub fn reaches(&self, b: &crate::cull::Bounds) -> bool {
+        // A box that cannot be read (NaN) is kept.
+        if b.iter().flatten().any(|v| !v.is_finite()) {
+            return true;
+        }
+        let [x, y, l] = self.axes;
+        let mut points = [[0.0f32; 2]; 8];
+        let mut top = f32::NEG_INFINITY;
+        for (i, point) in points.iter_mut().enumerate() {
+            let c = [0, 1, 2].map(|k| b[(i >> k) & 1][k]);
+            *point = [dot(x, c), dot(y, c)];
+            top = top.max(dot(l, c));
+        }
+        if top < self.lowest {
+            return false;
+        }
+        // Separated by one of the outline's sides: every corner past it.
+        !self.sides[..self.count]
+            .iter()
+            .any(|n| points.iter().all(|c| n[0] * c[0] + n[1] * c[1] > n[2]))
+    }
+}
+
+/// The convex outline of `points` (Andrew's monotone chain) as its sides' outward
+/// normals and how far out each lies, plus `pad`, into `out`; how many sides it has.
+fn outline(mut points: [[f64; 2]; 8], pad: f64, out: &mut [[f32; 3]; 8]) -> usize {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let turn = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut hull: Vec<[f64; 2]> = Vec::with_capacity(16);
+    for pass in 0..2 {
+        let start = hull.len();
+        let mut walk = |p: [f64; 2]| {
+            while hull.len() >= start + 2
+                && turn(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        };
+        if pass == 0 {
+            points.iter().for_each(|&p| walk(p));
+        } else {
+            points.iter().rev().for_each(|&p| walk(p));
+        }
+        hull.pop();
+    }
+    let mut count = 0;
+    for (i, p) in hull.iter().enumerate() {
+        let q = hull[(i + 1) % hull.len()];
+        let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+        let length = (ex * ex + ey * ey).sqrt();
+        if length < 1e-6 || count == out.len() {
+            continue;
+        }
+        // Outward, the outline going anticlockwise.
+        let n = [ey / length, -ex / length];
+        out[count] = [n[0], n[1], n[0] * p[0] + n[1] * p[1] + pad].map(|v| v as f32);
+        count += 1;
+    }
+    count
 }
 
 /// What the shaders read (std430, zone.wgsl's `Shadows`): each slice's matrix, their
 /// texels' sizes with 1 in `w` when the sun casts shadows, their depths' scales with
-/// the distance they end at in `w`.
+/// the distance they end at in `w`, where each ends ([`ENDS`]) and the eye's forward:
+/// a point takes the slice its depth ahead of the eye falls in, the only one whose
+/// casters are sure to be drawn for it ([`Cascade::reaches`]).
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct Shadows {
     pub cascades: [[[f32; 4]; 4]; CASCADES],
     pub texel: [f32; 4],
     pub depth: [f32; 4],
+    pub ends: [f32; 4],
+    pub forward: [f32; 4],
 }
 
 impl Shadows {
-    /// For `cascades`, or none (the sun is down): the shaders then leave the sun's light
-    /// as it is.
-    pub fn of(cascades: Option<&[Cascade; CASCADES]>) -> Self {
+    /// For `cascades` of a view looking along `forward`, or none (the sun is down): the
+    /// shaders then leave the sun's light as it is.
+    pub fn of(cascades: Option<&[Cascade; CASCADES]>, forward: Vec3) -> Self {
         let mut s = Self {
             cascades: [[[0.0; 4]; 4]; CASCADES],
             texel: [0.0; 4],
             depth: [0.0, 0.0, 0.0, ENDS[CASCADES - 1]],
+            ends: [ENDS[0], ENDS[1], ENDS[2], 0.0],
+            forward: [forward[0], forward[1], forward[2], 0.0],
         };
         if let Some(c) = cascades {
             for (i, c) in c.iter().enumerate() {
@@ -87,10 +176,15 @@ pub fn cascades(camera: &Camera, sun: Vec3) -> Option<[Cascade; CASCADES]> {
     let [tx, ty] = camera.tangents().map(f64::from);
     let o = camera.origin.map(f64::from);
     let mut near = f64::from(camera.z_near);
+    let [_, r, u] = camera.axes().map(|a| a.map(f64::from));
     let mut out = [Cascade {
         view_proj: [[0.0; 4]; 4],
         texel: 0.0,
         per_metre: 0.0,
+        sides: [[0.0; 3]; 8],
+        count: 0,
+        lowest: 0.0,
+        axes: [x, y, l].map(|a| a.map(|v| v as f32)),
     }; CASCADES];
     for (i, end) in ENDS.iter().enumerate() {
         let far = f64::from(*end).max(near + 1.0);
@@ -124,11 +218,25 @@ pub fn cascades(camera: &Camera, sun: Vec3) -> Option<[Cascade; CASCADES]> {
             ],
             [0.0, 0.0, 0.0, 1.0],
         ];
-        out[i] = Cascade {
-            view_proj: [0, 1, 2, 3].map(|c| [0, 1, 2, 3].map(|row| rows[row][c] as f32)),
-            texel: texel as f32,
-            per_metre: (1.0 / range) as f32,
-        };
+        // The slice's corners as the sun sees them.
+        let mut across = [[0.0; 2]; 8];
+        let mut lowest = f64::INFINITY;
+        for (k, a) in across.iter_mut().enumerate() {
+            let d = if k & 4 == 0 { near } else { far };
+            let (sx, sy) = (
+                if k & 1 == 0 { -tx } else { tx },
+                if k & 2 == 0 { -ty } else { ty },
+            );
+            let p = [0, 1, 2].map(|j| o[j] + d * (f[j] + sx * r[j] + sy * u[j]));
+            *a = [dot64(x, p), dot64(y, p)];
+            lowest = lowest.min(dot64(l, p));
+        }
+        let c = &mut out[i];
+        c.view_proj = [0, 1, 2, 3].map(|c| [0, 1, 2, 3].map(|row| rows[row][c] as f32));
+        c.texel = texel as f32;
+        c.per_metre = (1.0 / range) as f32;
+        c.count = outline(across, MARGIN_TEXELS as f64 * texel, &mut c.sides);
+        c.lowest = (lowest - MARGIN_TEXELS as f64 * texel) as f32;
         near = far;
     }
     Some(out)
@@ -154,6 +262,7 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cull::Frustum;
 
     fn clip(m: &[[f32; 4]; 4], p: Vec3) -> [f32; 4] {
         [0, 1, 2, 3].map(|row| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row])
@@ -204,7 +313,7 @@ mod tests {
         assert_eq!(cascades(&camera(), [0.3, -0.1, 0.9]), None);
         assert_eq!(cascades(&camera(), [f32::NAN, 1.0, 0.0]), None);
         assert_eq!(cascades(&camera(), [0.0; 3]), None);
-        assert_eq!(Shadows::of(None).texel[3], 0.0);
+        assert_eq!(Shadows::of(None, [0.0; 3]).texel[3], 0.0);
     }
 
     #[test]
@@ -219,6 +328,48 @@ mod tests {
             let shift = (a[i].view_proj[3][0] - b[i].view_proj[3][0]) * TILE as f32 / 2.0;
             assert!((shift - shift.round()).abs() < 1e-2, "{i} {shift}");
         }
+    }
+
+    fn around(p: Vec3, half: f32) -> crate::cull::Bounds {
+        [p.map(|v| v - half), p.map(|v| v + half)]
+    }
+
+    #[test]
+    fn a_slice_keeps_what_shadows_its_view_and_drops_what_is_only_in_its_square() {
+        let cam = camera();
+        let sun = [0.3, 0.8, -0.5];
+        let c = cascades(&cam, sun).unwrap();
+        let [f, r, _] = cam.axes();
+        let at =
+            |ahead: f32, side: f32| [0, 1, 2].map(|k| cam.origin[k] + ahead * f[k] + side * r[k]);
+        let far = Frustum::ortho(&c[2].view_proj);
+        // In the far slice's view: kept.
+        let seen = around(at(120.0, 0.0), 2.0);
+        assert!(c[2].reaches(&seen));
+        // 30 m behind the eye: in the far slice's square, yet it shadows nothing seen.
+        let behind = around(at(-30.0, 0.0), 2.0);
+        assert!(far.sees(&behind) && !c[2].reaches(&behind));
+        // Far off to the side: the same.
+        let beside = around(at(80.0, 200.0), 2.0);
+        assert!(far.sees(&beside) && !c[2].reaches(&beside));
+        // Up the sun's line from the view: it shadows it, kept.
+        let s = 60.0 / dot(sun, sun).sqrt();
+        let up = at(120.0, 0.0);
+        let tower = around([0, 1, 2].map(|k| up[k] + sun[k] * s), 2.0);
+        assert!(c[2].reaches(&tower));
+        // A box that can't be read is kept.
+        assert!(c[0].reaches(&[[f32::NAN; 3], [f32::NAN; 3]]));
+    }
+
+    #[test]
+    fn what_lies_further_from_the_sun_than_the_slice_shadows_none_of_it() {
+        let cam = camera();
+        let c = cascades(&cam, [0.0, 1.0, 0.0]).unwrap();
+        let [f, ..] = cam.axes();
+        let p = [0, 1, 2].map(|k| cam.origin[k] + 8.0 * f[k]);
+        assert!(c[0].reaches(&around(p, 0.5)));
+        // Straight down under the near slice, far below the ground it sees.
+        assert!(!c[0].reaches(&around([p[0], p[1] - 200.0, p[2]], 0.5)));
     }
 
     #[test]

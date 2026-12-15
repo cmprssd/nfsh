@@ -1108,7 +1108,7 @@ impl ZoneRenderer {
             &scene.local_light
         };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
-        let none = crate::shadow::Shadows::of(None);
+        let none = crate::shadow::Shadows::of(None, [0.0; 3]);
         let [fogs, local, shadows] = Buffer::upload_all(
             gpu,
             [
@@ -2377,7 +2377,7 @@ impl ZoneRenderer {
         let cascades = (light.shadows)
             .then(|| crate::shadow::cascades(camera, light.sun))
             .flatten();
-        let data = crate::shadow::Shadows::of(cascades.as_ref());
+        let data = crate::shadow::Shadows::of(cascades.as_ref(), camera.axes()[0]);
         let d = &self.gpu.device;
         use vk::AccessFlags2 as A;
         use vk::ImageLayout as L;
@@ -2482,8 +2482,8 @@ impl ZoneRenderer {
                         Some(b) if b[0] == b[1] => (0, 0),
                         _ => {
                             let mut seen = 0u8;
-                            for (i, f) in frusta.iter().enumerate() {
-                                if b.as_ref().is_none_or(|b| f.sees(b)) {
+                            for (i, (f, c)) in frusta.iter().zip(cascades).enumerate() {
+                                if b.as_ref().is_none_or(|b| f.sees(b) && c.reaches(b)) {
                                     seen |= 1 << i;
                                 }
                             }
