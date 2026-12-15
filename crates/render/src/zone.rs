@@ -2642,7 +2642,8 @@ impl ZoneRenderer {
     /// The pass after the scene, inside the rendering [`crate::frame::Layers::record`]
     /// begins after it: each pixel the scene drew, read from `inputs`, fogged,
     /// tonemapped and graded as `light` has it from `camera`, into the target; where
-    /// it drew nothing is left for the sky.
+    /// it drew nothing, the sky drawn before it, only the sea is drawn (its plane past
+    /// the last streamed zone).
     pub fn post(
         &self,
         cmd: vk::CommandBuffer,
@@ -3130,7 +3131,7 @@ fn post_pipeline(
     let depth = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
         .depth_write_enable(false)
-        .depth_compare_op(vk::CompareOp::LESS);
+        .depth_compare_op(vk::CompareOp::ALWAYS);
     let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA)];
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);

@@ -6449,6 +6449,8 @@ isn't run). Ranked by how much of the screen, and how many of the views, each ga
 5. **The streamed world ends in a straight cut** seen from above (both overviews): the sky
    shows past the last zones. The sea's plane will fill most of it; what's left is far
    terrain, seen only from the air.
+   *The sea past it drawn in 0.197.0 ("The sea past the streamed world"); the far land is
+   still to come.*
 
 The look's lines already in the later file come after these, in this order: the left-out
 normal maps and cat's eyes' glint; the asphalt's occlusion and the wet look's rest; the freeway
@@ -6594,3 +6596,33 @@ change to the code.
   as a plain colour map. Whether that blends the skirt into the ground's colour, and Heat's
   shoreline meshes (`slm_*`) and foam at the waterline, are a later task.
 
+
+## 2026-12-15: The sea past the streamed world (decided by Claude, pending review)
+
+Gap 5 of "The look's gaps, ranked", its first half. From the air (the speedway and garage
+overviews), the world ended in a straight cut where the last streamed zone's ground ends,
+and the sky showed past it. Heat isn't run; what the data says is there is the sea's plane
+(`world_water`, 16,384 m square at 62 m) where its visibility map says water, and the
+terrain's streaming tree, whose tiles cover the whole square down to 4,096 m ones with
+heights and colour of their own (docs/FORMATS.md, "Terrain").
+
+- **The sea is drawn past the scene too.** The post pass ran only where the scene drew,
+  so the sea's plane stopped with the last zone's ground. Now the sky is drawn first, and
+  the post pass runs over every pixel (its depth test `ALWAYS`): where the scene drew
+  nothing, the view ray is taken 100 km out (`SKY_FAR`, past the plane's far corner from
+  anywhere over it) and the sea drawn where it meets the plane over water, lit and fogged as
+  before, with nothing under it; elsewhere the pixel is discarded and the sky stays. No new
+  geometry; on the ground, the rays above the horizon leave `sea_at` at its first test.
+- **The land past it is left for its own task:** the unstreamed land, where the map says
+  no water, still shows the sky, in the land's shape now rather than a straight cut. Drawing
+  it from the streaming tree's coarse tiles (a far ground under the streamed one) is queued
+  next.
+- **The plane's own edge** (8,192 m from the origin) still meets the sky in a straight line
+  on the horizon from high up: it is where Heat's sea ends in the data, and anything past it
+  (a far vista, the fog) is not known.
+- **Checked** headless against v0.196.0's gallery: only the two overviews change (11 % of
+  their pixels, all past the old edge); grandstand and palms differ on 0.02 % and 0.01 %,
+  a few sky pixels at the horizon now sea; the other seven views are identical. Tested on
+  lavapipe (tests/draw.rs, `the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water`:
+  a pixel under the scene, where it drew nothing, is the sea over water and left alone over
+  land). Frame cost not measured apart: the speedway path's sky is above the horizon.
