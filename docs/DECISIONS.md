@@ -6442,7 +6442,10 @@ isn't run). Ranked by how much of the screen, and how many of the views, each ga
    as the data gives it.*
 4. **Steep terrain faces stretch.** The ground's textures are laid in plan, so the breakwaters'
    and islands' faces show them as vertical streaks (palms). Most of it lies below 62 m and
-   goes under the sea with gap 1; what stays above is to be looked at then.
+   goes under the sea with gap 1; what stays above is to be looked at then. *Settled
+   2026-12-15 ("Steep terrain faces, under the sea"): the sea hides them; what stays above is
+   the coastal rocks' own skirts and slivers of ground at the waterline, laid in plan as
+   Heat's programs lay it.*
 5. **The streamed world ends in a straight cut** seen from above (both overviews): the sky
    shows past the last zones. The sea's plane will fill most of it; what's left is far
    terrain, seen only from the air.
@@ -6565,4 +6568,29 @@ wrote each term of `lit()` raw (no tonemap or grading) at barrels-night (zone 49
   before and after: the night's mean level 68.4 to 58.5 (RMSE 10.9%), the stands, walls and
   bushes no longer orange; the day's RMSE 1.2% (its local ratios stay between 0.63 and 1.34).
 - **Cost**: none measurable: a `min` per pixel.
+
+## 2026-12-15: Steep terrain faces, under the sea (decided by Claude, pending review)
+
+Gap 4 of "The look's gaps, ranked": the breakwaters' and islands' faces ran down in long
+vertical streaks (palms). Heat isn't run; settled from its data and headless shots, with no
+change to the code.
+
+- **The sea hid them.** The palms view at v0.193.0 (before "The sea") shows the breakwater's
+  face falling to the sea floor in streaks across a third of the screen; at 0.196.0 it ends
+  in the water. A debug build that paints ground steeper than n_y 0.6 above 62 m (the sea's
+  plane) finds it on at most 0.23% of any gallery view's pixels by day: field 0.23, garage
+  overview 0.09, track-wide 0.07, speedway overview 0.03, garage-high 0.02, palms 0.01, the
+  rest none. It is the beach's shelf and slivers between the rocks at the waterline.
+- **Laid as Heat lays it.** Heat's terrain programs sample every layer at the world's x and z
+  times a scale (docs/FORMATS.md, "A layer's coordinates"), never along y, so a steep face
+  streaks there too; drawing it any other way (triplanar) would be ours, not the game's, and
+  three times the ground's samples. Under the water the faces show only faintly, through the
+  sea's fade with depth.
+- **The band at the breakwater's foot is no terrain**: it is the skirt of the
+  `plot_drv_pby_coastalrock_*` meshes' `ground` section, about 1 m of it above the water,
+  textured by its own UVs (`plot_drv_pby_coastalrock_01_d`; not stretched: its steep
+  triangles' UVs are as even as its level ones, about 1.2 between their two directions). Its
+  shader is `shaders/world/verges/verge_basergb_n_smd_terrainblend_vertex`, which nfsh draws
+  as a plain colour map. Whether that blends the skirt into the ground's colour, and Heat's
+  shoreline meshes (`slm_*`) and foam at the waterline, are a later task.
 
