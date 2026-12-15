@@ -6436,7 +6436,10 @@ isn't run). Ranked by how much of the screen, and how many of the views, each ga
 3. **The night is too saturated close up.** At `tealnight` the grass by the barrels is a flat
    olive and the stands orange (barrels-night), brighter and more coloured than the lamps and
    the baked night sky light alone would light them. To be checked against the night's grading
-   LUT, exposure and baked sky light, which `fs_post` and `ambient_of` apply.
+   LUT, exposure and baked sky light, which `fs_post` and `ambient_of` apply. *Settled
+   2026-12-15 ("The night's sky light no longer glows orange"): the stands' orange was the
+   moon's ground bounce multiplied by the lamp-lit night bake; the grass is the moon itself,
+   as the data gives it.*
 4. **Steep terrain faces stretch.** The ground's textures are laid in plan, so the breakwaters'
    and islands' faces show them as vertical streaks (palms). Most of it lies below 62 m and
    goes under the sea with gap 1; what stays above is to be looked at then.
@@ -6522,4 +6525,44 @@ sun's direction and brightness by the clock (lighting.rs).
   once more for each. Cutting it is queued as its own task (decided by Claude, pending
   review: kept merged, since the look's gap it closes was ranked second, and made cheaper next
   rather than reverted).
+
+## 2026-12-15: The night's sky light no longer glows orange (decided by Claude, pending review)
+
+Gap 3 of "The look's gaps, ranked": at `tealnight` the stands by the barrels glowed orange
+and the grass was a bright olive. Heat isn't run; the light was split instead. A debug build
+wrote each term of `lit()` raw (no tonemap or grading) at barrels-night (zone 495, camera
+3886,82,3141,20,-12), and each region's mean linear light was measured:
+
+| region | all | baked sky (`ambient_of`) | moon | lamps | emission | albedo |
+|---|---|---|---|---|---|---|
+| grass in front | 0.064 0.066 0.033 | 0.006 0.014 0.004 | 0.057 0.052 0.030 | 0 | 0 | 0.175 0.156 0.089 |
+| the stands' wall | 0.127 0.067 0.030 | 0.125 0.066 0.029 | 0 | 0.001 | 0 | 0.176 0.165 0.157 |
+
+- **The term that was off: the sun's (here the moon's) ground bounce, multiplied by the
+  local probes.** The stands' grey wall was lit orange, (0.71, 0.40, 0.18) of white, by the
+  baked-sky term alone. 85% of it was the bounce (the moon's 0.33 of white, at
+  `BounceScale` 1, half on a wall) times the local light grid's ratio to the default
+  probe, which at the stands is (13.7, 6.8, 2.9): the night bake holds the floodlights'
+  orange bounce, so where it is brighter than the open sky, that is lamp light, not more
+  moonlight. "Heat's baked local light" scaled the bounce by the same ratio, so shade would
+  darken it; above 1 it amplified the moon by the lamps' brightness instead.
+- **Fixed** (`zone.wgsl`, `probe_light`): the bounce is scaled by the local ratio at most 1,
+  per channel. Shade still darkens it; a lamp-lit bake no longer brightens it. The baked sky
+  light itself keeps the full ratio, so the floodlights' baked bounce still lights the
+  stands, in its own measure (the wall's light goes from 0.71 to about 0.26 of white).
+- **The grass is right by the data**: 90% of its light is the moon, 6 lux of white straight
+  overhead (`SunIntensity`, `SunColor`, `SunRotationY` 90), at the night's exposure, EV 2.25,
+  the top of its `MinEV` to `MaxEV` (the metered 2.56 is clamped). Its olive is its own
+  albedo. The lamps don't reach it and its bake is no bounce (it faces up), so nothing else
+  is to be taken off. One reading stays open: whether `ExposureCompensation` (-1.1 at night)
+  applies before the clamp, as nfsh has it, or after it; after would darken the night by 1.1
+  stops but brighten midday by as much. That is a later task: the tonemap's exposure
+  program, read for the order.
+- **Checked**: a lavapipe test (tests/draw.rs,
+  `the_local_light_darkens_the_suns_bounce_but_never_brightens_it`: a wall lit only by the
+  bounce looks the same under a bake of 10× the open sky as of 1×, and darker under ¼×),
+  failing on the old shader. Headless shots at barrels-night and the same camera at midday,
+  before and after: the night's mean level 68.4 to 58.5 (RMSE 10.9%), the stands, walls and
+  bushes no longer orange; the day's RMSE 1.2% (its local ratios stay between 0.63 and 1.34).
+- **Cost**: none measurable: a `min` per pixel.
 

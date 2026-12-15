@@ -581,8 +581,8 @@ fn cubic(c: vec4<f32>, t: f32) -> f32 {
 // The sky's light on a white surface at `world` facing `n`, exposed: each of the
 // clock's two times' baked sky light (Heat's GI grid default probe, first-order
 // spherical harmonics) blended, at the blended exposure, with the sun's light off
-// the ground from below, both darkened or lightened as the time's local probes have
-// it there; a time without one takes the sky's colour from above and the ground's
+// the ground from below: the sky light darkened or lightened as the time's local
+// probes have it there, the ground's only darkened; a time without one takes the sky's colour from above and the ground's
 // from below.
 fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
@@ -602,7 +602,11 @@ fn probe_light(time: u32, world: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32
     }
     let l = p[0].rgb + p[1].rgb * n.x + p[2].rgb * n.y + p[3].rgb * n.z;
     let ground = push.sun_light.rgb * max(push.sun.y, 0.0) * p[1].w * (1.0 - n.y) * 0.5;
-    return (max(l, vec3(0.0)) * e + ground) * local_of(f, world);
+    // Where the bake is brighter than the open sky, it is other light (by night the lamps'
+    // bounce, up to 14 times the default), not more of the sun's: the local light darkens
+    // the sun's bounce in shade but never brightens it.
+    let local = local_of(f, world);
+    return max(l, vec3(0.0)) * e * local + ground * min(local, vec3(1.0));
 }
 
 // The time `f`'s local light at `world` over its default probe's, trilinear over its

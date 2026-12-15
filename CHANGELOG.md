@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.196.0] - 2026-12-15
+
+### Fixed
+
+- **The night's sky light no longer glows orange:** the moon's light off the ground was
+  multiplied by the baked night light around it, which near the floodlights is the lamps'
+  own bounce, up to 14 times the open sky; the stands and walls by the speedway glowed
+  orange. The baked light now darkens that bounce in shade but never brightens it; by day
+  nothing visible changes (docs/DECISIONS.md, "The night's sky light no longer glows
+  orange").
+
+### Changed
+
+- Sun shadows' frame cost: 14.4 ms a frame at the median on the speedway path, 20.98 to
+  35.40 ms (docs/BASELINE.md, "Sun shadows on the speedway path").
+
 ## [0.195.0] - 2026-12-15
 
 ### Added
