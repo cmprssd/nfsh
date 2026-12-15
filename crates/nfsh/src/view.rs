@@ -530,6 +530,8 @@ struct Times {
     locals: [Option<frostbite::giprobes::Grid>; N],
     /// Heat's day, when it sets the look by day.
     day: Option<HeatDay>,
+    /// Palm City's sea; none where it can't be read, and none is drawn.
+    sea: Option<nfsh_render::sea::Sea>,
 }
 
 /// The rain look's fog as the window and soak show it: the fogs sent on the first
@@ -616,6 +618,32 @@ struct Now {
     light: Light,
     /// The skies drawn, each with its look and share.
     skies: Vec<(usize, sky::Look, f32)>,
+}
+
+/// Palm City's sea from `store` ([`frostbite::water`]), with its tint's and ripples'
+/// texture partitions; none, said, where it can't be read; a texture that can't, said,
+/// and drawn without.
+fn read_sea(store: &Store) -> Option<nfsh_render::sea::Sea> {
+    let water = frostbite::water::Sea::read(store)
+        .map_err(|e| eprintln!("  the sea: {e}; none drawn"))
+        .ok()?;
+    let guid = |name: &str| -> frostbite::Result<[u8; 16]> {
+        let asset = store
+            .ebx(name)
+            .ok_or_else(|| frostbite::Error(format!("{name}: not in the store")))?;
+        let data = store.entries()?.read(asset.location)?;
+        Ok(frostbite::ebx::Partition::parse(&data)?.header.guid)
+    };
+    let texture = |name: &str| {
+        guid(name)
+            .map_err(|e| eprintln!("  the sea's texture: {e}; drawn without"))
+            .ok()
+    };
+    Some(nfsh_render::sea::Sea {
+        water,
+        tint: texture(frostbite::water::TINT),
+        ripples: texture(frostbite::water::RIPPLES),
+    })
 }
 
 impl Times {
@@ -734,6 +762,7 @@ impl Times {
             bounces,
             locals,
             day: heat_day.and_then(|seed| HeatDay::read(store, seed)),
+            sea: read_sea(store),
         }
     }
 
@@ -1417,6 +1446,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
     (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(held_look(o));
+    scene.sea = times.sea.clone();
     // A race's shot shows its countdown's first step: the car held on the grid till then;
     // a burst car's, the car settled on its rims; `--after`, as long again as it says.
     if o.shot.is_some()
@@ -1511,6 +1541,7 @@ fn headless(
         frostbite::cas::trace_frame();
         let begin = Instant::now();
         let mut now = times.at(clock_after(o.clock, o.day_minutes, at), at);
+        renderer.zone.set_clock(at as f32);
         let light = particle_light(&now.light);
         weather.tick(HEADLESS_STEP as f32, None, drive::Blows::default(), light);
         now.light.wet = weather.wet();
@@ -1620,6 +1651,7 @@ fn soak(
             renderer.zone.set_fogs(fogs);
         }
         let moves = renderer.zone.take_moves();
+        renderer.zone.set_clock(day_seconds as f32);
         let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
         let particles = world.draw(camera.origin, light, Some(&d.surface));
         renderer
@@ -3280,6 +3312,7 @@ impl ApplicationHandler for App<'_> {
                 if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
                     e.night = is_night(self.clock);
                 }
+                view.renderer.zone.set_clock(self.day_seconds as f32);
                 let dt = match view.frame(&title, &at, path, self.garage.as_ref(), self.times) {
                     Ok(dt) => dt,
                     Err(e) => return self.fail(event_loop, e),
@@ -3563,6 +3596,7 @@ mod tests {
         let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
         scene.grades = times.grades.concat();
         (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
+        scene.sea = times.sea.clone();
         let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let all = |s: &crate::drive::Surface| {
@@ -3730,6 +3764,7 @@ mod tests {
         let (mut scene, detail) = load(&store, &first, 1, None, Some(&streamer)).unwrap();
         scene.grades = times.grades.concat();
         (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
+        scene.sea = times.sea.clone();
         let places = crate::traffic::places(&frostbite::roads::Roads::read(&store).unwrap());
         let (home, surface) = crate::streaming::start(&scene, &streamer.outlines);
         let (lo, hi) = ([-20_000.0; 2], [20_000.0; 2]);
@@ -3882,6 +3917,7 @@ mod tests {
             let (mut scene, detail) = load(&store, name, 1, None, Some(&streamer)).unwrap();
             scene.grades = times.grades.concat();
             (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
+            scene.sea = times.sea.clone();
             (scene, detail)
         };
         let drawn = |scene: &Scene| {
@@ -4638,6 +4674,7 @@ mod tests {
         let now = times.at(Clock::new(13.0), 0.0);
         scene.grades = times.grades.concat();
         (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(0.0);
+        scene.sea = times.sea.clone();
         let wanted = std::array::from_fn(|_| true);
         let mut r = renderer(&gpu, &store, &scene, Target::COLOR_FORMAT, &times, wanted).unwrap();
         (d.streaming.as_mut().unwrap())
@@ -4920,6 +4957,7 @@ mod tests {
             bounces: [0.0; N],
             locals: [const { None }; N],
             day: None,
+            sea: None,
         };
         let (mut dry, _, _) = times.fog(0.0);
         // The scene's sky light, which the blend must keep.
@@ -4979,6 +5017,7 @@ mod tests {
             bounces: [0.0; N],
             locals: [const { None }; N],
             day: Some(heat),
+            sea: None,
         };
         let first = times.day.as_ref().unwrap().at(0.0).0;
         let noon = times.at(Clock::new(13.0), 0.0);

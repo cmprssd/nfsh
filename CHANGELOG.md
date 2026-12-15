@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.194.0] - 2026-12-14
+
+### Added
+
+- **The sea:** Heat's sea is drawn where Palm City meets the water, instead of the sea floor lit as
+  land and the breakwaters' faces running down to it as streaks. It is the plane at 62 m that
+  `levels/mainlevel/world_water` places, where its visibility map says, coloured by its tint
+  texture, rippled by its normal map drifting with the wind, reflecting the sky and the sun by
+  Fresnel's term and showing the floor through shallow water (docs/DECISIONS.md, "The sea").
+
 ## [0.193.0] - 2026-12-14
 
 ### Fixed

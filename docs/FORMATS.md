@@ -3644,6 +3644,31 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
 - `systems/debugrenderer/font` and `systems/postprocess/minifont` are the engine's own
   debug fonts, not the HUD's.
 
+## The sea
+
+Palm City's sea is the one `WaterSurfaceEntityData` of the layer
+`levels/mainlevel/world_water` (read by `crates/frostbite/src/water.rs`):
+
+- `Transform`: x and z axes scaled to 16,384 and its origin at (0, 62, 0): a level plane at
+  y = 62 m over a 16,384 m square. `QueryBoxHalfExtent` (8,192, 0.5, 8,192) matches it.
+- `VisibilityMap`: 10 `WaterVisibilityMap`s from coarsest to finest, each `Bitmap` (u32 words),
+  `Size` (cells to a side: 2, 4, 8, ... 1024) and `Stride` (words a row: 1 up to 32 words for
+  1024). Bit `c % 32` of word `row × Stride + c / 32` is column `c`; set where the sea is drawn.
+  The square is centred on the transform's origin, rows along +z from its least z and columns
+  along +x: held against the level's ground heights (`GroundHeightData`, under "Terrain"), no
+  256 m square whose least height is above the sea is marked water (0 of 2,610), while the
+  square starting at the origin, or with its rows or columns turned, marks hundreds.
+- `MaskTexture` (`ocean_masks_global`, 1024², format 0x14), `ShoreDepth` 2, `WaveAmplitudeScale`
+  1, `MaskVisibilityChannel` R, `MaskAmplitudeScaleChannel` blue: the shore's and waves' masks,
+  not yet used.
+- Its shader `shaders/world/water/water_ocean` is a `ShaderGraph` with no fields of its own; the
+  program binds `ocean_masks_tint` (`shaders/procedural/robotoocean/`, 1024², BC1 sRGB), the
+  water's colour over the same square in the same layout (dark teal offshore, lighter over the
+  shallows, black on land), and `shaders/generictextures/ut_oceanwater_n` (512², BC7), a tiling
+  normal map.
+- `levels/mainlevel/ocean_simulation` (`WaterOceanSimulationEntityData`) sets the waves: wind
+  5 m/s at 135°, choppiness 2, a 32 grid on PC.
+
 ## nfsh's store (our own format)
 
 What `nfsh import` writes: a folder with an index and a few packs.

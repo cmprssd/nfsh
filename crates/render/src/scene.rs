@@ -697,6 +697,9 @@ pub struct Scene {
     /// probe reaches); where each starts and lies is in its fog
     /// ([`crate::fog::Fog::with_local`]).
     pub local_light: Vec<[f32; 4]>,
+    /// The sea, drawn by the pass after the scene where it is nearer than what the
+    /// scene drew ([`crate::sea`]); none: no sea.
+    pub sea: Option<crate::sea::Sea>,
 }
 
 /// A mesh as [`build`] takes it: its sections, of all its LODs, and when they take

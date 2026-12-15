@@ -1937,3 +1937,59 @@ fn a_particle_is_drawn_in_front_and_hidden_behind() {
     let (_, behind) = particle_over_square(8.0);
     assert_eq!(behind, bare);
 }
+
+/// The square at 5 m seen straight on, over a sea at -0.5 m whose 4 × 4 map is
+/// `bits` (a word a row); the pixels a little below the middle, where the view ray
+/// meets the sea's plane before the square, and the middle, where it doesn't.
+fn over_sea(bits: Option<u32>) -> [[u8; 4]; 2] {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        geometry: square,
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    scene.sea = bits.map(|b| nfsh_render::sea::Sea {
+        water: frostbite::water::Sea::new(-0.5, [0.0, 0.0], 100.0, 4, 1, vec![b; 4]).unwrap(),
+        tint: None,
+        ripples: None,
+    });
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
+        .unwrap();
+    // 0.3 of the half-height below the middle: down a sixth, on the plane at 3.2 m.
+    [pixel(&rgba, W / 2, H / 2 + 7), pixel(&rgba, W / 2, H / 2)]
+}
+
+#[test]
+fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
+    let [below, middle] = over_sea(None);
+    let [sea, level] = over_sea(Some(0b1111));
+    // The square is lit grey; the sea in front of it is the water's blue-green.
+    assert!(below[0].abs_diff(below[2]) <= 2, "{below:?}");
+    assert!(
+        i32::from(sea[2]) > i32::from(sea[0]) + 5,
+        "{sea:?} over {below:?}"
+    );
+    // Looking level, the ray never comes down to the sea.
+    assert_eq!(level, middle);
+    // Where the map says land, nothing is drawn.
+    assert_eq!(over_sea(Some(0)), [below, middle]);
+}
