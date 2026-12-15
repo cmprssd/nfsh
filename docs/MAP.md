@@ -218,7 +218,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`), wet roads (`wet_shade`, `Light::wet` in `eye.w`'s fraction), the sun's shadows (`sun_shadow`; their map drawn by `vs_shadow`, `fs_shadow_cut`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`): the sea where it is nearer than the scene (`sea_at`, `ripple`), fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`), wet roads (`wet_shade`, `Light::wet` in `eye.w`'s fraction), the sun's shadows (`sun_shadow`; their map drawn by `vs_shadow`, `fs_shadow_cut`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`; the sky drawn before it): the sea where it is nearer than the scene, or past it where the scene drew nothing (`sea_at`, `ripple`, `SKY_FAR`), fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
 - `shaders/particles.wgsl`, `src/particles.rs`: particles over the graded frame, one instanced draw of camera-facing quads or streaks, depth-tested (`Particles`: `upload` outside rendering, `record`; `Particle`).
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.

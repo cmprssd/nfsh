@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.197.0] - 2026-12-15
+
+### Added
+
+- **The sea past the streamed world:** from the air, the sea's plane now goes on past
+  the last streamed zone to its own edge, 8 km out, where the sky showed in a straight cut
+  before. The unstreamed land beyond still shows the sky in its shape, until the far
+  terrain is drawn (docs/DECISIONS.md, "The sea past the streamed world").
+
 ## [0.196.0] - 2026-12-15
 
 ### Fixed

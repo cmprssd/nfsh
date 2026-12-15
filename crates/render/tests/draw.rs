@@ -2022,8 +2022,9 @@ fn a_particle_is_drawn_in_front_and_hidden_behind() {
 
 /// The square at 5 m seen straight on, over a sea at -0.5 m whose 4 × 4 map is
 /// `bits` (a word a row); the pixels a little below the middle, where the view ray
-/// meets the sea's plane before the square, and the middle, where it doesn't.
-fn over_sea(bits: Option<u32>) -> [[u8; 4]; 2] {
+/// meets the sea's plane before the square, the middle, where it doesn't, and the
+/// bottom middle, under the square, where the scene drew nothing.
+fn over_sea(bits: Option<u32>) -> [[u8; 4]; 3] {
     let gpu = Gpu::new_headless().unwrap();
     let (zone, square) = square_zone(&[5.0]);
     let section = Section {
@@ -2057,13 +2058,17 @@ fn over_sea(bits: Option<u32>) -> [[u8; 4]; 2] {
         )
         .unwrap();
     // 0.3 of the half-height below the middle: down a sixth, on the plane at 3.2 m.
-    [pixel(&rgba, W / 2, H / 2 + 7), pixel(&rgba, W / 2, H / 2)]
+    [
+        pixel(&rgba, W / 2, H / 2 + 7),
+        pixel(&rgba, W / 2, H / 2),
+        pixel(&rgba, W / 2, H - 1),
+    ]
 }
 
 #[test]
 fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
-    let [below, middle] = over_sea(None);
-    let [sea, level] = over_sea(Some(0b1111));
+    let [below, middle, empty] = over_sea(None);
+    let [sea, level, past] = over_sea(Some(0b1111));
     // The square is lit grey; the sea in front of it is the water's blue-green.
     assert!(below[0].abs_diff(below[2]) <= 2, "{below:?}");
     assert!(
@@ -2072,8 +2077,11 @@ fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
     );
     // Looking level, the ray never comes down to the sea.
     assert_eq!(level, middle);
+    // Where the scene drew nothing (the sky's, here left black), the sea still is.
+    assert_eq!(empty, [0, 0, 0, 255]);
+    assert!(i32::from(past[2]) > i32::from(past[0]) + 5, "{past:?}");
     // Where the map says land, nothing is drawn.
-    assert_eq!(over_sea(Some(0)), [below, middle]);
+    assert_eq!(over_sea(Some(0)), [below, middle, empty]);
 }
 
 /// The middle pixel of a grey wall at 5 m facing the eye, lit only by the sun's light

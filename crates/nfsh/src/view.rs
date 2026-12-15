@@ -945,9 +945,10 @@ impl Drawn {
         self.drawn.set(n);
     }
 
-    /// What is drawn after the zone, reading its `inputs`: the pass that fogs,
-    /// tonemaps and grades it at `now`, the sky where it drew nothing, the particles
-    /// uploaded this frame, then `labels`.
+    /// What is drawn after the zone, reading its `inputs`: the sky where it drew
+    /// nothing, the pass that fogs, tonemaps and grades it at `now` (and draws the sea
+    /// over the sky where the zones end), the particles uploaded this frame, then
+    /// `labels`.
     fn over(
         &self,
         cmd: vk::CommandBuffer,
@@ -957,10 +958,10 @@ impl Drawn {
         (shapes, labels): (&[Shape], &[Label]),
         inputs: Inputs,
     ) {
-        self.zone.post(cmd, camera, extent, &now.light, inputs);
         if let Some(sky) = &self.sky {
             sky.record_mix(cmd, camera, &now.skies);
         }
+        self.zone.post(cmd, camera, extent, &now.light, inputs);
         if let Some(p) = &self.particles {
             p.record(cmd, camera, extent, self.drawn.get());
         }

@@ -419,8 +419,9 @@ fn fs_shadow_cut(in: ShadowOut) {
 @group(3) @binding(3) var sea_tint: texture_2d<f32>;
 @group(3) @binding(4) var sea_ripples: texture_2d<f32>;
 
-// One triangle over the screen at depth 0, infinitely far: its depth test passes only
-// where the scene drew (zone.rs, the post pipeline), so the sky is left to sky.wgsl.
+// One triangle over the screen at depth 0, infinitely far, over every pixel (zone.rs,
+// the post pipeline): the sky (sky.wgsl) is drawn before it, and where the scene drew
+// nothing it draws only the sea, seen past the last streamed zone.
 @vertex
 fn vs_post(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let xy = vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -436,18 +437,27 @@ fn vs_post(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 fn fs_post(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(at.xy);
     let light = textureLoad(scene_light, p, 0).rgb;
-    let depth = max(textureLoad(scene_depth, p, 0), 1e-30);
+    let depth = textureLoad(scene_depth, p, 0);
     let ndc = at.xy / vec2<f32>(textureDimensions(scene_light)) * 2.0 - 1.0;
     let m = push.view_proj;
-    let along = m[3].x / depth;
     // Clip y points down the screen.
-    let to_point = along * (m[0].xyz + ndc.x * m[1].xyz - ndc.y * m[2].xyz);
+    let toward = m[0].xyz + ndc.x * m[1].xyz - ndc.y * m[2].xyz;
+    // Where the scene drew nothing the ray goes on past the sea's far edge.
+    let sky = depth <= 0.0;
+    var to_point = normalize(toward) * SKY_FAR;
+    if !sky {
+        to_point = m[3].x / depth * toward;
+    }
     // The sea, where its plane is nearer than what the scene drew: its light, and the
     // fog over the way to it instead.
     let pixel = 2.0 * length(m[2].xyz) / f32(textureDimensions(scene_light).y);
-    let water = sea_at(to_point, light, pixel);
+    let water = sea_at(to_point, select(light, vec3(0.0), sky), pixel);
     if water.w > 0.0 {
         return vec4(graded(filmic(fogged(water.rgb, normalize(to_point) * water.w))), 1.0);
+    }
+    // The sky, already drawn.
+    if sky {
+        discard;
     }
     return vec4(graded(filmic(fogged(light, to_point))), 1.0);
 }
@@ -540,6 +550,9 @@ fn sea_at(to_point: vec3<f32>, under: vec3<f32>, pixel: f32) -> vec4<f32> {
 // 135°, in x and z; the ripples drift at a few hundredths of it), the highlight's sharpness, and how much of the floor's
 // light each metre of water takes (red most) and how fast the water's own colour
 // comes in: our choices where Heat's program isn't read (DECISIONS "The sea").
+// How far a ray where the scene drew nothing is taken, in metres: past the sea's
+// far corner from anywhere over it (its square is 16,384 m a side).
+const SKY_FAR: f32 = 100000.0;
 const SEA_TILE: f32 = 16.0;
 const SEA_WIND: vec2<f32> = vec2(-3.54, 3.54);
 const SEA_SHINE: f32 = 600.0;
