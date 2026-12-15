@@ -80,3 +80,7 @@ nfsh	0.176.0	frame_low1_ms	23.18	BASELINE.md: Rain on the speedway path (0.176.0
 nfsh	0.178.0	game_frame_median_ms	31.02	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)
 nfsh	0.178.0	game_frame_low1_ms	61.66	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)
 nfsh	0.178.0	game_load_s	13.67	BASELINE.md: The whole game timed (0.178.0, 2026-12-12)
+nfsh	0.194.0	frame_median_ms	20.98	BASELINE.md: Sun shadows on the speedway path (0.195.0, 2026-12-15)
+nfsh	0.194.0	frame_low1_ms	25.29	BASELINE.md: Sun shadows on the speedway path (0.195.0, 2026-12-15)
+nfsh	0.195.0	frame_median_ms	35.40	BASELINE.md: Sun shadows on the speedway path (0.195.0, 2026-12-15)
+nfsh	0.195.0	frame_low1_ms	43.94	BASELINE.md: Sun shadows on the speedway path (0.195.0, 2026-12-15)

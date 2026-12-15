@@ -2075,3 +2075,61 @@ fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
     // Where the map says land, nothing is drawn.
     assert_eq!(over_sea(Some(0)), [below, middle]);
 }
+
+/// The middle pixel of a grey wall at 5 m facing the eye, lit only by the sun's light
+/// off the ground (the sun straight overhead, the baked sky dark), under a local light
+/// grid of `local` times the default probe's throughout.
+fn bounce_under(local: f32) -> [u8; 4] {
+    use frostbite::gigrid::Probe;
+    use nfsh_render::fog::Fog;
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let mut scene = scene::build(&zone, |_| {
+        Ok(Model::whole(vec![grey_facing([0.0, 0.0, -1.0])(&square)]))
+    });
+    let dark = Probe { sh: [[0.0; 3]; 4] };
+    scene.fogs =
+        vec![
+            Fog::NONE
+                .with_probe(&dark, 1.0)
+                .with_local([-4.0, -4.0, 0.0], 4.0, [3, 3, 3], 0),
+        ];
+    scene.local_light = vec![[local, local, local, 1.0]; 27];
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| unreachable!(),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let light = Light {
+        sun: [0.0, 1.0, 0.0],
+        sun_light: [0.5; 3],
+        ..LIGHT
+    };
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &light),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &light, inputs),
+        )
+        .unwrap();
+    pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn the_local_light_darkens_the_suns_bounce_but_never_brightens_it() {
+    // A bake ten times the open sky's (by night, the lamps' bounce) leaves the sun's
+    // bounce as it is; one a quarter of it (shade) darkens it.
+    let open = bounce_under(1.0);
+    assert!(open[0] > 20, "{open:?}");
+    assert_eq!(bounce_under(10.0), open);
+    let shade = bounce_under(0.25);
+    assert!(shade[0] + 10 < open[0], "{shade:?} {open:?}");
+}

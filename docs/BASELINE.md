@@ -1037,6 +1037,29 @@ in ms, of every frame of the leg:
 - **Peak memory** is 1.9 GiB free, 2.4 GiB with a cop and 3.5 GiB on the race's grid; the
   resident floor stays 540 to 950 MiB with no growth across rounds.
 
+## Sun shadows on the speedway path (0.195.0, 2026-12-15)
+
+0.195.0's sun shadows: the speedway path at v0.194.0 (no shadows) against 867e0bf (0.195.0's
+head), headless at midday, `RINGS=0`, alternating, two runs of three each after one to warm the
+file cache (autopilot job 2026-12-15-003, `--timing`, the PC idle). Frame times in ms, the
+median of each run's three:
+
+| Build | mean | median | p99 | 1% low | max | load to the first frame |
+|---|---|---|---|---|---|---|
+| v0.194.0, run 1 | 21.96 | 22.33 | 26.38 | 26.77 | 28.14 | 3.79 s |
+| v0.194.0, run 2 | 19.33 | 19.62 | 23.19 | 23.81 | 25.64 | 3.78 s |
+| 0.195.0, run 1 | 33.86 | 33.90 | 41.56 | 42.37 | 44.27 | 3.78 s |
+| 0.195.0, run 2 | 36.78 | 36.89 | 44.78 | 45.50 | 47.71 | 3.79 s |
+
+- **Sun shadows cost 14.4 ms a frame** at the median (20.98 to 35.40, +69 %) and 18.6 ms at
+  the 1% low (25.29 to 43.94): 48 to 28 FPS on the HD 630, the 1% low under 30 FPS. That is
+  far over the 3 ms the feature was meant to fit in; cutting it is the next performance task
+  (fewer or smaller slices, the shadowmeshalpha casters in place of the leaves, caching the
+  far slices over frames).
+- **The runs disagree by 2 to 3 ms** within each build (22.3 and 19.6; 33.9 and 36.9), more
+  than usual on this path; the difference between builds is five times that.
+- **The load doesn't change** (3.8 s): the map is made, not read.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
