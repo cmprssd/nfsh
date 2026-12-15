@@ -6515,7 +6515,11 @@ sun's direction and brightness by the clock (lighting.rs).
   gallery. The sawhorse, barrels, poles, fences, tyres, buildings and bushes cast shadows, and
   the stands' roofs shade their seats, with no acne or banding. Tested on lavapipe as well
   (tests/draw.rs, `what_stands_between_the_sun_and_a_surface_shadows_it`).
-- **Cost:** queued (autopilot `--timing`, the speedway path at v0.194.0 against this branch);
-  the numbers go in docs/BASELINE.md when the job ends. Recording walks every instance's box
-  once more for the three slices.
+- **Cost:** 14.4 ms a frame at the median on the speedway path (20.98 to 35.40 ms, +69 %),
+  18.6 ms at the 1% low (25.29 to 43.94): 48 to 28 FPS on the HD 630 (docs/BASELINE.md, "Sun
+  shadows on the speedway path"). Far over the ~3 ms it was meant to cost: the three slices
+  redraw most of the view's casters three times, and recording walks every instance's box
+  once more for each. Cutting it is queued as its own task (decided by Claude, pending
+  review: kept merged, since the look's gap it closes was ranked second, and made cheaper next
+  rather than reverted).
 
