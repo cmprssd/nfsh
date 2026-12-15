@@ -466,6 +466,12 @@ pub struct ZoneRenderer {
     /// its ripples have drifted for ([`ZoneRenderer::set_clock`]), as f32 bits.
     _sea: Option<(Buffer, [Arc<Image>; 2])>,
     clock: AtomicU32,
+    /// The sun's shadow slices drawn in earlier frames, and how many frames have drawn
+    /// shadows ([`crate::shadow::schedule`]).
+    shadows_kept: Mutex<(
+        [Option<crate::shadow::Cascade>; crate::shadow::CASCADES],
+        u64,
+    )>,
     pool: vk::DescriptorPool,
     /// The scene's zones' ([`Scene::zones`]), after one for what is in none (the cars),
     /// whose instances are those that move; that one alone when none is in a zone.
@@ -955,6 +961,7 @@ impl ZoneRenderer {
             post_inputs: Mutex::new(None),
             _sea: None,
             clock: AtomicU32::new(0),
+            shadows_kept: Mutex::new(([None; crate::shadow::CASCADES], 0)),
             pool: vk::DescriptorPool::null(),
             parts: Vec::new(),
             textures: HashMap::new(),
@@ -2367,16 +2374,33 @@ impl ZoneRenderer {
 
     /// Draws the sun's shadow map for `camera` under `light` ([`crate::shadow`]), and
     /// what the shaders read of it: outside rendering, after [`Self::upload_moves`] and
-    /// before [`Self::record`]. When the sun casts none (it is down, or dim as the
-    /// moon), the map is only cleared and the shaders leave the sun's light as it is.
+    /// before [`Self::record`]. The slices after the first are drawn in turn and kept
+    /// in between ([`crate::shadow::schedule`]). When the sun casts none (it is down,
+    /// or dim as the moon), nothing is drawn and the shaders leave the sun's light as
+    /// it is.
     pub fn shadows(&self, cmd: vk::CommandBuffer, camera: &Camera, light: &Light) {
         let Some(lamps) = &self.lamps else {
             return;
         };
         let times = &lamps.times;
-        let cascades = (light.shadows)
+        let now = (light.shadows)
             .then(|| crate::shadow::cascades(camera, light.sun))
             .flatten();
+        let (cascades, draw) = {
+            let mut kept = self.shadows_kept.lock().unwrap_or_else(|e| e.into_inner());
+            let (slices, frame) = &mut *kept;
+            match &now {
+                Some(now) => {
+                    let (used, draw) = crate::shadow::schedule(slices, now, *frame);
+                    *frame += 1;
+                    (Some(used), draw)
+                }
+                None => {
+                    *slices = [None; crate::shadow::CASCADES];
+                    (None, 0)
+                }
+            }
+        };
         let data = crate::shadow::Shadows::of(cascades.as_ref(), camera.axes()[0]);
         let d = &self.gpu.device;
         use vk::AccessFlags2 as A;
@@ -2394,11 +2418,16 @@ impl ZoneRenderer {
         let tests = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS;
         let aspect = vk::ImageAspectFlags::DEPTH;
         let map = &times.shadow_map;
-        // The frames before have tested against it before it is drawn again.
+        // The frames before have tested against it before it is drawn again; the tiles
+        // not drawn this frame are kept.
         let to_draw = [crate::resource::barrier(
             map.image,
             aspect,
-            (L::UNDEFINED, S::FRAGMENT_SHADER, A::NONE),
+            (
+                L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                S::FRAGMENT_SHADER,
+                A::NONE,
+            ),
             (
                 L::DEPTH_ATTACHMENT_OPTIMAL,
                 tests,
@@ -2422,14 +2451,8 @@ impl ZoneRenderer {
         let depth = vk::RenderingAttachmentInfo::default()
             .image_view(map.view)
             .image_layout(L::DEPTH_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .clear_value(vk::ClearValue {
-                depth_stencil: vk::ClearDepthStencilValue {
-                    depth: 0.0,
-                    stencil: 0,
-                },
-            });
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE);
         unsafe {
             let before = memory(read, transfer);
             d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
@@ -2451,7 +2474,40 @@ impl ZoneRenderer {
                     .depth_attachment(&depth),
             );
             if let Some(cascades) = &cascades {
-                self.record_shadows(cmd, camera, light, lamps.set, cascades);
+                // The tiles drawn this frame, cleared first.
+                let tile = crate::shadow::TILE;
+                let rects: Vec<vk::ClearRect> = (0..crate::shadow::CASCADES)
+                    .filter(|i| draw & (1 << i) != 0)
+                    .map(|i| {
+                        let [x, y] = crate::shadow::tile_corner(i);
+                        vk::ClearRect {
+                            rect: vk::Rect2D {
+                                offset: vk::Offset2D {
+                                    x: x as i32,
+                                    y: y as i32,
+                                },
+                                extent: vk::Extent2D {
+                                    width: tile,
+                                    height: tile,
+                                },
+                            },
+                            base_array_layer: 0,
+                            layer_count: 1,
+                        }
+                    })
+                    .collect();
+                let clear = [vk::ClearAttachment {
+                    aspect_mask: aspect,
+                    color_attachment: 0,
+                    clear_value: vk::ClearValue {
+                        depth_stencil: vk::ClearDepthStencilValue {
+                            depth: 0.0,
+                            stencil: 0,
+                        },
+                    },
+                }];
+                d.cmd_clear_attachments(cmd, &clear, &rects);
+                self.record_shadows(cmd, camera, light, lamps.set, cascades, draw);
             }
             d.cmd_end_rendering(cmd);
             d.cmd_pipeline_barrier2(
@@ -2461,8 +2517,9 @@ impl ZoneRenderer {
         }
     }
 
-    /// Records each of `cascades` into its tile: what casts a shadow, seen from the sun,
-    /// at the LOD the eye sees it at, where the slice's box holds it.
+    /// Records each of `cascades` that `draw` names (a bit each) into its tile: what
+    /// casts a shadow, seen from the sun, at the LOD the eye sees it at, where the
+    /// slice's box holds it.
     unsafe fn record_shadows(
         &self,
         cmd: vk::CommandBuffer,
@@ -2470,6 +2527,7 @@ impl ZoneRenderer {
         light: &Light,
         lamp_set: vk::DescriptorSet,
         cascades: &[crate::shadow::Cascade; crate::shadow::CASCADES],
+        draw: u8,
     ) {
         let d = &self.gpu.device;
         let frusta = cascades.map(|c| Frustum::ortho(&c.view_proj));
@@ -2483,6 +2541,9 @@ impl ZoneRenderer {
                         _ => {
                             let mut seen = 0u8;
                             for (i, (f, c)) in frusta.iter().zip(cascades).enumerate() {
+                                if draw & (1 << i) == 0 {
+                                    continue;
+                                }
                                 if b.as_ref().is_none_or(|b| f.sees(b) && c.reaches(b)) {
                                     seen |= 1 << i;
                                 }
@@ -2510,6 +2571,9 @@ impl ZoneRenderer {
                 &[],
             );
             for (i, c) in cascades.iter().enumerate() {
+                if draw & (1 << i) == 0 {
+                    continue;
+                }
                 let [x, y] = crate::shadow::tile_corner(i);
                 let tile = crate::shadow::TILE;
                 d.cmd_set_viewport(

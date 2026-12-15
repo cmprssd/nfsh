@@ -218,6 +218,10 @@ fn what_stands_between_the_sun_and_a_surface_shadows_it() {
             .unwrap()
     };
     let (lit, shaded) = (shot(false), shot(true));
+    // The frames after, which keep the far slices' tiles drawn before (shadow.rs,
+    // `schedule`), shade the same.
+    assert_eq!(shot(true), shaded);
+    assert_eq!(shot(true), shaded);
     // x 0.5 and -0.5 on the wall, on the screen's left and right of the middle.
     let (left, right) = (27, 36);
     let at = |rgba: &[u8], x| pixel(rgba, x, H / 2);

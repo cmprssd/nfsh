@@ -37,11 +37,20 @@ pub struct Cascade {
     lowest: f32,
     /// Across the sun's view (x, y), and towards it.
     axes: [Vec3; 3],
+    /// The slice's corners in those axes, without the margin.
+    corners: [Vec3; 8],
+    /// The margin its casters need past its outline ([`MARGIN_TEXELS`]), in metres.
+    margin: f32,
 }
 
 /// How far past the slice's outline casters are kept, in its texels: the shaders'
 /// offset along the normal (1.5) and their taps between texels, with room to spare.
 const MARGIN_TEXELS: f32 = 4.0;
+
+/// How far past their outline the slices after the first keep casters, as a share of
+/// their sphere's radius: room for the eye to move and turn while the slice's tile is
+/// kept from an earlier frame ([`Cascade::holds`]).
+const REUSE_PAD: f64 = 0.1;
 
 impl Cascade {
     /// Whether a caster in the box `b` (world space) can shadow any of the view the
@@ -69,6 +78,33 @@ impl Cascade {
         !self.sides[..self.count]
             .iter()
             .any(|n| points.iter().all(|c| n[0] * c[0] + n[1] * c[1] > n[2]))
+    }
+
+    /// Whether this slice, drawn in an earlier frame, still serves `now` (the same
+    /// slice of a later view): the sun hasn't moved, and every corner of `now`, with
+    /// the margin its casters need, lies inside this tile and within the outline this
+    /// slice's casters were kept over. Then nothing that shadows `now` was left out.
+    pub fn holds(&self, now: &Cascade) -> bool {
+        let same_sun = (self.axes.iter().flatten())
+            .zip(now.axes.iter().flatten())
+            .all(|(a, b)| (a - b).abs() < 1e-6);
+        let inside = 1.0 - 8.0 / TILE as f32;
+        same_sun
+            && now.texel <= self.texel * 1.001
+            && now.corners.iter().all(|c| {
+                let [x, y, l] = self.axes;
+                let w = [0, 1, 2].map(|k| c[0] * x[k] + c[1] * y[k] + c[2] * l[k]);
+                let p = [0, 1, 2].map(|row| {
+                    (0..3).map(|k| self.view_proj[k][row] * w[k]).sum::<f32>()
+                        + self.view_proj[3][row]
+                });
+                c[2] - now.margin >= self.lowest
+                    && p[0].abs() <= inside
+                    && p[1].abs() <= inside
+                    && (0.0..=1.0).contains(&p[2])
+                    && (self.sides[..self.count].iter())
+                        .all(|n| n[0] * c[0] + n[1] * c[1] + now.margin <= n[2])
+            })
     }
 }
 
@@ -151,6 +187,27 @@ impl Shadows {
     }
 }
 
+/// Which slices to draw this frame, the `frame`th, for the view's slices `now`, given
+/// those drawn before (`kept`, updated): the first every frame; the others in turn,
+/// one a frame, and any whose kept tile no longer holds its slice of the view
+/// ([`Cascade::holds`]: the eye jumped, turned fast or the sun moved). What the shaders
+/// read for each slice, the kept one or `now`'s, and the slices to draw, a bit each.
+pub fn schedule(
+    kept: &mut [Option<Cascade>; CASCADES],
+    now: &[Cascade; CASCADES],
+    frame: u64,
+) -> ([Cascade; CASCADES], u8) {
+    let turn = 1 + (frame % (CASCADES as u64 - 1)) as usize;
+    let mut draw = 0u8;
+    for (i, (k, n)) in kept.iter_mut().zip(now).enumerate() {
+        if i == 0 || i == turn || k.is_none_or(|k| !k.holds(n)) {
+            *k = Some(*n);
+            draw |= 1 << i;
+        }
+    }
+    (std::array::from_fn(|i| kept[i].unwrap_or(now[i])), draw)
+}
+
 /// Where slice `i`'s tile lies in the map, in texels: its corner.
 pub fn tile_corner(i: usize) -> [u32; 2] {
     [(i as u32 % 2) * TILE, (i as u32 / 2) * TILE]
@@ -185,6 +242,8 @@ pub fn cascades(camera: &Camera, sun: Vec3) -> Option<[Cascade; CASCADES]> {
         count: 0,
         lowest: 0.0,
         axes: [x, y, l].map(|a| a.map(|v| v as f32)),
+        corners: [[0.0; 3]; 8],
+        margin: 0.0,
     }; CASCADES];
     for (i, end) in ENDS.iter().enumerate() {
         let far = f64::from(*end).max(near + 1.0);
@@ -220,6 +279,7 @@ pub fn cascades(camera: &Camera, sun: Vec3) -> Option<[Cascade; CASCADES]> {
         ];
         // The slice's corners as the sun sees them.
         let mut across = [[0.0; 2]; 8];
+        let mut corners = [[0.0f32; 3]; 8];
         let mut lowest = f64::INFINITY;
         for (k, a) in across.iter_mut().enumerate() {
             let d = if k & 4 == 0 { near } else { far };
@@ -229,14 +289,25 @@ pub fn cascades(camera: &Camera, sun: Vec3) -> Option<[Cascade; CASCADES]> {
             );
             let p = [0, 1, 2].map(|j| o[j] + d * (f[j] + sx * r[j] + sy * u[j]));
             *a = [dot64(x, p), dot64(y, p)];
+            corners[k] = [a[0], a[1], dot64(l, p)].map(|v| v as f32);
             lowest = lowest.min(dot64(l, p));
         }
+        let margin = MARGIN_TEXELS as f64 * texel;
+        // The slices after the first may be kept over frames: their casters are kept
+        // over a wider outline, for the views after this one.
+        let pad = if i == 0 {
+            margin
+        } else {
+            margin.max(REUSE_PAD * radius)
+        };
         let c = &mut out[i];
         c.view_proj = [0, 1, 2, 3].map(|c| [0, 1, 2, 3].map(|row| rows[row][c] as f32));
         c.texel = texel as f32;
         c.per_metre = (1.0 / range) as f32;
-        c.count = outline(across, MARGIN_TEXELS as f64 * texel, &mut c.sides);
-        c.lowest = (lowest - MARGIN_TEXELS as f64 * texel) as f32;
+        c.count = outline(across, pad, &mut c.sides);
+        c.lowest = (lowest - pad) as f32;
+        c.corners = corners;
+        c.margin = margin as f32;
         near = far;
     }
     Some(out)
@@ -370,6 +441,59 @@ mod tests {
         assert!(c[0].reaches(&around(p, 0.5)));
         // Straight down under the near slice, far below the ground it sees.
         assert!(!c[0].reaches(&around([p[0], p[1] - 200.0, p[2]], 0.5)));
+    }
+
+    #[test]
+    fn the_far_slices_are_drawn_in_turn_while_their_tiles_hold_the_view() {
+        let mut cam = camera();
+        let sun = [0.3, 0.8, -0.5];
+        let mut kept = [None; CASCADES];
+        // The first frame draws them all.
+        let (_, draw) = schedule(&mut kept, &cascades(&cam, sun).unwrap(), 0);
+        assert_eq!(draw, 0b111);
+        // Then the first each frame, the others in turn.
+        let mut drawn = [0; CASCADES];
+        for frame in 1..=10 {
+            cam.origin[0] += 0.3;
+            let now = cascades(&cam, sun).unwrap();
+            let (used, draw) = schedule(&mut kept, &now, frame);
+            assert_eq!(draw.count_ones(), 2, "{frame} {draw:b}");
+            assert!(draw & 1 != 0);
+            for i in 0..CASCADES {
+                drawn[i] += (draw >> i) & 1;
+                // What isn't drawn is the tile kept, which still holds the view.
+                assert_eq!(used[i] == now[i], draw & (1 << i) != 0);
+                assert!(i == 0 || used[i].holds(&now[i]), "{frame} {i}");
+            }
+        }
+        assert_eq!(drawn, [10, 5, 5]);
+        // A jump, a fast turn or a moved sun draws all again.
+        cam.origin[2] += 50.0;
+        let (_, draw) = schedule(&mut kept, &cascades(&cam, sun).unwrap(), 11);
+        assert_eq!(draw, 0b111);
+        let turned = Camera::new(cam.origin, 75.0, -10.0, 1280, 720);
+        let (_, draw) = schedule(&mut kept, &cascades(&turned, sun).unwrap(), 12);
+        assert_eq!(draw, 0b111);
+        let (_, draw) = schedule(&mut kept, &cascades(&turned, [0.3, 0.8, -0.4]).unwrap(), 13);
+        assert_eq!(draw, 0b111);
+    }
+
+    #[test]
+    fn a_kept_slice_holds_what_shadows_the_view_after_it() {
+        // Casters kept for the slice drawn a frame ago cover those of the slice now.
+        let sun = [0.3, 0.8, -0.5];
+        let a = camera();
+        let b = Camera::new([a.origin[0] + 1.5, 70.0, -3400.0], 31.0, -10.0, 1280, 720);
+        let (old, now) = (cascades(&a, sun).unwrap(), cascades(&b, sun).unwrap());
+        assert!(old[2].holds(&now[2]));
+        let [f, r, _] = b.axes();
+        for (ahead, side) in [(70.0, 0.0), (210.0, 100.0), (210.0, -100.0), (65.0, 30.0)] {
+            let p = [0, 1, 2].map(|k| b.origin[k] + ahead * f[k] + side * r[k]);
+            let caster = around(p, 0.5);
+            if now[2].reaches(&caster) {
+                assert!(old[2].reaches(&caster), "{ahead} {side}");
+            }
+        }
     }
 
     #[test]
