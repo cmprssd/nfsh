@@ -930,6 +930,7 @@ impl Drawn {
         target.render_layered(
             |cmd| {
                 self.zone.upload_moves(cmd, moves);
+                self.zone.shadows(cmd, camera, &now.light);
                 self.upload_particles(cmd, particles);
             },
             |cmd| self.zone.record(cmd, camera, extent, &now.light),
@@ -3104,6 +3105,7 @@ impl View {
             &self.swapchain,
             |cmd| {
                 renderer.zone.upload_moves(cmd, &moves);
+                renderer.zone.shadows(cmd, camera, &lit.light);
                 renderer.upload_particles(cmd, particles);
             },
             |cmd, extent| renderer.zone.record(cmd, camera, extent, &lit.light),
@@ -3659,7 +3661,10 @@ mod tests {
             let moves = r.zone.take_moves();
             let pixels = target
                 .render_layered(
-                    |cmd| r.zone.upload_moves(cmd, &moves),
+                    |cmd| {
+                        r.zone.upload_moves(cmd, &moves);
+                        r.zone.shadows(cmd, &camera, &now.light);
+                    },
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
                     |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                 )
@@ -3977,7 +3982,10 @@ mod tests {
                 let extent = target.color.extent;
                 pixels = target
                     .render_layered(
-                        |cmd| recorded = timed(|| r.zone.upload_moves(cmd, &moves)).1,
+                        |cmd| {
+                            recorded = timed(|| r.zone.upload_moves(cmd, &moves)).1;
+                            r.zone.shadows(cmd, &camera, &now.light);
+                        },
                         |cmd| r.zone.record(cmd, &camera, extent, &now.light),
                         |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                     )
@@ -4038,7 +4046,10 @@ mod tests {
                 let extent = target.color.extent;
                 let shot = target
                     .render_layered(
-                        |cmd| r.zone.upload_moves(cmd, &moves),
+                        |cmd| {
+                            r.zone.upload_moves(cmd, &moves);
+                            r.zone.shadows(cmd, &beside, &now.light);
+                        },
                         |cmd| r.zone.record(cmd, &beside, extent, &now.light),
                         |cmd, inputs| r.over(cmd, &beside, extent, &now, (&[], &[]), inputs),
                     )
@@ -4068,7 +4079,10 @@ mod tests {
         let extent = target.color.extent;
         let streamed = target
             .render_layered(
-                |cmd| r.zone.upload_moves(cmd, &moves),
+                |cmd| {
+                    r.zone.upload_moves(cmd, &moves);
+                    r.zone.shadows(cmd, &camera, &now.light);
+                },
                 |cmd| r.zone.record(cmd, &camera, extent, &now.light),
                 |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
             )
@@ -4735,7 +4749,10 @@ mod tests {
             let extent = target.color.extent;
             let pixels = target
                 .render_layered(
-                    |cmd| r.zone.upload_moves(cmd, &moves),
+                    |cmd| {
+                        r.zone.upload_moves(cmd, &moves);
+                        r.zone.shadows(cmd, &camera, &now.light);
+                    },
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
                     |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
                 )

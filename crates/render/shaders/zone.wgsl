@@ -144,6 +144,22 @@ struct Fog {
 // The fogs' sky gradients, a layer each (fog.rs, gradients), as sky.wgsl's.
 @group(2) @binding(4) var fog_gradients: texture_2d_array<f32>;
 
+// The sun's shadows (shadow.rs): each slice's matrix to its tile; the world's size
+// of a texel in each, with 1 in w when the sun casts them; one over each depth's
+// range in metres, with the distance they end at in w. The map holds the depth
+// nearest the sun (1) in each tile, two tiles to a row.
+struct Shadows {
+    cascades: array<mat4x4<f32>, 3>,
+    texel: vec4<f32>,
+    depth: vec4<f32>,
+}
+@group(2) @binding(6) var<storage, read> shadows: Shadows;
+@group(2) @binding(7) var shadow_map: texture_depth_2d;
+@group(2) @binding(8) var shadow_test: sampler_comparison;
+// shadow.rs's CASCADES and TILE.
+const CASCADES: u32 = 3u;
+const SHADOW_TILE: f32 = 2048.0;
+
 struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -282,7 +298,8 @@ fn wet_shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>) -> vec4<f32> 
     let h = normalize(v + push.sun.xyz);
     let power = 256.0 * w;
     let spec = pow(saturate(dot(n, h)), power) * (power + 8.0) / (8.0 * PI);
-    emission += push.sun_light.rgb * saturate(dot(n, push.sun.xyz)) * spec * (0.02 + 0.98 * f) * w;
+    emission += push.sun_light.rgb * saturate(dot(n, push.sun.xyz)) * spec * (0.02 + 0.98 * f) * w
+        * sun_shadow(world, n);
     return lit(world, n, albedo * (1.0 - 0.5 * w), 1.0);
 }
 
@@ -311,10 +328,79 @@ fn seen_normal(world: vec3<f32>, mesh: vec4<f32>) -> vec3<f32> {
 
 // Lit by the unit normal `n` as it stands.
 fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
-    let sun = max(dot(n, push.sun.xyz), 0.0);
+    var sun = max(dot(n, push.sun.xyz), 0.0);
+    if sun > 0.0 {
+        sun *= sun_shadow(world, n);
+    }
     let ambient = ambient_of(world, n);
     let light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
     return vec4(light, alpha);
+}
+
+// How much of the sun reaches `world`, whose unit normal is `n`: 1 where nothing
+// casts a shadow on it, or the sun casts none, 0 in shadow. Tested in the nearest
+// slice whose tile holds it, a little off the surface along its normal (a texel and
+// a half) and 5 cm towards the sun, so a surface doesn't shadow itself; four tests
+// between texels soften the edge. Past the last slice none, fading in over its last
+// tenth.
+fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if shadows.texel.w < 0.5 {
+        return 1.0;
+    }
+    let end = shadows.depth.w;
+    let d = distance(world, push.eye.xyz);
+    if d >= end {
+        return 1.0;
+    }
+    // Three texels in from the tile's edge, in clip units (2 across the tile).
+    let inside = 1.0 - 6.0 / SHADOW_TILE;
+    for (var i = 0u; i < CASCADES; i++) {
+        let p = shadows.cascades[i] * vec4(world + n * (1.5 * shadows.texel[i]), 1.0);
+        if any(abs(p.xy) > vec2(inside)) || p.z > 1.0 {
+            continue;
+        }
+        let corner = vec2(f32(i % 2u), f32(i / 2u));
+        let at = (corner + p.xy * 0.5 + 0.5) * 0.5;
+        let depth = p.z + 0.05 * shadows.depth[i];
+        let t = 0.75 / (2.0 * SHADOW_TILE);
+        var lit = textureSampleCompareLevel(shadow_map, shadow_test, at + vec2(-t, -t), depth);
+        lit += textureSampleCompareLevel(shadow_map, shadow_test, at + vec2(t, -t), depth);
+        lit += textureSampleCompareLevel(shadow_map, shadow_test, at + vec2(-t, t), depth);
+        lit += textureSampleCompareLevel(shadow_map, shadow_test, at + vec2(t, t), depth);
+        return mix(lit * 0.25, 1.0, smoothstep(0.9 * end, end, d));
+    }
+    return 1.0;
+}
+
+// The shadow map's draws (zone.rs, `shadows`): a placement's positions through the
+// slice's matrix (pushed as view_proj), with its colour's coordinates for cut-outs.
+struct ShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_shadow(
+    @location(0) p: vec3<f32>,
+    @location(1) right: vec4<f32>,
+    @location(2) up: vec4<f32>,
+    @location(3) forward: vec4<f32>,
+    @location(4) uv: vec2<f32>,
+) -> ShadowOut {
+    let world = p.x * right.xyz + p.y * up.xyz + p.z * forward.xyz
+        + vec3(right.w, up.w, forward.w);
+    var out: ShadowOut;
+    out.clip = push.view_proj * vec4(world, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+// A cut-out's shadow: where fs_cutout draws.
+@fragment
+fn fs_shadow_cut(in: ShadowOut) {
+    if textureSample(colour, filtered, in.uv).a < look.cut.x {
+        discard;
+    }
 }
 
 // Fog, the tonemap and the grading come after the scene, once a pixel (fs_post): the

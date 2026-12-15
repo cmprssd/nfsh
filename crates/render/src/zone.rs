@@ -28,6 +28,10 @@ use crate::gpu::{Error, Gpu, Result, lock};
 use crate::lamps::Lamp;
 use crate::pieces::{Fill, Piece, Pieces};
 use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
+
+/// The sun's shadow map's depth: 16 bits over a slice's few hundred metres is about a
+/// centimetre, half the memory of the scene's.
+const SHADOW_FORMAT: vk::Format = vk::Format::D16_UNORM;
 use crate::scene::{self, Instance, Lods, Scene, Shading};
 
 const VERT: (&[u8], &CStr) = (
@@ -64,6 +68,16 @@ const GLASS: (&[u8], &CStr) = (
 const ASPHALT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_asphalt.spv")),
     c"fs_asphalt",
+);
+/// The sun's shadow map's draws ([`ZoneRenderer::shadows`]): positions alone, and cut-outs'
+/// alpha.
+const SHADOW_VERT: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_shadow.spv")),
+    c"vs_shadow",
+);
+const SHADOW_CUT: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_shadow_cut.spv")),
+    c"fs_shadow_cut",
 );
 /// The pass after the scene: fog, tonemap and grading, once a pixel.
 const POST_VERT: (&[u8], &CStr) = (
@@ -299,7 +313,14 @@ pub struct Light {
     /// How wet the ground is, 0 dry to 1 soaked (Heat's wetness): what faces up is
     /// darker and reflects as water does (zone.wgsl, `wet_shade`).
     pub wet: f32,
+    /// Whether the sun casts shadows ([`ZoneRenderer::shadows`]): it is up and brighter
+    /// than [`SHADOW_LUX`]; the moon casts none.
+    pub shadows: bool,
 }
+
+/// The least sun (lux) that casts shadows: the low sun at dusk gives 800, the moon
+/// well under 1.
+pub const SHADOW_LUX: f32 = 100.0;
 
 /// The sun's light on a white surface facing it at midday (170,000 lux at EV 15),
 /// exposed: what the sky's light is measured against.
@@ -344,6 +365,7 @@ impl Light {
             },
             grade: (0, 0, 0.0),
             wet: 0.0,
+            shadows: l.sun_intensity >= SHADOW_LUX && l.sun_direction()[1] > 0.0,
         }
     }
 }
@@ -428,6 +450,8 @@ pub struct ZoneRenderer {
     gpu: Arc<Gpu>,
     /// One per [`Pass`], in its order.
     pipelines: [vk::Pipeline; 6],
+    /// The sun's shadow map's: what is solid, and cut-outs ([`ZoneRenderer::shadows`]).
+    shadow_pipelines: [vk::Pipeline; 2],
     layout: vk::PipelineLayout,
     /// What makes its parts, and the layouts all is drawn with.
     maker: Maker,
@@ -475,6 +499,8 @@ pub struct ZoneRenderer {
 struct Layouts {
     gpu: Arc<Gpu>,
     sampler: vk::Sampler,
+    /// The shadow map's: a depth test, between texels ([`crate::shadow`]).
+    shadow_test: vk::Sampler,
     /// A draw's images ([`ImageSet`]).
     set: vk::DescriptorSetLayout,
     /// The looks' set: one dynamic uniform buffer.
@@ -493,6 +519,7 @@ impl Drop for Layouts {
                 d.destroy_descriptor_set_layout(l, None);
             }
             d.destroy_sampler(self.sampler, None);
+            d.destroy_sampler(self.shadow_test, None);
         }
     }
 }
@@ -506,6 +533,10 @@ struct TimesOfDay {
     gradients_made: Vec<bool>,
     grades: Image,
     gradients: Image,
+    /// The sun's shadows: what the shaders read of them ([`crate::shadow::Shadows`]),
+    /// and their map, drawn each frame ([`ZoneRenderer::shadows`]).
+    shadows: Buffer,
+    shadow_map: Image,
 }
 
 /// The zones' lights as one, their grid ([`crate::lamps`]) and their set.
@@ -643,6 +674,9 @@ struct PartDraw {
     /// Its images, in [`Part::sets`].
     set: u32,
     lod: u8,
+    /// Whether it casts the sun's shadow: what is solid and cut-outs, not the ground,
+    /// roads, decals, windows or far vegetation's cards.
+    casts: bool,
 }
 
 /// An instance that breaks, where it was placed and its box there.
@@ -756,6 +790,7 @@ impl Layouts {
         let mut r = Self {
             gpu: gpu.clone(),
             sampler: vk::Sampler::null(),
+            shadow_test: vk::Sampler::null(),
             set: vk::DescriptorSetLayout::null(),
             look: vk::DescriptorSetLayout::null(),
             lamp: vk::DescriptorSetLayout::null(),
@@ -773,6 +808,19 @@ impl Layouts {
             sampler = sampler.anisotropy_enable(true).max_anisotropy(max.min(8.0));
         }
         r.sampler = unsafe { d.create_sampler(&sampler, None)? };
+        // Lit where the tested depth is as near the sun as the map's or nearer (the
+        // map's depth is 1 nearest it); outside the map, lit.
+        let shadow_test = vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::LINEAR)
+            .min_filter(vk::Filter::LINEAR)
+            .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
+            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_BORDER)
+            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_BORDER)
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_BORDER)
+            .border_color(vk::BorderColor::FLOAT_OPAQUE_BLACK)
+            .compare_enable(true)
+            .compare_op(vk::CompareOp::GREATER_OR_EQUAL);
+        r.shadow_test = unsafe { d.create_sampler(&shadow_test, None)? };
         let samplers = [r.sampler];
         let image = |binding| {
             vk::DescriptorSetLayoutBinding::default()
@@ -832,13 +880,22 @@ impl Layouts {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT)
         };
+        let shadow_tests = [r.shadow_test];
         let lamp_bindings = [
             storage(0),
             storage(1),
             storage(3),
             storage(5),
+            storage(6),
             image(2),
             image(4),
+            image(7),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(8)
+                .descriptor_type(vk::DescriptorType::SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+                .immutable_samplers(&shadow_tests),
         ];
         r.lamp = unsafe {
             d.create_descriptor_set_layout(
@@ -883,6 +940,7 @@ impl ZoneRenderer {
         let mut r = Self {
             gpu: gpu.clone(),
             pipelines: [vk::Pipeline::null(); 6],
+            shadow_pipelines: [vk::Pipeline::null(); 2],
             layout: vk::PipelineLayout::null(),
             maker: Maker {
                 layouts: Arc::new(Layouts::new(gpu)?),
@@ -941,6 +999,10 @@ impl ZoneRenderer {
             r.pipelines[at] = pipeline(gpu, r.layout, LIGHT_FORMAT, fragment, pass)?;
         }
         r.post_pipeline = post_pipeline(gpu, r.layout, color_format)?;
+        r.shadow_pipelines = [
+            shadow_pipeline(gpu, r.layout, None)?,
+            shadow_pipeline(gpu, r.layout, Some(SHADOW_CUT))?,
+        ];
 
         // Grey (0.5, as linear values) for what has no texture.
         let grey = Mip {
@@ -1046,19 +1108,58 @@ impl ZoneRenderer {
             &scene.local_light
         };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
-        let buffers = Buffer::upload_all(
+        let none = crate::shadow::Shadows::of(None);
+        let [fogs, local, shadows] = Buffer::upload_all(
             gpu,
             [
                 (usage, bytemuck::cast_slice(&fogs)),
                 (usage, bytemuck::cast_slice(local)),
+                (usage, bytemuck::bytes_of(&none)),
             ],
         )?;
+        let buffers = [fogs, local];
         let times = TimesOfDay {
             buffers: buffers.map(Arc::new),
             gradients_made: made,
             grades: crate::grade::image(gpu, &scene.grades)?,
             gradients,
+            shadows,
+            shadow_map: Image::new(
+                gpu,
+                vk::Extent2D {
+                    width: 2 * crate::shadow::TILE,
+                    height: 2 * crate::shadow::TILE,
+                },
+                SHADOW_FORMAT,
+                vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                vk::ImageAspectFlags::DEPTH,
+            )?,
         };
+        // Its map ready to be read before any frame draws it (no shader tests it while
+        // the sun casts none).
+        gpu.submit_and_wait(|cmd| {
+            use vk::ImageLayout as L;
+            let to_read = [crate::resource::barrier(
+                times.shadow_map.image,
+                vk::ImageAspectFlags::DEPTH,
+                (
+                    L::UNDEFINED,
+                    vk::PipelineStageFlags2::NONE,
+                    vk::AccessFlags2::NONE,
+                ),
+                (
+                    L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                    vk::AccessFlags2::SHADER_SAMPLED_READ,
+                ),
+            )];
+            unsafe {
+                d.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&to_read),
+                );
+            }
+        })?;
         let lamps = Lamps::new(
             &l,
             &scene.lights,
@@ -1230,14 +1331,13 @@ impl Lamps {
             descriptor_count: count,
         };
         let sizes = [
-            size(vk::DescriptorType::SAMPLED_IMAGE, 2),
-            size(vk::DescriptorType::STORAGE_BUFFER, 4),
+            size(vk::DescriptorType::SAMPLED_IMAGE, 3),
+            size(vk::DescriptorType::STORAGE_BUFFER, 5),
+            size(vk::DescriptorType::SAMPLER, 1),
         ];
         let (pool, set) = set_of(gpu, layouts.lamp, &sizes)?;
-        for (binding, b) in [0, 1, 3, 5]
-            .into_iter()
-            .zip(buffers.iter().chain(&times.buffers))
-        {
+        let all = (buffers.iter().chain(&times.buffers)).map(|b| &**b);
+        for (binding, b) in [0, 1, 3, 5, 6].into_iter().zip(all.chain([&times.shadows])) {
             let info = [vk::DescriptorBufferInfo::default()
                 .buffer(b.buffer)
                 .offset(0)
@@ -1250,10 +1350,17 @@ impl Lamps {
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
         // The grading's LUTs and the fogs' gradients, beside the lamps.
-        for (binding, image) in [(2, &times.grades), (4, &times.gradients)] {
+        let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let depth = vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        let images = [
+            (2, &times.grades, read),
+            (4, &times.gradients, read),
+            (7, &times.shadow_map, depth),
+        ];
+        for (binding, image, layout) in images {
             let info = [vk::DescriptorImageInfo::default()
                 .image_view(image.view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                .image_layout(layout)];
             let write = vk::WriteDescriptorSet::default()
                 .dst_set(set)
                 .dst_binding(binding)
@@ -1614,6 +1721,7 @@ impl Maker {
                     look: (index * LOOK_STRIDE) as u32,
                     set: set as u32,
                     lod: draw.lod,
+                    casts: matches!(pass, Pass::Opaque) || matches!(draw.shading, Shading::Cutout),
                 };
                 (pass, draw)
             })
@@ -2257,6 +2365,264 @@ impl ZoneRenderer {
         }
     }
 
+    /// Draws the sun's shadow map for `camera` under `light` ([`crate::shadow`]), and
+    /// what the shaders read of it: outside rendering, after [`Self::upload_moves`] and
+    /// before [`Self::record`]. When the sun casts none (it is down, or dim as the
+    /// moon), the map is only cleared and the shaders leave the sun's light as it is.
+    pub fn shadows(&self, cmd: vk::CommandBuffer, camera: &Camera, light: &Light) {
+        let Some(lamps) = &self.lamps else {
+            return;
+        };
+        let times = &lamps.times;
+        let cascades = (light.shadows)
+            .then(|| crate::shadow::cascades(camera, light.sun))
+            .flatten();
+        let data = crate::shadow::Shadows::of(cascades.as_ref());
+        let d = &self.gpu.device;
+        use vk::AccessFlags2 as A;
+        use vk::ImageLayout as L;
+        use vk::PipelineStageFlags2 as S;
+        let memory = |src: (S, A), dst: (S, A)| {
+            [vk::MemoryBarrier2::default()
+                .src_stage_mask(src.0)
+                .src_access_mask(src.1)
+                .dst_stage_mask(dst.0)
+                .dst_access_mask(dst.1)]
+        };
+        let read = (S::FRAGMENT_SHADER, A::SHADER_STORAGE_READ);
+        let transfer = (S::ALL_TRANSFER, A::TRANSFER_WRITE);
+        let tests = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS;
+        let aspect = vk::ImageAspectFlags::DEPTH;
+        let map = &times.shadow_map;
+        // The frames before have tested against it before it is drawn again.
+        let to_draw = [crate::resource::barrier(
+            map.image,
+            aspect,
+            (L::UNDEFINED, S::FRAGMENT_SHADER, A::NONE),
+            (
+                L::DEPTH_ATTACHMENT_OPTIMAL,
+                tests,
+                A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::DEPTH_STENCIL_ATTACHMENT_READ,
+            ),
+        )];
+        let to_read = [crate::resource::barrier(
+            map.image,
+            aspect,
+            (
+                L::DEPTH_ATTACHMENT_OPTIMAL,
+                tests,
+                A::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
+            (
+                L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                S::FRAGMENT_SHADER,
+                A::SHADER_SAMPLED_READ,
+            ),
+        )];
+        let depth = vk::RenderingAttachmentInfo::default()
+            .image_view(map.view)
+            .image_layout(L::DEPTH_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .clear_value(vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: 0.0,
+                    stencil: 0,
+                },
+            });
+        unsafe {
+            let before = memory(read, transfer);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
+            d.cmd_update_buffer(cmd, times.shadows.buffer, 0, bytemuck::bytes_of(&data));
+            let after = memory(transfer, read);
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&after));
+            d.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_draw),
+            );
+            d.cmd_begin_rendering(
+                cmd,
+                &vk::RenderingInfo::default()
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D::default(),
+                        extent: map.extent,
+                    })
+                    .layer_count(1)
+                    .depth_attachment(&depth),
+            );
+            if let Some(cascades) = &cascades {
+                self.record_shadows(cmd, camera, light, lamps.set, cascades);
+            }
+            d.cmd_end_rendering(cmd);
+            d.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_read),
+            );
+        }
+    }
+
+    /// Records each of `cascades` into its tile: what casts a shadow, seen from the sun,
+    /// at the LOD the eye sees it at, where the slice's box holds it.
+    unsafe fn record_shadows(
+        &self,
+        cmd: vk::CommandBuffer,
+        camera: &Camera,
+        light: &Light,
+        lamp_set: vk::DescriptorSet,
+        cascades: &[crate::shadow::Cascade; crate::shadow::CASCADES],
+    ) {
+        let d = &self.gpu.device;
+        let frusta = cascades.map(|c| Frustum::ortho(&c.view_proj));
+        let tangents = camera.tangents();
+        // Each instance's LOD, and the slices that hold it (a bit each).
+        let parts: Vec<(&Part, Vec<(u8, u8)>)> = (self.parts.iter())
+            .map(|(_, part)| {
+                let chosen = (part.bounds.iter().zip(&part.lods))
+                    .map(|(b, lods)| match b {
+                        Some(b) if b[0] == b[1] => (0, 0),
+                        _ => {
+                            let mut seen = 0u8;
+                            for (i, f) in frusta.iter().enumerate() {
+                                if b.as_ref().is_none_or(|b| f.sees(b)) {
+                                    seen |= 1 << i;
+                                }
+                            }
+                            match (
+                                seen,
+                                cull::choose(b.as_ref(), lods, camera.origin, tangents),
+                            ) {
+                                (0, _) | (_, None) => (0, 0),
+                                (seen, Some(lod)) => (seen, lod),
+                            }
+                        }
+                    })
+                    .collect();
+                (part, chosen)
+            })
+            .collect();
+        unsafe {
+            d.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.layout,
+                2,
+                &[lamp_set],
+                &[],
+            );
+            for (i, c) in cascades.iter().enumerate() {
+                let [x, y] = crate::shadow::tile_corner(i);
+                let tile = crate::shadow::TILE;
+                d.cmd_set_viewport(
+                    cmd,
+                    0,
+                    &[vk::Viewport {
+                        x: x as f32,
+                        y: y as f32,
+                        width: tile as f32,
+                        height: tile as f32,
+                        min_depth: 0.0,
+                        max_depth: 1.0,
+                    }],
+                );
+                d.cmd_set_scissor(
+                    cmd,
+                    0,
+                    &[vk::Rect2D {
+                        offset: vk::Offset2D {
+                            x: x as i32,
+                            y: y as i32,
+                        },
+                        extent: vk::Extent2D {
+                            width: tile,
+                            height: tile,
+                        },
+                    }],
+                );
+                let push = push(c.view_proj, camera, light);
+                d.cmd_push_constants(
+                    cmd,
+                    self.layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&push),
+                );
+                let bit = 1u8 << i;
+                for (pipeline, pass) in self
+                    .shadow_pipelines
+                    .iter()
+                    .zip([Pass::Opaque, Pass::Cutout])
+                {
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, *pipeline);
+                    for (part, chosen) in &parts {
+                        let chosen = |i: u32| match chosen.get(i as usize) {
+                            Some(&(seen, lod)) if seen & bit != 0 => Some(lod),
+                            Some(_) => None,
+                            None => Some(0),
+                        };
+                        self.record_shadow_pass(cmd, part, pass as usize, chosen);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records `part`'s draws of `pass` that cast a shadow, whose shadow pipeline is
+    /// bound, each instance at the LOD `chosen` gives it (`None`: not drawn).
+    unsafe fn record_shadow_pass(
+        &self,
+        cmd: vk::CommandBuffer,
+        part: &Part,
+        pass: usize,
+        chosen: impl Fn(u32) -> Option<u8>,
+    ) {
+        let Some(buffers) = &part.buffers else {
+            return;
+        };
+        let d = &self.gpu.device;
+        let [vertex @ .., indices] = buffers;
+        let (mut first, mut set, mut look) = (true, None, None);
+        for draw in &part.draws[part.passes[pass].clone()] {
+            if !draw.casts {
+                continue;
+            }
+            let drawn = |i: u32| chosen(i) == Some(draw.lod);
+            let mut runs = cull::runs(draw.first_instance, draw.instance_count, drawn).peekable();
+            if runs.peek().is_none() {
+                continue;
+            }
+            unsafe {
+                if first {
+                    let vertex: [vk::Buffer; 9] = std::array::from_fn(|i| vertex[i].buffer);
+                    d.cmd_bind_vertex_buffers(cmd, 0, &vertex, &[0; 9]);
+                    d.cmd_bind_index_buffer(cmd, indices.buffer, 0, vk::IndexType::UINT32);
+                    first = false;
+                }
+                let bind = |at, set, offsets: &[u32]| {
+                    let point = vk::PipelineBindPoint::GRAPHICS;
+                    d.cmd_bind_descriptor_sets(cmd, point, self.layout, at, &[set], offsets);
+                };
+                if look != Some(draw.look) {
+                    bind(1, part.look_set, &[draw.look]);
+                    look = Some(draw.look);
+                }
+                if set != Some(draw.set) {
+                    bind(0, part.sets[draw.set as usize], &[]);
+                    set = Some(draw.set);
+                }
+                for (first_instance, instance_count) in runs {
+                    d.cmd_draw_indexed(
+                        cmd,
+                        draw.index_count,
+                        instance_count,
+                        draw.first_index,
+                        draw.vertex_offset,
+                        first_instance,
+                    );
+                }
+            }
+        }
+    }
+
     /// Sets how many seconds the sea's ripples have drifted for: a window's frames
     /// set it by the clock, a shot leaves it at 0 so it comes out the same each time.
     pub fn set_clock(&self, seconds: f32) {
@@ -2421,7 +2787,7 @@ impl Drop for ZoneRenderer {
         let d = &self.gpu.device;
         unsafe {
             d.destroy_descriptor_pool(self.pool, None);
-            for p in self.pipelines {
+            for p in self.pipelines.into_iter().chain(self.shadow_pipelines) {
                 d.destroy_pipeline(p, None);
             }
             d.destroy_pipeline_layout(self.layout, None);
@@ -2606,6 +2972,118 @@ fn pipeline(
     unsafe {
         d.destroy_shader_module(vs, None);
         d.destroy_shader_module(fs, None);
+    }
+    Ok(made.map_err(|(_, e)| Error::from(e))?[0])
+}
+
+/// The sun's shadow map's draws: positions and the colour's coordinates alone, depth
+/// only (reversed: 1 nearest the sun), both sides, pushed a little away from the sun
+/// on slopes; `cut` the fragment shader that leaves out what a cut-out's alpha does,
+/// none for what is solid.
+fn shadow_pipeline(
+    gpu: &Gpu,
+    layout: vk::PipelineLayout,
+    cut: Option<(&[u8], &CStr)>,
+) -> Result<vk::Pipeline> {
+    let d = &gpu.device;
+    let vs = shader_module(gpu, SHADOW_VERT.0)?;
+    let fs = match cut.map(|(spirv, _)| shader_module(gpu, spirv)).transpose() {
+        Ok(fs) => fs,
+        Err(e) => {
+            unsafe { d.destroy_shader_module(vs, None) };
+            return Err(e);
+        }
+    };
+    let mut stages = vec![
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(vs)
+            .name(SHADOW_VERT.1),
+    ];
+    if let (Some(fs), Some((_, entry))) = (fs, cut) {
+        stages.push(
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::FRAGMENT)
+                .module(fs)
+                .name(entry),
+        );
+    }
+    let bindings = [
+        vk::VertexInputBindingDescription {
+            binding: 0,
+            stride: 12,
+            input_rate: vk::VertexInputRate::VERTEX,
+        },
+        vk::VertexInputBindingDescription {
+            binding: 1,
+            stride: size_of::<Instance>() as u32,
+            input_rate: vk::VertexInputRate::INSTANCE,
+        },
+        vk::VertexInputBindingDescription {
+            binding: 2,
+            stride: 8,
+            input_rate: vk::VertexInputRate::VERTEX,
+        },
+    ];
+    let attribute = |location, binding, format, offset| vk::VertexInputAttributeDescription {
+        location,
+        binding,
+        format,
+        offset,
+    };
+    let row = vk::Format::R32G32B32A32_SFLOAT;
+    let attributes = [
+        attribute(0, 0, vk::Format::R32G32B32_SFLOAT, 0),
+        attribute(1, 1, row, 0),
+        attribute(2, 1, row, 16),
+        attribute(3, 1, row, 32),
+        attribute(4, 2, vk::Format::R32G32_SFLOAT, 0),
+    ];
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
+        .vertex_binding_descriptions(&bindings)
+        .vertex_attribute_descriptions(&attributes);
+    let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    // With reversed depth, a negative bias moves away from the sun.
+    let raster = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .depth_bias_enable(true)
+        .depth_bias_constant_factor(-2.0)
+        .depth_bias_slope_factor(-1.5)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(true)
+        .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
+    let blend = vk::PipelineColorBlendStateCreateInfo::default();
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let mut rendering =
+        vk::PipelineRenderingCreateInfo::default().depth_attachment_format(SHADOW_FORMAT);
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&assembly)
+        .viewport_state(&viewport)
+        .rasterization_state(&raster)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth)
+        .color_blend_state(&blend)
+        .dynamic_state(&dynamic)
+        .layout(layout)
+        .push_next(&mut rendering);
+    let made = unsafe { d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    unsafe {
+        d.destroy_shader_module(vs, None);
+        if let Some(fs) = fs {
+            d.destroy_shader_module(fs, None);
+        }
     }
     Ok(made.map_err(|(_, e)| Error::from(e))?[0])
 }

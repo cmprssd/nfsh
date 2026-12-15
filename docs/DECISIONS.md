@@ -6431,6 +6431,8 @@ isn't run). Ranked by how much of the screen, and how many of the views, each ga
    barrels, the cars and the trees sit on the ground unshaded in every daytime view
    (track-low). The casters Heat uses for vegetation are already known and left out
    (`shaders/shadowmeshalpha`, "Shadow casters left out"); the sun's direction is the clock's.
+   **Drawn in 0.195.0** ("Sun shadows", below); the shadowmeshalpha casters stay left out, and
+   nothing past 220 m casts one.
 3. **The night is too saturated close up.** At `tealnight` the grass by the barrels is a flat
    olive and the stands orange (barrels-night), brighter and more coloured than the lamps and
    the baked night sky light alone would light them. To be checked against the night's grading
@@ -6478,3 +6480,42 @@ Heat isn't run:
 Cost: a few texture reads and one storage read per pixel the sea covers, the map 128 KiB and
 the two textures 1.05 MiB on the GPU; its frame time not measured apart (the speedway's
 baseline path sees little of the sea).
+
+## 2026-12-15: Sun shadows (decided by Claude, pending review)
+
+Gap 2 of "The look's gaps, ranked". By day, what stands in the sun now shadows what is behind
+it. Heat isn't run, so the shape of the pass is ours. What the game's data gives is only the
+sun's direction and brightness by the clock (lighting.rs).
+
+- **A depth-only pass before the scene** (`ZoneRenderer::shadows`, called after
+  `upload_moves` in every frame loop and shot). It draws the view's nearest 220 m into three
+  slices (`shadow.rs`: ends at 15, 60 and 220 m). Each slice is seen from the sun by an
+  orthographic view around its bounding sphere. The sphere's radius is rounded up to a metre and
+  its centre moved by whole texels, so the edges don't crawl as the eye moves. The map is
+  4096 × 4096 D16 (32 MiB): 2048-texel tiles, two to a row, within the 4096 every device can make.
+  16 bits over a slice's few hundred metres of depth is about a centimetre. Why three slices: two
+  left the far one at 20 cm a texel, and four would cost a fourth pass of draws on the HD 630.
+- **Tested in `lit()` on the sun's term alone** (zone.wgsl, `sun_shadow`, and the wet
+  highlight). The test uses the nearest slice that holds the point, offset 1.5 texels along the
+  normal and 5 cm towards the sun, so a surface doesn't shadow itself. The draws also get a
+  slope bias away from the sun. Four comparison taps between texels soften the edge. Shadows
+  fade out over the last slice's last tenth. The baked sky light is left as it is: the bakes
+  already darken under roofs.
+- **What casts:** opaque draws, including cars, and cut-outs (`Shading::Cutout`) through their
+  texture's alpha. Leaves cast their own shapes. The ground, roads, decals, windows and far
+  vegetation's cards (`Vista`) don't. Their LOD is the one the eye sees. Each slice culls by its
+  own box, which includes up to 300 m towards the sun for tall casters.
+- **The shadowmeshalpha casters stay left out**, against what the handoff planned. The
+  leaves' own cut-outs already cast the trees' shadows. Putting those 251 sections back would
+  take a draw kind and an upload of their own, for the same look. Revisit if the frame cost
+  shows the leaves' draws are what costs.
+- **Night:** only a sun of 100 lux or more casts (`Light::shadows`, `SHADOW_LUX`). The low sun
+  at dusk gives 800 and the moon 6, so the moon casts none, and the map is only cleared.
+- **Checked** headless on the HD 630 in track-low, grandstand and palms against v0.191.0's
+  gallery. The sawhorse, barrels, poles, fences, tyres, buildings and bushes cast shadows, and
+  the stands' roofs shade their seats, with no acne or banding. Tested on lavapipe as well
+  (tests/draw.rs, `what_stands_between_the_sun_and_a_surface_shadows_it`).
+- **Cost:** queued (autopilot `--timing`, the speedway path at v0.194.0 against this branch);
+  the numbers go in docs/BASELINE.md when the job ends. Recording walks every instance's box
+  once more for the three slices.
+

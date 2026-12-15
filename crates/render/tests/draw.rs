@@ -21,6 +21,7 @@ const LIGHT: Light = Light {
     lamps: 0.0,
     grade: (0, 0, 0.0),
     wet: 0.0,
+    shadows: false,
 };
 
 fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -173,6 +174,87 @@ fn a_mesh_is_lit_by_its_own_normals() {
     assert!(near(turned, [184, 184, 188, 255]), "{turned:?}");
     // Pointing to the side not seen: turned to the side seen.
     assert_eq!(middle(grey_facing([0.0, 0.0, 1.0]), no_texture).0, flat);
+}
+
+#[test]
+fn what_stands_between_the_sun_and_a_surface_shadows_it() {
+    let gpu = Gpu::new_headless().unwrap();
+    // A wall 5 m ahead, 2 m square, and out of view on the left (+x: -x is right at
+    // yaw 0) a square 3 m ahead and 5 m across. From the wall towards a sun high on
+    // the left and behind the eye, 2 m along x for each 1 m back along z, the wall's
+    // left half (x 0 to 1) meets the square (x 4 to 6), its right half passes it.
+    let (mut zone, square) = square_zone(&[5.0, 3.0]);
+    zone.placements[1].transform.trans[0] = 5.0;
+    let scene = scene::build(&zone, |_| {
+        Ok(Model::whole(vec![grey_facing([0.0, 0.0, -1.0])(&square)]))
+    });
+    let no_texture = |_: &[u8; 16]| unreachable!();
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        no_texture,
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let l = 2f32.hypot(0.1).hypot(1.0);
+    let mut shot = |shadows: bool| {
+        let light = Light {
+            sun: [2.0 / l, 0.1 / l, -1.0 / l],
+            shadows,
+            ..LIGHT
+        };
+        target
+            .render_layered(
+                |cmd| renderer.shadows(cmd, &camera, &light),
+                |cmd| renderer.record(cmd, &camera, extent, &light),
+                |cmd, inputs| renderer.post(cmd, &camera, extent, &light, inputs),
+            )
+            .unwrap()
+    };
+    let (lit, shaded) = (shot(false), shot(true));
+    // x 0.5 and -0.5 on the wall, on the screen's left and right of the middle.
+    let (left, right) = (27, 36);
+    let at = |rgba: &[u8], x| pixel(rgba, x, H / 2);
+    // In the shadow, the sky's light alone: well under the sun's and the sky's.
+    assert!(
+        at(&shaded, left)[0] + 40 < at(&lit, left)[0],
+        "{:?} {:?}",
+        at(&shaded, left),
+        at(&lit, left)
+    );
+    // Past the square, as lit as without shadows.
+    assert!(at(&shaded, right)[0].abs_diff(at(&lit, right)[0]) <= 1);
+    // Shadows on again with the sun down: none.
+    let night = Light {
+        sun: [2.0 / l, -0.1 / l, -1.0 / l],
+        shadows: true,
+        ..LIGHT
+    };
+    let down = target
+        .render_layered(
+            |cmd| renderer.shadows(cmd, &camera, &night),
+            |cmd| renderer.record(cmd, &camera, extent, &night),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &night, inputs),
+        )
+        .unwrap();
+    let off = Light {
+        shadows: false,
+        ..night
+    };
+    let unshadowed = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &off),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &off, inputs),
+        )
+        .unwrap();
+    assert_eq!(pixel(&down, 27, H / 2), pixel(&unshadowed, 27, H / 2));
 }
 
 /// A BC1 block of one colour, from its 5:6:5 red, green and blue.

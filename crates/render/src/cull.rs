@@ -89,8 +89,9 @@ pub fn place(local: &Bounds, instance: &Instance) -> Bounds {
 }
 
 /// The camera's view as the planes a visible point is on the inner side of: left,
-/// right, top, bottom and near (the far end is at infinity).
-pub struct Frustum([[f32; 4]; 5]);
+/// right, top, bottom, near, and far (for the camera's, at infinity: the near plane
+/// again).
+pub struct Frustum([[f32; 4]; 6]);
 
 impl Frustum {
     /// From a column-major view-projection matrix (clip = m × (x, y, z, 1)), with
@@ -106,7 +107,16 @@ impl Frustum {
             add(w, y, 1.0),
             add(w, y, -1.0),
             add(w, z, -1.0),
+            add(w, z, -1.0),
         ])
+    }
+
+    /// From an orthographic matrix's (as [`crate::shadow::cascades`] makes them):
+    /// inside is -1 ≤ x, y ≤ 1 and 0 ≤ z ≤ 1.
+    pub fn ortho(m: &[[f32; 4]; 4]) -> Self {
+        let mut f = Self::new(m);
+        f.0[5] = [m[0][2], m[1][2], m[2][2], m[3][2]];
+        f
     }
 
     /// Whether any of `b` can be in view: false only when it lies wholly outside one
