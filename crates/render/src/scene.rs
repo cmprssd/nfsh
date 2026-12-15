@@ -1651,7 +1651,8 @@ pub fn rotor_slow_motion_blur(section: &str) -> bool {
 
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
 /// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`])
-/// and cat's eyes ([`frostbite::texture::cat_eyes`]).
+/// and cat's eyes ([`frostbite::texture::cat_eyes`]), and its depth-only copy
+/// ([`frostbite::mesh::Section::depth_only`]) where it has sections to draw besides.
 fn lod_sections(
     store: &Store,
     materials: &[Material],
@@ -1660,8 +1661,13 @@ fn lod_sections(
     data: &[u8],
     noise: Option<[u8; 16]>,
 ) -> frostbite::Result<Vec<Section>> {
+    // The depth-only copy repeats the named sections: drawn, it was grey under
+    // their textures and cast every shadow twice. Kept only where it is all the
+    // LOD has, so no mesh goes missing.
+    let shaded = lod.sections.iter().any(|s| !s.depth_only());
     lod.sections
         .iter()
+        .filter(|s| !(shaded && s.depth_only()))
         .filter_map(|s| {
             let material = materials.get(s.material as usize);
             let shader = material
