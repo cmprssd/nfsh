@@ -6530,6 +6530,19 @@ sun's direction and brightness by the clock (lighting.rs).
   once more for each. Cutting it is queued as its own task (decided by Claude, pending
   review: kept merged, since the look's gap it closes was ranked second, and made cheaper next
   rather than reverted).
+- **Meshes' depth-only copies are left out** (`Section::depth_only`; scene.rs `lod_sections`).
+  Many meshes carry an unnamed section with positions only (and a composite mesh's parts)
+  beside their named ones. In zone 495 it is the LOD's named sections again, triangle for
+  triangle: a floodlight's 8468 are its post, base and lamp's 7696 + 72 + 700, a tyre stack's
+  4384 its rims'. It was drawn grey under the textured sections, winning the depth test in
+  places (the floodlight posts drawn white, the stands' wooden board plain grey), and it cast
+  in every shadow slice, so these meshes cast twice. It is the depth pass's copy in the game,
+  by its shape; nfsh's shadow pass draws the named sections instead, as cut-outs need their
+  own sections' alpha. A LOD with nothing else keeps it, so no mesh goes missing. The
+  unnamed sections with more than positions are `shadowmeshalpha`'s, already left out.
+  Checked headless against the branch before it (146a4de): 0.2 to 1.0 % of the gallery's
+  pixels differ by more than 8 levels, all where the grey copy had shown (track-low 0.21,
+  grandstand 0.37, palms 0.94, garage-overview 0.99).
 
 ## 2026-12-15: The night's sky light no longer glows orange (decided by Claude, pending review)
 
