@@ -88,3 +88,5 @@ nfsh	0.196.0	frame_median_ms	37.30	BASELINE.md: Sun shadows made cheaper (0.198.
 nfsh	0.196.0	frame_low1_ms	45.55	BASELINE.md: Sun shadows made cheaper (0.198.0, 2026-12-15)
 nfsh	0.198.0	frame_median_ms	23.01	BASELINE.md: Sun shadows made cheaper (0.198.0, 2026-12-15)
 nfsh	0.198.0	frame_low1_ms	28.60	BASELINE.md: Sun shadows made cheaper (0.198.0, 2026-12-15)
+nfsh	0.199.0	frame_median_ms	23.29	BASELINE.md: The land past the streamed world (0.199.0, 2026-12-16)
+nfsh	0.199.0	frame_low1_ms	28.84	BASELINE.md: The land past the streamed world (0.199.0, 2026-12-16)

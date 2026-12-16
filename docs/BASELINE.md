@@ -1097,6 +1097,28 @@ in ms, each run's median of three:
   depth-only copies' removal also made the scene cheaper, so 23.01 against v0.194.0's 20.98 is
   not their cost.
 
+## The land past the streamed world (0.199.0, 2026-12-16)
+
+0.199.0's far ground: the speedway path headless at midday, `RINGS=0`, 26f8c67 (the far ground)
+against 035b243 (v0.198.0), alternating, two runs of three each after one to warm the file cache
+(autopilot job 2026-12-16-005, `--timing`). Frame times in ms, each run's median of three:
+
+| Build | mean | median | p99 | 1% low | max | load |
+|---|---|---|---|---|---|---|
+| far ground, run 1 | 25.57 | 25.96 | 31.45 | 31.83 | 33.31 | 3.75 s |
+| v0.198.0, run 1 | 25.47 | 25.79 | 31.14 | 31.54 | 33.56 | 3.70 s |
+| far ground, run 2 | 27.70 | 28.05 | 33.85 | 34.24 | 35.69 | 3.76 s |
+| v0.198.0, run 2 | 25.50 | 25.82 | 31.28 | 31.59 | 33.62 | 3.71 s |
+
+- **Every pass landed on one of three levels,** the same for both builds: medians near 23.2,
+  25.9 and 28.0 ms (the GPU's clock steps, not the builds), so a run's median of three says
+  which levels its passes drew. Compared level by level, the far ground costs **0.13 to
+  0.15 ms at the median** (23.29 against 23.16, 25.99 against 25.84, 28.07 against 27.92) and
+  0 to 0.3 ms at the 1% low (28.85 against 28.89, 31.89 against 31.62, 34.23 against 33.94).
+- **The fastest level, the one 0.198.0 was charted at:** 23.29 ms median and 28.84 at the
+  1% low (v0.198.0 23.16 and 28.89 in the same job).
+- **The load doesn't change** (3.75 s against 3.70 s, within the runs' spread).
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

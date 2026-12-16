@@ -6681,5 +6681,6 @@ and colour of their own (docs/FORMATS.md, "Terrain").
   field on 0.03 %, a far shore under the bridge on the horizon; grandstand on 6 pixels; the
   other six views, and a drive shot, are identical.
 - **Load:** the far ground is read on its own thread beside the ground, its tiles' chunks in 0.1 s;
-  the gallery's loads read in the same time within 0.3 s. Its frame cost is not measured
-  yet (a timing job on the speedway path is queued with this PR).
+  the gallery's loads read in the same time within 0.3 s. **Frame cost:** 0.13 to 0.15 ms at the
+  median on the speedway path, compared at the same GPU clock level (docs/BASELINE.md, "The
+  land past the streamed world"), well under the 0.5 ms that would have had it cut.
