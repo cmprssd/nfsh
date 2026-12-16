@@ -643,6 +643,8 @@ fn read_sea(store: &Store) -> Option<nfsh_render::sea::Sea> {
         water,
         tint: texture(frostbite::water::TINT),
         ripples: texture(frostbite::water::RIPPLES),
+        frames: texture(frostbite::water::SHORE_FRAMES),
+        foam: texture(frostbite::water::SHORE_FOAM),
     })
 }
 
@@ -2022,13 +2024,17 @@ fn load(
             }
         }
         let roads = level.add_drivable_surfaces(&mut zone, ROAD_MARGIN)?;
-        if let (Some(props), Some((lo, hi))) = (props, xz_bounds(&zone)) {
-            match level.prefab(props) {
-                Ok(z) => {
-                    let n = add_within(&mut zone, &z, lo, hi);
-                    eprintln!("  {props}: {n} placements");
+        // A race's props, and the shore's waves the sea's layer places, where the zones are.
+        let placed = [props, Some(frostbite::water::WORLD_WATER)];
+        if let Some((lo, hi)) = xz_bounds(&zone) {
+            for name in placed.into_iter().flatten() {
+                match level.prefab(name) {
+                    Ok(z) => {
+                        let n = add_within(&mut zone, &z, lo, hi);
+                        eprintln!("  {name}: {n} placements");
+                    }
+                    Err(e) => eprintln!("  {name} left out: {e}"),
                 }
-                Err(e) => eprintln!("  {props} left out: {e}"),
             }
         }
         drop(level);

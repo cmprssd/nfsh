@@ -2135,6 +2135,8 @@ fn over_sea(bits: Option<u32>) -> [[u8; 4]; 3] {
         water: frostbite::water::Sea::new(-0.5, [0.0, 0.0], 100.0, 4, 1, vec![b; 4]).unwrap(),
         tint: None,
         ripples: None,
+        frames: None,
+        foam: None,
     });
     let renderer = ZoneRenderer::new(
         &gpu,
@@ -2181,6 +2183,79 @@ fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
     assert!(i32::from(past[2]) > i32::from(past[0]) + 5, "{past:?}");
     // Where the map says land, nothing is drawn.
     assert_eq!(over_sea(Some(0)), [below, middle, empty]);
+}
+
+/// The square at 5 m as a shore strip ([`Shading::Shore`]) over a sea at -0.5 m whose
+/// map is all water, its frames (`frames`: drawn with a white array of two, all cover)
+/// or none; the pixels a quarter of the way down, where the strip stands above the
+/// sea's plane, and near the bottom, where the view ray meets the plane before it.
+fn shore_over_sea(frames: bool) -> [[u8; 4]; 2] {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        geometry: square,
+        shading: Shading::Shore,
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    scene.sea = Some(nfsh_render::sea::Sea {
+        water: frostbite::water::Sea::new(-0.5, [0.0, 0.0], 100.0, 4, 1, vec![0b1111; 4]).unwrap(),
+        tint: None,
+        ripples: None,
+        frames: frames.then_some([7; 16]),
+        foam: None,
+    });
+    // White BC1 blocks: every mip of both layers, a mip's layers one after another.
+    let white = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    let array = Texture {
+        kind: Kind::Array,
+        format: 0x36,
+        flags: 0,
+        width: 4,
+        height: 4,
+        layers: 2,
+        mip_sizes: vec![8; 3],
+        streamed: 0,
+        chunk: [0; 16],
+        group: "Default".into(),
+    };
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |_| Ok(("frames".into(), array.clone(), white.repeat(6).into())),
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
+        .unwrap();
+    [
+        pixel(&rgba, W / 2, H / 2 - 4),
+        pixel(&rgba, W / 2, H / 2 + 8),
+    ]
+}
+
+#[test]
+fn the_shore_is_drawn_over_the_sea_after_it_and_hidden_under_its_plane() {
+    let [above_bare, under_bare] = shore_over_sea(false);
+    let [above, under] = shore_over_sea(true);
+    // Without its frames nothing is drawn: the sky's black above, the sea below.
+    assert_eq!(above_bare, [0, 0, 0, 255]);
+    assert!(under_bare[2] > 0, "{under_bare:?}");
+    // With them the strip covers the sky where it stands over the plane...
+    assert!(above[0] > 20 && above[1] > 20, "{above:?}");
+    // ...and the sea hides it where it lies under.
+    assert_eq!(under, under_bare);
 }
 
 /// The middle pixel of a grey wall at 5 m facing the eye, lit only by the sun's light

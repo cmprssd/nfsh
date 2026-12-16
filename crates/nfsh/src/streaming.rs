@@ -702,6 +702,7 @@ pub fn palm_city(
         streamer: streamer.clone(),
         roads: None,
         props,
+        shore: None,
         race: None,
         detail,
         noise: None,
@@ -815,6 +816,8 @@ struct PalmCity {
     /// Every drivable surface's place, and each of the race's `props`, read once.
     roads: Option<Zone>,
     props: Option<String>,
+    /// The shore's waves the sea's layer places, read once (none where it can't be).
+    shore: Option<Zone>,
     /// The props of the race entered last, by what they are drawn as, and whether they
     /// were handed over to be drawn.
     race: Option<(u32, Scene, bool)>,
@@ -859,6 +862,14 @@ impl Zones for PalmCity {
         };
         level.prefetch(std::slice::from_ref(name));
         let mut placed = level.zone(name).map_err(text)?;
+        let shore = self.shore.get_or_insert_with(|| {
+            level
+                .prefab(frostbite::water::WORLD_WATER)
+                .unwrap_or_else(|e| {
+                    eprintln!("  the shore's waves left out: {e}");
+                    Zone::default()
+                })
+        });
         drop(level);
         let own = zone as u32;
         let bundles = vec![own; placed.placements.len()];
@@ -877,6 +888,19 @@ impl Zones for PalmCity {
             ..Zone::default()
         };
         add_within(&mut placed, &near, [f32::MIN; 2], [f32::MAX; 2]);
+        // The shore's waves whose place is the zone's own: each drawn once, as they blend.
+        let own_shore = Zone {
+            meshes: shore.meshes.clone(),
+            placements: (shore.placements.iter())
+                .filter(|p| {
+                    let [x, _, z] = p.transform.trans;
+                    owner(&streamer.outlines, [x, z]) == own
+                })
+                .cloned()
+                .collect(),
+            ..Zone::default()
+        };
+        add_within(&mut placed, &own_shore, [f32::MIN; 2], [f32::MAX; 2]);
         let walked = started.elapsed();
         let mut meshes = Meshes::new(store).map_err(text)?;
         let partitions: Vec<[u8; 16]> = placed.meshes.iter().map(|m| m.partition).collect();

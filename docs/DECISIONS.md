@@ -6714,3 +6714,48 @@ into the ground").
 - **The shoreline meshes (`slm_*`) and the foam** at the waterline are the next task.
 - **Cost:** a texture read and four texel loads more per pixel of these skirts only, and
   a quarter more bytes for the ground map where it is uploaded (an RGBA8 layer).
+
+## 2026-12-16: The shore's waves (decided by Claude, pending review)
+
+The second half of the waterline task (handoff of 2026-12-16): Heat's shoreline meshes, the
+`slm_*` strips the sea's layer places, drawn. Heat isn't run; its data and the
+`ws_crashingwaves` programs were read instead (docs/FORMATS.md, "The shore's waves").
+
+- **Where they are:** all 110 on the east coast's beaches, none within 1.7 km of the
+  garage, so the palms and field views the task named show none: a beach view at Eden
+  Shore (zone 576) is added to the gallery instead. `world_water` is read as a prefab
+  (`Level::prefab`), as a race's props are: in a view, the strips placed within the zones'
+  extent; in a drive, each zone streams the strips whose origin is its own, so none is drawn
+  twice (they blend).
+- **Drawn after the sea** (`Shading::Shore`, `Pass::Shore`, zone.wgsl `vs_shore`,
+  `fs_shore`): recorded by `ZoneRenderer::post` after the pass that draws the sea, tested
+  against the scene's depth, not written, blended by alpha into the graded frame. Placed by
+  that pass's rays, which carry the clock. Not solid, casting no shadow.
+- **As the program draws them:** the frame's cover, the foam where the pattern (green)
+  rises over one less the frame's reach, the fade over the strip's last tenth towards the
+  sea, the foam kept where the scene lies a metre behind, wet sand across the first third,
+  white foam, lit with the sun's shadow, the frame's normal.
+- **Ours, where the program isn't read or our sea differs:**
+  - *The frames:* the vertex shader that picks them isn't in the shader database. Here
+    they run at 8 a second (64 in 8 s), each segment from its vertex colour's red as its
+    phase, the next frame blended in; the program's second frame, mirrored, and the
+    intensity are not used (taken as 1). A shot is drawn at 0 s.
+  - *Under the sea's plane* the strip is hidden, as if the sea were drawn first with its
+    depth: its sea edge lies a few centimetres under 62 m in places.
+  - *Its sea edge's colour:* the program grades to the sea's tint × 1.2, the colour of
+    Heat's water there; nfsh's shallows show the sea floor more than that tint, and the
+    1024² tint is dark where its 16 m texels meet land, so that grade drew an olive band
+    over light shallows. The grade goes instead to what is drawn behind: the sea's light
+    where the post pass drew the sea, else the ground's (a strip's sea edge on what nfsh
+    has as land). The tint × 1.2 is kept only where nothing is behind.
+- **Checked** headless against main's 0.200.0 build: the eleven gallery views are
+  identical (none has a strip within reach); the beach view and one by the lifeguard tower
+  show the wash and foam on the wet sand, blending into the sea. Tested on lavapipe
+  (tests/draw.rs, `the_shore_is_drawn_over_the_sea_after_it_and_hidden_under_its_plane`;
+  zone.rs, `an_array_is_laid_out_a_layer_after_another_with_its_mips`).
+- **Left:** the sea's own shore foam (`ocean_masks_global`, format 0x14 not worked out,
+  `ShoreDepth` 2), the waves' heights, and the shallows' colour against Heat's tint, each a
+  later task.
+- **Cost:** the frames 2.8 MB and the foam 5.6 MB on the GPU, the strips' LODs as any
+  mesh's; nothing drawn where no strip is in view, as on the speedway's baseline path, so
+  its frame time is not measured apart.

@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.201.0] - 2026-12-16
+
+### Added
+
+- **The shore's waves:** the east coast's beaches now have Heat's breaking waves: the
+  110 shoreline strips the sea's layer places, their wash animated from Heat's 64 frames
+  and its foam drawn over the wet sand and the sea's edge, as the game's program draws
+  them (docs/DECISIONS.md, "The shore's waves"). The gallery has a beach view.
+
 ## [0.200.0] - 2026-12-16
 
 ### Added

@@ -4,13 +4,16 @@
 
 use frostbite::water;
 
-/// A scene's sea: its plane and map, and its tint's and ripples' textures
-/// (`TextureAsset` partitions; none: drawn without).
+/// A scene's sea: its plane and map, its tint's and ripples' textures, and the shore's
+/// waves' frames and foam (`TextureAsset` partitions; none: drawn without; the shore's
+/// strips themselves are the scene's draws of [`crate::scene::Shading::Shore`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sea {
     pub water: water::Sea,
     pub tint: Option<[u8; 16]>,
     pub ripples: Option<[u8; 16]>,
+    pub frames: Option<[u8; 16]>,
+    pub foam: Option<[u8; 16]>,
 }
 
 /// The words before the map's in [`words`].
@@ -20,11 +23,15 @@ pub const HEADER: usize = 8;
 pub const HAS_TINT: u32 = 1;
 /// The ripples' texture was made.
 pub const HAS_RIPPLES: u32 = 2;
+/// The shore's waves' frames were made (an array).
+pub const HAS_FRAMES: u32 = 4;
+/// The shore's foam was made.
+pub const HAS_FOAM: u32 = 8;
 
 /// What zone.wgsl's `sea` reads: its height, its square's least x and z, one over a
 /// cell's side and over the square's (as f32 bits), its cells to a side, its words a
-/// row and `flags` ([`HAS_TINT`], [`HAS_RIPPLES`]); then the map's words. No sea: a
-/// header of no cells, which the shader draws nothing for.
+/// row and `flags` ([`HAS_TINT`], [`HAS_RIPPLES`], [`HAS_FRAMES`], [`HAS_FOAM`]); then
+/// the map's words. No sea: a header of no cells, which the shader draws nothing for.
 pub fn words(sea: Option<&water::Sea>, flags: u32) -> Vec<u32> {
     let Some(s) = sea else {
         return vec![0; HEADER];

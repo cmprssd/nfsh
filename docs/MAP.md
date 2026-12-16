@@ -185,7 +185,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   taken on through the finish (`along_path`).
 - `gigrid.rs`: Heat's baked sky light: each time's GI grid default probe (`Probe`, first-order SH; `probes` by a zone's variants, `irradiance`, `shader_terms`) and the sun's bounce off the ground (`bounce`, `BounceScale`).
 - `giprobes.rs`: Heat's baked local light, the GI grid cells' packed probes (`parse`, `Cell`: its tree and pages, `light`, `probes`; `read` by zone variant) and the light at a point (`Probes::at`, on a regular `grid`).
-- `water.rs`: Palm City's sea (`Sea`: its plane at y = 62 m, the 16,384 m square centred on the origin, the finest visibility map's bits, `is_water`; `read`), its tint and ripples' textures (`TINT`, `RIPPLES`).
+- `water.rs`: Palm City's sea (`Sea`: its plane at y = 62 m, the 16,384 m square centred on the origin, the finest visibility map's bits, `is_water`; `read`), its tint and ripples' textures (`TINT`, `RIPPLES`); the shore's waves' shader and textures (`SHORE_SHADER`, `SHORE_FRAMES`, `SHORE_FOAM`), their strips placed by `WORLD_WATER` (read as a prefab by `view.rs`'s `load` and `streaming.rs`).
 - `weather.rs`: Heat's weather controller (`Rules::read`: the rain's rolls and waits, each state's rain and wetness, eases) run as its two state machines (`Weather`: `tick`, `held`; `Rain`), and the rain look's visibility (`Weather::look`, `LOOK_ONSET`).
 - `daynight.rs`: Heat's day: its looks, held `TimeOfDay_ChangeRateMinutes` each, picked without repeats (`Day::read`, `pick`, `at`).
 - `pacing.rs`: Heat's racing AI catch-up, the medium racer's `PacingTrait` (`Pacing::read`, `paced` by metres behind the human: shares of speed and grip; `Curve`).
@@ -218,7 +218,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 
 - `src/lib.rs`: crate root, exports.
 - `build.rs`: compiles `shaders/*.wgsl` to SPIR-V with naga at build time.
-- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`), wet roads (`wet_shade`, `Light::wet` in `eye.w`'s fraction), the sun's shadows (`sun_shadow`; their map drawn by `vs_shadow`, `fs_shadow_cut`), verges blending into the ground (`verge_shows`, `ground_height_under`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`; the sky drawn before it): the sea where it is nearer than the scene, or past it where the scene drew nothing (`sea_at`, `ripple`, `SKY_FAR`), fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel.
+- `shaders/zone.wgsl`: zone meshes; texture, normal map, sun, baked sky light (`ambient_of`, local probes `local_of`), wet roads (`wet_shade`, `Light::wet` in `eye.w`'s fraction), the sun's shadows (`sun_shadow`; their map drawn by `vs_shadow`, `fs_shadow_cut`), verges blending into the ground (`verge_shows`, `ground_height_under`) and lamp lighting, into the light buffer; the pass after (`vs_post`, `fs_post`; the sky drawn before it): the sea where it is nearer than the scene, or past it where the scene drew nothing (`sea_at`, `ripple`, `SKY_FAR`), fog (`fogged`, `fog_of`, its colour `fog_colour`), tonemap, grading, once a pixel; then the shore's waves over it, blended (`vs_shore`, `fs_shore`; `Shading::Shore`, zone.rs `Pass::Shore`, recorded by `ZoneRenderer::post`).
 - `shaders/particles.wgsl`, `src/particles.rs`: particles over the graded frame, one instanced draw of camera-facing quads or streaks, depth-tested (`Particles`: `upload` outside rendering, `record`; `Particle`).
 - `shaders/sky.wgsl`: panorama over gradient, sun disc.
 - `src/gpu.rs`: instance, device, allocator.
@@ -236,7 +236,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   listing each cell's lights (`grid`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `src/shadow.rs`: the sun's shadow slices (`cascades`: `CASCADES`, `ENDS`, `TILE`, `tile_corner`; casters culled to each slice's outline, `Cascade::holds`; the far slices drawn in turn, `schedule`) and what the shaders read of them (`Shadows`).
-- `src/sea.rs`: a scene's sea (`Sea`: Heat's plane and map, its textures' partitions) as the post pass reads it (`words`), bound by `zone.rs`'s `Maker::sea`; its ripples' clock `ZoneRenderer::set_clock`, set by `view.rs`'s loops.
+- `src/sea.rs`: a scene's sea (`Sea`: Heat's plane and map, its textures' partitions, the shore's frames and foam) as the post pass reads it (`words`), bound by `zone.rs`'s `Maker::sea`; its ripples' clock `ZoneRenderer::set_clock`, set by `view.rs`'s loops.
 - `src/grade.rs`: the times' grading LUTs as one texture array for the shaders.
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
