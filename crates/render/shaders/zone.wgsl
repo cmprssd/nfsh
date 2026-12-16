@@ -92,8 +92,8 @@ struct Look {
 @group(0) @binding(5) var noise: texture_2d<f32>;
 @group(0) @binding(6) var clean_normal: texture_2d<f32>;
 @group(0) @binding(7) var shoulder: texture_2d<f32>;
-// The ground's colour, its weights (four a layer), then its normal, on a grid
-// (zone.rs, upload_ground_map); and its detail layers' diffuse maps, one per layer.
+// The ground's colour, its weights (four a layer), its normal, then its packed height,
+// on a grid (zone.rs, upload_ground_map); and its detail layers' diffuse maps, one per layer.
 @group(0) @binding(8) var ground_map: texture_2d_array<f32>;
 @group(0) @binding(9) var layers: texture_2d_array<f32>;
 // The section's normal map (red and green the normal); grey, a flat normal, for none.
@@ -817,7 +817,8 @@ fn glow(c: vec4<f32>) -> vec3<f32> {
 fn fs_main(in: Out) -> @location(0) vec4<f32> {
     emission = glow(in.vertex_colour);
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
-    let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
+    let nm = textureSample(normal_map, filtered, uv);
+    let n = bent(in.normal, in.tangent, nm.rg);
     let c = textureSample(colour, filtered, uv);
     if look.tint.w > 4.5 {
         return tyre(in.world, seen_normal(in.world, n), c.rg);
@@ -838,7 +839,52 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
             f.b,
         );
     }
+    if look.edge.w > 0.5 {
+        let shows = verge_shows(in.world, nm.b, in.vertex_colour.r);
+        let under = ground_under(in.world.xz);
+        let level = ground_normal_under(in.world.xz, n.xyz);
+        let blended = mix(ground_bent(level, under.rg).xyz, n.xyz, shows);
+        return wet_shade(in.world, vec4(normalize(blended), 1.0), mix(under.colour, albedo(c, in.vertex_colour), shows));
+    }
     return wet_shade(in.world, n, albedo(c, in.vertex_colour));
+}
+
+// How much of a verge's own colour shows over the ground's (scene.rs,
+// Shading::TerrainBlend), as verge_basergb_n_smd_terrainblend_vertex's programs blend
+// them (FORMATS "A verge's blend into the ground"): from 0.3 m under the ground's
+// height there to `reach` metres over that (the normal map's blue), smoothly, where the
+// vertex colour's red `red` is 1; all of it where red is 0, or where the map has no
+// height. The programs raise the reach to a power the vertex shader passes, which
+// isn't read: taken as 1 (decided by Claude, pending review).
+fn verge_shows(world: vec3<f32>, reach: f32, red: f32) -> f32 {
+    let under = ground_height_under(world.xz);
+    if under.y < 0.5 {
+        return 1.0;
+    }
+    let h = smoothstep(0.0, 1.0, (world.y - (under.x - 0.3)) / max(reach, 1e-3));
+    return 1.0 - saturate(red) * (1.0 - h);
+}
+
+// The lowest height the ground map's packed heights hold (terrain.rs, HEIGHT_FLOOR).
+const HEIGHT_FLOOR: f32 = -1000.0;
+
+// The ground's height at `xz` from its map's fifth layer (terrain.rs, pack_height:
+// millimetres over HEIGHT_FLOOR in red, green and blue), interpolated between the four
+// nearest texels as they unpack; y 1 where all four have one, else 0.
+fn ground_height_under(xz: vec2<f32>) -> vec2<f32> {
+    let size = vec2<i32>(textureDimensions(ground_map));
+    let p = ground_map_uv(xz) * vec2<f32>(size) - 0.5;
+    let first = floor(p);
+    let f = p - first;
+    var h = vec4(0.0);
+    var have = 1.0;
+    for (var k = 0; k < 4; k++) {
+        let at = clamp(vec2<i32>(first) + vec2(k % 2, k / 2), vec2(0), size - 1);
+        let t = round(textureLoad(ground_map, at, 4, 0) * 255.0);
+        h[k] = (t.r * 65536.0 + t.g * 256.0 + t.b) / 1000.0 + HEIGHT_FLOOR;
+        have = min(have, t.a / 255.0);
+    }
+    return vec2(mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y), have);
 }
 
 // A car's trim (scene.rs, Shading::Swatch), its swatch's colour `c` and its metal

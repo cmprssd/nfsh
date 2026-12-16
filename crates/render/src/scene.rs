@@ -111,6 +111,13 @@ pub enum Shading {
     /// The texture's colour, at coordinates moved as its normal map's blue, a
     /// height, says the surface stands out (manholes, the grass of planters and plots).
     Parallax(Parallax),
+    /// The texture's colour, giving way to the ground's near it
+    /// (`verge_basergb_n_smd_terrainblend_vertex`: the coastal rocks' skirts), as its
+    /// program blends them: where the vertex colour's red is 1, the ground's colour and
+    /// normal ([`Scene::ground_map`]) show from the ground up to the normal map's blue
+    /// in metres above it, the mesh's own over that; where it is 0, the mesh's own (see
+    /// `docs/FORMATS.md`, "A verge's blend into the ground").
+    TerrainBlend,
     /// A car's window (`cs_pbr_glass_max`), blended over what is behind it after
     /// everything opaque, as its program draws clean glass: what is behind shows
     /// through by (1 − F) × the vertex colour's green × `tint` (the car's
@@ -300,6 +307,11 @@ pub struct Section {
     pub painted: bool,
 }
 
+/// The one verge shader whose program nfsh reads for its blend into the ground
+/// ([`Shading::TerrainBlend`]); the other `…terrainblend…` shaders' programs differ and
+/// are drawn by their colour alone.
+pub const TERRAIN_BLEND: &str = "shaders/world/verges/verge_basergb_n_smd_terrainblend_vertex";
+
 /// The texture parameters that hold a material's colour, in the order they are
 /// looked for, and whether the colour's alpha cuts the surface out. A road's far LODs
 /// take a baked colour of the whole road (`vista_texture`, then `_DS`).
@@ -334,7 +346,8 @@ pub fn tangent(f: &frostbite::mesh::Frame) -> [i8; 4] {
 /// of its layers ([`asphalt_layers`]), else that texture's grey times
 /// `Tarmac_Tint_FG`, and gives way to the ground at its edges only with the shader
 /// that blends it (`…blendwithterrain`); far vegetation naming `_CA` and `_NT` is
-/// [`Shading::Vista`]; anything else takes the first colour texture it names,
+/// [`Shading::Vista`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
+/// their `Diffuse`; anything else takes the first colour texture it names,
 /// moved by [`Parallax`] under `rd_dcl_base_parallax…` when its `ParallaxNH` is its
 /// `Normal`.
 pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
@@ -368,6 +381,9 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     }
     if let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NT")) {
         return Some((t, Shading::Vista));
+    }
+    if shader == TERRAIN_BLEND {
+        return Some((m.texture("Diffuse")?, Shading::TerrainBlend));
     }
     // The height is read from the normal map's blue, which is the parallax's in
     // every material near zone 495 (18 of 18).
@@ -1129,6 +1145,8 @@ fn add_model(
             }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
+            // The blend's height is the normal map's blue, its say the vertex colour's.
+            Shading::TerrainBlend if normal_map.is_none() || g.colours.is_none() => Shading::Colour,
             // Asphalt without its layers or its mask's coordinates is its clean
             // layer's grey.
             Shading::Asphalt(a) => {
@@ -1337,13 +1355,19 @@ pub fn part(scene: &Scene, zone: Option<u32>) -> Scene {
     part
 }
 
-/// The part of `map` under `scene`'s asphalt that gives way to the ground, the only
-/// draws that read it, and two texels around it; none without such asphalt.
+/// Whether a draw reads the ground's map: asphalt that gives way to the ground, and
+/// verges that blend into it.
+pub fn reads_ground_map(shading: &Shading) -> bool {
+    matches!(shading, Shading::Asphalt(a) if a.edge.is_some()) || *shading == Shading::TerrainBlend
+}
+
+/// The part of `map` under `scene`'s draws that read it ([`reads_ground_map`]), and
+/// two texels around it; none without such draws.
 fn map_under(map: &GroundMap, scene: &Scene) -> Option<GroundMap> {
     let bounds = crate::cull::instance_bounds(scene);
     let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
     for d in &scene.draws {
-        if !matches!(d.shading, Shading::Asphalt(a) if a.edge.is_some()) {
+        if !reads_ground_map(&d.shading) {
             continue;
         }
         let run = d.first_instance as usize..(d.first_instance + d.instance_count) as usize;
@@ -1375,6 +1399,7 @@ fn map_under(map: &GroundMap, scene: &Scene) -> Option<GroundMap> {
         colours: rows(&map.colours, map.width, first, end),
         weights: rows(&map.weights, map.width, first, end),
         normals: rows(&map.normals, map.width, first, end),
+        heights: rows(&map.heights, map.width, first, end),
     })
 }
 
@@ -2433,6 +2458,7 @@ mod tests {
             colours: (0..200).map(|i| [i as u8, 0, 0, 255]).collect(),
             weights: vec![[0; 8]; 200],
             normals: vec![[0; 4]; 200],
+            heights: vec![[0; 4]; 200],
         };
         // A triangle 1 m wide at x 4, z 8: texels 7 and 4, with two around them.
         let mut scene = build(
@@ -2792,6 +2818,17 @@ mod tests {
             vectors: vectors.iter().map(|&(n, v)| (n.into(), v)).collect(),
             bools: vec![],
         }
+    }
+
+    #[test]
+    fn only_the_vertex_terrainblend_verge_blends_into_the_ground() {
+        let skirt = material(&[("Diffuse", Some(1)), ("Normal", Some(2))], &[]);
+        assert_eq!(
+            look(TERRAIN_BLEND, &skirt),
+            Some(([1; 16], Shading::TerrainBlend))
+        );
+        let other = "shaders/world/verges/generic_basergb_n_smd_terrainblend";
+        assert_eq!(look(other, &skirt), Some(([1; 16], Shading::Colour)));
     }
 
     #[test]
@@ -3192,6 +3229,7 @@ mod tests {
                 | Shading::Ground
                 | Shading::FarGround
                 | Shading::Parallax(_)
+                | Shading::TerrainBlend
                 | Shading::CopLight(_)
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,

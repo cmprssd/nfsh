@@ -3644,6 +3644,32 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
 - `systems/debugrenderer/font` and `systems/postprocess/minifont` are the engine's own
   debug fonts, not the HUD's.
 
+## A verge's blend into the ground
+
+Worked out on 2026-12-16 from the 34 programs of
+`shaders/world/verges/verge_basergb_n_smd_terrainblend_vertex` (the coastal rocks'
+`ground` skirts; read in full in the smallest deferred one, 340 instructions). Its
+material sets `Diffuse`, `Normal` (BC1, with a blue) and `SMD`. The program samples the
+terrain's own colour and normal under the pixel (its virtual texture, the colour
+squared, at the world x and z) and the heightfield there, and blends:
+
+- **How far up the ground shows:** `h` = smoothstep(0, 1, (y − (ground − 0.3)) / reach),
+  y the pixel's height and ground the heightfield's height under it (scaled by
+  `heightmapWorldSizeY`). The reach is the normal map's blue times a value from the
+  vertex shader raised to smoothstep(0.7, 1, the mesh normal's up component); that value
+  is not in the pixel programs (an input times 100).
+- **Where:** the colour is mix(ground, diffuse, h), then mixed back to the diffuse by one
+  less the vertex colour's red: red 1 blends, red 0 is the mesh's own. The normal mixes
+  the same way between the ground's and the mesh's normal-mapped one.
+- **The skirts' vertex colours:** in `plot_drv_pby_coastalrock_long_mesh`'s skirt, red is
+  255 on 369 of 1,919 vertices and 0 on 986, the rest between, green, blue 0; its rocks
+  are all 0. Element 0x2a (FLOAT3) on both is a lightmap's coordinates (two in 0 to 1,
+  then a small integer), not the reach.
+
+Five other shaders' names say `terrainblend` (`generic_basergb_n_smd_terrainblend`,
+`sct_rocks_terrainblend_02`, three under `shaders/legacy/verges/`); their programs are
+not read.
+
 ## The sea
 
 Palm City's sea is the one `WaterSurfaceEntityData` of the layer

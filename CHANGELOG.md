@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.200.0] - 2026-12-16
+
+### Added
+
+- **The coastal rocks' skirts blend into the ground:** the band at the breakwaters' and
+  beach rocks' feet now takes the grass's or sand's colour where it meets them, as Heat's
+  verge program blends it, instead of a grey band (docs/DECISIONS.md, "The coastal rocks'
+  skirts blend into the ground").
+
+### Changed
+
+- **The far ground's frame cost is measured:** 0.13 to 0.15 ms on the speedway path
+  (docs/BASELINE.md, "The land past the streamed world").
+
 ## [0.199.0] - 2026-12-16
 
 ### Added

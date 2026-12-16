@@ -1260,9 +1260,24 @@ pub struct GroundMap {
     pub colours: Vec<[u8; 4]>,
     /// …each of [`Ground::detail`]'s share of the weight, as a vertex's…
     pub weights: Vec<[u8; DETAIL_SLOTS]>,
-    /// …and its normal as a vertex's, each axis from -1 to 1 as 0 to 255, alpha 255;
-    /// all 0 where it has none (no heights, or a hole).
+    /// …its normal as a vertex's, each axis from -1 to 1 as 0 to 255, alpha 255;
+    /// all 0 where it has none (no heights, or a hole)…
     pub normals: Vec<[u8; 4]>,
+    /// …and its height, as [`pack_height`] packs it; all 0 where it has none.
+    pub heights: Vec<[u8; 4]>,
+}
+
+/// The lowest height [`pack_height`] holds, in metres.
+pub const HEIGHT_FLOOR: f32 = -1000.0;
+
+/// A height `y` (metres) as a texel: millimetres above [`HEIGHT_FLOOR`] in red (the
+/// high byte), green and blue, alpha 255; heights past the 16.7 km the three bytes
+/// hold are clamped. Packed, not filtered: a reader interpolates the unpacked values.
+pub fn pack_height(y: f32) -> [u8; 4] {
+    let mm = ((y - HEIGHT_FLOOR) * 1000.0)
+        .round()
+        .clamp(0.0, 16_777_215.0) as u32;
+    [(mm >> 16) as u8, (mm >> 8) as u8, mm as u8, 255]
 }
 
 /// The most texels on a side of a [`GroundMap`]: a larger area takes larger texels.
@@ -1285,6 +1300,7 @@ impl GroundMap {
             colours: vec![[r, g, b, 255]; width * height],
             weights: vec![[0; DETAIL_SLOTS]; width * height],
             normals: vec![[0; 4]; width * height],
+            heights: vec![[0; 4]; width * height],
         }
     }
 
@@ -1856,6 +1872,9 @@ fn emit(
             if let Some(n) = heights.normal(row, column, step, cell) {
                 let [a, b, c] = n.map(|a| ((a * 0.5 + 0.5) * 255.0).round() as u8);
                 map.normals[i] = [a, b, c, 255];
+            }
+            if let Some(y) = heights.at(row, column) {
+                map.heights[i] = pack_height(y);
             }
         }
     }
@@ -3128,6 +3147,21 @@ mod tests {
         assert_eq!((g.tiles, g.failed.len()), (1, 1));
         assert!(g.colours.iter().all(|&c| c == [131, 129, 131, 255]));
         assert!(g.map.colours.iter().all(|&c| c == [131, 129, 131, 255]));
+    }
+
+    #[test]
+    fn a_height_packs_to_millimetres_above_the_floor() {
+        let unpack = |t: [u8; 4]| {
+            let mm = u32::from(t[0]) << 16 | u32::from(t[1]) << 8 | u32::from(t[2]);
+            mm as f32 / 1000.0 + HEIGHT_FLOOR
+        };
+        for y in [-3.25, 0.0, 62.0, 61.999, 487.125] {
+            let t = pack_height(y);
+            assert_eq!(t[3], 255);
+            assert!((unpack(t) - y).abs() < 0.001, "{y}");
+        }
+        assert_eq!(pack_height(-5000.0), [0, 0, 0, 255]);
+        assert_eq!(pack_height(1e9), [255, 255, 255, 255]);
     }
 
     #[test]

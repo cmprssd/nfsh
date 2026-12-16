@@ -1752,6 +1752,7 @@ fn asphalt_over_ground(shoulder: [u8; 8], mask: [u8; 8], normal: [u8; 4], framed
             colours: vec![[0, 255, 0, 255]],
             weights: vec![[0; 8]],
             normals: vec![normal],
+            heights: vec![[0; 4]],
         },
         ..Default::default()
     };
@@ -1806,6 +1807,100 @@ fn asphalt_gives_way_to_the_ground_where_its_shoulder_and_mask_say() {
     // The mask's green black (dirt): the ground's green too.
     let dirt = asphalt_over_ground(WHITE, BLACK, NONE, false);
     assert!(dirt[1] > 150 && dirt[0] < 60, "dirt {dirt:?}");
+}
+
+/// The centre pixel of a white verge ([`Shading::TerrainBlend`]) facing the camera at
+/// y 0, its vertex colour's red `red`, its normal map flat with a full blue (a reach of
+/// 1 m), over green ground whose map says the ground is at `height` (`None`: no height).
+fn verge_over_ground(red: u8, height: Option<f32>) -> [u8; 4] {
+    const WHITE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    let frame = Frame {
+        normal: [0.0, 0.0, -1.0],
+        tangent: [1.0, 0.0, 0.0],
+        sign: 1.0,
+    };
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let section = Section {
+        lod: 0,
+        geometry: Geometry {
+            colours: Some(vec![[red, 0, 0, 255]; 4]),
+            frames: Some(vec![frame; 4]),
+            ..square.clone()
+        },
+        texture: Some([1; 16]),
+        normal_map: Some([2; 16]),
+        shading: Shading::TerrainBlend,
+        ..Default::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    let ground = frostbite::terrain::Ground {
+        positions: square.positions.iter().map(|p| [p[0], p[1], 6.0]).collect(),
+        colours: vec![[0, 255, 0, 255]; 4],
+        indices: square.indices.clone(),
+        map: frostbite::terrain::GroundMap {
+            min: [-10.0; 2],
+            texel: 20.0,
+            width: 1,
+            height: 1,
+            colours: vec![[0, 255, 0, 255]],
+            weights: vec![[0; 8]],
+            normals: vec![NONE],
+            heights: vec![height.map_or([0; 4], frostbite::terrain::pack_height)],
+        },
+        ..Default::default()
+    };
+    scene::add_ground(&mut scene, &ground, Vec::new());
+    let load = move |guid: &[u8; 16]| {
+        Ok(bc1(
+            0x36,
+            match guid[0] {
+                1 => WHITE,
+                _ => solid(16, 32, 31),
+            },
+        ))
+    };
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        load,
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(renderer.missing, []);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
+        .unwrap();
+    pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn a_verge_gives_way_to_the_ground_near_it_where_its_red_says() {
+    // Red 1, the ground right under the pixel: 0.3 m of the 1 m reach, the ground's
+    // green mostly.
+    let near = verge_over_ground(255, Some(0.0));
+    assert!(near[1] > near[0] + 60, "near the ground {near:?}");
+    // Red 1, the ground 10 m down: the verge's own white.
+    let high = verge_over_ground(255, Some(-10.0));
+    assert!(
+        high[0] > 150 && high[0].abs_diff(high[1]) < 8,
+        "above the reach {high:?}"
+    );
+    // Red 0, or no height in the map: its own white too.
+    for (red, height) in [(0, Some(0.0)), (255, None)] {
+        let own = verge_over_ground(red, height);
+        assert_eq!(own, high, "red {red}, height {height:?}");
+    }
 }
 
 #[test]
