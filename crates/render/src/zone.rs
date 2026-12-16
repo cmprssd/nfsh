@@ -112,7 +112,7 @@ impl Pass {
             | Shading::Parallax(_)
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
-            Shading::Ground => Self::Ground,
+            Shading::Ground | Shading::FarGround => Self::Ground,
             Shading::Cutout | Shading::Vista => Self::Cutout,
             Shading::Decal { .. } | Shading::Blend => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
@@ -206,7 +206,7 @@ impl Look {
         };
         let rgb = |c: [f32; 3], w| [c[0], c[1], c[2], w];
         match *shading {
-            Shading::Colour | Shading::Cutout | Shading::Ground => {}
+            Shading::Colour | Shading::Cutout | Shading::Ground | Shading::FarGround => {}
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],

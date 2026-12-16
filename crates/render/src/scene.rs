@@ -96,6 +96,9 @@ pub enum Shading {
     /// over it as detail, each weighted by the vertex's weight for it (packed in its
     /// texture coordinates' bytes).
     Ground,
+    /// The far ground ([`add_far_ground`]): as [`Shading::Ground`] with no detail layers,
+    /// never solid, and sunk out of sight near the eye by its vertex shader.
+    FarGround,
     /// Blended over what is drawn under it, after everything opaque: the opacity is
     /// the texture's blue and alpha weighted by `select`, times `opacity` and the vertex
     /// colour's red; the colour is the texture's red times `colour`, or else times
@@ -1474,6 +1477,31 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
     if ground.indices.is_empty() {
         return;
     }
+    scene.detail = detail;
+    scene.ground_map = Some(ground.map.clone());
+    push_ground(scene, ground, Shading::Ground, GROUND_BLOCK, 127);
+}
+
+/// The side of the far ground's blocks, its draws, in metres.
+pub const FAR_BLOCK: f32 = 1024.0;
+
+/// What the far ground's normals carry in their fourth byte, for zone.wgsl's
+/// `vs_ground` (the ground's carry 127).
+pub const FAR_MARK: i8 = -127;
+
+/// Adds the far ground ([`frostbite::terrain::far_ground`]), the land past the streamed
+/// ground, as [`Shading::FarGround`] draws of [`FAR_BLOCK`]s, leaving the scene's detail
+/// layers and ground map as they were.
+pub fn add_far_ground(scene: &mut Scene, ground: &Ground) {
+    push_ground(scene, ground, Shading::FarGround, FAR_BLOCK, FAR_MARK);
+}
+
+/// Adds `ground`'s vertices and its triangles as draws of `shading`, a draw each square
+/// of side `block` its triangles' middles lie in; `mark` is its normals' fourth byte.
+fn push_ground(scene: &mut Scene, ground: &Ground, shading: Shading, block: f32, mark: i8) {
+    if ground.indices.is_empty() {
+        return;
+    }
     let vertex_offset = scene.positions.len() as i32;
     let first_index = scene.indices.len() as u32;
     scene.positions.extend_from_slice(&ground.positions);
@@ -1484,7 +1512,6 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
             [0, 4].map(|i| f32::from_bits(u32::from_le_bytes(w[i..i + 4].try_into().expect("4"))))
         }));
     scene.uvs.resize(scene.positions.len(), [0.0; 2]);
-    scene.detail = detail;
     // Ground::colours has one per position; a short list is made up in grey.
     scene
         .colours
@@ -1502,11 +1529,13 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
             .normals
             .iter()
             .take(ground.positions.len())
-            .map(|&n| normal(n)),
+            .map(|&n| {
+                let [x, y, z, _] = normal(n);
+                [x, y, z, mark]
+            }),
     );
     scene.normals.resize(scene.positions.len(), [0; 4]);
     scene.tangents.resize(scene.positions.len(), [0; 4]);
-    scene.ground_map = Some(ground.map.clone());
     let mut blocks: std::collections::BTreeMap<(i64, i64), Vec<u32>> = Default::default();
     for t in ground.indices.as_chunks::<3>().0 {
         let middle = |k: usize| {
@@ -1515,9 +1544,9 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
                 .map(|p| p[k] / 3.0)
                 .sum::<f32>()
         };
-        let block = [0, 2].map(|k| (middle(k) / GROUND_BLOCK).floor() as i64);
+        let at = [0, 2].map(|k| (middle(k) / block).floor() as i64);
         blocks
-            .entry((block[0], block[1]))
+            .entry((at[0], at[1]))
             .or_default()
             .extend_from_slice(t);
     }
@@ -1534,7 +1563,7 @@ pub fn add_ground(scene: &mut Scene, ground: &Ground, detail: Vec<Detail>) {
             texture: None,
             layers: [None; 6],
             normal_map: None,
-            shading: Shading::Ground,
+            shading,
             painted: false,
         });
         scene.instances.push(instance(&Transform::IDENTITY));
@@ -2836,6 +2865,46 @@ mod tests {
     }
 
     #[test]
+    fn the_far_ground_is_marked_and_leaves_the_grounds_detail_and_map() {
+        let mut scene = Scene::default();
+        let near = Ground {
+            positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            ..Ground::default()
+        };
+        add_ground(&mut scene, &near, Vec::new());
+        let map = scene.ground_map.clone();
+        // Two blocks of FAR_BLOCK.
+        let far = Ground {
+            positions: vec![
+                [0.0; 3],
+                [9.0, 0.0, 0.0],
+                [0.0, 0.0, 9.0],
+                [1030.0, 0.0, 0.0],
+                [1040.0, 0.0, 0.0],
+                [1030.0, 0.0, 9.0],
+            ],
+            normals: vec![[0.0, 1.0, 0.0]; 6],
+            indices: vec![0, 1, 2, 3, 4, 5],
+            ..Ground::default()
+        };
+        add_far_ground(&mut scene, &far);
+        assert_eq!(scene.ground_map, map);
+        assert_eq!(scene.positions.len(), 9);
+        assert_eq!(scene.normals[2][3], 127);
+        assert!(scene.normals[3..].iter().all(|n| n[3] == FAR_MARK));
+        let far_draws: Vec<_> = scene.draws[1..]
+            .iter()
+            .map(|d| (d.shading, d.index_count, d.vertex_offset))
+            .collect();
+        assert_eq!(
+            far_draws,
+            [(Shading::FarGround, 3, 3), (Shading::FarGround, 3, 3)]
+        );
+    }
+
+    #[test]
     fn asphalt_is_its_foreground_layer_tinted() {
         let road = material(
             &[
@@ -3121,6 +3190,7 @@ mod tests {
             count[match d.shading {
                 Shading::Colour
                 | Shading::Ground
+                | Shading::FarGround
                 | Shading::Parallax(_)
                 | Shading::CopLight(_)
                 | Shading::Swatch

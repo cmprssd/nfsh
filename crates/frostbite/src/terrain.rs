@@ -1890,6 +1890,183 @@ fn emit(
     }
 }
 
+/// The side, in metres, of the tiles the far ground is drawn from: the land past the
+/// streamed ground ([`far_ground`]); a leaf larger than this (the open sea) is drawn
+/// whole.
+pub const FAR_TILE: f32 = 2048.0;
+/// About how far apart the far ground's vertices are, in metres.
+pub const FAR_SPACING: f32 = 64.0;
+/// How far under the lowest height around it each far vertex is put, in metres, for
+/// the finer tiles' heights between the far tile's samples.
+pub const FAR_DROP: f32 = 2.0;
+
+/// The tiles [`far_ground`] draws, in the tree's order: each with the tile its heights
+/// come from and the tile its colour does (itself or its nearest ancestor with one),
+/// those `skip` skips (given a tile's corner and side) left out with what lies under
+/// them.
+fn far_tiles(tree: &Tree, skip: &dyn Fn([f32; 2], f32) -> bool) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(0usize, None, None)];
+    while let Some((index, heights, colour)) = stack.pop() {
+        let Some(tile) = tree.tiles.get(index).filter(|t| !skip(t.min, t.size)) else {
+            continue;
+        };
+        let heights = if tile.has_heights() {
+            Some(index)
+        } else {
+            heights
+        };
+        let colour = if tile.has_colour() {
+            Some(index)
+        } else {
+            colour
+        };
+        match tile.children.filter(|_| tile.size > FAR_TILE) {
+            Some(children) => stack.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|&c| (c as usize, heights, colour)),
+            ),
+            None => {
+                if let (Some(h), Some(c)) = (heights, colour) {
+                    out.push((index, h, c));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The chunks [`far_ground`] reads, in the order it reads them.
+pub fn far_chunks(tree: &Tree, skip: &dyn Fn([f32; 2], f32) -> bool) -> Vec<[u8; 16]> {
+    let mut seen = std::collections::HashSet::new();
+    far_tiles(tree, skip)
+        .into_iter()
+        .flat_map(|(_, h, c)| [h, c])
+        .filter(|&t| seen.insert(t))
+        .filter_map(|t| tree.tiles[t].chunk.map(|(id, _)| id))
+        .collect()
+}
+
+/// The far ground: the land at [`FAR_TILE`]s (or larger leaves), a vertex about every
+/// [`FAR_SPACING`] metres, coloured by the tile's colour, with no detail layers and no
+/// map. Each vertex lies [`FAR_DROP`] under the least of its heights' samples as far
+/// either side as the next vertex, so the far ground lies under the ground drawn from
+/// those samples wherever both are: it shows only where nothing else is drawn. A
+/// vertex at a hole is left out. Tiles `skip` skips (given a tile's corner and side)
+/// are left out with what lies under them; the chunks are read with `load`, in
+/// [`far_chunks`]' order.
+pub fn far_ground(
+    tree: &Tree,
+    skip: &dyn Fn([f32; 2], f32) -> bool,
+    mut load: impl FnMut(&[u8; 16]) -> Result<Vec<u8>>,
+) -> Ground {
+    let tiles = far_tiles(tree, skip);
+    let mut heights: HashMap<usize, std::result::Result<Heightfield, String>> = HashMap::new();
+    let mut colours: HashMap<usize, std::result::Result<Colour, String>> = HashMap::new();
+    let mut ground = Ground::default();
+    for (index, h, c) in tiles {
+        for t in [h, c] {
+            if colours.contains_key(&t) {
+                continue;
+            }
+            let chunk = (tree.tiles[t].chunk)
+                .ok_or_else(|| Error("no chunk".into()))
+                .and_then(|(id, _)| load(&id));
+            let chunk = chunk.map_err(|e| e.0);
+            let tile = &tree.tiles[t];
+            if tile.has_heights() {
+                let parsed = chunk.as_ref().map_err(Clone::clone);
+                heights.insert(
+                    t,
+                    parsed.and_then(|c| Heightfield::parse(c).map_err(|e| e.0)),
+                );
+            }
+            let parsed = chunk.as_ref().map_err(Clone::clone);
+            colours.insert(t, parsed.and_then(|c| Colour::parse(c).map_err(|e| e.0)));
+        }
+        let failed = |e: &String| (index, e.clone());
+        let (field, colour) = match (&heights[&h], &colours[&c]) {
+            (Ok(f), Ok(c)) => (f, c),
+            (Err(e), _) | (_, Err(e)) => {
+                ground.failed.push(failed(e));
+                continue;
+            }
+        };
+        let (tile, source) = (&tree.tiles[index], &tree.tiles[h]);
+        let painted = &tree.tiles[c];
+        far_tile(
+            tile,
+            (source.min, source.size, field),
+            |at| colour.sample(painted.min, painted.size, at),
+            &mut ground,
+        );
+        ground.tiles += 1;
+    }
+    ground
+}
+
+/// Adds the far ground of `tile` to `ground`, its heights from `field` (a tile at
+/// `min` of side `size`), its colour from `colour` at each vertex (x and z).
+fn far_tile(
+    tile: &Tile,
+    (min, size, field): ([f32; 2], f32, &Heightfield),
+    colour: impl Fn([f32; 2]) -> [u8; 3],
+    ground: &mut Ground,
+) {
+    let cell = size / CELLS as f32;
+    let cells = (tile.size / FAR_SPACING).round().max(1.0) as usize;
+    let spacing = tile.size / cells as f32;
+    // The samples either side the vertex's triangles reach over.
+    let reach = (spacing / cell).ceil() as usize;
+    let side = cells + 1;
+    // The nearest sample to `v` along axis `k`.
+    let sample =
+        |v: f32, k: usize| (BORDER as f32 + ((v - min[k]) / cell).round()).max(0.0) as usize;
+    let mut index_of: Vec<Option<u32>> = vec![None; side * side];
+    for i in 0..side {
+        for j in 0..side {
+            let [x, z] = [j, i].map(|k| k as f32 * spacing);
+            let [x, z] = [x + tile.min[0], z + tile.min[1]];
+            let (row, column) = (sample(z, 1), sample(x, 0));
+            if field.at(row, column).is_none() {
+                continue;
+            }
+            let rows = row.saturating_sub(reach)..=row + reach;
+            let least = rows
+                .flat_map(|r| {
+                    (column.saturating_sub(reach)..=column + reach)
+                        .filter_map(move |c| field.at(r, c))
+                })
+                .fold(f32::INFINITY, f32::min);
+            let normal = field
+                .normal(row, column, reach.max(1), cell)
+                .unwrap_or([0.0, 1.0, 0.0]);
+            index_of[i * side + j] = Some(ground.positions.len() as u32);
+            ground.positions.push([x, least - FAR_DROP, z]);
+            ground.normals.push(normal);
+            let [r, g, b] = colour([x, z]);
+            ground.colours.push([r, g, b, 255]);
+            ground.weights.push([0; DETAIL_SLOTS]);
+        }
+    }
+    for i in 0..cells {
+        for j in 0..cells {
+            let at = |(i, j): (usize, usize)| index_of[i * side + j];
+            let (Some(a), Some(b), Some(c), Some(d)) = (
+                at((i, j)),
+                at((i, j + 1)),
+                at((i + 1, j + 1)),
+                at((i + 1, j)),
+            ) else {
+                continue;
+            };
+            ground.indices.extend_from_slice(&[a, c, b, a, d, c]);
+        }
+    }
+}
+
 /// Reads tile chunks from a store.
 pub struct Chunks<'s> {
     entries: crate::store::Entries<'s>,
@@ -2497,6 +2674,45 @@ mod tests {
     }
 
     #[test]
+    fn far_vertices_lie_under_every_sample_their_triangles_reach() {
+        // A 2,048 m tile, a sample every 16 m: rows rising, a spike, a hole.
+        let mut samples: Vec<u16> = (0..SAMPLES * SAMPLES)
+            .map(|i| (1000 + 3 * (i / SAMPLES) + (i % SAMPLES) % 5) as u16)
+            .collect();
+        let at = |r: usize, c: usize| r * SAMPLES + c;
+        samples[at(BORDER + 60, BORDER + 60)] = 30_000;
+        // Under the vertex 64 m in x and z from the corner (samples 4 on).
+        samples[at(BORDER + 4, BORDER + 4)] = 0;
+        let field = Heightfield { samples };
+        let tile = Tile {
+            min: [0.0; 2],
+            size: FAR_TILE,
+            chunk: None,
+            finer: None,
+            children: None,
+        };
+        let mut g = Ground::default();
+        far_tile(&tile, ([0.0; 2], FAR_TILE, &field), |_| [9, 8, 7], &mut g);
+        let side = 33;
+        assert_eq!(g.positions.len(), side * side - 1);
+        // The four cells round the hole's vertex are left out.
+        assert_eq!(g.indices.len(), (32 * 32 - 4) * 6);
+        assert!(g.colours.iter().all(|c| *c == [9, 8, 7, 255]));
+        assert!(g.weights.iter().all(|w| *w == [0; DETAIL_SLOTS]));
+        for p in &g.positions {
+            let [r, c] = [p[2], p[0]].map(|v| BORDER + (v / 16.0) as usize);
+            let reach = |i: usize| i.saturating_sub(4)..=i + 4;
+            let field = &field;
+            let least = reach(r)
+                .flat_map(|r| reach(c).filter_map(move |c| field.at(r, c)))
+                .fold(f32::INFINITY, f32::min);
+            assert_eq!(p[1], least - FAR_DROP, "at {p:?}");
+        }
+        // The spike lifts no vertex.
+        assert!(g.positions.iter().all(|p| p[1] < 100.0));
+    }
+
+    #[test]
     fn a_colour_is_the_chunks_last_bc1_blocks() {
         // Red and blue: the first, the second, and the two thirds between.
         let (red, blue) = (0xF800, 0x001F);
@@ -2969,6 +3185,72 @@ mod tests {
         }
         eprintln!("{mixed} leaves of 512 m or more beside smaller ones, no crack around any");
         assert!(mixed > 0);
+    }
+
+    /// Draws the far ground from the store `NFSH_STORE` points at, and the ground as
+    /// `nfsh view` does (a vertex every 2 m) over every 40th leaf, and checks the far
+    /// ground lies under it wherever both are: it shows only where nothing else is.
+    #[test]
+    fn the_far_ground_lies_under_the_ground() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(Path::new(&dir)).unwrap();
+        let tree = Tree::read(&store).unwrap();
+        let mut chunks = Chunks::new(&store).unwrap();
+        let far = far_ground(&tree, &|_, _| false, |id| chunks.read(id));
+        assert!(far.failed.is_empty(), "{:?}", far.failed);
+        assert_eq!(far.tiles, 64);
+        // Its vertices by grid point; those on a shared edge agree.
+        let mut grid: HashMap<(i32, i32), f32> = HashMap::new();
+        let key = |x: f32, z: f32| {
+            (
+                (x / FAR_SPACING).round() as i32,
+                (z / FAR_SPACING).round() as i32,
+            )
+        };
+        for p in &far.positions {
+            let y = *grid.entry(key(p[0], p[2])).or_insert(p[1]);
+            assert_eq!(y, p[1], "a crack at {p:?}");
+        }
+        // The far ground's height at (x, z), as its triangles (a, c, b), (a, d, c) lie.
+        let far_at = |x: f32, z: f32| -> Option<f32> {
+            let (j, i) = (
+                (x / FAR_SPACING).floor() as i32,
+                (z / FAR_SPACING).floor() as i32,
+            );
+            let (u, v) = (x / FAR_SPACING - j as f32, z / FAR_SPACING - i as f32);
+            let h = |di: i32, dj: i32| grid.get(&(j + dj, i + di)).copied();
+            let (a, b, c, d) = (h(0, 0)?, h(0, 1)?, h(1, 1)?, h(1, 0)?);
+            Some(if u >= v {
+                a + u * (b - a) + v * (c - b)
+            } else {
+                a + v * (d - a) + u * (c - d)
+            })
+        };
+        let (mut checked, mut above, mut most) = (0, 0, 0.0f32);
+        let leaves = tree
+            .tiles
+            .iter()
+            .filter(|t| t.children.is_none() && t.has_heights());
+        for leaf in leaves.step_by(40) {
+            let hi = leaf.min.map(|v| v + leaf.size);
+            let g = ground(&tree, leaf.min, hi, 2.0, &[], |id| chunks.read(id));
+            for p in &g.positions {
+                let Some(y) = far_at(p[0], p[2]) else {
+                    continue;
+                };
+                checked += 1;
+                if y > p[1] {
+                    above += 1;
+                    most = most.max(y - p[1]);
+                }
+            }
+        }
+        eprintln!("{checked} ground vertices, the far ground above {above}, by up to {most} m");
+        assert!(checked > 100_000);
+        assert_eq!(above, 0, "by up to {most} m");
     }
 
     /// Reads Palm City's streaming tree and every heightfield in the store

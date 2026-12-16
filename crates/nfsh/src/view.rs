@@ -27,7 +27,7 @@ use frostbite::mesh::Meshes;
 use frostbite::race::Race;
 use frostbite::staging::{Bytes, Ring};
 use frostbite::store::Store;
-use frostbite::terrain::{Chunks, Ground, GroundWalk, Tree};
+use frostbite::terrain::{self, Chunks, Ground, GroundWalk, Tree};
 use frostbite::texture::{Asset, Textures, decode_workers};
 use nfsh_render::frame::Inputs;
 use nfsh_render::particles::{Particle, Particles};
@@ -2039,6 +2039,10 @@ fn load(
         meshes.prefetch(&partitions);
         parts.done("meshes read");
         let bounds = xz_bounds(&zone);
+        // In a drive the zones round the start go as the car leaves them: all of the
+        // far ground; in a view, what lies past the near ground.
+        let near = bounds.filter(|_| streamer.is_none());
+        let far = s.spawn(move || timed(|| far_ground(store, near)));
         let ground = s.spawn(move || {
             let walked = bounds.map(|(lo, hi)| walk_ground(store, lo, hi, layers));
             let (detail, ground, times) = match walked {
@@ -2085,6 +2089,24 @@ fn load(
             let home: Vec<u32> = zones.iter().map(|z| number(z)).collect();
             scene.light_zones = crate::streaming::light_owners(&zone, &lit, &home, &s.outlines);
         }
+        // After the zones' owners: no zone owns it, so a drive never drops it.
+        match joined(far) {
+            Ok((Ok(g), took)) => {
+                eprintln!(
+                    "  far ground: {} tiles, {} triangles, in {:.1} s",
+                    g.tiles,
+                    g.indices.len() / 3,
+                    took.as_secs_f64()
+                );
+                for (tile, why) in &g.failed {
+                    eprintln!("  far ground tile {tile}: {why}");
+                }
+                scene::add_far_ground(&mut scene, &g);
+            }
+            Ok((Err(e), _)) => eprintln!("  far ground not drawn: {e}"),
+            Err(e) => eprintln!("  far ground not drawn: {e}"),
+        }
+        parts.done("far ground");
         eprintln!(
             "{name}: {} placements ({roads} of them drivable surfaces) of {} meshes; {} vertices, {} triangles, {} draws; read in {:.1} s; {}",
             zone.placements.len(),
@@ -2242,6 +2264,20 @@ fn detail_of(layers: LayersThread<'_>) -> (BTreeMap<u16, scene::Detail>, Duratio
             (BTreeMap::new(), took)
         }
     }
+}
+
+/// The land past the near ground ([`terrain::far_ground`]): all of it, or with the
+/// tiles inside `near` (the zone's extent, with [`GROUND_MARGIN`] around it as
+/// [`walk_ground`] takes it) left out.
+fn far_ground(store: &Store, near: Option<([f32; 2], [f32; 2])>) -> frostbite::Result<Ground> {
+    let tree = Tree::read(store)?;
+    let near = near.map(|(lo, hi)| (lo.map(|v| v - GROUND_MARGIN), hi.map(|v| v + GROUND_MARGIN)));
+    let skip = |min: [f32; 2], size: f32| {
+        near.is_some_and(|(lo, hi)| (0..2).all(|k| min[k] >= lo[k] && min[k] + size <= hi[k]))
+    };
+    let mut chunks = Chunks::new(store)?;
+    chunks.prefetch(&terrain::far_chunks(&tree, &skip));
+    Ok(terrain::far_ground(&tree, &skip, |id| chunks.read(id)))
 }
 
 /// The ground under `lo`..`hi` and [`GROUND_MARGIN`] around it, with the detail layers

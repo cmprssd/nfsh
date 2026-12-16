@@ -120,7 +120,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `texture.rs`: texture res header, block-compressed mips and layers, material references,
   shader presets.
 - `terrain.rs`: terrain quadtree tiles, layer records and their cells, outlines, surface map and its physics materials, heightfields and their edges, height bounds, coarse heights, colour, finer chunks,
-  ground mesh and its seams closed (`close_seams`), the level's ground height grid.
+  ground mesh and its seams closed (`close_seams`), the far ground past it (`far_ground`, `FAR_TILE`), the level's ground height grid.
 - `layers.rs`: terrain layer tree, per-layer textures, shader bindings, what each channel goes into.
 - `scatter.rs`: terrain scattering (VisualResource), each layer's meshes and their settings.
 - `decals.rs`: terrain decals (`DecalsResource`), meshes laid on the ground, their shaders'
@@ -227,7 +227,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/frame.rs`: `FrameLoop`, frames in flight, GPU timing, presenting; `Layers`, the scene's light and depth, and the two renderings (scene, then the pass after, sky and text).
 - `src/camera.rs`: Frostbite world space to Vulkan clip, reversed infinite depth.
 - `src/cull.rs`: placement boxes, view culling (`Frustum`, the sun's slices `Frustum::ortho`), LOD and screen-area selection.
-- `src/scene.rs`: CPU-side zone packing; vertex, index and instance buffers, draws per section; a pieces mesh split by part, its instances placed nowhere (`build`, `HIDDEN`, `Scene::debris`);
+- `src/scene.rs`: CPU-side zone packing; the ground's and far ground's draws (`add_ground`, `add_far_ground`); vertex, index and instance buffers, draws per section; a pieces mesh split by part, its instances placed nowhere (`build`, `HIDDEN`, `Scene::debris`);
   `place` adds one more model (the car), `place_again` draws one placed once more from the same vertices; `zones`, `part`, `lights_by_zone`, `only_used`: a scene split by zone (`Scene::zones`, set by `streaming.rs`'s `owners`); `look` and `car_look`, how a material is drawn (a cop's bulbs `CopLight`, their glow by vertex colour; its bar's glass not drawn, `car_light_bar_glass`; windows `Glass`; the helicopter's rotor blurs `Blend`, its slow-motion blades not drawn, `rotor_slow_motion_blur`; tyres `Tyre`, by their metal map and normal map (`section_maps`); paint `Livery`, its type's row and its flakes, `CAR_PAINT_FLAKES`; zone.wgsl `car_paint`, `flakes`).
 - `src/zone.rs`: draws a `Scene`, a `Part` a zone with its own buffers (`part`, `part_bytes`), what is in none (the cars) first in `parts` and drawn last; opaque, ground, cutout, decals, then windows (`fs_glass`); moves an instance (`move_instance`, or a part's, `move_in`); what breaks put away or tipped (`fell`) and its pieces drawn (`Shard`, `shards_held`, `place_shard`); the sun's shadow map before the scene (`shadows`, `record_shadows`, `shadow_pipeline`; `Light::shadows`, bound in the lamps' set with `TimesOfDay`); the pass after it (`post`);
   zones that come and go: made on a thread (`ZoneMaker::make`), taken in a piece a frame (`advance`, `upload_moves`), dropped (`drop_zone`, `Trash`).

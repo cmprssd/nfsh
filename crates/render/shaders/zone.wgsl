@@ -1161,14 +1161,30 @@ fn vs_ground(
     @location(10) normal: vec4<f32>,
 ) -> GroundOut {
     var out: GroundOut;
-    out.clip = push.view_proj * vec4(p, 1.0);
-    out.world = p;
+    var at = p;
+    var n = normal;
+    // The far ground (its normals' w -1, scene.rs's FAR_MARK) is sunk out of sight
+    // near the eye, where the streamed ground is: past a tunnel's mouth, its coarser
+    // heights would close it.
+    if normal.w < -0.5 {
+        n.w = 1.0;
+        if distance(p.xz, push.eye.xz) < FAR_NEAR {
+            at.y -= FAR_SINK;
+        }
+    }
+    out.clip = push.view_proj * vec4(at, 1.0);
+    out.world = at;
     out.colour = vertex_colour;
     out.weights_low = weights_low;
     out.weights_high = weights_high;
-    out.normal = normal;
+    out.normal = n;
     return out;
 }
+
+// How near the eye, in metres across, the far ground is sunk, and by how much: the
+// ground streams in 500 m round the car (streaming.rs's AHEAD).
+const FAR_NEAR: f32 = 400.0;
+const FAR_SINK: f32 = 1000.0;
 
 @fragment
 fn fs_ground(in: GroundOut) -> @location(0) vec4<f32> {

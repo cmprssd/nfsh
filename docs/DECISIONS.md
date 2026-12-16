@@ -6646,3 +6646,40 @@ heights and colour of their own (docs/FORMATS.md, "Terrain").
   lavapipe (tests/draw.rs, `the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water`:
   a pixel under the scene, where it drew nothing, is the sea over water and left alone over
   land). Frame cost not measured apart: the speedway path's sky is above the horizon.
+
+## 2026-12-16: The land past the streamed world (decided by Claude, pending review)
+
+Gap 5 of "The look's gaps, ranked", its second half. Since "The sea past the streamed
+world", the sea went on past the last streamed zone but the land beyond still showed the
+sky, in its shape. Heat isn't run, and what Heat itself draws there (a far level of detail,
+an impostor, nothing under its fog) is not known; what the data has is the terrain's
+streaming tree, whose tiles cover the whole 16 km square down to 2,048 m ones with heights
+and colour of their own (docs/FORMATS.md, "Terrain").
+
+- **The far ground** (`terrain::far_ground`) is the land at 2,048 m tiles (`FAR_TILE`; a
+  larger leaf of open sea whole), a vertex every 64 m (33 × 33 a tile, 131,072 triangles
+  over the world), coloured by the tile's own colour (32 m a texel), with no detail layers,
+  drawn as the ground is (`Shading::FarGround`, the ground's pipeline) and fogged and
+  covered by the sea as the scene is. It casts no shadow and is not solid: the car never
+  meets it.
+- **Always under the streamed ground.** Each vertex lies 2 m (`FAR_DROP`) under the least
+  of the tile's samples (16 m apart) as far either side as the next vertex, so the far
+  ground is under the ground drawn from them wherever both are, from any angle, and is
+  seen only where nothing else is drawn. A store test checks it against the ground as
+  `nfsh view` draws it (every leaf's finest heights, a vertex every 2 m) over every 40th
+  leaf: of 921,821 vertices, none is under it. The cost is the skyline: a far peak stands
+  lower by about the slope over 64 m, a few pixels at the kilometres it is seen from.
+- **Left out where the streamed ground is.** In a view (`--shot`, a path) the tiles wholly
+  under the near ground's rectangle are not read; in a drive the zones round the start are
+  dropped as the car leaves, so all of it is loaded, once, and kept (no zone owns it). Its
+  vertex shader sinks it 1 km within 400 m of the eye (across), where the ground streams
+  in (500 m round the car): there its coarser heights could close a tunnel's mouth the
+  finer tiles cut.
+- **Checked** headless, against main's v0.198.0 build, over the gallery: the two overviews
+  change on 10.0 % (garage) and 10.7 % (speedway) of their pixels, land where the sky
+  showed; palms on 1.8 %, the hills behind downtown over its skyline, where the sky was;
+  field on 0.03 %, a far shore under the bridge on the horizon; grandstand on 6 pixels; the
+  other six views, and a drive shot, are identical.
+- **Load:** the far ground is read on its own thread beside the ground, its tiles' chunks in 0.1 s;
+  the gallery's loads read in the same time within 0.3 s. Its frame cost is not measured
+  yet (a timing job on the speedway path is queued with this PR).
