@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.199.0] - 2026-12-16
+
+### Added
+
+- **The land past the streamed world:** from the air, the land beyond the last streamed
+  zone is now drawn, coarse and in its own colours, where the sky showed in its shape
+  before: the hills behind downtown, the far shores. It is drawn from the terrain's
+  2,048 m tiles, a vertex every 64 m, always under the streamed ground, so nothing near
+  changes (docs/DECISIONS.md, "The land past the streamed world").
+
 ## [0.198.0] - 2026-12-15
 
 ### Changed
