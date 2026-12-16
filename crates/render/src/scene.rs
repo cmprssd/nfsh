@@ -1651,7 +1651,8 @@ pub fn rotor_slow_motion_blur(section: &str) -> bool {
 
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
 /// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`])
-/// and cat's eyes ([`frostbite::texture::cat_eyes`]).
+/// and cat's eyes ([`frostbite::texture::cat_eyes`]), and its depth-only copy
+/// ([`frostbite::mesh::Section::depth_only`]) where it has sections to draw besides.
 fn lod_sections(
     store: &Store,
     materials: &[Material],
@@ -1660,8 +1661,13 @@ fn lod_sections(
     data: &[u8],
     noise: Option<[u8; 16]>,
 ) -> frostbite::Result<Vec<Section>> {
+    // The depth-only copy repeats the named sections: drawn, it was grey under
+    // their textures and cast every shadow twice. Kept only where it is all the
+    // LOD has, so no mesh goes missing.
+    let shaded = lod.sections.iter().any(|s| !s.depth_only());
     lod.sections
         .iter()
+        .filter(|s| !(shaded && s.depth_only()))
         .filter_map(|s| {
             let material = materials.get(s.material as usize);
             let shader = material
@@ -3039,7 +3045,8 @@ mod tests {
         // 2026-11-16: less the trees' 20 shadow casters (75 over every LOD, 55,508
         // triangles), which shared the foliage's textures; 40 more with the lamps.
         let first: Vec<_> = scene.draws.iter().filter(|d| d.lod == 0).collect();
-        assert_eq!(first.len(), 1297); // 800 before the pieces, 2026-12-13
+        // 2026-12-15: less the meshes' depth-only copies (1297 with them).
+        assert_eq!(first.len(), 900); // 800 before the pieces, 2026-12-13
         // 238 textures at the first LODs; the far roads' baked colours add 37, and
         // the far trees' and bushes' colours and normal maps (2026-11-19) 46, and the
         // wood walls' colours, which their shader presets name (2026-11-19), 3; the
@@ -3047,13 +3054,14 @@ mod tests {
         // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
         assert_eq!(scene.textures.len(), 340);
         assert_eq!(scene.instances.len(), 3190);
-        assert_eq!(scene.triangles(), 5_088_256);
+        assert_eq!(scene.triangles(), 3_290_119); // 5,088,256 with the depth-only copies
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
         // vertices again as the first LODs' 1,356,354; 2026-12-05, with the lamps.
         let lods = scene.lods.iter().map(|l| usize::from(l.count));
         // 2026-12-13, with the pieces: (2151, 6490) and 2,097,777 before.
-        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (2648, 7366));
-        assert_eq!(scene.positions.len(), 2_214_003);
+        // 2026-12-15, less the depth-only copies: 2648 draws and 2,214,003 before.
+        assert_eq!((scene.draws.len(), lods.sum::<usize>()), (1792, 7366));
+        assert_eq!(scene.positions.len(), 1_672_956);
     }
 
     /// The speedway's wood walls, from the store `NFSH_STORE` points at: their
@@ -3155,8 +3163,9 @@ mod tests {
         // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
         // and 23 meshes of cat's eyes alone are left out since 2026-12-05. What only
         // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
-        // The pieces of what breaks (2026-12-13) add 534 opaque.
-        assert_eq!(count, [1598, 0, 0, 88, 130]);
+        // The pieces of what breaks (2026-12-13) add 534 opaque. The meshes'
+        // depth-only copies, left out since 2026-12-15, were 544 of the opaque.
+        assert_eq!(count, [1054, 0, 0, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.

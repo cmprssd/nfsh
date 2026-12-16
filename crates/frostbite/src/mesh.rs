@@ -126,6 +126,19 @@ impl Section {
     pub fn element(&self, usage: u8) -> Option<Element> {
         self.elements.iter().copied().find(|e| e.usage == usage)
     }
+
+    /// Whether the section is a depth-only copy of its LOD: unnamed, with positions
+    /// (and on a composite mesh its parts) and nothing else to shade with. Where a
+    /// mesh has one it is the LOD's named sections again, triangle for triangle,
+    /// on fewer vertices (welded where only the texture coordinates differed): a
+    /// floodlight's 8468 triangles are its post, base and lamp's 7696 + 72 + 700.
+    pub fn depth_only(&self) -> bool {
+        self.name.is_empty()
+            && self
+                .elements
+                .iter()
+                .all(|e| matches!(e.usage, POSITION | PART_INDEX))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1113,6 +1126,27 @@ mod tests {
         // Another format is not read as a colour.
         s.elements.last_mut().unwrap().format = HALF2;
         assert_eq!(lod.section(&s, &chunk).unwrap().colours, None);
+    }
+
+    #[test]
+    fn an_unnamed_position_only_section_is_depth_only() {
+        let (res, _) = sample();
+        let set = MeshSet::parse(&res).unwrap();
+        let mut s = set.lods[0].sections[0].clone();
+        assert!(!s.depth_only(), "named, with texture coordinates");
+        s.name.clear();
+        assert!(!s.depth_only(), "unnamed, with texture coordinates");
+        s.elements.retain(|e| e.usage == POSITION);
+        assert!(s.depth_only());
+        s.elements.push(Element {
+            usage: PART_INDEX,
+            format: UNORM4,
+            offset: 0,
+            stream: 0,
+        });
+        assert!(s.depth_only(), "a composite mesh's, with its parts");
+        s.name = "box_mat".into();
+        assert!(!s.depth_only(), "named");
     }
 
     fn assert_near(a: [f32; 3], b: [f32; 3]) {

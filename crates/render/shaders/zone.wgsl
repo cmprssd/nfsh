@@ -152,6 +152,9 @@ struct Shadows {
     cascades: array<mat4x4<f32>, 3>,
     texel: vec4<f32>,
     depth: vec4<f32>,
+    // Where each slice ends ahead of the eye (shadow.rs's ENDS), and the eye's forward.
+    ends: vec4<f32>,
+    forward: vec4<f32>,
 }
 @group(2) @binding(6) var<storage, read> shadows: Shadows;
 @group(2) @binding(7) var shadow_map: texture_depth_2d;
@@ -354,7 +357,14 @@ fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     // Three texels in from the tile's edge, in clip units (2 across the tile).
     let inside = 1.0 - 6.0 / SHADOW_TILE;
-    for (var i = 0u; i < CASCADES; i++) {
+    // The slice the point's depth ahead of the eye falls in: only that slice's casters
+    // are sure to be drawn for it (shadow.rs, `Cascade::reaches`).
+    let ahead = dot(world - push.eye.xyz, shadows.forward.xyz);
+    var first = 0u;
+    while first + 1u < CASCADES && ahead >= shadows.ends[first] {
+        first++;
+    }
+    for (var i = first; i < CASCADES; i++) {
         let p = shadows.cascades[i] * vec4(world + n * (1.5 * shadows.texel[i]), 1.0);
         if any(abs(p.xy) > vec2(inside)) || p.z > 1.0 {
             continue;

@@ -6523,13 +6523,33 @@ sun's direction and brightness by the clock (lighting.rs).
   gallery. The sawhorse, barrels, poles, fences, tyres, buildings and bushes cast shadows, and
   the stands' roofs shade their seats, with no acne or banding. Tested on lavapipe as well
   (tests/draw.rs, `what_stands_between_the_sun_and_a_surface_shadows_it`).
-- **Cost:** 14.4 ms a frame at the median on the speedway path (20.98 to 35.40 ms, +69 %),
-  18.6 ms at the 1% low (25.29 to 43.94): 48 to 28 FPS on the HD 630 (docs/BASELINE.md, "Sun
-  shadows on the speedway path"). Far over the ~3 ms it was meant to cost: the three slices
-  redraw most of the view's casters three times, and recording walks every instance's box
-  once more for each. Cutting it is queued as its own task (decided by Claude, pending
-  review: kept merged, since the look's gap it closes was ranked second, and made cheaper next
-  rather than reverted).
+- **Cost:** at first 14.4 ms a frame at the median on the speedway path (20.98 to 35.40 ms,
+  +69 %), far over the ~3 ms it was meant to cost: the three slices redrew most of the view's
+  casters three times. Kept merged (decided by Claude, pending review: the look's gap it closes
+  was ranked second) and made cheaper in 0.198.0, 37.30 to 23.01 ms at the median and 45.55 to
+  28.60 at the 1% low (docs/BASELINE.md, "Sun shadows made cheaper"):
+  - **Each slice culls its casters to its own view outline** (the view's frustum cut to the
+    slice's depths, as the sun sees it, and up to 300 m towards it) instead of its whole box:
+    4.8 ms. Edges now come from the slice for their depth; checked headless against v0.195.0's gallery, 0.2, 0.06 and 0.01 %
+    of the pixels differ in grandstand, track-low and palms.
+  - **The middle and far slices are drawn in turn,** each every other frame, their tiles kept
+    while the view still fits what they were drawn for (`shadow::schedule`, `Cascade::holds`,
+    the outline padded by a tenth of the radius, `REUSE_PAD`); a jump, a fast turn or a moved
+    sun redraws them at once: 4.1 ms.
+  - **The depth-only copies are left out** (below): 8.2 ms, part of it the scene's own.
+- **Meshes' depth-only copies are left out** (`Section::depth_only`; scene.rs `lod_sections`).
+  Many meshes carry an unnamed section with positions only (and a composite mesh's parts)
+  beside their named ones. In zone 495 it is the LOD's named sections again, triangle for
+  triangle: a floodlight's 8468 are its post, base and lamp's 7696 + 72 + 700, a tyre stack's
+  4384 its rims'. It was drawn grey under the textured sections, winning the depth test in
+  places (the floodlight posts drawn white, the stands' wooden board plain grey), and it cast
+  in every shadow slice, so these meshes cast twice. It is the depth pass's copy in the game,
+  by its shape; nfsh's shadow pass draws the named sections instead, as cut-outs need their
+  own sections' alpha. A LOD with nothing else keeps it, so no mesh goes missing. The
+  unnamed sections with more than positions are `shadowmeshalpha`'s, already left out.
+  Checked headless against the branch before it (146a4de): 0.2 to 1.0 % of the gallery's
+  pixels differ by more than 8 levels, all where the grey copy had shown (track-low 0.21,
+  grandstand 0.37, palms 0.94, garage-overview 0.99).
 
 ## 2026-12-15: The night's sky light no longer glows orange (decided by Claude, pending review)
 

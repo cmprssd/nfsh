@@ -1060,6 +1060,43 @@ median of each run's three:
   than usual on this path; the difference between builds is five times that.
 - **The load doesn't change** (3.8 s): the map is made, not read.
 
+## Sun shadows made cheaper (0.198.0, 2026-12-15)
+
+Three changes to the shadow pass and the meshes, each timed against the one before: the speedway
+path headless at midday, `RINGS=0`, alternating, two runs of three each after one to warm the
+file cache (autopilot jobs 2026-12-15-008, -009 and -011, `--timing`, the PC idle). Frame times
+in ms, each run's median of three:
+
+| Job | Build | mean | median | p99 | 1% low | max | load |
+|---|---|---|---|---|---|---|---|
+| 008 | v0.196.0, run 1 | 37.13 | 37.34 | 45.09 | 45.53 | 46.80 | 3.81 s |
+| 008 | v0.196.0, run 2 | 37.02 | 37.25 | 45.01 | 45.56 | 47.01 | 3.76 s |
+| 008 | casters culled to each slice's outline, run 1 | 32.43 | 32.48 | 40.09 | 40.85 | 43.40 | 3.76 s |
+| 008 | casters culled to each slice's outline, run 2 | 32.48 | 32.54 | 40.16 | 40.64 | 42.39 | 3.79 s |
+| 009 | casters culled, run 1 | 32.52 | 32.59 | 40.32 | 40.85 | 42.43 | 3.78 s |
+| 009 | casters culled, run 2 | 32.40 | 32.49 | 40.09 | 40.79 | 44.18 | 3.76 s |
+| 009 | far slices drawn in turn, run 1 | 28.36 | 28.49 | 35.14 | 35.82 | 37.53 | 3.77 s |
+| 009 | far slices drawn in turn, run 2 | 28.34 | 28.48 | 35.14 | 35.97 | 37.39 | 3.76 s |
+| 011 | far slices drawn in turn, run 1 | 31.13 | 31.29 | 38.06 | 38.59 | 39.87 | 3.76 s |
+| 011 | far slices drawn in turn, run 2 | 31.06 | 31.20 | 38.06 | 38.63 | 40.14 | 3.79 s |
+| 011 | depth-only copies left out, run 1 | 22.65 | 23.01 | 28.10 | 28.69 | 31.11 | 3.68 s |
+| 011 | depth-only copies left out, run 2 | 22.64 | 23.00 | 28.06 | 28.50 | 31.31 | 3.67 s |
+
+- **Culling the casters to each slice's view outline saves 4.8 ms** at the median (37.30 to
+  32.51) and 4.8 at the 1% low.
+- **Drawing the middle and far slices in turn saves 4.1 ms** (32.54 to 28.49) and 4.9 at the
+  1% low.
+- **Leaving the meshes' depth-only copies out saves 8.2 ms** (31.25 to 23.01) and 9.9 at the
+  1% low (38.61 to 28.60). Those copies were drawn in the scene as well as in every slice, so
+  part of this is the scene's own cost, which v0.194.0 (no shadows, 20.98) also paid.
+- **The same build measured 28.5 in job 009 and 31.2 in job 011,** on different bases (v0.195.0
+  and v0.196.0 plus docs) and with the triples spread by up to 5 ms within a run: compare
+  builds within a job, not across jobs.
+- **Altogether 37.30 to 23.01 ms at the median (27 to 43 FPS) and 45.55 to 28.60 at the 1%
+  low**, the 1% low back over 30 FPS. What shadows alone cost now isn't measured: the
+  depth-only copies' removal also made the scene cheaper, so 23.01 against v0.194.0's 20.98 is
+  not their cost.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
