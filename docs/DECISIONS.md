@@ -6681,5 +6681,36 @@ and colour of their own (docs/FORMATS.md, "Terrain").
   field on 0.03 %, a far shore under the bridge on the horizon; grandstand on 6 pixels; the
   other six views, and a drive shot, are identical.
 - **Load:** the far ground is read on its own thread beside the ground, its tiles' chunks in 0.1 s;
-  the gallery's loads read in the same time within 0.3 s. Its frame cost is not measured
-  yet (a timing job on the speedway path is queued with this PR).
+  the gallery's loads read in the same time within 0.3 s. **Frame cost:** 0.13 to 0.15 ms at the
+  median on the speedway path, compared at the same GPU clock level (docs/BASELINE.md, "The
+  land past the streamed world"), well under the 0.5 ms that would have had it cut.
+
+## 2026-12-16: The coastal rocks' skirts blend into the ground (decided by Claude, pending review)
+
+The first half of the waterline task (handoff of 2026-12-16): the band at the coastal
+rocks' foot, their `ground` skirt, was drawn in its own grey-brown where it meets the
+grass. Heat isn't run; its program was read instead (docs/FORMATS.md, "A verge's blend
+into the ground").
+
+- **Drawn as the program blends** (`Shading::TerrainBlend`, zone.wgsl `verge_shows`):
+  where the vertex colour's red is 1, the ground's colour and normal show from 0.3 m
+  under the ground's height there up to the normal map's blue in metres above it, the
+  skirt's own over that; red 0 is the skirt's own. Only
+  `verge_basergb_n_smd_terrainblend_vertex` is drawn so; the five other `terrainblend`
+  shaders keep their colour alone until their programs are read.
+- **The reach's power is taken as 1.** The program raises a value from the vertex shader
+  to a power by how flat the surface is; the vertex shaders aren't read, so the reach is
+  the normal map's blue alone, at most 1 m, on every slope. If that value is larger on
+  flat tops, the ground would reach further up them in Heat.
+- **The ground's height comes from the ground map:** a fifth layer of the map the
+  asphalt's edges already read, each texel's height packed in millimetres
+  (`terrain::pack_height`), interpolated between the four nearest texels as they unpack.
+  The map now also covers the verges, not only the asphalt that gives way to the ground.
+- **Checked** headless against v0.199.0 over the gallery: palms changes on 0.46 % of its
+  pixels (0.18 % by more than 8 levels), the grey band at the breakwater's top giving way
+  to the grass; garage-high 0.39 %, garage-night 0.37 %, field 0.12 % (the beach rocks'
+  feet take the sand's colour); the seven other views are identical. Tested on lavapipe
+  (tests/draw.rs, `a_verge_gives_way_to_the_ground_near_it_where_its_red_says`).
+- **The shoreline meshes (`slm_*`) and the foam** at the waterline are the next task.
+- **Cost:** a texture read and four texel loads more per pixel of these skirts only, and
+  a quarter more bytes for the ground map where it is uploaded (an RGBA8 layer).

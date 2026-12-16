@@ -110,6 +110,7 @@ impl Pass {
             | Shading::Swatch
             | Shading::Tyre { .. }
             | Shading::Parallax(_)
+            | Shading::TerrainBlend
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
@@ -158,7 +159,8 @@ struct Look {
     /// …the detail colours…
     detail: [[f32; 4]; 5],
     /// …and its edge ([`crate::scene::Edge`]): the shoulder's tiling, with 1 in `z`
-    /// where the road gives way to the ground…
+    /// where the road gives way to the ground (1 in `w`: a verge giving way to it,
+    /// [`Shading::TerrainBlend`])…
     edge: [f32; 4],
     /// …the dirt's offset, contrast and paint boost…
     dirt: [f32; 4],
@@ -207,6 +209,7 @@ impl Look {
         let rgb = |c: [f32; 3], w| [c[0], c[1], c[2], w];
         match *shading {
             Shading::Colour | Shading::Cutout | Shading::Ground | Shading::FarGround => {}
+            Shading::TerrainBlend => look.edge[3] = 1.0,
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],
@@ -1706,8 +1709,8 @@ impl Maker {
             .map(|(draw, images)| {
                 let pass = Pass::of(&draw.shading);
                 let mut look = Look::new(&draw.shading);
-                // The ground, and asphalt where it gives way to it, draw its detail.
-                let edge = matches!(draw.shading, Shading::Asphalt(a) if a.edge.is_some());
+                // The ground, and what gives way to it, draw its detail.
+                let edge = crate::scene::reads_ground_map(&draw.shading);
                 if draw.shading == Shading::Ground || edge {
                     (look.scale, look.inverse_mean, look.far, look.far_channel) = part.detail.look;
                 }
@@ -1904,9 +1907,10 @@ impl Maker {
         Ok((image, uploaded))
     }
 
-    /// Uploads the ground's map as a four-layer array: its colours, its weights (four
-    /// in each of two layers), then its normals; with its look: its corner and one
-    /// over its size; and its bytes. Without a map, one grey texel without weights or a normal.
+    /// Uploads the ground's map as a five-layer array: its colours, its weights (four
+    /// in each of two layers), its normals, then its heights; with its look: its corner
+    /// and one over its size; and its bytes. Without a map, one grey texel without
+    /// weights, a normal or a height.
     fn upload_ground_map(
         &mut self,
         uploader: &mut impl Fill,
@@ -1919,15 +1923,17 @@ impl Maker {
                 width: 1,
                 height: 1,
             }];
-            let data = [128, 128, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            let data = [
+                128, 128, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ];
             return Ok((
-                uploader.array(format, &one, (4, 4), &data)?,
+                uploader.array(format, &one, (5, 4), &data)?,
                 [0.0; 4],
                 data.len() as u64,
             ));
         };
         let texels = m.width * m.height;
-        let mut data: Vec<u8> = Vec::with_capacity(texels * 16);
+        let mut data: Vec<u8> = Vec::with_capacity(texels * 20);
         data.extend(m.colours.iter().flatten());
         data.resize(texels * 4, 0);
         for half in [0, 4] {
@@ -1936,12 +1942,14 @@ impl Maker {
         }
         data.extend(m.normals.iter().flatten());
         data.resize(texels * 16, 0);
+        data.extend(m.heights.iter().flatten());
+        data.resize(texels * 20, 0);
         let mip = [Mip {
             offset: 0,
             width: m.width as u32,
             height: m.height as u32,
         }];
-        let image = uploader.array(format, &mip, (4, texels as u64 * 4), &data)?;
+        let image = uploader.array(format, &mip, (5, texels as u64 * 4), &data)?;
         let bytes = data.len() as u64;
         self.texture_bytes += bytes;
         let size = [m.width, m.height].map(|n| n as f32 * m.texel);
