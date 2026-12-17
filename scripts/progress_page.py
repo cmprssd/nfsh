@@ -3,9 +3,9 @@ docs/OVERVIEW.md, the measurements of bench/results.tsv, the history views as ea
 release drew them (bench/history.sh), the gallery of the newest releases, and the films of the
 newest release and of every tenth (bench/media.sh).
 Game imagery stays off main: the page is built into a folder outside the repository
-and published from there to the gh-pages branch.
+and published from there to Cloudflare (scripts/publish-progress.sh).
 
-    uv run --with numpy --with pillow python scripts/progress_page.py <out> --work <dir>
+    uv run --with numpy --with pillow --with markdown python scripts/progress_page.py <out> --work <dir>
 
 scripts/publish-progress.sh runs it and publishes the result. <dir> is
 ~/.nfsh; <dir>/history/<tag>/<view>.png holds the renders,
@@ -20,11 +20,12 @@ import shutil
 import subprocess
 import sys
 
+import markdown
 import numpy as np
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIMIT = 800e6  # the page's size cap, under GitHub Pages' 1 GB with room to grow
+FILES, FILE_SIZE = 20_000, 25 * 2**20  # Cloudflare's static files: per site, and per file
 FIRST = (0, 10, 0)
 KEPT = 20  # releases whose gallery the page keeps: about 2 MB each  # the first release with --camera, so the first history.sh renders
 
@@ -50,6 +51,79 @@ def road():
             for label, v in re.findall(r"(?:^|[;:] )([^;:()]+?) \((\d+\.\d+\.\d+)\)", cells[2]):
                 labels[v] = label
     return rows, labels
+
+
+REPO = "https://github.com/cmprssd/nfsh/blob/main/"
+
+
+def slug(title):
+    """GitHub's anchor for a Markdown heading."""
+    return re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+
+
+def html(md, doc):
+    """Markdown as HTML for the page; links into the repo point at GitHub."""
+    out = markdown.markdown(md, extensions=["tables", "fenced_code", "sane_lists"])
+
+    def link(m):
+        url = m.group(1)
+        if re.match(r"[a-z]+:", url):
+            return m.group(0)
+        if url.startswith("#"):
+            url = doc + url
+        elif not url.startswith(("../", "/")):
+            url = str(pathlib.PurePosixPath(doc).parent / url)
+        return f'href="{REPO}{url.lstrip("/").replace("../", "")}"'
+    return re.sub(r'href="([^"]*)"', link, out)
+
+
+def parts(doc, level="## "):
+    """`doc`'s sections at `level`: [(title, body)], the text before the first dropped."""
+    text = (ROOT / doc).read_text()
+    chunks = re.split(rf"^{re.escape(level)}", text, flags=re.M)[1:]
+    return [(c.split("\n", 1)[0].strip(), c.split("\n", 1)[1] if "\n" in c else "") for c in chunks]
+
+
+def section(doc, title):
+    return next(body for t, body in parts(doc) if t == title)
+
+
+def reading():
+    """The page's long reads, each from the repo's own docs, in full: what the finish line
+    is and where nfsh stands against it, the look's gaps, every release's notes, every
+    decision, the formats read, the measurements and the code map. Each item's body is
+    HTML; the page folds them."""
+    def items(doc, level="## ", skip=()):
+        return [{"title": t, "url": f"{REPO}{doc}#{slug(t)}", "html": html(body, doc)}
+                for t, body in parts(doc, level) if t not in skip]
+    claude = (ROOT / "CLAUDE.md").read_text()
+    finish = re.search(r"- \*\*Finish line:\*\*(.*?)(?=\n- \*\*)", claude, re.S).group(1)
+    finish = re.sub(r"\s+When it is reached.*", "", " ".join(finish.split()))
+    releases = [{"title": t.replace("[", "").replace("]", ""), "url": f"{REPO}CHANGELOG.md#{slug(t)}",
+                 "html": html(body, "CHANGELOG.md")} for t, body in parts("CHANGELOG.md") if t != "[Unreleased]"]
+    decisions = items("docs/DECISIONS.md")
+    gaps = next(d for d in decisions if "The look's gaps, ranked" in d["title"])
+    return [
+        {"id": "finish", "nav": "Finish line", "eyebrow": "Where it ends", "title": "The finish line, and where nfsh stands",
+         "note": f"The finish line (CLAUDE.md): {finish}",
+         "html": html(section("docs/BASELINE.md", "Success criteria"), "docs/BASELINE.md"), "items": []},
+        {"id": "gaps", "nav": "Gaps", "eyebrow": "What still looks wrong", "title": "The look's gaps, ranked",
+         "note": "Held against what the game's own data says each view should show, ranked by how much of the screen they take; "
+                 "each says when it was drawn.", "html": gaps["html"], "items": [], "fold": True, "url": gaps["url"]},
+        {"id": "notes", "nav": "Changelog", "eyebrow": "Every release", "title": "What each release changed",
+         "note": f"{len(releases)} releases, newest first, from CHANGELOG.md.", "items": releases, "open": 3},
+        {"id": "decisions", "nav": "Decisions", "eyebrow": "Why it is built this way", "title": "Every decision",
+         "note": f"{len(decisions)} entries of docs/DECISIONS.md, newest first: the owner's choices and Claude's, "
+                 "the latter pending review.", "items": decisions[::-1]},
+        {"id": "formats", "nav": "Formats", "eyebrow": "Heat's data, read", "title": "The formats nfsh reads",
+         "note": "docs/FORMATS.md: each of Heat's file formats as nfsh reads it, in our own words.",
+         "items": items("docs/FORMATS.md")},
+        {"id": "measured", "nav": "Measured", "eyebrow": "Every measurement", "title": "Measured against the original",
+         "note": "docs/BASELINE.md: how nfsh and Heat are measured on the same PC, and every result since.",
+         "items": items("docs/BASELINE.md", skip=("Success criteria",))},
+        {"id": "code", "nav": "Code", "eyebrow": "Where things live", "title": "The code, part by part",
+         "note": "docs/MAP.md: every module of the three crates, one line each.", "items": items("docs/MAP.md")},
+    ]
 
 
 def views():
@@ -126,7 +200,7 @@ def media(work, out):
     films_tag = with_films[-1] if with_films else None
     then_tags = [t for t in with_films if milestone(t) or t == films_tag]
     # Other releases' copies, left in the reused <out>, would only grow the published
-    # site (GitHub Pages' limit is 1 GB).
+    # site.
     for kept, keep in ((out / "img/g", set(tags)), (out / "video", set(then_tags))):
         for old in kept.glob("*"):
             if old.is_dir() and old.name not in keep:
@@ -198,15 +272,18 @@ def main():
                          "date": git("log", "-1", "--format=%ad", "--date=short", tag), "shots": shots})
 
     data = {**stats, "road": rows, "views": vs, "releases": releases, "results": results(),
-            "media": media(a.work, out)}
+            "media": media(a.work, out), "reading": reading()}
     (out / "data.json").write_text(json.dumps(data, separators=(",", ":")))
     shutil.copy2(ROOT / "scripts/progress_page.html", out / "index.html")
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"{out}: {len(releases)} releases, {sum(1 for _ in out.rglob('*.webp'))} images, "
           f"{sum(1 for _ in out.rglob('*.mp4'))} videos, {size / 1e6:.1f} MB")
-    if size > LIMIT:
-        sys.exit(f"{out}: {size / 1e6:.0f} MB is over the {LIMIT / 1e6:.0f} MB the page may take "
-                 "(GitHub Pages' limit is 1 GB): not published")
+    files = [p for p in out.rglob("*") if p.is_file()]
+    big = [p for p in files if p.stat().st_size > FILE_SIZE]
+    if len(files) > FILES or big:
+        sys.exit(f"{out}: {len(files)} files (Cloudflare takes {FILES}), over 25 MiB: "
+                 f"{', '.join(map(str, big)) or 'none'}: not published")
 
 
-main()
+if __name__ == "__main__":
+    main()

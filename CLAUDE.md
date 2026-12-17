@@ -81,11 +81,11 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - **The numbers are counted, not typed.** `docs/OVERVIEW.md`'s `<!-- progress:… -->`
   blocks come from `python3 scripts/progress.py` (git, the tree, `docs/INVENTORY.md`);
   `.local-ci` fails when they are stale, so run it before pushing.
-- **Refresh the progress page after each merge** (https://cmprssd.github.io/nfsh/, the
-  `gh-pages` branch): after a release, `bench/history.sh` renders the history views with
+- **Refresh the progress page after each merge** (https://nfsh.ntfifwyb.workers.dev/, a
+  Cloudflare Worker of static files): after a release, `bench/history.sh` renders the history views with
   it (one build, headless; work folder `~/.nfsh`), and `TAG=<release> bench/media.sh` its
   gallery and fly-through videos (about 25 minutes, headless); then
-  `scripts/publish-progress.sh` from the updated main builds the page and force-pushes it
-  to `gh-pages` as one commit. A new measurement in BASELINE.md or SIZES.md gets its line
+  `scripts/publish-progress.sh` from the updated main builds the page and deploys it with
+  wrangler (signed in on the devbox). A new measurement in BASELINE.md or SIZES.md gets its line
   in `bench/results.tsv`, which the page charts. The page is monochrome (cmprssd's rule):
   only the renders and videos keep their colour.

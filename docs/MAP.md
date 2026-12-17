@@ -251,7 +251,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scripts/disk.sh`: build-folder disk use against budgets; prunes old releases' media.
 - `scripts/progress.py`: writes or `--check`s the generated blocks of `docs/OVERVIEW.md`.
 - `scripts/progress_page.py`, `progress_page.html`: build the progress page.
-- `scripts/publish-progress.sh`: publish the page to `gh-pages` as one commit.
+- `scripts/publish-progress.sh`: build the page and publish it to Cloudflare (the Worker `nfsh`).
 - `bench/baseline.sh`: release build, fly a camera path RUNS times, median frame-time row.
 - `bench/game.sh`: the whole game timed: free drive, chase, race with cops (traffic, streaming), soak legs' load and frame-time rows, `MINUTES`, `ROUNDS`.
 - `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase from heat 5 in a downpour, a race in the rain), `MINUTES`, `SEED`.

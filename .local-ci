@@ -17,6 +17,11 @@ step "page script syntax"
 python3 -c 'import sys; s = open(sys.argv[1]).read(); sys.stdout.write(s[s.index("<script>") + 8:s.index("</script>")])' \
 	scripts/progress_page.html >"${TMPDIR:-/tmp}/nfsh-page.mjs"
 node --check "${TMPDIR:-/tmp}/nfsh-page.mjs"
+# The page's long reads come from the docs by their headings (CHANGELOG.md, DECISIONS.md's
+# "The look's gaps, ranked", BASELINE.md's "Success criteria", CLAUDE.md's "Finish line"):
+# a renamed one would stop the publish.
+step "page long reads"
+uv run -q --with numpy --with pillow --with markdown python -c 'import sys; sys.path.insert(0, "scripts"); import progress_page as p; r = p.reading(); assert all(s["items"] or s.get("html") for s in r), r; print(len(r), "long reads,", sum(len(s["items"]) for s in r), "items")'
 step "results.tsv"
 python3 - <<'PY'
 rows = [l.split("\t") for l in open("bench/results.tsv").read().splitlines() if l and not l.startswith("#")]
