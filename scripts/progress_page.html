@@ -78,6 +78,22 @@ select, input[type=search] { max-width: 100%; min-width: 0; font: 12px var(--mon
 .relnote { font-size: 13px; color: var(--muted); }
 .relnote b { color: var(--fg); font-weight: 600; }
 
+/* The long reads: the repo's own docs, in full, folded an item at a time. */
+#readingTop, #reading { display: contents; }
+.doc { max-width: 88ch; color: var(--fg); }
+.doc h1, .doc h2, .doc h3, .doc h4 { font-size: 14px; margin: 14px 0 6px; }
+.doc p, .doc ul, .doc ol { margin: 6px 0; }
+.doc li { margin: 2px 0; }
+.doc code { font: 12.5px var(--mono); background: var(--panel); padding: 0 3px; }
+.doc pre { background: var(--panel); border: 1px solid var(--rule); padding: 8px 10px; overflow-x: auto; }
+.doc pre code { background: none; padding: 0; }
+.doc table { border-collapse: collapse; display: block; overflow-x: auto; margin: 8px 0; }
+.doc th, .doc td { border: 1px solid var(--rule); padding: 4px 8px; text-align: left; vertical-align: top; }
+.doc a { color: var(--fg); }
+.items { display: grid; gap: 2px; margin-top: 8px; }
+.items details.more > summary { font-weight: 500; }
+.items details.more > div { padding: 4px 0 12px 16px; border-left: 1px solid var(--rule); margin-left: 4px; }
+.items .src { font-size: 12px; color: var(--muted); }
 details.more > summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 4px 0; list-style: none; }
 details.more > summary::-webkit-details-marker { display: none; }
 details.more > summary::before { content: "+ "; color: var(--muted); }
@@ -209,6 +225,7 @@ dialog#box .bar button[hidden] { display: none; }
     <p id="lede" class="muted"></p>
     <div class="tiles" id="tiles"></div>
   </header>
+  <div id="readingTop"></div>
 
   <section aria-labelledby="h-films" id="films">
     <h2 id="h-films">Fly-throughs</h2>
@@ -320,6 +337,8 @@ dialog#box .bar button[hidden] { display: none; }
     </div>
   </section>
 
+  <div id="reading"></div>
+
   <section aria-labelledby="h-merged" id="merged">
     <h2 id="h-merged">Merged PRs</h2>
     <div class="caption"><input type="search" id="prFind" placeholder="find a PR" aria-label="Find a PR"><span class="muted" id="prCount"></span></div>
@@ -408,10 +427,64 @@ function render(d) {
   growth(d.growth, "rust_lines", "#growthLines", "Lines of Rust after each PR", 1000);
   growth(d.growth, "tests", "#growthTests", "Tests after each PR", 10);
   crates(d.crates);
+  reading(d.reading || []);
   prs(d.history);
   $("#foot").textContent = `${fmt(d.commits)} commits, ${fmt(d.prs)} PRs: ` +
     Object.entries(d.pr_types).map(([t, n]) => `${n} ${t}`).join(", ") +
     `. ${d.decisions.entries} decisions recorded, ${d.decisions.owner} chosen by the owner, ${d.decisions.claude} by Claude pending review.`;
+}
+
+// The long reads (scripts/progress_page.py's `reading`): each a section of the repo's own docs,
+// in full. A list shows its newest ten, a line each, the rest folded under one more line;
+// a body is put in only when it is opened, and a search looks through every item's text.
+function reading(list) {
+  const nav = document.querySelector("nav.bar");
+  for (const s of list) {
+    const sec = el("section", { id: s.id, "aria-labelledby": `h-${s.id}` }, [
+      el("div", { class: "eyebrow", text: s.eyebrow }), el("h2", { id: `h-${s.id}`, text: s.title }),
+      s.note && el("p", { class: "muted", text: s.note })]);
+    if (s.html) {
+      const body = el("div", { class: "doc" }); body.innerHTML = s.html;
+      sec.append(s.fold ? el("details", { class: "more" }, [el("summary", { text: "Read it in full" }), body]) : body);
+      if (s.url) sec.append(el("p", { class: "src" }, [el("a", { href: s.url, text: "On GitHub" })]));
+    }
+    if (s.items.length) sec.append(...items(s));
+    const top = ["finish", "gaps"].includes(s.id);
+    $(top ? "#readingTop" : "#reading").append(sec);
+    nav.insertBefore(el("a", { href: `#${s.id}`, text: s.nav }), nav.querySelector(top ? 'a[href="#films"]' : 'a[href="#merged"]'));
+  }
+}
+
+function items(s) {
+  const text = s.items.map((it) => (it.title + " " + it.html.replace(/<[^>]+>/g, " ")).toLowerCase());
+  const row = (it, j) => {
+    const d = el("details", { class: "more" }, [el("summary", { text: it.title })]);
+    const fill = () => { if (d.dataset.full) return; d.dataset.full = 1;
+      const b = el("div", { class: "doc" }); b.innerHTML = it.html;
+      d.append(el("div", {}, [b, el("p", { class: "src" }, [el("a", { href: it.url, text: "On GitHub" })])])); };
+    d.addEventListener("toggle", () => d.open && fill());
+    if (j < (s.open || 0)) { d.open = true; fill(); }
+    return d;
+  };
+  const rows = s.items.map(row), FIRST = 10;
+  const recent = el("div", { class: "items" }, rows.slice(0, FIRST));
+  const more = el("summary", { text: `${rows.length - FIRST} more` });
+  const older = rows.length > FIRST ? el("details", { class: "more" }, [more, el("div", { class: "items" }, rows.slice(FIRST))]) : null;
+  const count = el("span", { class: "muted" });
+  const out = [recent, older];
+  if (rows.length > FIRST) {
+    const find = el("input", { type: "search", placeholder: `find in ${s.nav.toLowerCase()}`, "aria-label": `Find in ${s.title}` });
+    find.addEventListener("input", () => {
+      const q = find.value.trim().toLowerCase();
+      let n = 0;
+      rows.forEach((r, j) => { const hit = !q || text[j].includes(q); r.hidden = !hit; n += hit; });
+      if (older) { older.open = !!q; const left = rows.slice(FIRST).filter((r) => !r.hidden).length;
+        more.textContent = q ? `${left} more found` : `${rows.length - FIRST} more`; older.hidden = q && !left; }
+      count.textContent = q ? `${n} of ${rows.length}` : "";
+    });
+    out.unshift(el("div", { class: "caption" }, [find, count]));
+  }
+  return out.filter(Boolean);
 }
 
 function before(views, releases) {

@@ -6814,3 +6814,14 @@ and for old media to be kept rather than deleted.
   time shows, while the page stays under GitHub Pages' 1 GB. Releases before 0.200.0
   lost their films to the old pruning; the row starts with 0.200.0 and gains one every
   tenth release (decided by Claude, pending review).
+
+## 2026-12-17: The progress page tells everything, folded (owner)
+
+The owner asked (2026-12-17) for the page's information to be thorough and extensive,
+not concise: every part of the project in full detail, folded rather than cut. The page
+now carries the repo's own docs in full, rather than new prose written for it, so it
+never disagrees with them: the finish line and the success criteria at the top, the
+look's gaps ranked, and every release's notes, decision, format, measurement and module,
+each a line until opened, searchable, linked to its place on GitHub (decided by Claude,
+pending review: which docs, and their order). Bodies are put in the page only when
+opened, so the page stays light on a phone; the data is about 1.3 MB.

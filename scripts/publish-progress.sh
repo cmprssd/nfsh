@@ -13,7 +13,7 @@ git fetch -q origin main
 work=$HOME/.nfsh
 out="$work/progress-page"  # kept between runs: images already converted are reused
 rm -f "$out/data.json" "$out/index.html"
-uv run -q --with numpy --with pillow python scripts/progress_page.py "$out" --work "$work"
+uv run -q --with numpy --with pillow --with markdown python scripts/progress_page.py "$out" --work "$work"
 site=$(mktemp -d)
 trap 'rm -rf "$site"' EXIT
 cp -r "$out"/. "$site"

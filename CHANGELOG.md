@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.204.0] - 2026-12-17
+
+### Added
+
+- The progress page tells everything the repo's docs say, in full, folded a line at a
+  time: the finish line and where nfsh stands against each criterion, the look's gaps
+  ranked, every release's notes, every decision, every format of Heat's that nfsh reads,
+  every measurement and the code map, each searchable and linked to GitHub.
+
 ## [0.203.0] - 2026-12-17
 
 ### Changed

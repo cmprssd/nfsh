@@ -259,6 +259,11 @@ two columns on wide screens, long lists folded to a line each).
   against the discs, all from `bench/results.tsv`, copied from BASELINE.md and SIZES.md.
 - **The install:** where its bytes are, and what the patch left dead.
 - **The milestones:** this document's table, below.
+- **The long reads**, from the docs in full, each item one line until opened, with a
+  search: the finish line (CLAUDE.md) and BASELINE.md's success criteria at the top,
+  with DECISIONS.md's "The look's gaps, ranked"; then CHANGELOG.md's every release,
+  DECISIONS.md's every entry, FORMATS.md, BASELINE.md's measurements and MAP.md. They
+  are read by heading: `.local-ci` checks they still are.
 - **The numbers:** PRs per day, Rust lines and tests after every PR (each its own
   chart), the crates, and the merged PRs: the newest ten, the rest folded by week, with
   a search box.
