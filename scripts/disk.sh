@@ -6,9 +6,10 @@
 #                              first drop incremental-compilation caches (the part
 #                              that grows without limit), then `cargo clean` if it
 #                              is still over. Run by .local-ci after every check.
-#                              Then keep only the newest NFSH_MEDIA_KEEP (default 2)
-#                              releases' folders in ~/.nfsh/media: the page shows the
-#                              newest alone, the one before is kept as a fallback.
+#                              Every release's folder in ~/.nfsh/media is kept (the
+#                              page shows the newest in full and every tenth release's
+#                              films; rebuilding an old release's takes ~45 min): set
+#                              NFSH_MEDIA_KEEP=N to keep only the newest N.
 #   scripts/disk.sh prune --dry-run   list what prune would remove, remove nothing
 #   scripts/disk.sh clean-all  delete every build folder and cache listed below
 #
@@ -16,7 +17,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 budget_mb=${NFSH_TARGET_BUDGET_MB:-3072}
-media_keep=${NFSH_MEDIA_KEEP:-2}
+media_keep=${NFSH_MEDIA_KEEP:-0}  # 0: keep all
 dry=0
 work=$HOME/.nfsh  # the bench scripts' work folder
 
@@ -64,9 +65,9 @@ prune_target() { # name dir cargo-cmd...
 	echo "$name: now $(size_mb "$dir") MB"
 }
 
-prune_media() { # all but the newest $media_keep release folders (vX.Y.Z); dev and the rest stay
+prune_media() { # all but the newest $media_keep release folders (vX.Y.Z), when set; dev and the rest stay
 	local dir=$work/media old
-	[ -d "$dir" ] || return 0
+	[ -d "$dir" ] && [ "$media_keep" -gt 0 ] || return 0
 	old=$(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -printf '%f\n' |
 		sort -V | head -n "-$media_keep")
 	for tag in $old; do

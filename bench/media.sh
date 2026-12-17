@@ -58,9 +58,10 @@ grep -v '^#' "$src/bench/films.txt" | awk 'NF' | while read -r name zone path ti
 	echo "== $name"
 	timeout 3600 "$nfsh" view "$store" "$zone" --path "$src/bench/paths/$path" --headless \
 		--frames "$frames" "${night[@]}" </dev/null >/dev/null 2>&1 || { echo "   $name: not drawn"; continue; }
-	# -nostdin: ffmpeg would otherwise read the rest of films.txt as its commands.
+	# -nostdin: ffmpeg would otherwise read the rest of films.txt as its commands. -an: the
+	# films have no sound (the page plays them silent, with no controls).
 	"$ffmpeg" -nostdin -loglevel error -y -framerate 30 -i "$frames/%05d.png" -vf scale=960:-2 -c:v libx264 -preset slow -crf 30 \
-		-pix_fmt yuv420p -movflags +faststart "$out/$name.mp4"
+		-pix_fmt yuv420p -an -movflags +faststart "$out/$name.mp4"
 	cp "$frames/00030.png" "$out/$name-poster.png"  # one second in: the video's still
 	rm -rf "$frames"
 done

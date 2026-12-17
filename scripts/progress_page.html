@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>nfsh Progress</title>
+<title>nfsh</title>
 <meta name="theme-color" content="#000">
 <style>
 /* Layout (lix's page, the owner's pick): a sticky bar to each section, then the work in
@@ -139,9 +139,15 @@ details.steps ol { margin: 6px 0 0; padding-left: 22px; color: var(--muted); fon
 footer { font-size: 13px; color: var(--muted); display: grid; gap: 6px; border-top: 1px solid var(--rule); padding-top: 18px; }
 code { font: 13px var(--mono); }
 
-/* Fly-throughs: one player, a button per film. */
-.film { position: relative; aspect-ratio: 16 / 9; max-width: 960px; background: #000; border: 1px solid var(--rule); }
-.film video { display: block; width: 100%; height: 100%; }
+/* Fly-throughs: every film playing at once, silent, no controls; then one film as every tenth release drew it. */
+.films { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.films.then { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); margin-top: 10px; }
+.films figure { margin: 0; display: grid; gap: 6px; }
+.films figcaption { color: var(--muted); font-size: 13px; }
+.films figcaption b { color: var(--fg); font-weight: 600; }
+.film { position: relative; aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--rule); overflow: hidden; }
+.film video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.film .tag { position: absolute; left: 8px; top: 8px; font: 500 12px var(--mono); padding: 3px 7px; background: rgba(0, 0, 0, .72); color: #fff; pointer-events: none; }
 
 /* Gallery: thumbnails that open in a dialog, full size. */
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
@@ -199,7 +205,7 @@ dialog#box .bar button[hidden] { display: none; }
 <div class="wrap">
   <header>
     <div class="eyebrow">Need for Speed: Heat · new engine in Rust</div>
-    <h1>nfsh progress</h1>
+    <h1>nfsh</h1>
     <p id="lede" class="muted"></p>
     <div class="tiles" id="tiles"></div>
   </header>
@@ -207,9 +213,13 @@ dialog#box .bar button[hidden] { display: none; }
   <section aria-labelledby="h-films" id="films">
     <h2 id="h-films">Fly-throughs</h2>
     <p class="muted" id="filmsNote"></p>
-    <div class="pick" id="filmPick" role="group" aria-label="Film"></div>
-    <div class="film"><video id="video" controls muted playsinline loop preload="none"></video></div>
-    <div class="caption"><span id="filmWhat"></span></div>
+    <div class="films" id="filmGrid"></div>
+    <div id="thenSec">
+      <h3>The same film, every tenth release</h3>
+      <p class="muted" id="thenNote"></p>
+      <div class="pick" id="filmPick" role="group" aria-label="Film"></div>
+      <div class="films then" id="thenGrid"></div>
+    </div>
   </section>
 
   <section aria-labelledby="h-gallery" id="gallerySec">
@@ -481,19 +491,39 @@ function before(views, releases) {
   show();
 }
 
+// A film that always plays: silent (encoded with no sound), looping, no controls. It plays
+// while on screen and pauses off it, so a phone doesn't decode films nobody sees; a browser
+// that refused to start it (iOS in Low Power Mode) is asked again at the first touch.
+const onScreen = new IntersectionObserver((seen) => seen.forEach((s) =>
+  s.isIntersecting ? s.target.play().catch(() => {}) : s.target.pause()), { rootMargin: "200px" });
+addEventListener("pointerdown", () => document.querySelectorAll(".film video").forEach((v) => {
+  if (v.paused && v.getBoundingClientRect().bottom > 0 && v.getBoundingClientRect().top < innerHeight) v.play().catch(() => {});
+}), { passive: true });
+function film(tag, f, label) {
+  const v = el("video", { poster: `video/${tag}/${f.name}.webp`, src: `video/${tag}/${f.name}.mp4`, "aria-label": f.what,
+    autoplay: "", muted: "", loop: "", playsinline: "", preload: "metadata", disablepictureinpicture: "", disableremoteplayback: "" });
+  v.muted = true; v.defaultMuted = true;
+  onScreen.observe(v);
+  return el("div", { class: "film" }, [v, label && el("span", { class: "tag", text: label })]);
+}
+
 function films(m) {
   if (!m || !m.films.length) { $("#films").hidden = true; return; }
   $("#filmsNote").textContent = `Drawn headless by nfsh ${m.films_tag} along camera paths, 30 frames a second, ` +
-    "encoded to H.264 at 960x540. A film loads when played.";
-  const v = $("#video");
+    `encoded to H.264 at 960x540 with no sound. ${m.films.length} films, ${m.films.reduce((a, f) => a + f.mb, 0).toFixed(1)} MB, all playing.`;
+  $("#filmGrid").append(...m.films.map((f) => el("figure", {}, [film(m.films_tag, f),
+    el("figcaption", {}, [el("b", { text: f.name }), ` · ${f.what}. Zone ${f.zone}, ${f.time}, ${f.mb} MB.`])])));
+  const then = (m.then || []);
+  if (then.length < 2) { $("#thenSec").hidden = true; return; }
+  $("#thenNote").textContent = `Every tenth release's films are kept, so a film can be watched as each of them drew it, ` +
+    `oldest first: ${then.map((t) => t.tag).join(", ")}. Pick a film.`;
   const buttons = m.films.map((f) => el("button", { type: "button", text: f.name, title: f.what, onclick: () => show(f) }));
   $("#filmPick").append(...buttons);
   function show(f) {
     buttons.forEach((b) => b.setAttribute("aria-pressed", b.textContent === f.name));
-    v.poster = `video/${m.films_tag}/${f.name}.webp`;
-    v.src = `video/${m.films_tag}/${f.name}.mp4`;
-    v.setAttribute("aria-label", f.what);
-    $("#filmWhat").textContent = `${f.what}. Zone ${f.zone}, ${f.time}, ${f.mb} MB.`;
+    const grid = $("#thenGrid");
+    grid.querySelectorAll("video").forEach((v) => onScreen.unobserve(v));
+    grid.replaceChildren(...then.filter((t) => t.films.includes(f.name)).map((t) => film(t.tag, f, t.tag)));
   }
   show(m.films[0]);
 }
