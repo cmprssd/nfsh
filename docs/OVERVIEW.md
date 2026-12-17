@@ -118,7 +118,7 @@ Rules that shape it:
   result, with a recommendation. Choices that come up mid-build are made by Claude,
   marked *decided by Claude, pending review* in DECISIONS.md, and listed in the PR.
   <!-- progress:process -->
-  So far: 221 decision entries, 11 chosen by the owner, 151 made by Claude for review.
+  So far: 222 decision entries, 11 chosen by the owner, 151 made by Claude for review.
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
@@ -233,15 +233,16 @@ From [BRIEF.md](BRIEF.md) and [DECISIONS.md](DECISIONS.md) (2026-10-31):
 
 The [progress page](https://cmprssd.github.io/nfsh/) tells the same story in pictures.
 It is served from the `gh-pages` branch, which holds the page alone, so the game's
-imagery stays off main. Like every cmprssd page it is monochrome and dark only: black,
+imagery stays off main. It is titled just "nfsh". Like every cmprssd page it is monochrome and dark only: black,
 greys only, the renders alone in colour, in lix's layout (a sticky bar to each section,
 two columns on wide screens, long lists folded to a line each).
 
 - **Fly-throughs:** videos of camera paths (`bench/films.txt`: the speedway by day and
   night, the drive recorded from Heat by the garage by day and night, and the beach at
   Eden Shore), drawn headless by the newest release at 30 frames a second (`nfsh view
-  --path --headless --frames`), encoded at 960x540 by `bench/media.sh`, a few MB each,
-  loaded only when played.
+  --path --headless --frames`), encoded at 960x540 with no sound by `bench/media.sh`;
+  all of them play at once, silent, looping, with no controls (each while on screen).
+  Below them, one film (picked) as every tenth release drew it, oldest first.
 - **Gallery:** twelve views of the speedway, the garage and the beach
   (`bench/gallery.txt`), as each of the newest 20 releases with media drew them, each
   with the share of it changed since the release before; full size on a click, where one

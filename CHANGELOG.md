@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.203.0] - 2026-12-17
+
+### Changed
+
+- The progress page is titled just "nfsh", in the tab and on the page.
+- Every film plays at once on the progress page, silent, looping and with no controls
+  (each plays while on screen); the films are encoded with no sound track.
+- Every release's gallery and films are kept on the devbox (`scripts/disk.sh prune` no
+  longer removes them; `NFSH_MEDIA_KEEP=N` keeps only the newest N), and the page keeps
+  every tenth release's films: under "The same film, every tenth release" one film plays
+  as each of them drew it.
+
 ## [0.202.0] - 2026-12-17
 
 ### Changed

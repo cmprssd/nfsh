@@ -6792,3 +6792,25 @@ PRs less of a hassle to scroll.
   5,788 px at 1366 px wide and from 43,921 to 7,656 px at 390 px (headless Firefox).
   This devbox's Chromium hangs on any screenshot, so the shots are Firefox's, from the
   page as Chromium laid it out.
+
+## 2026-12-17: The progress page's films always play; every release's media kept (owner)
+
+The owner asked (2026-12-17) for the page to be titled just "nfsh" (no "Progress", in
+the tab or the heading), for its videos to always play with no controls and no sound,
+and for old media to be kept rather than deleted.
+
+- **Films:** every film of the newest release is on the page at once, each a `<video
+  autoplay muted loop playsinline>` with no controls; an IntersectionObserver plays each
+  while it is on screen and pauses it off screen, so a phone doesn't decode films nobody
+  sees (decided by Claude, pending review), and a first touch starts any a browser
+  refused to start (iOS in Low Power Mode). `bench/media.sh` encodes with `-an`: the
+  films were already drawn from frames with no sound; now no track can be added.
+- **Media kept:** `scripts/disk.sh prune` (run after every local-ci) removed all but the
+  newest two releases' `~/.nfsh/media` folders. They are now kept (about 51 MB a release,
+  88 GB free; rebuilding an old release's media takes about 45 minutes and may stop
+  building as the toolchain moves); `NFSH_MEDIA_KEEP=N` keeps the newest N.
+- **Every tenth release's films on the page** (0.200.0, 0.210.0, ...): "The same film,
+  every tenth release" plays one picked film as each of them drew it, so the change over
+  time shows, while the page stays under GitHub Pages' 1 GB. Releases before 0.200.0
+  lost their films to the old pruning; the row starts with 0.200.0 and gains one every
+  tenth release (decided by Claude, pending review).
