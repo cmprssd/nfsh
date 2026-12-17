@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.205.0] - 2026-12-17
+
+### Changed
+
+- The progress page moved to <https://nfsh.ntfifwyb.workers.dev/>, served by Cloudflare;
+  cmprssd.github.io/nfsh redirects there. Its size cap is Cloudflare's (20,000 files,
+  25 MiB a file) instead of GitHub Pages' 1 GB.
+
 ## [0.204.0] - 2026-12-17
 
 ### Added

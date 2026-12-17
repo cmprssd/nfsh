@@ -6825,3 +6825,15 @@ look's gaps ranked, and every release's notes, decision, format, measurement and
 each a line until opened, searchable, linked to its place on GitHub (decided by Claude,
 pending review: which docs, and their order). Bodies are put in the page only when
 opened, so the page stays light on a phone; the data is about 1.3 MB.
+
+## 2026-12-17: The progress page on Cloudflare (owner)
+
+The owner decided (2026-12-17) that every site of theirs is published on Cloudflare: a
+Worker serving static files at `<project>.ntfifwyb.workers.dev`, free plan only, ready to
+be linked later from their portfolio's domain at a path (the page uses relative URLs
+only). `scripts/publish-progress.sh` now deploys the built folder with `wrangler deploy
+--assets` (the devbox is signed in; wrangler uploads only changed files) instead of
+force-pushing `gh-pages`. Cloudflare takes 20,000 files and 25 MiB a file, with no total
+size cap, so `progress_page.py` checks those instead of GitHub Pages' 1 GB; publishing
+every release's films, not only every tenth's, is now possible and left for later. The
+`gh-pages` branch keeps only a page that redirects to the new address, path included.

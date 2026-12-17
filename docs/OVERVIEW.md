@@ -231,9 +231,9 @@ From [BRIEF.md](BRIEF.md) and [DECISIONS.md](DECISIONS.md) (2026-10-31):
 
 ## Progress page
 
-The [progress page](https://cmprssd.github.io/nfsh/) tells the same story in pictures.
-It is served from the `gh-pages` branch, which holds the page alone, so the game's
-imagery stays off main. It is titled just "nfsh". Like every cmprssd page it is monochrome and dark only: black,
+The [progress page](https://nfsh.ntfifwyb.workers.dev/) tells the same story in pictures.
+It is built outside the repository, so the game's imagery stays off main, and served by
+Cloudflare (a Worker of static files; cmprssd.github.io/nfsh redirects there). It is titled just "nfsh". Like every cmprssd page it is monochrome and dark only: black,
 greys only, the renders alone in colour, in lix's layout (a sticky bar to each section,
 two columns on wide screens, long lists folded to a line each).
 

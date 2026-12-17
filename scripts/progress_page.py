@@ -3,7 +3,7 @@ docs/OVERVIEW.md, the measurements of bench/results.tsv, the history views as ea
 release drew them (bench/history.sh), the gallery of the newest releases, and the films of the
 newest release and of every tenth (bench/media.sh).
 Game imagery stays off main: the page is built into a folder outside the repository
-and published from there to the gh-pages branch.
+and published from there to Cloudflare (scripts/publish-progress.sh).
 
     uv run --with numpy --with pillow --with markdown python scripts/progress_page.py <out> --work <dir>
 
@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIMIT = 800e6  # the page's size cap, under GitHub Pages' 1 GB with room to grow
+FILES, FILE_SIZE = 20_000, 25 * 2**20  # Cloudflare's static files: per site, and per file
 FIRST = (0, 10, 0)
 KEPT = 20  # releases whose gallery the page keeps: about 2 MB each  # the first release with --camera, so the first history.sh renders
 
@@ -200,7 +200,7 @@ def media(work, out):
     films_tag = with_films[-1] if with_films else None
     then_tags = [t for t in with_films if milestone(t) or t == films_tag]
     # Other releases' copies, left in the reused <out>, would only grow the published
-    # site (GitHub Pages' limit is 1 GB).
+    # site.
     for kept, keep in ((out / "img/g", set(tags)), (out / "video", set(then_tags))):
         for old in kept.glob("*"):
             if old.is_dir() and old.name not in keep:
@@ -278,9 +278,11 @@ def main():
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"{out}: {len(releases)} releases, {sum(1 for _ in out.rglob('*.webp'))} images, "
           f"{sum(1 for _ in out.rglob('*.mp4'))} videos, {size / 1e6:.1f} MB")
-    if size > LIMIT:
-        sys.exit(f"{out}: {size / 1e6:.0f} MB is over the {LIMIT / 1e6:.0f} MB the page may take "
-                 "(GitHub Pages' limit is 1 GB): not published")
+    files = [p for p in out.rglob("*") if p.is_file()]
+    big = [p for p in files if p.stat().st_size > FILE_SIZE]
+    if len(files) > FILES or big:
+        sys.exit(f"{out}: {len(files)} files (Cloudflare takes {FILES}), over 25 MiB: "
+                 f"{', '.join(map(str, big)) or 'none'}: not published")
 
 
 if __name__ == "__main__":
