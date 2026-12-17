@@ -257,7 +257,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `bench/soak.sh`: the crash check's three legs (day with the clock and weather running, a night chase from heat 5 in a downpour, a race in the rain), `MINUTES`, `SEED`.
 - `bench/history.sh`: history views with each release since 0.10.0.
 - `bench/media.sh`: gallery and film media, headless, for a release (`TAG=` builds it in a worktree).
-- `bench/paths/*.path`: recorded camera paths (speedway = zone 495, garage-drive).
+- `bench/paths/*.path`: camera paths (speedway = zone 495, garage-drive recorded from Heat, beach = zone 576).
 - `bench/history-views.txt`, `gallery.txt`, `films.txt`: view and shot lists for the page.
 - `bench/results.tsv`: measurements (who, release, metric, value, source), charted on the page.
 

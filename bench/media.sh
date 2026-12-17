@@ -4,7 +4,8 @@
 # no window opens. Run it from a release's tag after bench/history.sh; the page shows
 # the newest release that has media. Shots already rendered are skipped (FORCE=1
 # renders again). A film's frames (`nfsh view --path --headless --frames`, about 2 GB
-# for 40 s) are encoded to H.264 by ffmpeg (the system's, else imageio-ffmpeg's),
+# for 40 s) are encoded to H.264 at 960x540 by ffmpeg (a few MB a film, for the
+# page and phones) (the system's, else imageio-ffmpeg's),
 # then deleted.
 # Output: ~/.nfsh/media/<tag>/<name>.png, .mp4 and -poster.png (game imagery: never
 # committed). Reads the store at NFSH_STORE (default ~/nfsh-data/nfsh-store); builds
@@ -58,7 +59,7 @@ grep -v '^#' "$src/bench/films.txt" | awk 'NF' | while read -r name zone path ti
 	timeout 3600 "$nfsh" view "$store" "$zone" --path "$src/bench/paths/$path" --headless \
 		--frames "$frames" "${night[@]}" </dev/null >/dev/null 2>&1 || { echo "   $name: not drawn"; continue; }
 	# -nostdin: ffmpeg would otherwise read the rest of films.txt as its commands.
-	"$ffmpeg" -nostdin -loglevel error -y -framerate 30 -i "$frames/%05d.png" -c:v libx264 -preset slow -crf 28 \
+	"$ffmpeg" -nostdin -loglevel error -y -framerate 30 -i "$frames/%05d.png" -vf scale=960:-2 -c:v libx264 -preset slow -crf 30 \
 		-pix_fmt yuv420p -movflags +faststart "$out/$name.mp4"
 	cp "$frames/00030.png" "$out/$name-poster.png"  # one second in: the video's still
 	rm -rf "$frames"

@@ -1,6 +1,6 @@
 """Builds the progress page: the numbers of scripts/progress.py, the milestones of
 docs/OVERVIEW.md, the measurements of bench/results.tsv, the history views as each
-release drew them (bench/history.sh), and the newest release's gallery and fly-throughs
+release drew them (bench/history.sh), the gallery of the newest releases and the newest release's fly-throughs
 (bench/media.sh).
 Game imagery stays off main: the page is built into a folder outside the repository
 and published from there to the gh-pages branch.
@@ -25,7 +25,8 @@ from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIMIT = 800e6  # the page's size cap, under GitHub Pages' 1 GB with room to grow
-FIRST = (0, 10, 0)  # the first release with --camera, so the first history.sh renders
+FIRST = (0, 10, 0)
+KEPT = 20  # releases whose gallery the page keeps: about 2 MB each  # the first release with --camera, so the first history.sh renders
 
 
 def git(*args):
@@ -87,39 +88,58 @@ def webp(src, dest, width=None):
 
 
 def media(work, out):
-    """The gallery and films of the newest release that bench/media.sh rendered."""
-    tags = sorted((d.name for d in (work / "media").glob("v*") if d.is_dir()), key=version)
+    """The gallery as each of the newest KEPT releases that bench/media.sh rendered drew
+    it, with how much each shot changed since the release before it that drew it, and
+    the newest release's films."""
+    tags = sorted((d.name for d in (work / "media").glob("v*") if d.is_dir()), key=version)[-KEPT:]
     if not tags:
         return None
-    tag = tags[-1]
-    src = work / "media" / tag
-    # The page shows this release's media alone: earlier releases' copies, left in the
-    # reused <out>, would only grow the published site (GitHub Pages' limit is 1 GB).
-    for kept in (out / "video", out / "img/g"):
+    # Older releases' copies, left in the reused <out>, would only grow the published
+    # site (GitHub Pages' limit is 1 GB): the films are the newest release's alone.
+    films_tag = next((t for t in reversed(tags) if any((work / "media" / t).glob("*.mp4"))), None)
+    for kept, keep in ((out / "img/g", set(tags)), (out / "video", {films_tag})):
         for old in kept.glob("*"):
-            if old.is_dir() and old.name != tag:
+            if old.is_dir() and old.name not in keep:
                 shutil.rmtree(old)
-    gallery = []
-    for g in listed("bench/gallery.txt", ["name", "zone", "camera", "time", "what"]):
-        png = src / f"{g['name']}.png"
-        if png.exists():
+    shots = listed("bench/gallery.txt", ["name", "zone", "camera", "time", "what"])
+    releases, previous = [], {}
+    for tag in tags:
+        src, drawn = work / "media" / tag, {}
+        for g in shots:
+            png = src / f"{g['name']}.png"
+            if not png.exists():
+                continue
             webp(png, out / "img/g" / tag / f"{g['name']}.webp")
             webp(png, out / "img/g" / tag / f"{g['name']}-small.webp", 480)
-            gallery.append(g)
+            now, before = load(png), previous.get(g["name"])
+            drawn[g["name"]] = {"changed": changed(before[1], now), "since": before[0]} if before else {}
+            previous[g["name"]] = (tag, now)
+        if drawn:
+            releases.append({"tag": tag, "shots": drawn})
     films = []
-    for f in listed("bench/films.txt", ["name", "zone", "path", "time", "what"]):
-        mp4 = src / f"{f['name']}.mp4"
-        if mp4.exists():
-            dest = out / "video" / tag / f"{f['name']}.mp4"
-            if not dest.exists():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(mp4, dest)
-            poster = src / f"{f['name']}-poster.png"
-            if poster.exists():
-                webp(poster, out / "video" / tag / f"{f['name']}.webp")
-            f["mb"] = round(mp4.stat().st_size / 1e6, 1)
-            films.append(f)
-    return {"tag": tag, "gallery": gallery, "films": films}
+    if films_tag:
+        src = work / "media" / films_tag
+        for f in listed("bench/films.txt", ["name", "zone", "path", "time", "what"]):
+            mp4 = src / f"{f['name']}.mp4"
+            if mp4.exists():
+                dest = out / "video" / films_tag / f"{f['name']}.mp4"
+                if not dest.exists():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(mp4, dest)
+                poster = src / f"{f['name']}-poster.png"
+                if poster.exists():
+                    webp(poster, out / "video" / films_tag / f"{f['name']}.webp")
+                f["mb"] = round(mp4.stat().st_size / 1e6, 1)
+                films.append(f)
+    return {"shots": shots, "releases": releases, "films_tag": films_tag, "films": films}
+
+
+def changed(before, now):
+    """The share of the picture's pixels off by more than 8 in any channel, in percent;
+    None when the two aren't the same size."""
+    if before.shape != now.shape:
+        return None
+    return round(float((np.abs(now - before).max(axis=2) > 8).mean() * 100), 1)
 
 
 def load(path):
@@ -152,11 +172,9 @@ def main():
             webp(png, out / "img/h" / tag / f"{v['name']}.webp")
             webp(png, out / "img/t" / tag / f"{v['name']}.webp", 320)
             now = load(png)
-            changed = None
-            if v["name"] in previous and previous[v["name"]].shape == now.shape:
-                changed = round(float((np.abs(now - previous[v["name"]]).max(axis=2) > 8).mean() * 100), 1)
+            before = previous.get(v["name"])
             previous[v["name"]] = now
-            shots[v["name"]] = {"changed": changed}
+            shots[v["name"]] = {"changed": None if before is None else changed(before, now)}
         v = tag.lstrip("v")
         releases.append({"tag": tag, "label": labels.get(v, git("log", "-1", "--format=%s", tag)),
                          "date": git("log", "-1", "--format=%ad", "--date=short", tag), "shots": shots})

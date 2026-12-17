@@ -233,27 +233,34 @@ From [BRIEF.md](BRIEF.md) and [DECISIONS.md](DECISIONS.md) (2026-10-31):
 
 The [progress page](https://cmprssd.github.io/nfsh/) tells the same story in pictures.
 It is served from the `gh-pages` branch, which holds the page alone, so the game's
-imagery stays off main. Like every cmprssd page it is monochrome: greys only, the
-renders alone in colour.
+imagery stays off main. Like every cmprssd page it is monochrome and dark only: black,
+greys only, the renders alone in colour, in lix's layout (a sticky bar to each section,
+two columns on wide screens, long lists folded to a line each).
 
 - **Fly-throughs:** videos of camera paths (`bench/films.txt`: the speedway by day and
-  night, and the drive recorded from Heat by the garage), drawn headless by the newest
-  release at 30 frames a second (`nfsh view --path --headless --frames`, encoded by
-  `bench/media.sh`).
-- **Gallery:** eleven views of the speedway and the garage (`bench/gallery.txt`), drawn by
-  the newest release, full size on a click.
+  night, the drive recorded from Heat by the garage by day and night, and the beach at
+  Eden Shore), drawn headless by the newest release at 30 frames a second (`nfsh view
+  --path --headless --frames`), encoded at 960x540 by `bench/media.sh`, a few MB each,
+  loaded only when played.
+- **Gallery:** twelve views of the speedway, the garage and the beach
+  (`bench/gallery.txt`), as each of the newest 20 releases with media drew them, each
+  with the share of it changed since the release before; full size on a click, where one
+  button flips to the release before.
 - **Before and after:** the history views (`bench/history-views.txt`: the speedway's
   barrels, the speedway from above at midday and at night, asphalt up close, a road's
   edge) as every release since 0.10.0 drew them, rendered by `bench/history.sh`, with a
-  slider between a release and the one before it, a strip of every release's picture, and
-  a grid of the share of pixels each release changed in each view.
+  slider between a release and the one before it; releases are picked on a slider, from
+  the newest six or from a dropdown grouped by ten minor versions; a strip of every
+  release's picture and a grid of the share of pixels each release changed in each view
+  are folded.
 - **How fast and how small:** nfsh against Heat (load and frame time), zone 494's load
   and peak memory by release, and the sizes from Heat's install to nfsh's installs
   against the discs, all from `bench/results.tsv`, copied from BASELINE.md and SIZES.md.
 - **The install:** where its bytes are, and what the patch left dead.
 - **The milestones:** this document's table, below.
 - **The numbers:** PRs per day, Rust lines and tests after every PR (each its own
-  chart), the crates.
+  chart), the crates, and the merged PRs: the newest ten, the rest folded by week, with
+  a search box.
 
 `scripts/progress_page.py` builds it from these and from `scripts/progress.py`'s
 counts, and `scripts/publish-progress.sh` publishes it after each merge (see

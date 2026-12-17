@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.202.0] - 2026-12-17
+
+### Changed
+
+- **The progress page restyled and richer:** black and greys only in lix's layout (a
+  sticky bar to each section, two columns on wide screens, long lists folded). The
+  gallery keeps each of the newest 20 releases' shots with how much each changed, and
+  flips to the release before; two more films (the garage drive at night, the beach),
+  encoded at 960x540, a few MB each; releases are picked on a slider or a grouped
+  dropdown; the merged PRs show the newest ten and fold the rest by week, with a search;
+  the milestones fold their steps. The page is a quarter of its height on a desktop and
+  a sixth on a phone (docs/DECISIONS.md, "The progress page restyled").
+
 ## [0.201.0] - 2026-12-16
 
 ### Added
