@@ -1,6 +1,8 @@
 # The fly-throughs on the progress page: each a camera path (bench/paths) drawn
-# headless by the latest release (bench/media.sh) at 30 frames a second, 1280x720. One
+# headless by the latest release (bench/media.sh) at 30 frames a second, 1280x720, encoded at 960x540. One
 # per line: name, zone, path, time of day (midday or tealnight), and what it shows.
 speedway        495  speedway.path      midday     40 s through the speedway: from above the stands down to the track, along the barrels and back up
 speedway-night  495  speedway.path      tealnight  The same flight at night
 garage-drive    494  garage-drive.path  midday     Heat's chase camera, recorded from the original game, leaving the field by the garage (no car drawn yet)
+garage-drive-night  494  garage-drive.path  tealnight  The same chase camera at night
+beach           576  beach.path         midday     30 s over the beach at Eden Shore: the waves breaking and washing up the sand

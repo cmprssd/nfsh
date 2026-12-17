@@ -6759,3 +6759,36 @@ The second half of the waterline task (handoff of 2026-12-16): Heat's shoreline 
 - **Cost:** the frames 2.8 MB and the foam 5.6 MB on the GPU, the strips' LODs as any
   mesh's; nothing drawn where no strip is in view, as on the speedway's baseline path, so
   its frame time is not measured apart.
+
+## 2026-12-17: The progress page restyled (decided by Claude, pending review)
+
+The owner asked, 2026-12-12 and 2026-12-17, for lix's look, dark only, and "way more
+information, more images, more videos", with the release-by-release view and the merged
+PRs less of a hassle to scroll.
+
+- **Lix's look:** black (#000), #0d0d0d panels, greys only, the system's sans at 14 px
+  and its monospace for ids; no web fonts and no light theme. A sticky bar links each
+  section; speed and size, the install and the milestones sit in two columns from 900 px.
+- **Releases on one row:** a slider over every release with arrows, the newest six as
+  chips and a dropdown grouped by ten minor versions, newest first, replace the grid of
+  200 buttons; the strip of every release's picture and the change grid are folded. The
+  view opens on the newest release that drew it (a release's renders come one job later).
+- **Merged PRs:** the newest ten, then the rest folded by week (Monday first), with a
+  search box over all of them. Milestone states with three or more steps fold under the
+  newest one.
+- **More pictures:** the gallery of each of the newest 20 releases bench/media.sh drew is
+  kept (about 2 MB a release, so 40 MB at most), each shot with the share of its pixels
+  changed since the release before that drew it (the history views' measure); the full
+  view flips to that release with one button or B. Older galleries are pruned from the
+  page's folder.
+- **More films, smaller:** the garage drive at night and a 30 s flight over the beach at
+  Eden Shore (bench/paths/beach.path, our own keys around the gallery's beach view)
+  join the three; films are encoded at 960x540, CRF 30 (the speedway's 17 MB becomes
+  about 5 MB), and load only when played (`preload="none"`, a poster frame shown).
+  H.264 in MP4 stays: every phone and desktop browser plays it. Only the newest release's
+  films are kept. Chases and weather wait for a film until `nfsh view` can draw them on
+  a path.
+- **Measured:** the page's height, built from the same data, went from 24,550 to
+  5,788 px at 1366 px wide and from 43,921 to 7,656 px at 390 px (headless Firefox).
+  This devbox's Chromium hangs on any screenshot, so the shots are Firefox's, from the
+  page as Chromium laid it out.

@@ -1,0 +1,10 @@
+# A slow flight over the beach at Eden Shore (zone 576), for the progress page's films
+# (bench/films.txt): 30 s around the gallery's beach view (bench/gallery.txt), from
+# higher up down towards the wet sand and back, the yaw sweeping along the shore so
+# the waves' wash and foam stay in frame. T X Y Z YAW PITCH (seconds, metres,
+# degrees), as `nfsh view --camera` takes them. Our own numbers.
+ 0   5970   95   1570   60  -22
+ 8   5985   82   1590   70  -16
+16   6000   72   1600   80  -12
+24   6015   70   1615   95  -11
+30   6020   80   1630  105  -16
