@@ -65,6 +65,15 @@ const GLASS: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_glass.spv")),
     c"fs_glass",
 );
+/// The shore's breaking waves, drawn over the sea after the pass after the scene.
+const SHORE_VERT: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_shore.spv")),
+    c"vs_shore",
+);
+const SHORE: (&[u8], &CStr) = (
+    include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_shore.spv")),
+    c"fs_shore",
+);
 const ASPHALT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.fs_asphalt.spv")),
     c"fs_asphalt",
@@ -98,7 +107,12 @@ enum Pass {
     Cutout,
     Decal,
     Glass,
+    /// Drawn by [`ZoneRenderer::post`], over the sea it draws, not with the rest.
+    Shore,
 }
+
+/// How many [`Pass`]es there are.
+const PASSES: usize = Pass::Shore as usize + 1;
 
 impl Pass {
     fn of(shading: &Shading) -> Self {
@@ -117,6 +131,7 @@ impl Pass {
             Shading::Cutout | Shading::Vista => Self::Cutout,
             Shading::Decal { .. } | Shading::Blend => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
+            Shading::Shore => Self::Shore,
         }
     }
 }
@@ -208,7 +223,11 @@ impl Look {
         };
         let rgb = |c: [f32; 3], w| [c[0], c[1], c[2], w];
         match *shading {
-            Shading::Colour | Shading::Cutout | Shading::Ground | Shading::FarGround => {}
+            Shading::Colour
+            | Shading::Cutout
+            | Shading::Ground
+            | Shading::FarGround
+            | Shading::Shore => {}
             Shading::TerrainBlend => look.edge[3] = 1.0,
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
@@ -434,6 +453,40 @@ pub fn mips(t: &Texture, data_len: usize) -> std::result::Result<Vec<Mip>, Strin
         .collect()
 }
 
+/// An array texture's chunk `data` laid out a layer after another, each with all its
+/// mips (as [`Image::sampled_array`] takes them; the chunk holds a mip of every
+/// layer after another): the first layer's mips, the layers, a layer's bytes, and
+/// the bytes.
+pub fn array_layers(
+    t: &Texture,
+    data: &[u8],
+) -> std::result::Result<(Vec<Mip>, u32, u64, Vec<u8>), String> {
+    if t.kind != Kind::Array || t.layers == 0 {
+        return Err(format!(
+            "a {:?} texture of {} layers, not an array",
+            t.kind, t.layers
+        ));
+    }
+    let mut bytes = Vec::new();
+    let mut first = None;
+    for layer in 0..t.layers {
+        let (flat, b) = t
+            .layer(data, layer)
+            .ok_or_else(|| format!("layer {layer} is past the chunk"))?;
+        if first.is_none() {
+            first = Some(mips(&flat, b.len())?);
+        }
+        bytes.extend_from_slice(&b);
+    }
+    let layer_bytes = bytes.len() as u64 / u64::from(t.layers);
+    Ok((
+        first.unwrap_or_default(),
+        u32::from(t.layers),
+        layer_bytes,
+        bytes,
+    ))
+}
+
 /// A texture's name, its header and its chunk's bytes.
 pub type Loaded = (String, Texture, Bytes);
 
@@ -452,7 +505,7 @@ type DetailLook = ([[f32; 4]; 2], [[f32; 4]; 8], [[f32; 4]; 8], [[f32; 4]; 8]);
 pub struct ZoneRenderer {
     gpu: Arc<Gpu>,
     /// One per [`Pass`], in its order.
-    pipelines: [vk::Pipeline; 6],
+    pipelines: [vk::Pipeline; PASSES],
     /// The sun's shadow map's: what is solid, and cut-outs ([`ZoneRenderer::shadows`]).
     shadow_pipelines: [vk::Pipeline; 2],
     layout: vk::PipelineLayout,
@@ -467,7 +520,7 @@ pub struct ZoneRenderer {
     /// The sea the pass after draws ([`crate::sea`]): its map and its tint's and
     /// ripples' images (grey for one not made), bound in the post set; and the seconds
     /// its ripples have drifted for ([`ZoneRenderer::set_clock`]), as f32 bits.
-    _sea: Option<(Buffer, [Arc<Image>; 2])>,
+    _sea: Option<(Buffer, [Arc<Image>; 4])>,
     clock: AtomicU32,
     /// The sun's shadow slices drawn in earlier frames, and how many frames have drawn
     /// shadows ([`crate::shadow::schedule`]).
@@ -649,7 +702,7 @@ struct Part {
     /// earlier.
     draws: Vec<PartDraw>,
     /// Where each [`Pass`]'s draws are in `draws`.
-    passes: [Range<usize>; 6],
+    passes: [Range<usize>; PASSES],
     /// Each instance's box in world space, for culling ([`cull::instance_bounds`]).
     bounds: Vec<Option<Bounds>>,
     /// Each instance's LODs ([`Scene::lods`]), as many as its boxes.
@@ -912,8 +965,17 @@ impl Layouts {
                 None,
             )?
         };
-        // The scene's light and depth; the sea's map, tint and ripples (crate::sea).
-        let post_bindings = [image(0), image(1), storage(2), image(3), image(4)];
+        // The scene's light and depth; the sea's map, tint and ripples, and the shore's
+        // waves' frames and foam (crate::sea).
+        let post_bindings = [
+            image(0),
+            image(1),
+            storage(2),
+            image(3),
+            image(4),
+            image(5),
+            image(6),
+        ];
         r.post = unsafe {
             d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&post_bindings),
@@ -948,7 +1010,7 @@ impl ZoneRenderer {
         // if a later step fails.
         let mut r = Self {
             gpu: gpu.clone(),
-            pipelines: [vk::Pipeline::null(); 6],
+            pipelines: [vk::Pipeline::null(); PASSES],
             shadow_pipelines: [vk::Pipeline::null(); 2],
             layout: vk::PipelineLayout::null(),
             maker: Maker {
@@ -1002,11 +1064,18 @@ impl ZoneRenderer {
             (CUTOUT, Pass::Cutout),
             (DECAL, Pass::Decal),
             (GLASS, Pass::Glass),
+            (SHORE, Pass::Shore),
         ]
         .into_iter()
         .enumerate()
         {
-            r.pipelines[at] = pipeline(gpu, r.layout, LIGHT_FORMAT, fragment, pass)?;
+            // The shore is drawn over the graded frame, after the pass after the scene.
+            let format = if pass == Pass::Shore {
+                color_format
+            } else {
+                LIGHT_FORMAT
+            };
+            r.pipelines[at] = pipeline(gpu, r.layout, format, fragment, pass)?;
         }
         r.post_pipeline = post_pipeline(gpu, r.layout, color_format)?;
         r.shadow_pipelines = [
@@ -1077,7 +1146,7 @@ impl ZoneRenderer {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: 4,
+                descriptor_count: 6,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
@@ -1464,28 +1533,49 @@ impl ZoneMaker {
 }
 
 impl Maker {
-    /// The sea's map, as a buffer, and its tint's and ripples' images, `load`ed and
-    /// written into the post set `set` (bindings 2 to 4); a texture that can't be made
-    /// is grey, listed in `missing` and left out of the map's flags.
+    /// The sea's map, as a buffer, its tint's and ripples' images and the shore's
+    /// waves' frames (an array) and foam, `load`ed and written into the post set `set`
+    /// (bindings 2 to 6); a texture that can't be made is grey (the frames a grey
+    /// array of one), listed in `missing` and left out of the map's flags.
     fn sea(
         &mut self,
         set: vk::DescriptorSet,
         sea: Option<&crate::sea::Sea>,
         mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
-    ) -> Result<(Buffer, [Arc<Image>; 2])> {
+    ) -> Result<(Buffer, [Arc<Image>; 4])> {
         let gpu = self.layouts.gpu.clone();
         let grey = (self.grey.clone()).ok_or_else(|| Error("no grey image".into()))?;
+        let one = [Mip {
+            offset: 0,
+            width: 1,
+            height: 1,
+        }];
+        let grey_array = Arc::new(Image::sampled_array(
+            &gpu,
+            vk::Format::R8G8B8A8_UNORM,
+            &one,
+            (1, 4),
+            &[128, 128, 0, 0],
+        )?);
         let mut flags = 0;
         let mut image = |guid: Option<[u8; 16]>, flag: u32| -> Arc<Image> {
+            let array = flag == crate::sea::HAS_FRAMES;
+            let fallback = if array { &grey_array } else { &grey };
             let Some(guid) = guid else {
-                return grey.clone();
+                return fallback.clone();
             };
             let made = load(&guid).map_err(|e| ("sea".to_owned(), e.0)).and_then(
                 |(name, texture, data)| {
                     let make = || -> std::result::Result<Image, String> {
                         let format = sampled_format(&gpu, &texture)?;
-                        let m = mips(&texture, data.len())?;
-                        Image::sampled(&gpu, format, &m, &data).map_err(|e| e.to_string())
+                        if !array {
+                            let m = mips(&texture, data.len())?;
+                            return Image::sampled(&gpu, format, &m, &data)
+                                .map_err(|e| e.to_string());
+                        }
+                        let (m, layers, layer_bytes, bytes) = array_layers(&texture, &data)?;
+                        Image::sampled_array(&gpu, format, &m, (layers, layer_bytes), &bytes)
+                            .map_err(|e| e.to_string())
                     };
                     make().map_err(|why| (name, why))
                 },
@@ -1497,12 +1587,14 @@ impl Maker {
                 }
                 Err(m) => {
                     self.missing.push(m);
-                    grey.clone()
+                    fallback.clone()
                 }
             }
         };
         let tint = image(sea.and_then(|s| s.tint), crate::sea::HAS_TINT);
         let ripples = image(sea.and_then(|s| s.ripples), crate::sea::HAS_RIPPLES);
+        let frames = image(sea.and_then(|s| s.frames), crate::sea::HAS_FRAMES);
+        let foam = image(sea.and_then(|s| s.foam), crate::sea::HAS_FOAM);
         let words = crate::sea::words(sea.map(|s| &s.water), flags);
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let map = Buffer::upload(&gpu, usage, bytemuck::cast_slice(&words))?;
@@ -1517,7 +1609,7 @@ impl Maker {
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
             .buffer_info(&info);
         unsafe { d.update_descriptor_sets(&[write], &[]) };
-        for (binding, image) in [(3, &tint), (4, &ripples)] {
+        for (binding, image) in [(3, &tint), (4, &ripples), (5, &frames), (6, &foam)] {
             let info = [vk::DescriptorImageInfo::default()
                 .image_view(image.view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -1528,7 +1620,7 @@ impl Maker {
                 .image_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
-        Ok((map, [tint, ripples]))
+        Ok((map, [tint, ripples, frames, foam]))
     }
 
     /// The image of each of `guids`:the one in `have`, or `load`ed and uploaded, those in
@@ -2292,23 +2384,16 @@ impl ZoneRenderer {
             // Each placement's LOD, or none: out of view or too small. The part in no
             // zone last, so the cars' windows blend over the zones' decals.
             let frustum = Frustum::new(&push.view_proj);
-            let tangents = camera.tangents();
             let parts: Vec<(&Part, Vec<Option<u8>>)> = (self.parts.iter().skip(1))
                 .chain(self.parts.first())
-                .map(|(_, part)| {
-                    let chosen = (part.bounds.iter().zip(&part.lods))
-                        .map(|(b, lods)| match b {
-                            // A box that is a point is a piece put away (scene::HIDDEN).
-                            Some(b) if !frustum.sees(b) || b[0] == b[1] => None,
-                            b => cull::choose(b.as_ref(), lods, camera.origin, tangents),
-                        })
-                        .collect();
-                    (part, chosen)
-                })
+                .map(|(_, part)| (part, chosen(part, &frustum, camera)))
                 .collect();
             // Each pass over every part before the next: what blends lies over all
             // the zones' opaque surfaces, not its own zone's alone.
             for (pass, &pipeline) in self.pipelines.iter().enumerate() {
+                if pass == Pass::Shore as usize {
+                    continue;
+                }
                 let mut bound = false;
                 for (part, chosen) in &parts {
                     if part.passes[pass].is_empty() {
@@ -2795,7 +2880,40 @@ impl ZoneRenderer {
             );
             d.cmd_draw(cmd, 3, 1, 0, 0);
         }
+        // The shore's waves over the sea, with the same rays (vs_shore places them by
+        // them, so the clock rides along).
+        let shore = Pass::Shore as usize;
+        let frustum = Frustum::new(&camera.view_proj());
+        let mut bound = false;
+        for (_, part) in &self.parts {
+            if part.passes[shore].is_empty() {
+                continue;
+            }
+            if !bound {
+                unsafe {
+                    d.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.pipelines[shore],
+                    );
+                }
+                bound = true;
+            }
+            unsafe { self.record_pass(cmd, part, shore, &chosen(part, &frustum, camera)) };
+        }
     }
+}
+
+/// Each of `part`'s placements' LOD seen from `camera`, or none: out of `frustum`, too
+/// small, or a piece put away (a box that is a point, [`scene::HIDDEN`]).
+fn chosen(part: &Part, frustum: &Frustum, camera: &Camera) -> Vec<Option<u8>> {
+    let tangents = camera.tangents();
+    (part.bounds.iter().zip(&part.lods))
+        .map(|(b, lods)| match b {
+            Some(b) if !frustum.sees(b) || b[0] == b[1] => None,
+            b => cull::choose(b.as_ref(), lods, camera.origin, tangents),
+        })
+        .collect()
 }
 
 /// What the zone's shaders are pushed: `view_proj` (the scene's matrix, or the post
@@ -2886,10 +3004,10 @@ fn pipeline(
     pass: Pass,
 ) -> Result<vk::Pipeline> {
     let d = &gpu.device;
-    let (vertex, vertex_entry) = if pass == Pass::Ground {
-        GROUND_VERT
-    } else {
-        VERT
+    let (vertex, vertex_entry) = match pass {
+        Pass::Ground => GROUND_VERT,
+        Pass::Shore => SHORE_VERT,
+        _ => VERT,
     };
     let vs = shader_module(gpu, vertex)?;
     let fs = match shader_module(gpu, fragment) {
@@ -2993,7 +3111,8 @@ fn pipeline(
     let viewport = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
-    let decal = pass == Pass::Decal;
+    // The shore blends by its alpha as a decal does, over the graded frame.
+    let decal = pass == Pass::Decal || pass == Pass::Shore;
     let glass = pass == Pass::Glass;
     // With reversed depth, a positive bias moves towards the eye.
     let raster = vk::PipelineRasterizationStateCreateInfo::default()
@@ -3236,6 +3355,47 @@ fn post_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_array_is_laid_out_a_layer_after_another_with_its_mips() {
+        // Two mips of 8 and 4 bytes a layer, three layers: the chunk holds mip 0 of
+        // each layer, then mip 1 of each.
+        let t = Texture {
+            kind: Kind::Array,
+            format: 0x36,
+            flags: 0,
+            width: 8,
+            height: 4,
+            layers: 3,
+            mip_sizes: vec![8, 4],
+            streamed: 0,
+            chunk: [0; 16],
+            group: String::new(),
+        };
+        let mut chunk = Vec::new();
+        for (mip, size) in [(0u8, 8), (1, 4)] {
+            for layer in 0..3u8 {
+                chunk.extend(std::iter::repeat_n(mip * 10 + layer, size));
+            }
+        }
+        let (mips, layers, layer_bytes, bytes) = array_layers(&t, &chunk).unwrap();
+        assert_eq!((layers, layer_bytes, mips.len()), (3, 12, 2));
+        assert_eq!([mips[0].offset, mips[1].offset], [0, 8]);
+        assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10]);
+        assert_eq!(&bytes[24..], &[2, 2, 2, 2, 2, 2, 2, 2, 12, 12, 12, 12]);
+        // A flat texture, or a chunk cut short, is refused.
+        assert!(
+            array_layers(
+                &Texture {
+                    kind: Kind::Flat,
+                    ..t.clone()
+                },
+                &chunk
+            )
+            .is_err()
+        );
+        assert!(array_layers(&t, &chunk[..30]).is_err());
+    }
 
     #[test]
     fn textures_load_in_the_order_given_then_the_rest() {

@@ -128,6 +128,12 @@ pub enum Shading {
     /// alpha, after everything opaque: the police helicopter's rotor blurs
     /// (`hs_pbr_rotor_max`), squares whose alpha makes them see-through discs.
     Blend,
+    /// The shore's breaking waves ([`frostbite::water::SHORE_SHADER`], the `slm_*`
+    /// strips along the beaches): drawn after the pass after the scene, over the sea,
+    /// from the sea's frames, foam and tint ([`crate::sea::Sea`]), by the segment's
+    /// texture coordinates and the vertex colour's red as its phase; no texture of its
+    /// own (see `docs/FORMATS.md`, "The shore's waves").
+    Shore,
     /// A police car's light bulbs (`cs_pbr_coplight_max`): the texture's colour, lit,
     /// and glowing as its program says, each vertex colour channel (r, g, b, a) the
     /// share of its colour in [`CopLight::colours`] at `strength` (cd/m²) times its
@@ -1111,6 +1117,8 @@ fn add_model(
         let shading = match s.shading {
             // One colour needs no texture, nor does a glow or a window.
             Shading::Solid { .. } | Shading::CopLight(_) | Shading::Glass { .. } => s.shading,
+            // The shore's textures are the sea's.
+            Shading::Shore => s.shading,
             // Paint without its livery's map or coordinates is the paint alone.
             Shading::Livery { paint, .. } if texture.is_none() => Shading::Solid { colour: paint },
             // The trim's swatches without their atlas: the paint all over.
@@ -1738,7 +1746,9 @@ fn lod_sections(
                 return None;
             }
             let car = material.and_then(|m| car_look(shader, &s.name, m));
-            let look = car.map(|c| (c.texture, c.shading)).or_else(|| {
+            let shore =
+                (shader == frostbite::water::SHORE_SHADER).then_some((None, Shading::Shore));
+            let look = car.map(|c| (c.texture, c.shading)).or(shore).or_else(|| {
                 material
                     .and_then(|m| look(shader, m))
                     .map(|(t, s)| (Some(t), s))
@@ -3236,7 +3246,9 @@ mod tests {
                 Shading::Cutout | Shading::Vista => 1,
                 Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
-                Shading::Decal { .. } | Shading::Glass { .. } | Shading::Blend => 4,
+                Shading::Decal { .. } | Shading::Glass { .. } | Shading::Blend | Shading::Shore => {
+                    4
+                }
             }] += 1;
         }
         let painted = scene

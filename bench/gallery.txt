@@ -14,3 +14,4 @@ palms              494  4461,72,2484,220,-8     midday     Palms on the breakwat
 garage-high        494  4512,140,2546,220,-35   midday     Above the garage
 field              494  4542,65.4,2537.5,78,-4.4  midday   The field east of the raceway, out to where the ground ends
 garage-night       494  4512,140,2546,220,-35   tealnight  Above the garage at night: the moon is overhead, so open ground stays lit
+beach              576  6000,72,1600,75,-14   midday     The beach at Eden Shore: the waves' wash and foam on the wet sand

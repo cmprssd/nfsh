@@ -3684,9 +3684,9 @@ Palm City's sea is the one `WaterSurfaceEntityData` of the layer
   along +x: held against the level's ground heights (`GroundHeightData`, under "Terrain"), no
   256 m square whose least height is above the sea is marked water (0 of 2,610), while the
   square starting at the origin, or with its rows or columns turned, marks hundreds.
-- `MaskTexture` (`ocean_masks_global`, 1024², format 0x14), `ShoreDepth` 2, `WaveAmplitudeScale`
-  1, `MaskVisibilityChannel` R, `MaskAmplitudeScaleChannel` blue: the shore's and waves' masks,
-  not yet used.
+- `MaskTexture` (`ocean_masks_global`, 1024², format 0x14, 4 bytes a texel), `ShoreDepth` 2,
+  `WaveAmplitudeScale` 1, `MaskVisibilityChannel` R, `MaskAmplitudeScaleChannel` blue: the
+  shore's and waves' masks, not yet used.
 - Its shader `shaders/world/water/water_ocean` is a `ShaderGraph` with no fields of its own; the
   program binds `ocean_masks_tint` (`shaders/procedural/robotoocean/`, 1024², BC1 sRGB), the
   water's colour over the same square in the same layout (dark teal offshore, lighter over the
@@ -3694,6 +3694,43 @@ Palm City's sea is the one `WaterSurfaceEntityData` of the layer
   normal map.
 - `levels/mainlevel/ocean_simulation` (`WaterOceanSimulationEntityData`) sets the waves: wind
   5 m/s at 135°, choppiness 2, a 32 grid on PC.
+
+## The shore's waves
+
+Worked out on 2026-12-16 from `levels/mainlevel/world_water` and the five programs of
+`shaders/procedural/robotoocean/ws_crashingwaves` (read in full in the smallest, 285
+instructions).
+
+- **Where:** the sea's layer places 110 `ObjectReferenceObjectData` (of its 112 imports, the
+  other two the sea's shader and mask), each an `ObjectBlueprint` holding one
+  `StaticModelEntityData` of a `slm_<beach>_<n>_mesh`, unturned and unscaled, at y 62.2 to
+  63.5: all on the east coast (`edenshore`, `bayviewpark`, `transitionisland`,
+  `southbeach`, `mendozakeys`, `fronterahills`, `bridgeisland`), none within 1.7 km of the
+  garage. Each blueprint also sets the program's texture `beach_ta` through a
+  `ShaderParameterEntityData`.
+- **The meshes:** strips about 200 m long along a beach, within a metre of level, four LODs
+  (5,120 triangles down to 80), one section, `WS_CrashingWaves`, whose material sets nothing.
+  Elements: position (half4), colour (unorm4), texture coordinates (half2), tangent frame.
+  The strip is a chain of segments, each its own 0 to 1 in u (along the shore) and v
+  (across, 0 at the beach, 1 out at sea, about 20 m), and its own vertex colour: three
+  bytes per segment (163, 210, 142 then 210, 142, 224 …), each segment's red its
+  neighbour's green.
+- **Its vertex shader** (`VS_CrashingWaves`, a `CustomVertexShader` with
+  `CustomAnimationParameters` 0.5, 1, 1, 1) is not in the shader database: the frame, the
+  second frame and their blend, and an intensity, which reach the pixel programs, are not
+  read.
+- **`beach_ta`:** a `TextureArrayAsset`, 64 layers of 128 × 256, BC7: red and green a
+  normal, blue the water's cover, alpha the foam's reach; the chunk holds each mip of every
+  layer in turn. `water_oceanfoam` (2048², BC7): its green is the foam's pattern.
+- **The pixel program:** samples the frame at (u, v) and the second frame at (1 − u, v),
+  blended; the foam pattern at (u, v); `ocean_masks_tint` at the world's x and z (/ 16,384
+  + 0.5); the scene's depth. Foam = smoothstep((pattern − (1 − reach)) / reach). Cover =
+  max(blue × 6 − 3, (v + 0.05)²⁵, foam). The strip fades out from v 0.9 to 0.95
+  (smoothstep), the foam less where the scene lies up to a metre behind: alpha = fade ×
+  (cover − gap × foam) + gap × foam. The colour runs across v in thirds from wet sand
+  (0.397, 0.329, 0.257, linear) to sand again, to the tint × 1.2 mixed 0.543 with the
+  sand, to the tint × 1.2, then to white by the foam; then lit, with the sun's shadow.
+  Saturation flags were not read: the values are taken as kept in 0 to 1.
 
 ## nfsh's store (our own format)
 

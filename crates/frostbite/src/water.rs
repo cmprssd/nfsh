@@ -1,5 +1,7 @@
 //! Palm City's sea: the one `WaterSurfaceEntityData` of `levels/mainlevel/world_water`, a
-//! level plane drawn where its visibility map says (docs/FORMATS.md, "The sea").
+//! level plane drawn where its visibility map says (docs/FORMATS.md, "The sea"); the same
+//! layer places the shore's breaking waves, `slm_*` meshes of [`SHORE_SHADER`]
+//! (docs/FORMATS.md, "The shore's waves").
 
 use crate::ebx::{Partition, Value};
 use crate::level::{elements, field, transform};
@@ -13,6 +15,16 @@ pub const WORLD_WATER: &str = "levels/mainlevel/world_water";
 pub const TINT: &str = "shaders/procedural/robotoocean/ocean_masks_tint";
 /// The sea's ripples, a tiling normal map (`water_ocean`'s, BC7).
 pub const RIPPLES: &str = "shaders/generictextures/ut_oceanwater_n";
+
+/// The shader of the shoreline meshes (`slm_*`) the sea's layer places: strips along
+/// the beaches where the waves break, drawn over the sea (docs/FORMATS.md, "The
+/// shore's waves").
+pub const SHORE_SHADER: &str = "shaders/procedural/robotoocean/ws_crashingwaves";
+/// The breaking waves' frames: a texture array of 64 (128 × 256, BC7), each a normal
+/// in red and green, the water's cover in blue and the foam's reach in alpha.
+pub const SHORE_FRAMES: &str = "shaders/procedural/ocean/beach_animation/beach_ta";
+/// The foam's pattern over a strip's segment (2048², BC7), as the shader binds it.
+pub const SHORE_FOAM: &str = "worldassets_roboto/common_textures/water/water_oceanfoam";
 
 /// The sea's plane and where it is drawn.
 #[derive(Debug, Clone, PartialEq)]

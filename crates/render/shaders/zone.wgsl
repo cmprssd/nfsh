@@ -428,6 +428,11 @@ fn fs_shadow_cut(in: ShadowOut) {
 @group(3) @binding(2) var<storage, read> sea: array<u32>;
 @group(3) @binding(3) var sea_tint: texture_2d<f32>;
 @group(3) @binding(4) var sea_ripples: texture_2d<f32>;
+// The shore's breaking waves (sea.rs, Shading::Shore): their 64 frames, each a normal
+// in red and green, the water's cover in blue and the foam's reach in alpha, and the
+// foam's pattern over a segment.
+@group(3) @binding(5) var shore_frames: texture_2d_array<f32>;
+@group(3) @binding(6) var shore_foam: texture_2d<f32>;
 
 // One triangle over the screen at depth 0, infinitely far, over every pixel (zone.rs,
 // the post pipeline): the sky (sky.wgsl) is drawn before it, and where the scene drew
@@ -555,6 +560,146 @@ fn sea_at(to_point: vec3<f32>, under: vec3<f32>, pixel: f32) -> vec4<f32> {
     let below = under * kept + body * (1.0 - exp(-SEA_SCATTER * through));
     return vec4(mix(below, sky, fresnel) + glint, t);
 }
+
+// The shore's strips (`slm_*`, scene.rs Shading::Shore), drawn after the pass after the
+// scene, over the sea it drew, blended into the graded frame. Placed by the post
+// pass's rays (ZoneRenderer::post): clip x and y are the point's offset from the eye
+// along right and up over their tangents, its w the distance along forward and its
+// depth the near distance over that, as Camera::view_proj has them.
+@vertex
+fn vs_shore(
+    @location(0) p: vec3<f32>,
+    @location(1) right: vec4<f32>,
+    @location(2) up: vec4<f32>,
+    @location(3) forward: vec4<f32>,
+    @location(4) uv: vec2<f32>,
+    @location(5) vertex_colour: vec4<f32>,
+    @location(7) uv2: vec2<f32>,
+    @location(8) vertex_colour2: vec4<f32>,
+    @location(9) uv3: vec2<f32>,
+    @location(10) normal: vec4<f32>,
+    @location(11) tangent: vec4<f32>,
+) -> Out {
+    let world = p.x * right.xyz + p.y * up.xyz + p.z * forward.xyz
+        + vec3(right.w, up.w, forward.w);
+    let m = push.view_proj;
+    let d = world - push.eye.xyz;
+    var out: Out;
+    out.clip = vec4(
+        dot(d, m[1].xyz) / dot(m[1].xyz, m[1].xyz),
+        -dot(d, m[2].xyz) / dot(m[2].xyz, m[2].xyz),
+        m[3].x,
+        dot(d, m[0].xyz),
+    );
+    out.world = world;
+    out.uv = uv;
+    out.vertex_colour = vertex_colour;
+    out.uv2 = uv2;
+    out.vertex_colour2 = vertex_colour2;
+    out.uv3 = uv3;
+    // The strips are placed level and unscaled: their frame turns as the placement does.
+    out.normal = vec4(normal.x * right.xyz + normal.y * up.xyz + normal.z * forward.xyz, normal.w);
+    out.tangent = vec4(
+        tangent.x * right.xyz + tangent.y * up.xyz + tangent.z * forward.xyz,
+        tangent.w,
+    );
+    return out;
+}
+
+// The shore's breaking waves as ws_crashingwaves's programs draw them (docs/FORMATS.md,
+// "The shore's waves"): across a strip's segment, v runs from the beach (0) to the sea
+// (1), u along the shore. The frame at the segment's phase gives the water's cover
+// (blue × 6 - 3), the foam's reach (alpha) and a normal; the foam is where the foam's
+// pattern rises above one less its reach; the colour runs from wet sand to the sea's
+// tint × 1.2 across the strip, foam white; the strip fades out over its last tenth
+// towards the sea, the foam less so where the scene lies a metre or more under it.
+// What of it lies under the sea's plane is hidden by the sea, as if the sea were drawn
+// first with its depth (decided by Claude, pending review: Heat's order isn't read).
+// The frame and its phase are the vertex shader's in Heat, whose program isn't read:
+// here the frames run at SHORE_FPS from the vertex colour's red as the phase, two
+// frames blended (decided by Claude, pending review).
+@fragment
+fn fs_shore(in: Out) -> @location(0) vec4<f32> {
+    let flags = select(0u, sea[7], arrayLength(&sea) >= 8u);
+    let frames = f32(textureNumLayers(shore_frames));
+    let at = (push.view_proj[3].y * SHORE_FPS + in.vertex_colour.r * frames) % frames;
+    let first = u32(floor(at)) % u32(frames);
+    let next = (first + 1u) % u32(frames);
+    let uv = in.uv;
+    let a = textureSample(shore_frames, filtered, uv, first);
+    let b = textureSample(shore_frames, filtered, uv, next);
+    let frame = mix(a, b, fract(at));
+    let foam_at = textureSample(shore_foam, filtered, uv).g;
+    var tint = vec3(0.02, 0.06, 0.07);
+    if (flags & 1u) != 0u {
+        let corner = vec2(bitcast<f32>(sea[1]), bitcast<f32>(sea[2]));
+        let tint_at = (in.world.xz - corner) * bitcast<f32>(sea[4]);
+        tint = textureSampleLevel(sea_tint, filtered, tint_at, 0.0).rgb;
+    }
+    if (flags & 4u) == 0u {
+        discard;
+    }
+
+    // The foam: where the pattern rises over one less the frame's reach.
+    let reach = max(frame.a, 1e-4);
+    let foam = smoothstep(0.0, 1.0, saturate((foam_at - (1.0 - reach)) / reach));
+    // The water's cover, the strip's sea edge, and the foam, the most of them.
+    let edge_on = pow(saturate(uv.y + 0.05), 25.0);
+    let cover = max(max(saturate(frame.b * 6.0 - 3.0), edge_on), foam);
+    let fade = smoothstep(0.0, 1.0, saturate((0.95 - uv.y) * 20.0));
+    // The scene behind, along the view: how far, up to a metre, and the sea's light
+    // where the post pass drew the sea there.
+    let p = vec2<i32>(in.clip.xy);
+    let depth = textureLoad(scene_depth, p, 0);
+    let to_point = in.world - push.eye.xyz;
+    let mine = dot(to_point, push.view_proj[0].xyz);
+    var gap = 1.0;
+    var behind = normalize(to_point) * SKY_FAR;
+    if depth > 0.0 {
+        gap = saturate(push.view_proj[3].x / depth - mine);
+        behind = to_point * (push.view_proj[3].x / depth / max(mine, 1e-3));
+    }
+    let alpha = saturate(fade * (cover - gap * foam) + gap * foam);
+    let pixel = 2.0 * length(push.view_proj[2].xyz) / f32(textureDimensions(scene_light).y);
+    let under = select(textureLoad(scene_light, p, 0).rgb, vec3(0.0), depth <= 0.0);
+    let sea_behind = sea_at(behind, under, pixel);
+
+    // Wet sand to the sea across the strip, white where it foams. The programs grade
+    // to the sea's tint × 1.2, the colour of Heat's water there; here to the light of
+    // what is drawn behind, the sea where there is one (its shallows show more of the
+    // floor than Heat's tint), else the ground where the strip's sea edge lies on land
+    // (decided by Claude, pending review).
+    emission = vec3(0.0);
+    let n = seen_normal(in.world, bent(in.normal, in.tangent, frame.rg));
+    let sand = lit(in.world, n, SHORE_SAND, 1.0).rgb;
+    var sea_light = lit(in.world, n, tint * 1.2, 1.0).rgb;
+    if sea_behind.w > 0.0 {
+        sea_light = sea_behind.rgb;
+    } else if depth > 0.0 {
+        sea_light = under;
+    }
+    let between = mix(sea_light, sand, 0.543);
+    let across = saturate(uv.y) * 3.0;
+    var light = sand;
+    if across > 2.0 {
+        light = mix(between, sea_light, across - 2.0);
+    } else if across > 1.0 {
+        light = mix(sand, between, across - 1.0);
+    }
+    light = mix(light, lit(in.world, n, vec3(1.0), 1.0).rgb, foam);
+
+    // Its sea edge lies under the sea's plane, which hides it there.
+    if sea_at(to_point, vec3(0.0), 1.0).w > 0.0 {
+        return vec4(0.0);
+    }
+    return vec4(graded(filmic(fogged(light, to_point))), alpha);
+}
+
+// The wet sand the strips start from at the beach (the programs' constant, linear).
+const SHORE_SAND: vec3<f32> = vec3(0.3969039, 0.3291471, 0.2565799);
+// How many of the shore's frames go by a second (ours: the vertex shader that runs
+// them isn't read; 64 frames in 8 s, a wave every 8 s).
+const SHORE_FPS: f32 = 8.0;
 
 // The ripples' normal map's side in metres, the wind (the ocean simulation's 5 m/s at
 // 135°, in x and z; the ripples drift at a few hundredths of it), the highlight's sharpness, and how much of the floor's
