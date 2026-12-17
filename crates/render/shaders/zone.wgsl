@@ -422,9 +422,9 @@ fn fs_shadow_cut(in: ShadowOut) {
 @group(3) @binding(1) var scene_depth: texture_depth_2d;
 // The sea (sea.rs, words): its height, its square's least x and z, one over a cell's
 // side and over the square's (f32 bits), its cells to a side (0: no sea), its words a
-// row and which of its textures were made (1 the tint, 2 the ripples); then its map,
-// a bit a cell, set where it is drawn. Its tint over the same square, and its ripples'
-// normal map, tiling.
+// row and which of its textures were made (1 the tint, 2 the ripples, 4 the shore's
+// frames, 8 its foam, 16 the mask); then its map, a bit a cell, set where it is drawn.
+// Its tint over the same square, and its ripples' normal map, tiling.
 @group(3) @binding(2) var<storage, read> sea: array<u32>;
 @group(3) @binding(3) var sea_tint: texture_2d<f32>;
 @group(3) @binding(4) var sea_ripples: texture_2d<f32>;
@@ -433,6 +433,9 @@ fn fs_shadow_cut(in: ShadowOut) {
 // foam's pattern over a segment.
 @group(3) @binding(5) var shore_frames: texture_2d_array<f32>;
 @group(3) @binding(6) var shore_foam: texture_2d<f32>;
+// The sea's masks over its square (FORMATS "The sea"): red where it is drawn, blue how
+// strong its waves are.
+@group(3) @binding(7) var sea_mask: texture_2d<f32>;
 
 // One triangle over the screen at depth 0, infinitely far, over every pixel (zone.rs,
 // the post pipeline): the sky (sky.wgsl) is drawn before it, and where the scene drew
@@ -517,18 +520,31 @@ fn sea_at(to_point: vec3<f32>, under: vec3<f32>, pixel: f32) -> vec4<f32> {
         return vec4(0.0);
     }
     let flags = sea[7];
+    let uv = (hit.xz - corner) * bitcast<f32>(sea[4]);
+    // Its mask, as water_ocean's programs read it: no sea where red is under 0.4 (a
+    // smooth edge inside the map's squares), the ripples as strong as blue says.
+    var strength = 1.0;
+    if (flags & 16u) != 0u {
+        let mask = textureSampleLevel(sea_mask, filtered, uv, 0.0);
+        if mask.r < SEA_SHOWN {
+            return vec4(0.0);
+        }
+        strength = mask.b;
+    }
 
     // The ripples: tangent along x, bitangent along -z (as the ground's maps).
     var n = vec3(0.0, 1.0, 0.0);
     if (flags & 2u) != 0u {
-        let drift = SEA_WIND * push.view_proj[3].y;
+        let drift = SEA_DRIFT * push.view_proj[3].y;
         // The footprint of a pixel on the plane, stretched as the ray grazes it.
         let foot = t * pixel / sqrt(max(-ray.y, 0.02));
         let size = f32(textureDimensions(sea_ripples).x);
-        let a = ripple((hit.xz + drift * 0.12) / SEA_TILE, foot / SEA_TILE * size);
-        let b = ripple((hit.xz - drift.yx * 0.06) / (SEA_TILE * 2.7), foot / (SEA_TILE * 2.7) * size);
+        // Two tiles drifting apart along the diagonal, the second mirrored, as
+        // water_ocean's programs sample them.
+        let a = ripple(hit.xz / SEA_TILES.x - drift, foot / SEA_TILES.x * size);
+        let b = -ripple(hit.xz / SEA_TILES.y + drift, foot / SEA_TILES.y * size);
         let xy = (a + b) * 0.5;
-        n = normalize(vec3(xy.x, 1.0, -xy.y));
+        n = normalize(mix(n, normalize(vec3(xy.x, 1.0, -xy.y)), strength));
     }
     let view = -ray;
     let cos_v = saturate(dot(n, view));
@@ -550,7 +566,6 @@ fn sea_at(to_point: vec3<f32>, under: vec3<f32>, pixel: f32) -> vec4<f32> {
     // The water's own colour, lit from above, and the floor seen through it.
     var tint = vec3(0.02, 0.06, 0.07);
     if (flags & 1u) != 0u {
-        let uv = (hit.xz - corner) * bitcast<f32>(sea[4]);
         tint = textureSampleLevel(sea_tint, filtered, uv, 0.0).rgb;
     }
     let up = vec3(0.0, 1.0, 0.0);
@@ -701,18 +716,21 @@ const SHORE_SAND: vec3<f32> = vec3(0.3969039, 0.3291471, 0.2565799);
 // them isn't read; 64 frames in 8 s, a wave every 8 s).
 const SHORE_FPS: f32 = 8.0;
 
-// The ripples' normal map's side in metres, the wind (the ocean simulation's 5 m/s at
-// 135°, in x and z; the ripples drift at a few hundredths of it), the highlight's sharpness, and how much of the floor's
-// light each metre of water takes (red most) and how fast the water's own colour
-// comes in: our choices where Heat's program isn't read (DECISIONS "The sea").
+// The ripples' two tiles' sides in metres and how many tiles a second they drift
+// (water_ocean's programs: 0.1 and 0.07346 tiles a metre, 0.1 a second); the
+// highlight's sharpness, and how much of the floor's light each metre of water takes
+// (red most) and how fast the water's own colour comes in: our choices where Heat's
+// program isn't read (DECISIONS "The sea").
 // How far a ray where the scene drew nothing is taken, in metres: past the sea's
 // far corner from anywhere over it (its square is 16,384 m a side).
 const SKY_FAR: f32 = 100000.0;
-const SEA_TILE: f32 = 16.0;
-const SEA_WIND: vec2<f32> = vec2(-3.54, 3.54);
+const SEA_TILES: vec2<f32> = vec2(10.0, 13.613);
+const SEA_DRIFT: f32 = 0.1;
 const SEA_SHINE: f32 = 600.0;
 const SEA_ABSORB: vec3<f32> = vec3(0.45, 0.12, 0.09);
 const SEA_SCATTER: f32 = 0.15;
+// The mask's red under which water_ocean's pixel programs draw no sea.
+const SEA_SHOWN: f32 = 0.4;
 
 // The ripples' normal map at `uv`, its red and green as a slope (-1 to 1), at the mip
 // a footprint of `texels` takes.

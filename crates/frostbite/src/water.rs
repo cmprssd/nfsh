@@ -13,6 +13,10 @@ pub const WORLD_WATER: &str = "levels/mainlevel/world_water";
 /// The sea's colour over the world, on the same square as its visibility map
 /// (`water_ocean`'s tint mask, BC1 sRGB).
 pub const TINT: &str = "shaders/procedural/robotoocean/ocean_masks_tint";
+/// The sea's masks over the same square (its `MaskTexture`, 1024², 8-bit RGBA sRGB):
+/// red where the sea is drawn (`MaskVisibilityChannel`), blue the waves' amplitude
+/// (`MaskAmplitudeScaleChannel`), green a region the program's vertex shader uses.
+pub const MASK: &str = "shaders/procedural/robotoocean/ocean_masks_global";
 /// The sea's ripples, a tiling normal map (`water_ocean`'s, BC7).
 pub const RIPPLES: &str = "shaders/generictextures/ut_oceanwater_n";
 

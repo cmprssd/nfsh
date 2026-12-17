@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.206.0] - 2026-12-17
+
+### Changed
+
+- The sea follows its mask (`ocean_masks_global`): it is drawn only where the mask's red
+  says, with a smooth edge inside its 16 m squares, and its ripples are as strong as the
+  mask's blue says, so harbours and the water by the shore lie calmer than the open sea.
+- The sea's ripples are the size water_ocean's programs give them: two tiles of 10 m and
+  13.6 m drifting apart, the second mirrored.
+- `nfsh texture` writes uncompressed 8-bit and 10-bit textures as .dds too.
+
 ## [0.205.0] - 2026-12-17
 
 ### Changed

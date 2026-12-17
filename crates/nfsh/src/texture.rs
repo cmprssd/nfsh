@@ -14,9 +14,12 @@ pub fn run(dir: &Path, name: &str, dds: Option<&Path>) -> Result<String> {
     let store = Store::open(dir)?;
     let mut textures = Textures::new(&store)?;
     let t = textures.by_name(name)?;
-    let format = match t.format() {
-        Some(f) => f.name.to_owned(),
-        None => format!("{:#04x} (not worked out)", t.format),
+    let format = match (t.format(), t.format) {
+        (Some(f), _) => f.name.to_owned(),
+        (None, frostbite::texture::R8G8B8A8_SRGB) => "R8G8B8A8 sRGB".to_owned(),
+        (None, frostbite::texture::R8G8B8A8_UNORM) => "R8G8B8A8".to_owned(),
+        (None, frostbite::texture::R10G10B10A2) => "R10G10B10A2".to_owned(),
+        (None, code) => format!("{code:#04x} (not worked out)"),
     };
     let chunk: String = t.chunk.iter().map(|b| format!("{b:02x}")).collect();
     let mut out = String::new();
@@ -45,10 +48,22 @@ pub fn run(dir: &Path, name: &str, dds: Option<&Path>) -> Result<String> {
     Ok(out)
 }
 
+/// The DXGI format with the texture's bytes: a block-compressed one's, or one of the
+/// 4-bytes-a-pixel formats outside `FORMATS`.
+fn dxgi(t: &Texture) -> Option<u32> {
+    use frostbite::texture::{R8G8B8A8_SRGB, R8G8B8A8_UNORM, R10G10B10A2};
+    match t.format {
+        R8G8B8A8_SRGB => Some(29),
+        R8G8B8A8_UNORM => Some(28),
+        R10G10B10A2 => Some(24),
+        _ => t.format().map(|f| f.dxgi),
+    }
+}
+
 /// The texture as a .dds file (with the DX10 header): each layer's mips, largest first.
 /// Heat stores each mip's layers together, so the mips are regrouped by layer.
 fn dds_file(t: &Texture, pixels: &[u8]) -> Result<Vec<u8>> {
-    let Some(format) = t.format() else {
+    let Some(dxgi) = dxgi(t) else {
         return Err(frostbite::Error(format!(
             "format {:#04x} is not worked out; no .dds written",
             t.format
@@ -85,7 +100,7 @@ fn dds_file(t: &Texture, pixels: &[u8]) -> Result<Vec<u8>> {
     ]);
     let array_size = if cube { t.layers / 6 } else { t.layers };
     head.extend([
-        format.dxgi,
+        dxgi,
         3, // a 2D texture
         if cube { MISC_CUBE } else { 0 },
         u32::from(array_size),

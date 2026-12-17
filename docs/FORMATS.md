@@ -3684,11 +3684,29 @@ Palm City's sea is the one `WaterSurfaceEntityData` of the layer
   along +x: held against the level's ground heights (`GroundHeightData`, under "Terrain"), no
   256 m square whose least height is above the sea is marked water (0 of 2,610), while the
   square starting at the origin, or with its rows or columns turned, marks hundreds.
-- `MaskTexture` (`ocean_masks_global`, 1024², format 0x14, 4 bytes a texel), `ShoreDepth` 2,
-  `WaveAmplitudeScale` 1, `MaskVisibilityChannel` R, `MaskAmplitudeScaleChannel` blue: the
-  shore's and waves' masks, not yet used.
+- `MaskTexture` (`ocean_masks_global`, 1024², format 0x14: 8-bit RGBA, sRGB, one mip),
+  `ShoreDepth` 2, `WaveAmplitudeScale` 1, `MaskVisibilityChannel` R,
+  `MaskAmplitudeScaleChannel` blue. Over the same square in the same layout as the
+  visibility map:
+  - red 0 or 255: 255 on 292,794 texels, every one the visibility map marks water; the
+    map's other 8,156 water texels, a fringe along the coasts, are 0. Inland bays are in
+    neither.
+  - blue 83 to 255: 255 over land and the open sea, lower near the coasts (220 to 250)
+    and in harbours (122 by the garage, 84 in the bays).
+  - green 0 or 255: a block of open sea off the east coast's beaches and a strip along
+    the south coast. Alpha 255 throughout.
+- Its shader `shaders/world/water/water_ocean`'s programs (15 in the level's database):
+  the sea goes into the G-buffer, opaque (its normal, the tint as its colour, a fixed
+  material), with no foam and no read of the scene's depth; `ShoreDepth` reaches none of
+  them. A pixel is dropped where the vertex shader's first value (the mask's red, as the
+  entity names it) is under 0.4, or where its second is 0.3 or more and a third under
+  0.77; its normal, the ocean simulation's slopes and the ripples' two samples blended,
+  is taken from straight up by a fourth (the waves' amplitude). That vertex shader is not
+  in the database. The ripples (`ut_oceanwater_n`) are sampled at 0.1 and 0.07346 tiles
+  a metre, drifting 0.1 tile a second apart along the diagonal, the second mirrored; the
+  normal flattens to straight up from 1,500 m to 5,000 m away.
 - Its shader `shaders/world/water/water_ocean` is a `ShaderGraph` with no fields of its own; the
-  program binds `ocean_masks_tint` (`shaders/procedural/robotoocean/`, 1024², BC1 sRGB), the
+  programs bind `ocean_masks_tint` (`shaders/procedural/robotoocean/`, 1024², BC1 sRGB), the
   water's colour over the same square in the same layout (dark teal offshore, lighter over the
   shallows, black on land), and `shaders/generictextures/ut_oceanwater_n` (512², BC7), a tiling
   normal map.
