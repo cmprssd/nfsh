@@ -1,7 +1,7 @@
 """Builds the progress page: the numbers of scripts/progress.py, the milestones of
 docs/OVERVIEW.md, the measurements of bench/results.tsv, the history views as each
-release drew them (bench/history.sh), the gallery of the newest releases, and the films of the
-newest release and of every tenth (bench/media.sh).
+release drew them (bench/history.sh), and every release's gallery and films (bench/media.sh), within
+Cloudflare's file caps.
 Game imagery stays off main: the page is built into a folder outside the repository
 and published from there to Cloudflare (scripts/publish-progress.sh).
 
@@ -27,7 +27,6 @@ from PIL import Image
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILES, FILE_SIZE = 20_000, 25 * 2**20  # Cloudflare's static files: per site, and per file
 FIRST = (0, 10, 0)
-KEPT = 20  # releases whose gallery the page keeps: about 2 MB each  # the first release with --camera, so the first history.sh renders
 
 
 def git(*args):
@@ -161,12 +160,6 @@ def webp(src, dest, width=None):
     im.save(dest, quality=84 if not width else 78)
 
 
-def milestone(tag):
-    """Every tenth minor release (0.200.0, 0.210.0, ...): its films stay on the page."""
-    major, minor, patch = version(tag)
-    return minor % 10 == 0 and patch == 0
-
-
 def copy_films(work, out, tag):
     """`tag`'s films (bench/films.txt's order) copied into <out>/video/<tag>/, with their
     posters as WebP: the ones it has."""
@@ -187,25 +180,34 @@ def copy_films(work, out, tag):
     return films
 
 
-def media(work, out):
-    """The gallery as each of the newest KEPT releases that bench/media.sh rendered drew
-    it, with how much each shot changed since the release before it that drew it; the
-    newest release's films, and those of every tenth release (`milestone`), oldest first,
-    so the same film can be watched release by release."""
+def media(work, out, spare):
+    """The gallery as every release that bench/media.sh rendered drew it, with how much
+    each shot changed since the release before it that drew it, and every release's
+    films, so the same film can be watched as any release drew it. `spare` files are
+    left for the rest of the page: when every release's media would pass Cloudflare's
+    file cap, the oldest releases' are left out."""
     every = sorted((d.name for d in (work / "media").glob("v*") if d.is_dir()), key=version)
-    tags = every[-KEPT:]
+    shots = listed("bench/gallery.txt", ["name", "zone", "camera", "time", "what"])
+    film_names = [f["name"] for f in listed("bench/films.txt", ["name", "zone", "path", "time", "what"])]
+
+    def cost(tag):  # the files a release's media takes on the page: two per shot, two per film
+        src = work / "media" / tag
+        return 2 * (sum((src / f"{g['name']}.png").exists() for g in shots)
+                    + sum((src / f"{n}.mp4").exists() for n in film_names))
+    tags, left = [], spare
+    for tag in reversed(every):
+        left -= cost(tag)
+        if left < 0:
+            print(f"media: releases before {tag} left out, over Cloudflare's {FILES} files", file=sys.stderr)
+            break
+        tags.insert(0, tag)
     if not tags:
         return None
-    with_films = [t for t in every if any((work / "media" / t).glob("*.mp4"))]
-    films_tag = with_films[-1] if with_films else None
-    then_tags = [t for t in with_films if milestone(t) or t == films_tag]
-    # Other releases' copies, left in the reused <out>, would only grow the published
-    # site.
-    for kept, keep in ((out / "img/g", set(tags)), (out / "video", set(then_tags))):
+    # Releases left out, or whose media were deleted, would only grow the published site.
+    for kept in (out / "img/g", out / "video"):
         for old in kept.glob("*"):
-            if old.is_dir() and old.name not in keep:
+            if old.is_dir() and old.name not in tags:
                 shutil.rmtree(old)
-    shots = listed("bench/gallery.txt", ["name", "zone", "camera", "time", "what"])
     releases, previous = [], {}
     for tag in tags:
         src, drawn = work / "media" / tag, {}
@@ -220,9 +222,11 @@ def media(work, out):
             previous[g["name"]] = (tag, now)
         if drawn:
             releases.append({"tag": tag, "shots": drawn})
-    films = copy_films(work, out, films_tag) if films_tag else []
-    then = [{"tag": t, "films": [f["name"] for f in (films if t == films_tag else copy_films(work, out, t))]}
-            for t in then_tags]
+    then = [{"tag": t, "films": copy_films(work, out, t)} for t in tags]
+    then = [t for t in then if t["films"]]
+    films_tag, films = (then[-1]["tag"], then[-1]["films"]) if then else (None, [])
+    then = [{"tag": t["tag"], "films": [f["name"] for f in t["films"]],
+             "mb": {f["name"]: f["mb"] for f in t["films"]}} for t in then]
     return {"shots": shots, "releases": releases, "films_tag": films_tag, "films": films, "then": then}
 
 
@@ -271,8 +275,10 @@ def main():
         releases.append({"tag": tag, "label": labels.get(v, git("log", "-1", "--format=%s", tag)),
                          "date": git("log", "-1", "--format=%ad", "--date=short", tag), "shots": shots})
 
+    # The history views' images, data.json and index.html; the media get the rest.
+    page_files = 2 * sum(len(r["shots"]) for r in releases) + 2
     data = {**stats, "road": rows, "views": vs, "releases": releases, "results": results(),
-            "media": media(a.work, out), "reading": reading()}
+            "media": media(a.work, out, FILES - page_files), "reading": reading()}
     (out / "data.json").write_text(json.dumps(data, separators=(",", ":")))
     shutil.copy2(ROOT / "scripts/progress_page.html", out / "index.html")
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())

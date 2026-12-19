@@ -6870,3 +6870,22 @@ read instead (docs/FORMATS.md, "The sea").
   Tested on lavapipe (tests/draw.rs, `the_sea_is_drawn_only_where_its_mask_is_red`).
 - **Cost:** the mask 4 MiB on the GPU (one mip, uncompressed, as stored) and one more
   texture read per pixel of sea.
+
+## 2026-12-19: Every release's media on the page (owner; layout decided by Claude, pending review)
+
+The owner asked (2026-12-17) for every release's films and gallery on the progress page,
+not only the newest twenty galleries and every tenth release's films.
+
+- **Every release in `~/.nfsh/media` is published** (scripts/progress_page.py `media`):
+  its gallery and its films. The only limit left is Cloudflare's 20,000 files: the
+  history views, data.json and index.html are counted first, and if every release's
+  media would pass the cap the oldest releases' are left out, with a line saying so.
+  Four releases with media take 120 of 1,942 files; a release adds about 34.
+- **The same film, any release:** the row under the films shows the picked film as a
+  picked release drew it (the oldest by default) beside the newest, with both sizes,
+  instead of every tenth release's copies side by side: two films playing at once,
+  however many releases there are, so phones keep up.
+- **Old milestones' films** (0.100.0, 0.150.0) are rebuilt from their tags by an
+  autopilot job after this merges, each kept if its tag still builds and draws.
+- **Checked:** the page built from the four releases held (0.199.0, 0.200.0, 0.201.0,
+  0.205.0), shot headless in Firefox at 1400 and 390 pixels wide.
