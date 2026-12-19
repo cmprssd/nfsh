@@ -2120,10 +2120,11 @@ fn a_particle_is_drawn_in_front_and_hidden_behind() {
 }
 
 /// The square at 5 m seen straight on, over a sea at -0.5 m whose 4 × 4 map is
-/// `bits` (a word a row); the pixels a little below the middle, where the view ray
-/// meets the sea's plane before the square, the middle, where it doesn't, and the
-/// bottom middle, under the square, where the scene drew nothing.
-fn over_sea(bits: Option<u32>) -> [[u8; 4]; 3] {
+/// `bits` (a word a row), with a mask whose texels are all `mask` (red, green, blue,
+/// alpha) or none; the pixels a little below the middle, where the view ray meets the
+/// sea's plane before the square, the middle, where it doesn't, and the bottom middle,
+/// under the square, where the scene drew nothing.
+fn over_sea(bits: Option<u32>, mask: Option<[u8; 4]>) -> [[u8; 4]; 3] {
     let gpu = Gpu::new_headless().unwrap();
     let (zone, square) = square_zone(&[5.0]);
     let section = Section {
@@ -2135,14 +2136,30 @@ fn over_sea(bits: Option<u32>) -> [[u8; 4]; 3] {
         water: frostbite::water::Sea::new(-0.5, [0.0, 0.0], 100.0, 4, 1, vec![b; 4]).unwrap(),
         tint: None,
         ripples: None,
+        mask: mask.map(|_| [9; 16]),
         frames: None,
         foam: None,
     });
+    let texture = Texture {
+        kind: Kind::Flat,
+        format: frostbite::texture::R8G8B8A8_SRGB,
+        flags: 0,
+        width: 4,
+        height: 4,
+        layers: 1,
+        mip_sizes: vec![64],
+        streamed: 0,
+        chunk: [0; 16],
+        group: "Default".into(),
+    };
     let renderer = ZoneRenderer::new(
         &gpu,
         &scene,
         Target::COLOR_FORMAT,
-        |_| unreachable!(),
+        |_| {
+            let texel = mask.expect("only the mask is loaded");
+            Ok(("mask".into(), texture.clone(), texel.repeat(16).into()))
+        },
         &[],
         Vec::new(),
         Vec::new(),
@@ -2168,8 +2185,8 @@ fn over_sea(bits: Option<u32>) -> [[u8; 4]; 3] {
 
 #[test]
 fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
-    let [below, middle, empty] = over_sea(None);
-    let [sea, level, past] = over_sea(Some(0b1111));
+    let [below, middle, empty] = over_sea(None, None);
+    let [sea, level, past] = over_sea(Some(0b1111), None);
     // The square is lit grey; the sea in front of it is the water's blue-green.
     assert!(below[0].abs_diff(below[2]) <= 2, "{below:?}");
     assert!(
@@ -2182,7 +2199,18 @@ fn the_sea_is_drawn_where_its_plane_is_nearer_and_its_map_says_water() {
     assert_eq!(empty, [0, 0, 0, 255]);
     assert!(i32::from(past[2]) > i32::from(past[0]) + 5, "{past:?}");
     // Where the map says land, nothing is drawn.
-    assert_eq!(over_sea(Some(0)), [below, middle, empty]);
+    assert_eq!(over_sea(Some(0), None), [below, middle, empty]);
+}
+
+#[test]
+fn the_sea_is_drawn_only_where_its_mask_is_red() {
+    let [below, middle, empty] = over_sea(None, None);
+    let water = over_sea(Some(0b1111), None);
+    // A mask red throughout, its waves at full strength, changes nothing...
+    assert_eq!(over_sea(Some(0b1111), Some([255, 0, 255, 255])), water);
+    // ...while one without red hides the sea the map says is there.
+    let hidden = over_sea(Some(0b1111), Some([0, 0, 255, 255]));
+    assert_eq!(hidden, [below, middle, empty]);
 }
 
 /// The square at 5 m as a shore strip ([`Shading::Shore`]) over a sea at -0.5 m whose
@@ -2202,6 +2230,7 @@ fn shore_over_sea(frames: bool) -> [[u8; 4]; 2] {
         water: frostbite::water::Sea::new(-0.5, [0.0, 0.0], 100.0, 4, 1, vec![0b1111; 4]).unwrap(),
         tint: None,
         ripples: None,
+        mask: None,
         frames: frames.then_some([7; 16]),
         foam: None,
     });

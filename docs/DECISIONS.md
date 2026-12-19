@@ -6837,3 +6837,36 @@ force-pushing `gh-pages`. Cloudflare takes 20,000 files and 25 MiB a file, with 
 size cap, so `progress_page.py` checks those instead of GitHub Pages' 1 GB; publishing
 every release's films, not only every tenth's, is now possible and left for later. The
 `gh-pages` branch keeps only a page that redirects to the new address, path included.
+
+## 2026-12-17: The sea's mask, and no foam of its own (decided by Claude, pending review)
+
+The waterline's last part (handoff of 2026-12-17): the sea's own shore foam from
+`ocean_masks_global`. Heat isn't run; the mask's bytes and `water_ocean`'s programs were
+read instead (docs/FORMATS.md, "The sea").
+
+- **There is no such foam.** The mask's format, 0x14, was already known (8-bit RGBA,
+  sRGB, as the car trims'). Its channels are the sea's visibility (red, the map again),
+  the waves' amplitude (blue) and a region (green); none is foam. `water_ocean`'s
+  programs write the sea into the G-buffer, opaque, without foam and without reading
+  the scene's depth, so `ShoreDepth` reaches none of them. The foam where Heat's sea
+  meets the land is the shore strips' (0.201.0); along breakwaters and rocks there is
+  none to draw. The task's "foam where the sea meets land" is closed on that.
+- **What the mask does, drawn** (zone.wgsl `sea_at`, `sea_mask`, `SEA_SHOWN`; sea.rs
+  `HAS_MASK`): no sea where its red, filtered, is under 0.4, inside the map's cells, so
+  its edge is smooth where the ground lies under the plane; the ripples taken from
+  straight up as far as its blue says. That the programs' first and fourth inputs are
+  the red and the blue is ours: the vertex shader that passes them isn't in the
+  database; the entity names those two channels for visibility and amplitude, and the
+  thresholds fit (red is 0 or 1). The blue is read through the format's sRGB view, as
+  Heat's would be: 0.19 in the harbour by the garage, 0.4 just out of it, 0.72 at Eden
+  Shore's beach view. The green's cut (with a value of the vertex shader's) is left out.
+- **The ripples' tiles** are the programs' now, not ours: 10 m and 13.6 m (0.1 and
+  0.07346 tiles a metre), drifting 0.1 tile a second apart along the diagonal, the
+  second mirrored. Their blend (reoriented, with the ocean simulation's slopes) and the
+  flattening past 1,500 m are not followed: averaged as before.
+- **Checked** headless on the devbox against 0.205.0's gallery: the five views without
+  sea are identical (the grandstand's one pixel level off by rounding); the palms and
+  garage-high views show the harbour calm, its glints gone; the beach finer ripples.
+  Tested on lavapipe (tests/draw.rs, `the_sea_is_drawn_only_where_its_mask_is_red`).
+- **Cost:** the mask 4 MiB on the GPU (one mip, uncompressed, as stored) and one more
+  texture read per pixel of sea.

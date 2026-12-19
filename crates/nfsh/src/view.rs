@@ -620,8 +620,8 @@ struct Now {
     skies: Vec<(usize, sky::Look, f32)>,
 }
 
-/// Palm City's sea from `store` ([`frostbite::water`]), with its tint's and ripples'
-/// texture partitions; none, said, where it can't be read; a texture that can't, said,
+/// Palm City's sea from `store` ([`frostbite::water`]), with its tint's, ripples' and
+/// mask's texture partitions; none, said, where it can't be read; a texture that can't, said,
 /// and drawn without.
 fn read_sea(store: &Store) -> Option<nfsh_render::sea::Sea> {
     let water = frostbite::water::Sea::read(store)
@@ -643,6 +643,7 @@ fn read_sea(store: &Store) -> Option<nfsh_render::sea::Sea> {
         water,
         tint: texture(frostbite::water::TINT),
         ripples: texture(frostbite::water::RIPPLES),
+        mask: texture(frostbite::water::MASK),
         frames: texture(frostbite::water::SHORE_FRAMES),
         foam: texture(frostbite::water::SHORE_FOAM),
     })

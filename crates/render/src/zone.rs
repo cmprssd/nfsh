@@ -517,10 +517,10 @@ pub struct ZoneRenderer {
     post_pipeline: vk::Pipeline,
     post_set: vk::DescriptorSet,
     post_inputs: Mutex<Option<Inputs>>,
-    /// The sea the pass after draws ([`crate::sea`]): its map and its tint's and
-    /// ripples' images (grey for one not made), bound in the post set; and the seconds
+    /// The sea the pass after draws ([`crate::sea`]): its map and its tint's,
+    /// ripples', the shore's and its mask's images (grey for one not made), bound in the post set; and the seconds
     /// its ripples have drifted for ([`ZoneRenderer::set_clock`]), as f32 bits.
-    _sea: Option<(Buffer, [Arc<Image>; 4])>,
+    _sea: Option<(Buffer, [Arc<Image>; 5])>,
     clock: AtomicU32,
     /// The sun's shadow slices drawn in earlier frames, and how many frames have drawn
     /// shadows ([`crate::shadow::schedule`]).
@@ -965,8 +965,8 @@ impl Layouts {
                 None,
             )?
         };
-        // The scene's light and depth; the sea's map, tint and ripples, and the shore's
-        // waves' frames and foam (crate::sea).
+        // The scene's light and depth; the sea's map, tint and ripples, the shore's
+        // waves' frames and foam, and the sea's mask (crate::sea).
         let post_bindings = [
             image(0),
             image(1),
@@ -975,6 +975,7 @@ impl Layouts {
             image(4),
             image(5),
             image(6),
+            image(7),
         ];
         r.post = unsafe {
             d.create_descriptor_set_layout(
@@ -1146,7 +1147,7 @@ impl ZoneRenderer {
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: 6,
+                descriptor_count: 7,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
@@ -1533,16 +1534,16 @@ impl ZoneMaker {
 }
 
 impl Maker {
-    /// The sea's map, as a buffer, its tint's and ripples' images and the shore's
-    /// waves' frames (an array) and foam, `load`ed and written into the post set `set`
-    /// (bindings 2 to 6); a texture that can't be made is grey (the frames a grey
+    /// The sea's map, as a buffer, its tint's and ripples' images, the shore's waves'
+    /// frames (an array) and foam, and the sea's mask, `load`ed and written into the
+    /// post set `set` (bindings 2 to 7); a texture that can't be made is grey (the frames a grey
     /// array of one), listed in `missing` and left out of the map's flags.
     fn sea(
         &mut self,
         set: vk::DescriptorSet,
         sea: Option<&crate::sea::Sea>,
         mut load: impl FnMut(&[u8; 16]) -> frostbite::Result<Loaded>,
-    ) -> Result<(Buffer, [Arc<Image>; 4])> {
+    ) -> Result<(Buffer, [Arc<Image>; 5])> {
         let gpu = self.layouts.gpu.clone();
         let grey = (self.grey.clone()).ok_or_else(|| Error("no grey image".into()))?;
         let one = [Mip {
@@ -1595,6 +1596,7 @@ impl Maker {
         let ripples = image(sea.and_then(|s| s.ripples), crate::sea::HAS_RIPPLES);
         let frames = image(sea.and_then(|s| s.frames), crate::sea::HAS_FRAMES);
         let foam = image(sea.and_then(|s| s.foam), crate::sea::HAS_FOAM);
+        let mask = image(sea.and_then(|s| s.mask), crate::sea::HAS_MASK);
         let words = crate::sea::words(sea.map(|s| &s.water), flags);
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let map = Buffer::upload(&gpu, usage, bytemuck::cast_slice(&words))?;
@@ -1609,7 +1611,13 @@ impl Maker {
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
             .buffer_info(&info);
         unsafe { d.update_descriptor_sets(&[write], &[]) };
-        for (binding, image) in [(3, &tint), (4, &ripples), (5, &frames), (6, &foam)] {
+        for (binding, image) in [
+            (3, &tint),
+            (4, &ripples),
+            (5, &frames),
+            (6, &foam),
+            (7, &mask),
+        ] {
             let info = [vk::DescriptorImageInfo::default()
                 .image_view(image.view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -1620,7 +1628,7 @@ impl Maker {
                 .image_info(&info);
             unsafe { d.update_descriptor_sets(&[write], &[]) };
         }
-        Ok((map, [tint, ripples, frames, foam]))
+        Ok((map, [tint, ripples, frames, foam, mask]))
     }
 
     /// The image of each of `guids`:the one in `have`, or `load`ed and uploaded, those in
