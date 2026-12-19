@@ -120,6 +120,7 @@ impl Pass {
             Shading::Colour
             | Shading::Grey { .. }
             | Shading::Solid { .. }
+            | Shading::Tint { .. }
             | Shading::Livery { .. }
             | Shading::Swatch
             | Shading::Tyre { .. }
@@ -235,7 +236,7 @@ impl Look {
             | Shading::Shore => {}
             Shading::TerrainBlend => look.edge[3] = 1.0,
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
-            Shading::Solid { colour } => look.tint = rgb(colour, 2.0),
+            Shading::Solid { colour } | Shading::Tint { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],
             Shading::Tyre { colour } => look.tint = rgb(colour, 5.0),
             Shading::Livery {

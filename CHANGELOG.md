@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.209.0] - 2026-12-19
+
+### Changed
+
+- Surfaces whose shader colours them by their material alone (`generic_tintonly`: the
+  barrier poles, the gas station's ceiling lights, the tube lights' bezels) are drawn
+  in their material's colour, as their program writes it, instead of plain grey: the
+  speedway's bollards yellow.
+
 ## [0.208.0] - 2026-12-19
 
 ### Changed

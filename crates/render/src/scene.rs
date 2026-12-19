@@ -59,6 +59,10 @@ pub enum Shading {
     /// One colour, linear RGB, no texture: a car's paint, calipers, rims and light
     /// glass ([`car_look`]).
     Solid { colour: [f32; 3] },
+    /// One colour, linear RGB, no texture: a world surface of [`TINT_ONLY`] (barrier
+    /// poles, ceiling lights, tube lights' bezels), its material's `BaseColor`, which
+    /// its program writes as the colour and nothing else ([`tint_only`]).
+    Tint { colour: [f32; 3] },
     /// A car's paint, linear RGB, under its livery: the texture's colour over it as
     /// much as its alpha says, read at the third texture coordinates ([`car_look`]).
     /// Where the vertex colour's red (the program's selector) is under 0.99 the
@@ -236,6 +240,20 @@ impl Trunk {
             relief: [x("normalMultiplier", 1.0), x("detailMultiplier", 0.5)],
         }
     }
+}
+
+/// The shader of world surfaces coloured by their material alone ([`Shading::Tint`]).
+pub const TINT_ONLY: &str = "shaders/world/generic/generic_tintonly";
+
+/// How material `m` of `shader` is drawn when its shader is [`TINT_ONLY`]: in its
+/// `BaseColor`, else the shader's default, a half grey (see `docs/FORMATS.md`,
+/// "Tint-only surfaces").
+pub fn tint_only(shader: &str, m: &Material) -> Option<Shading> {
+    (shader == TINT_ONLY).then(|| Shading::Tint {
+        colour: m
+            .vector("BaseColor")
+            .map_or([0.5; 3], |v| [v[0], v[1], v[2]]),
+    })
 }
 
 /// A road's asphalt (see `docs/FORMATS.md`, "Road materials"): a clean and a
@@ -1166,7 +1184,10 @@ fn add_model(
         let mut layers = [None; 6];
         let shading = match s.shading {
             // One colour needs no texture, nor does a glow or a window.
-            Shading::Solid { .. } | Shading::CopLight(_) | Shading::Glass { .. } => s.shading,
+            Shading::Solid { .. }
+            | Shading::Tint { .. }
+            | Shading::CopLight(_)
+            | Shading::Glass { .. } => s.shading,
             // The shore's textures are the sea's.
             Shading::Shore => s.shading,
             // Paint without its livery's map or coordinates is the paint alone.
@@ -1809,11 +1830,18 @@ fn lod_sections(
             let car = material.and_then(|m| car_look(shader, &s.name, m));
             let shore =
                 (shader == frostbite::water::SHORE_SHADER).then_some((None, Shading::Shore));
-            let look = car.map(|c| (c.texture, c.shading)).or(shore).or_else(|| {
-                material
-                    .and_then(|m| look(shader, m))
-                    .map(|(t, s)| (Some(t), s))
-            });
+            let tint = material
+                .and_then(|m| tint_only(shader, m))
+                .map(|t| (None, t));
+            let look = car
+                .map(|c| (c.texture, c.shading))
+                .or(shore)
+                .or(tint)
+                .or_else(|| {
+                    material
+                        .and_then(|m| look(shader, m))
+                        .map(|(t, s)| (Some(t), s))
+                });
             let second = car.is_some_and(|c| c.second);
             let painted = car.is_some() && car_paint(shader);
 
@@ -1869,9 +1897,15 @@ fn section_maps(
             layers[0] = m.texture(CAR_SWATCH_METAL);
             (layers, None)
         }
-        (Some(Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. }), _) => {
-            ([None; 6], None)
-        }
+        (
+            Some(
+                Shading::Grey { .. }
+                | Shading::Solid { .. }
+                | Shading::Tint { .. }
+                | Shading::Livery { .. },
+            ),
+            _,
+        ) => ([None; 6], None),
         (Some(Shading::Vista), Some(m)) => ([None; 6], m.texture("_NT")),
         // The tiling layer's colour and normal map.
         (Some(Shading::Trunk(t)), Some(m)) if t.blend => {
@@ -2949,6 +2983,29 @@ mod tests {
         );
     }
 
+    /// A tint-only surface is its material's `BaseColor`, else the shader's half
+    /// grey, with no texture or maps; other shaders are not tint-only.
+    #[test]
+    fn a_tint_only_surface_is_its_base_colour() {
+        let lamp = material(&[], &[("BaseColor", [1.0, 0.9, 0.6, 0.0])]);
+        assert_eq!(
+            tint_only(TINT_ONLY, &lamp),
+            Some(Shading::Tint {
+                colour: [1.0, 0.9, 0.6]
+            })
+        );
+        assert_eq!(
+            tint_only(TINT_ONLY, &material(&[], &[])),
+            Some(Shading::Tint { colour: [0.5; 3] })
+        );
+        assert_eq!(tint_only(TRUNK, &lamp), None);
+        let tint = Shading::Tint { colour: [0.5; 3] };
+        assert_eq!(
+            section_maps(Some(tint), Some(&lamp), None),
+            ([None; 6], None)
+        );
+    }
+
     #[test]
     fn only_the_vertex_terrainblend_verge_blends_into_the_ground() {
         let skirt = material(&[("Diffuse", Some(1)), ("Normal", Some(2))], &[]);
@@ -3365,7 +3422,10 @@ mod tests {
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,
                 Shading::Cutout | Shading::Vista => 1,
-                Shading::Grey { .. } | Shading::Solid { .. } | Shading::Livery { .. } => 2,
+                Shading::Grey { .. }
+                | Shading::Solid { .. }
+                | Shading::Tint { .. }
+                | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
                 Shading::Decal { .. } | Shading::Glass { .. } | Shading::Blend | Shading::Shore => {
                     4
@@ -3406,7 +3466,8 @@ mod tests {
         // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
         // The pieces of what breaks (2026-12-13) add 534 opaque. The meshes'
         // depth-only copies, left out since 2026-12-15, were 544 of the opaque.
-        assert_eq!(count, [1054, 0, 0, 88, 130]);
+        // Six of those are tint-only, one colour each (2026-12-19).
+        assert_eq!(count, [1048, 0, 6, 88, 130]);
         assert_eq!(edged, 58);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.

@@ -6928,3 +6928,28 @@ the cat's eyes' glint and the parallax decals' blending), read from its programs
   and a store test on the five programs.
 - **The rest are split off** into the later file, one task each, in the order counted
   above. Why: one material's program a session keeps each change measured.
+
+## 2026-12-19: Tint-only surfaces (decided by Claude, pending review)
+
+The `generic_tintonly` task of the later file, read from its programs as "Tree trunks"
+was; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **Drawn in their material's `BaseColor`**, linear, as it stands (`Shading::Tint`;
+  FORMATS "Tint-only surfaces"). Why: all five of the shader's G-buffer programs move
+  the constant into the colour target and nothing else; the target is the one the
+  other world surfaces' linear colours go to, so no conversion. The default (a half
+  grey) is what a texture-less draw already was, so a material that sets none is unchanged.
+- **Its own variant, not `Shading::Solid`**: it is solid (driven on and hit, in
+  `drive::solid`) where `Solid` is the cars' paint, rims and glass, which are not.
+  Drawn by the same branch of the shader (one colour, `tint.w` 2).
+- **What they are** was counted, not taken from the later file's note (tube lights,
+  billboards, a gate, a bridge): in zone 495 and the zones around it, the barrier poles
+  (33 placements), the gas station's ceiling lights (31) and the tube lights' bezels
+  (61). The bezels are a 7 mm rim behind the lamps' glow panel, so they change no
+  pixel at the views tried.
+- **Measured** headless on the devbox, 0.208.0's build against this one, rings 1: a
+  speedway bollard at 3 m (4376.8,81.9,2828.8,-90,-15) changes 14,690 pixels by 55
+  levels on average, from grey (142,140,130) to yellow (165,152,0), the kerb's yellow
+  beside it; at 4 m (4379,82.5,2828.8,-90,-10), 3,056 pixels by 54. Tested by a unit
+  test (`tint_only`, `section_maps`), a lavapipe test (a red `BaseColor` drawn red, the
+  default as the plain grey) and a store test on the five programs.

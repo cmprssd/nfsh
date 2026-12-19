@@ -838,4 +838,51 @@ pub(crate) mod tests {
         // Counted 2026-12-19.
         assert_eq!(drawing, 5);
     }
+
+    /// `generic_tintonly`'s G-buffer programs (those writing the colour, o1): the
+    /// colour is `BaseColor` alone, from no texture or vertex input; its default is
+    /// the one nfsh takes (render's `TINT_ONLY`).
+    #[test]
+    fn the_tint_only_programs_write_their_base_colour() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/generic/generic_tintonly";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        let mut drawing = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let base = constants.iter().find(|c| c.name == "BaseColor").unwrap();
+            for c in 0..3 {
+                assert_eq!(
+                    dxbc::output_constants(&code, 1, c),
+                    BTreeSet::from([(1, base.register)]),
+                    "{program}: o1.{c}"
+                );
+                assert!(
+                    dxbc::output_sources(&code, 1, c).is_empty(),
+                    "{program}: o1.{c}"
+                );
+            }
+            assert!((base.default[0] - 0.5).abs() < 1e-6, "{program}");
+            assert_eq!(base.default[..3], [base.default[0]; 3], "{program}");
+            drawing += 1;
+        }
+        // Counted 2026-12-19.
+        assert_eq!(drawing, 5);
+    }
 }
