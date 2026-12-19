@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.207.0] - 2026-12-19
+
+### Changed
+
+- The progress page shows every release's gallery and films, not only the newest twenty
+  galleries and every tenth release's films, within Cloudflare's 20,000 files. Its "same
+  film" row plays the picked film as any release drew it, beside the newest.
+
 ## [0.206.0] - 2026-12-17
 
 ### Changed

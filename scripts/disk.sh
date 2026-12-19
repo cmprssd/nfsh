@@ -7,8 +7,8 @@
 #                              that grows without limit), then `cargo clean` if it
 #                              is still over. Run by .local-ci after every check.
 #                              Every release's folder in ~/.nfsh/media is kept (the
-#                              page shows the newest in full and every tenth release's
-#                              films; rebuilding an old release's takes ~45 min): set
+#                              page shows every release's gallery and films;
+#                              rebuilding an old release's takes ~45 min): set
 #                              NFSH_MEDIA_KEEP=N to keep only the newest N.
 #   scripts/disk.sh prune --dry-run   list what prune would remove, remove nothing
 #   scripts/disk.sh clean-all  delete every build folder and cache listed below
