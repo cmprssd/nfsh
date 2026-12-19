@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.210.0] - 2026-12-19
+
+### Changed
+
+- Vista structures' far LODs (`vista_structures_alpha`: the speedway gate's and bridge's)
+  are drawn as their program draws them, their `_CA` colour cut out at half alpha and
+  their `_NS` normal map, instead of plain grey: the gate seen from past 100 m shows its
+  brick pillars and sign.
+
 ## [0.209.0] - 2026-12-19
 
 ### Changed

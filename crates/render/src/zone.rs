@@ -130,7 +130,7 @@ impl Pass {
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
-            Shading::Cutout | Shading::Vista => Self::Cutout,
+            Shading::Cutout | Shading::Vista | Shading::Structure => Self::Cutout,
             Shading::Decal { .. } | Shading::Blend => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
             Shading::Shore => Self::Shore,
@@ -188,7 +188,8 @@ struct Look {
     /// …and where the ground map lies: its corner (x, z) and one over its size.
     ground_map: [f32; 4],
     /// A cut-out draw's: the alpha under which a pixel is not drawn, and 1 in `y`
-    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind) or
+    /// for [`Shading::Vista`]'s normals (blue stored, mirrored behind), 2 for
+    /// [`Shading::Structure`]'s (z made up as 1 − xy), or
     /// [`Shading::Livery`]'s flakes; in `z` the livery's trim swatches (0 for none),
     /// and in `w` its paint's row.
     cut: [f32; 4],
@@ -253,6 +254,8 @@ impl Look {
             // The program cuts where alpha (0.76 + 0.24 noise) is under 0.585, the
             // noise a dither; at the noise's middle, alpha under 0.585 / 0.88.
             Shading::Vista => look.cut = [0.585 / 0.88, 1.0, 0.0, 0.0],
+            // The program cuts where alpha − 0.5 is under 0.
+            Shading::Structure => look.cut = [0.5, 2.0, 0.0, 0.0],
             Shading::Trunk(t) => {
                 look.tint = rgb(t.tint, 6.0);
                 let ([tu, tv], [du, dv]) = (t.tiling, t.detail_tiling);

@@ -885,4 +885,72 @@ pub(crate) mod tests {
         // Counted 2026-12-19.
         assert_eq!(drawing, 5);
     }
+
+    /// `vista_structures_alpha`'s G-buffer programs (those writing the colour, o1):
+    /// the colour is its first texture's red, green and blue as they stand, no
+    /// constant or vertex input in them, and a pixel is dropped where that texture's
+    /// alpha less a half is under 0; the next texture's red and green are the normal,
+    /// its z made up as 1 − xy (render's `Shading::Structure`).
+    #[test]
+    fn the_vista_structure_programs_write_their_colour_as_it_stands() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/vista/vista_structures_alpha";
+        let programs: BTreeSet<u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| p.program)
+            .collect();
+        let mut drawing = 0;
+        for program in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            // The colour's texture: the one o1.x is read from.
+            let colour = dxbc::output_sources(&code, 1, 0);
+            let [dxbc::Source::Texture { slot, channel: 0 }] =
+                colour.into_iter().collect::<Vec<_>>()[..]
+            else {
+                panic!("{program}: o1.x not one texture's red");
+            };
+            for c in 0..3 {
+                assert_eq!(
+                    dxbc::output_sources(&code, 1, c),
+                    BTreeSet::from([dxbc::Source::Texture { slot, channel: c }]),
+                    "{program}: o1.{c}"
+                );
+                assert!(dxbc::output_constants(&code, 1, c).is_empty(), "{program}");
+            }
+            // Its first read is the colour's, then the normal map's; the cut and the
+            // normal's z as described.
+            let reads: Vec<u32> = code
+                .iter()
+                .filter(|i| i.opcode == 0x45)
+                .map(|i| i.operands[2].register)
+                .collect();
+            assert_eq!(reads[..2], [slot, slot + 1], "{program}");
+            let literal = |v: f32| dxbc::Kind::Literal([v; 4]);
+            assert!(
+                code.iter().any(|i| i.opcode == 0x00
+                    && i.operands.iter().any(|o| o.kind == literal(-0.5))),
+                "{program}: alpha − 0.5"
+            );
+            assert!(code.iter().any(|i| i.opcode == 0x0D), "{program}: discard");
+            assert!(
+                !code.iter().any(|i| i.opcode == 0x0F),
+                "{program}: no dp2 (z is 1 − xy, not √(1 − x² − y²))"
+            );
+            drawing += 1;
+        }
+        // Counted 2026-12-19.
+        assert_eq!(drawing, 5);
+    }
 }

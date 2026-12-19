@@ -1038,7 +1038,7 @@ fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
 }
 
 // The mesh's normal `mesh` bent by a normal `xy` along its tangent and bitangent, as
-// the trunk's program makes it up: z 1 − xy, the three made unit length; `mesh` as
+// the trunk's and the vista structures' programs make it up: z 1 − xy, the three made unit length; `mesh` as
 // it is where it has no frame.
 fn framed(mesh: vec4<f32>, tangent: vec4<f32>, xy: vec2<f32>) -> vec4<f32> {
     if mesh.w < 0.5 || tangent.w == 0.0 {
@@ -1230,6 +1230,12 @@ fn fs_cutout(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(colour, filtered, in.uv);
     if c.a < look.cut.x {
         discard;
+    }
+    if look.cut.y > 1.5 {
+        // A vista structure (scene.rs, Shading::Structure): its normal map's red and
+        // green, z made up as its program does.
+        let rg = textureSample(normal_map, filtered, in.uv).rg;
+        return shade(in.world, framed(in.normal, in.tangent, rg * 2.0 - 1.0), albedo(c, in.vertex_colour), 1.0);
     }
     if look.cut.y > 0.5 {
         return vista(in, albedo(c, in.vertex_colour));

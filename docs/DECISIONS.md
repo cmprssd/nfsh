@@ -6953,3 +6953,26 @@ was; Heat isn't run (CLAUDE.md "Autopilot").
   beside it; at 4 m (4379,82.5,2828.8,-90,-10), 3,056 pixels by 54. Tested by a unit
   test (`tint_only`, `section_maps`), a lavapipe test (a red `BaseColor` drawn red, the
   default as the plain grey) and a store test on the five programs.
+
+## 2026-12-19: Vista structures (decided by Claude, pending review)
+
+The vista structures task of the later file, read from its programs as "Tint-only
+surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **Drawn as their program draws them** (`Shading::Structure`; FORMATS "Vista
+  structures"): `_CA`'s colour as it stands, cut out where its alpha is under a half,
+  and `_NS`'s red and green as the normal, z made up as 1 − xy. Why: all five
+  G-buffer programs do just that, with no constant; the block binds no texture, so
+  the two slots are the material's, in its order.
+- **Only under their own shader**: `_CA` with `_NS` is taken as a vista structure
+  only when the shader is `vista_structures_alpha`, as the trunks are by theirs. Why:
+  the two names alone say nothing of the program.
+- **No shadow of their own**, as far vegetation: they are drawn only past 100 m (the
+  gate) and 800 m (the bridge), where the nearer LODs' shadows are the ones that matter.
+- **Measured** headless on the devbox, 0.209.0's build against this one, rings 1, the
+  view aimed first with a build drawing them red: the speedway gate at 107 m
+  (4375.8,88,2834,0,-2) changes 1,865 pixels around it by 91 levels on average, from a
+  grey slab (161,160,143) to its brick pillars and sign (118,96,75). The bridge's LOD 3
+  is past 800 m and was not shot. Tested by a unit test (`look`, `section_maps`), a
+  lavapipe test (a flat `_NS` lit as a leaf's flat map, a tilted one not as a leaf's)
+  and a store test on the five programs.

@@ -371,6 +371,39 @@ fn far_vegetation_takes_its_normal_maps_blue_and_mirrors_it_behind() {
     assert!(sky(behind) > sky(leaf) + 10, "{behind:?} {leaf:?}");
 }
 
+#[test]
+fn a_vista_structure_makes_its_normals_z_up_as_its_program_does() {
+    let draw = |shading, map: [u8; 8]| {
+        let (m, missing) = middle(vista([0.0, 0.0, -1.0], 1.0, shading), |id| {
+            Ok(if *id == [9; 16] {
+                bc1(0x36, map)
+            } else {
+                bc1(0x37, solid(16, 32, 16))
+            })
+        });
+        assert_eq!(missing, []);
+        m
+    };
+    // A flat map: as a leaf's.
+    let flat = solid(16, 32, 0);
+    let (structure, leaf) = (draw(Shading::Structure, flat), draw(Shading::Cutout, flat));
+    assert!(
+        structure
+            .iter()
+            .zip(&leaf)
+            .all(|(a, b)| a.abs_diff(*b) <= 2),
+        "{structure:?} {leaf:?}"
+    );
+    // Red at 0.87 along the tangent: z 1 − xy (1 here), so 41 degrees off the mesh's
+    // normal, where a leaf's √(1 − x²) leans it 60.
+    let red = solid(29, 32, 0);
+    let (structure, leaf) = (draw(Shading::Structure, red), draw(Shading::Cutout, red));
+    assert!(
+        structure.iter().zip(&leaf).any(|(a, b)| a.abs_diff(*b) > 4),
+        "{structure:?} {leaf:?}"
+    );
+}
+
 /// The square at 5 m turned 45 degrees about y, its +u side towards the camera, red
 /// on its left half and green on its right, with a flat normal map whose blue is 1;
 /// the middle pixel, drawn as `shading`.

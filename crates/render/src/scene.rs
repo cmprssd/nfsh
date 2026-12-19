@@ -53,6 +53,11 @@ pub enum Shading {
     /// mirrored across the surface where it is seen from behind (see
     /// `docs/FORMATS.md`, "Far vegetation").
     Vista,
+    /// A vista structure's far LOD ([`VISTA_STRUCTURES`]: a bridge's, a gate's): the
+    /// texture is its `_CA`, its colour as it stands, cut out where the alpha is under
+    /// a half, and its normal map its `_NS`, red and green the normal along the frame,
+    /// z made up as 1 − xy (see `docs/FORMATS.md`, "Vista structures").
+    Structure,
     /// The texture's red channel as a grey, times `tint`: a road's asphalt when its
     /// layers are not all there.
     Grey { tint: [f32; 3] },
@@ -242,6 +247,10 @@ impl Trunk {
     }
 }
 
+/// The shader of the structures' far LODs whose program nfsh reads
+/// ([`Shading::Structure`]).
+pub const VISTA_STRUCTURES: &str = "shaders/world/vista/vista_structures_alpha";
+
 /// The shader of world surfaces coloured by their material alone ([`Shading::Tint`]).
 pub const TINT_ONLY: &str = "shaders/world/generic/generic_tintonly";
 
@@ -417,7 +426,7 @@ pub fn tangent(f: &frostbite::mesh::Frame) -> [i8; 4] {
 /// of its layers ([`asphalt_layers`]), else that texture's grey times
 /// `Tarmac_Tint_FG`, and gives way to the ground at its edges only with the shader
 /// that blends it (`…blendwithterrain`); far vegetation naming `_CA` and `_NT` is
-/// [`Shading::Vista`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
+/// [`Shading::Vista`]; [`VISTA_STRUCTURES`]' `_CA` with `_NS` [`Shading::Structure`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
 /// their `Diffuse`; anything else takes the first colour texture it names,
 /// moved by [`Parallax`] under `rd_dcl_base_parallax…` when its `ParallaxNH` is its
 /// `Normal`.
@@ -452,6 +461,11 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     }
     if let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NT")) {
         return Some((t, Shading::Vista));
+    }
+    if shader == VISTA_STRUCTURES
+        && let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NS"))
+    {
+        return Some((t, Shading::Structure));
     }
     if shader == TERRAIN_BLEND {
         return Some((m.texture("Diffuse")?, Shading::TerrainBlend));
@@ -1907,6 +1921,7 @@ fn section_maps(
             _,
         ) => ([None; 6], None),
         (Some(Shading::Vista), Some(m)) => ([None; 6], m.texture("_NT")),
+        (Some(Shading::Structure), Some(m)) => ([None; 6], m.texture("_NS")),
         // The tiling layer's colour and normal map.
         (Some(Shading::Trunk(t)), Some(m)) if t.blend => {
             let mut layers = [None; 6];
@@ -3039,8 +3054,17 @@ mod tests {
             look(&[("_CA", Some(6)), ("_NT", Some(7))]),
             Some(([6; 16], Shading::Vista))
         );
-        // Without `_NT` (vista structures name `_NS`), not read yet: no colour.
+        // Vista structures name `_NS`: theirs only under their own shader.
+        let structure = material(&[("_CA", Some(6)), ("_NS", Some(7))], &[]);
         assert_eq!(look(&[("_CA", Some(6)), ("_NS", Some(7))]), None);
+        assert_eq!(
+            super::look(VISTA_STRUCTURES, &structure),
+            Some(([6; 16], Shading::Structure))
+        );
+        assert_eq!(
+            section_maps(Some(Shading::Structure), Some(&structure), None),
+            ([None; 6], Some([7; 16]))
+        );
     }
 
     #[test]
@@ -3345,7 +3369,8 @@ mod tests {
         // lamps and the rest the connections name, 8 (2026-12-05).
         // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
         // The trunks' tiling bark, its colour and normal map, 2 (2026-12-19).
-        assert_eq!(scene.textures.len(), 342);
+        // The vista structures' far LODs, their `_CA` and `_NS`, 4 (2026-12-19).
+        assert_eq!(scene.textures.len(), 346);
         assert_eq!(scene.instances.len(), 3190);
         assert_eq!(scene.triangles(), 3_290_119); // 5,088,256 with the depth-only copies
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
@@ -3421,7 +3446,7 @@ mod tests {
                 | Shading::CopLight(_)
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,
-                Shading::Cutout | Shading::Vista => 1,
+                Shading::Cutout | Shading::Vista | Shading::Structure => 1,
                 Shading::Grey { .. }
                 | Shading::Solid { .. }
                 | Shading::Tint { .. }
@@ -3476,7 +3501,8 @@ mod tests {
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
         // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
-        // the trunks' tiling bark 2 (2026-12-19).
-        assert_eq!(scene.textures.len(), 443);
+        // the trunks' tiling bark 2 (2026-12-19); the vista structures' far LODs 4
+        // (2026-12-19).
+        assert_eq!(scene.textures.len(), 447);
     }
 }

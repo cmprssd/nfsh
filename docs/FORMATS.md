@@ -1638,8 +1638,27 @@ coordinates:
   around. Alpha goes to the G-buffer as 1 − a/4 (not worked out).
 
 nfsh draws them so ([`Shading::Vista`](../crates/render/src/scene.rs)), the dither
-taken at its middle (alpha under 0.585 / 0.88 = 0.665). Vista structures
-(`vista_structures_alpha`: `_CA` with `_NS`) are not read yet.
+taken at its middle (alpha under 0.585 / 0.88 = 0.665).
+
+**Vista structures** (`shaders/world/vista/vista_structures_alpha`; worked out on
+2026-12-19 from its five G-buffer programs, 24 the plainest, a store test in
+`frostbite::shaderdb` checking them): a structure's last LOD (`Vista`, a few cards:
+the speedway gate's LOD 2, 24 triangles, past 100 m; the speedway bridge's LOD 3, 103
+triangles, past 800 m) names `_CA` and `_NS`; near zone 495 those 2 materials over 2
+placements. The block binds no texture and names no constant: the material's two
+come after any the engine supplies, `_CA` then `_NS`.
+
+- `_CA`: the colour's red, green and blue as they stand (a `mov` to the colour
+  target: no tint, no vertex colour); a pixel is dropped where its alpha − 0.5 is
+  under 0.
+- `_NS`: red and green the normal, each × 2 − 1, z made up as 1 − xy, the three made
+  unit length and turned by the frame (as the trunks'); its alpha goes to the
+  smoothness target.
+- The other programs read engine textures (the baked light) into the colour target's
+  alpha; not drawn.
+
+nfsh draws them so ([`Shading::Structure`](../crates/render/src/scene.rs)), through
+the cut-out pass; before, naming no colour texture nfsh knew, they were plain grey.
 
 **Parallax** (`shaders/world/roads/rd_dcl_base_parallax` and `…_noopacity`; worked out
 on 2026-11-20 from programs 1204 and 2969, a store test in `frostbite::shaderdb`
