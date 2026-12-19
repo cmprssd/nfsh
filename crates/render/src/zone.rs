@@ -125,6 +125,7 @@ impl Pass {
             | Shading::Tyre { .. }
             | Shading::Parallax(_)
             | Shading::TerrainBlend
+            | Shading::Trunk(_)
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
@@ -143,7 +144,8 @@ struct Look {
     /// Multiplies the colour; `w` is 1 when the colour is the texture's red as grey,
     /// 2 when it is this alone, 3 when it is under the texture by its alpha, 4 when
     /// the texture is a car's trim swatches ([`Shading::Swatch`]), 5 when it is a
-    /// tyre's metal map and this its base colour ([`Shading::Tyre`]).
+    /// tyre's metal map and this its base colour ([`Shading::Tyre`]), 6 when it is a
+    /// trunk's overlay ([`Shading::Trunk`]).
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
     select: [f32; 4],
@@ -169,6 +171,9 @@ struct Look {
     tiling: [f32; 4],
     /// …the layers' blend and the wheel paths' (offset, contrast each)…
     blend: [f32; 4],
+    // A trunk's ([`Shading::Trunk`]) are in `tiling` (its tiling layer's, then its
+    // fine relief's) and `blend` (its relief kept and added, and 1 in `z` when its
+    // tiling layer is blended in).
     /// …the wheel paths' tint, with the bias both blends add in `w`…
     tyre_tint: [f32; 4],
     /// …the detail colours…
@@ -247,6 +252,12 @@ impl Look {
             // The program cuts where alpha (0.76 + 0.24 noise) is under 0.585, the
             // noise a dither; at the noise's middle, alpha under 0.585 / 0.88.
             Shading::Vista => look.cut = [0.585 / 0.88, 1.0, 0.0, 0.0],
+            Shading::Trunk(t) => {
+                look.tint = rgb(t.tint, 6.0);
+                let ([tu, tv], [du, dv]) = (t.tiling, t.detail_tiling);
+                look.tiling = [tu, tv, du, dv];
+                look.blend = [t.relief[0], t.relief[1], f32::from(u8::from(t.blend)), 0.0];
+            }
             Shading::Parallax(p) => {
                 look.parallax = [p.height, p.steps[0], p.steps[1], p.neutral];
             }

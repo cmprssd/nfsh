@@ -1673,6 +1673,41 @@ steps, and not where the eye is behind the surface. Their blending
 (`alphaSelector` over the colour's alpha and `SMD`'s blue, times `Opacity`) is not
 drawn: they are opaque as before.
 
+**Tree trunks** (`shaders/world/vegetation/veg_ss_trunk_ao_vertex`; worked out on
+2026-12-19 from its five G-buffer programs, 4761 the plainest, a store test in
+`frostbite::shaderdb` checking them): the trunks of the palms, urban trees and
+stumps, near zone 495 14 materials over 86 placements. A material names `Diffuse` and
+`Normal`, and may name a tiling layer, `Diffuse_Tiling` and `Normal_Tiling` (the
+palms' `…_trunk_tiling_c`/`_ns`, the urban tree's `…_trunk_01_tiling_…`), and turn
+it on with `UseTextureBlending`. The programs' slots are the material's textures in
+that order, then the break surface's two (`tree_breaksurface_c`, `_ns`, which the block
+binds), after any the engine supplies. Every normal map is red and green × 2 − 1, z
+made up as 1 − xy, the three made unit length, then turned by the frame.
+
+- **Without the tiling layer**: the colour is `Diffuse` (at `uvMultiplier` times the
+  first coordinates, 1 by default; none of the 14 sets it) overlaid by `ColorTint`
+  (twice their product under a half, else 1 − 2 (1 − c)(1 − tint); 0.5 by default,
+  which leaves it), and the normal `Normal` alone.
+- **With it**: the tiling layer is read at `uvTilingMultiplier` times the coordinates
+  (1). Each layer's normal is (its map − 0.5) × `normalMultiplier` (1) plus a fine
+  relief, (`Normal_Tiling` at `detailUvMultiplier` (3) times the coordinates − 0.5) ×
+  `detailMultiplier` (0.5); the two layers' colours, and their normals in the world,
+  are mixed by the vertex's blend, then the colour overlaid by `ColorTint`.
+- **The blend** is the program's v1.z. On the trunks with two vertex colours it is
+  the second's blue: the first is near grey (about 128 each, its alpha varying), the
+  second's blue runs from near 0 to 240 or more over the trunk (four trunks looked at), its
+  red and green near steady. The broken pieces (`…_dc_mesh`) have one colour whose blue is 0.
+- **The break surface** (`brk_UseBreakageBlending`, at `brk_breakUvMutiplier`, tinted
+  by `brk_BreakSurfaceColor` the same way) is mixed in by ⌊u⌋ × v1.y. On the standing
+  trees u runs 1 to 2 and the second colour's green is 0.8 to 0.9, which would cover
+  whole trunks in it, so v1 there is not read as that colour; not drawn.
+- The rest goes to the G-buffer's other targets: smoothness from the maps' blue, a
+  wetness term from `WaterCycle` (not drawn).
+
+nfsh draws them so ([`Shading::Trunk`](../crates/render/src/scene.rs), `trunk` in
+zone.wgsl), the tiling layer only where the material names both its textures, turns
+it on and the mesh has a second colour.
+
 The header (0x84 bytes; every texture res is exactly that, and its 16 bytes of res
 metadata are 0x0C, then the flags below in byte 4, then zeros):
 

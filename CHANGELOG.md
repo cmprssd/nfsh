@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.208.0] - 2026-12-19
+
+### Changed
+
+- Tree trunks are drawn as their shader's program draws them: their bark overlaid by
+  the material's tint (the urban trees' darker), and the palms' and urban trees' tiling
+  bark and its fine relief blended in by the trunk's vertex colour.
+
 ## [0.207.0] - 2026-12-19
 
 ### Changed

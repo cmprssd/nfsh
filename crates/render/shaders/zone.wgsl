@@ -983,6 +983,9 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let nm = textureSample(normal_map, filtered, uv);
     let n = bent(in.normal, in.tangent, nm.rg);
     let c = textureSample(colour, filtered, uv);
+    if look.tint.w > 5.5 {
+        return trunk(in, uv, c.rgb, nm.rg);
+    }
     if look.tint.w > 4.5 {
         return tyre(in.world, seen_normal(in.world, n), c.rg);
     }
@@ -1010,6 +1013,42 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
         return wet_shade(in.world, vec4(normalize(blended), 1.0), mix(under.colour, albedo(c, in.vertex_colour), shows));
     }
     return wet_shade(in.world, n, albedo(c, in.vertex_colour));
+}
+
+// A tree's trunk (scene.rs, Shading::Trunk), its colour `c` and normal map's red and
+// green `rg`, as veg_ss_trunk_ao_vertex's program draws it unbroken (FORMATS "Tree
+// trunks"): with its tiling layer blended in (look.blend.z), each layer's relief is
+// kept by look.blend.x and the tiling normal map's, read at look.tiling.zw, added by
+// look.blend.y; the two layers' colours and normals are mixed by the second vertex
+// colour's blue. The colour is then overlaid by look.tint.
+fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
+    var albedo = c;
+    var n = framed(in.normal, in.tangent, rg * 2.0 - 1.0);
+    if look.blend.z > 0.5 {
+        let w = saturate(in.vertex_colour2.b);
+        let tiled_uv = uv * look.tiling.xy;
+        let fine = (textureSample(damaged_normal, filtered, uv * look.tiling.zw).rg - 0.5) * look.blend.y;
+        let tiled_rg = textureSample(damaged_normal, filtered, tiled_uv).rg;
+        let own = framed(in.normal, in.tangent, 2.0 * ((rg - 0.5) * look.blend.x + fine));
+        let tiled = framed(in.normal, in.tangent, 2.0 * ((tiled_rg - 0.5) * look.blend.x + fine));
+        n = vec4(normalize(mix(own.xyz, tiled.xyz, w)), own.w);
+        albedo = mix(c, textureSample(damaged_diffuse, filtered, tiled_uv).rgb, w);
+    }
+    return wet_shade(in.world, n, overlay(albedo, look.tint.rgb, 1.0));
+}
+
+// The mesh's normal `mesh` bent by a normal `xy` along its tangent and bitangent, as
+// the trunk's program makes it up: z 1 − xy, the three made unit length; `mesh` as
+// it is where it has no frame.
+fn framed(mesh: vec4<f32>, tangent: vec4<f32>, xy: vec2<f32>) -> vec4<f32> {
+    if mesh.w < 0.5 || tangent.w == 0.0 {
+        return mesh;
+    }
+    let n = normalize(mesh.xyz);
+    let t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
+    let b = sign(tangent.w) * cross(n, t);
+    let v = normalize(vec3(xy, 1.0 - xy.x * xy.y));
+    return vec4(normalize(v.x * t + v.y * b + v.z * n), 1.0);
 }
 
 // How much of a verge's own colour shows over the ground's (scene.rs,
