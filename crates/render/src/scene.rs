@@ -462,10 +462,10 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     if let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NT")) {
         return Some((t, Shading::Vista));
     }
-    if shader == VISTA_STRUCTURES {
-        if let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NS")) {
-            return Some((t, Shading::Structure));
-        }
+    if shader == VISTA_STRUCTURES
+        && let (Some(t), Some(_)) = (m.texture("_CA"), m.texture("_NS"))
+    {
+        return Some((t, Shading::Structure));
     }
     if shader == TERRAIN_BLEND {
         return Some((m.texture("Diffuse")?, Shading::TerrainBlend));
