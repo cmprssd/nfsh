@@ -7007,3 +7007,34 @@ from its programs as "Vista structures" was; Heat isn't run (CLAUDE.md "Autopilo
   (`look`, `section_maps`, `background_uvs`), a lavapipe test (the background where
   the foreground is clear or weighed to nothing, its tint, the foreground alone
   without the second coordinates) and a store test on the five programs.
+
+## 2026-12-19: Wet asphalt's dirt (decided by Claude, pending review)
+
+The `Dirt_BG_Normal` task of the later file (it named `Normal02` first), read from its
+programs as "Two-layer surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **Counted first, across Palm City** (ebx text searches by folder): `Dirt_BG_Normal`
+  is named by 768 materials on 403 road meshes (`worldassets_roboto/roads/*`, every
+  district); `Normal02` by none of the roads, only by a few buildings
+  (`worldassets/architecture/*`). So the dirt first; `Normal02` stays in the later file.
+- **What it is**: not a normal map alone but a third layer of
+  `rd_drv_basesurface_wetness` (`Dirt_BG_Diffuse`, `…_Normal`, `…_SMD`, `Dirt_Tint_BG`,
+  `Dirt_Tiling_BG`), laid where `rd_drv_blendwithterrain` gives way to the ground.
+  `rd_drv_blendwithterrain` and `rd_drv_basesurface_lod1` name no dirt constant, so
+  their materials' dirt textures are not read.
+- **Drawn as its program draws it** (`Asphalt::dirt`, `Dirt`; FORMATS "Asphalt"): its
+  colour tinted, mixed in before the wheel paths by the dirt's blend, its normal map's
+  red and green mixed in as much. Why: all 15 of the shader's G-buffer programs do
+  just that. Its colour takes the shoulder's slot (the shader has no shoulder) and its
+  normal map the section's (asphalt had none), so no new binding.
+- **Left out**: `Dirt_BG_SMD` (smoothness and reflectance; world surfaces draw none),
+  the wet look's use of the dirt's height, and the shader's clamp to 0.4 (nfsh keeps
+  0.5 for both road shaders; split off into the later file).
+- **Measured** headless on the devbox, 0.211.0's build against this one, rings 1: a
+  road south of the speedway at 30 m (4397,70,2145,0,-45) changes 4,179 pixels by 39
+  levels on average, its cracks from dark asphalt (90,76,67) to pale gravel
+  (128,109,90); straight down at 27 m (4085,90,2118,0,-89), 1,957 pixels by 24. The
+  speedway's own roads draw no dirt. Tested by a unit test
+  (`asphalt_lays_its_dirt_only_under_its_wet_shader`), a lavapipe test (dirt where the
+  mask's green is dark, kept by the vertex colour's red, let through at half green
+  where the dirt stands high) and a store test on the 15 programs.

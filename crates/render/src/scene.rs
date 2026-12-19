@@ -333,6 +333,28 @@ pub struct Asphalt {
     /// Where the road gives way to the ground under it; `None` for a road drawn to
     /// its edges.
     pub edge: Option<Edge>,
+    /// Where dirt lies over it ([`WETNESS`] only); `None` for none.
+    pub dirt: Option<Dirt>,
+}
+
+/// The shader of the asphalt that lays a dirt layer over the road ([`Dirt`]) where
+/// `rd_drv_blendwithterrain` gives way to the ground.
+pub const WETNESS: &str = "shaders/world/roads/rd_drv_basesurface_wetness";
+
+/// The dirt [`WETNESS`]' programs lay over a road (see `docs/FORMATS.md`, "Asphalt"):
+/// `Dirt_BG_Diffuse`'s colour times `tint`, at the first texture coordinates times
+/// `tiling`, where the mask's green times the layers' height, less the dirt's height
+/// (`Dirt_BG_Normal`'s blue) off the road, falls under the offset, unless the vertex
+/// colour's red keeps the road; its normal map bends the normal as much.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dirt {
+    /// `Dirt_Tint_BG`.
+    pub tint: [f32; 3],
+    /// `Dirt_Tiling_BG`.
+    pub tiling: [f32; 2],
+    /// `Dirt_Height_Offset`, `…_Contrast`, then `…_Paint_Boost`, which takes from the
+    /// mask's green.
+    pub height: [f32; 3],
 }
 
 /// Where a road gives way to the ground (`rd_drv_blendwithterrain`, with its
@@ -383,6 +405,11 @@ impl Asphalt {
             |name: &str, default: f32| m.vector(name).map_or([default; 3], |v| [v[0], v[1], v[2]]);
         let xy = |name: &str| m.vector(name).map_or([1.0; 2], |v| [v[0], v[1]]);
         let x = |name: &str, default: f32| m.vector(name).map_or(default, |v| v[0]);
+        let dirt_height = [
+            x("Dirt_Height_Offset", 0.215_860),
+            x("Dirt_Height_Contrast", 0.814_847),
+            x("Dirt_Height_Paint_Boost", 0.0),
+        ];
         Self {
             tint: [rgb("Tarmac_Tint_FG", 1.0), rgb("Tarmac_Tint_BG", 1.0)],
             tiling: [xy("Tarmac_Tiling_FG"), xy("Tarmac_Tiling_BG")],
@@ -399,12 +426,14 @@ impl Asphalt {
             detail: [1, 2, 3, 4, 5].map(|i| rgb(&format!("detailColor{i}"), 0.5)),
             edge: m.texture("Shoulder_NH").map(|_| Edge {
                 tiling: xy("Shoulder_Tiling"),
-                dirt: [
-                    x("Dirt_Height_Offset", 0.215_860),
-                    x("Dirt_Height_Contrast", 0.814_847),
-                    x("Dirt_Height_Paint_Boost", 0.0),
-                ],
+                dirt: dirt_height,
             }),
+            dirt: (m.texture("Dirt_BG_Diffuse").is_some() && m.texture("Dirt_BG_Normal").is_some())
+                .then(|| Dirt {
+                    tint: rgb("Dirt_Tint_BG", 1.0),
+                    tiling: xy("Dirt_Tiling_BG"),
+                    height: dirt_height,
+                }),
         }
     }
 }
@@ -495,6 +524,9 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
             let mut asphalt = Asphalt::of(m);
             if !shader.contains("blendwithterrain") {
                 asphalt.edge = None;
+            }
+            if shader != WETNESS {
+                asphalt.dirt = None;
             }
             return Some((t, Shading::Asphalt(asphalt)));
         }
@@ -1337,15 +1369,24 @@ fn add_model(
             Shading::TerrainBlend if normal_map.is_none() || g.colours.is_none() => Shading::Colour,
             // Asphalt without its layers or its mask's coordinates is its clean
             // layer's grey.
-            Shading::Asphalt(a) => {
+            Shading::Asphalt(mut a) => {
                 if g.uvs2.is_some() && s.layers[..ASPHALT_NEEDS].iter().all(Option::is_some) {
                     let mut wanted = s.layers;
-                    if a.edge.is_none() {
+                    // The dirt needs its colour and its normal map, whose blue is its
+                    // height; its colour takes the shoulder's slot.
+                    if a.dirt.is_some() && (wanted[5].is_none() || normal_map.is_none()) {
+                        a.dirt = None;
+                    }
+                    if a.dirt.is_none() {
+                        normal_map = None;
+                    }
+                    if a.edge.is_none() && a.dirt.is_none() {
                         wanted[5] = None;
                     }
                     layers = wanted.map(|t| t.map(&mut index));
                     Shading::Asphalt(a)
                 } else {
+                    normal_map = None;
                     Shading::Grey { tint: a.tint[0] }
                 }
             }
@@ -1985,6 +2026,13 @@ fn section_maps(
     noise: Option<[u8; 16]>,
 ) -> ([Option<[u8; 16]>; 6], Option<[u8; 16]>) {
     match (shading, material) {
+        // The dirt's colour in the shoulder's place, which its shader has not, and
+        // its normal map.
+        (Some(Shading::Asphalt(a)), Some(m)) if a.dirt.is_some() => {
+            let mut layers = asphalt_layers(m, noise);
+            layers[5] = m.texture("Dirt_BG_Diffuse");
+            (layers, m.texture("Dirt_BG_Normal"))
+        }
         (Some(Shading::Asphalt(_)), Some(m)) => (asphalt_layers(m, noise), None),
         // The paint's trim swatches beside its livery, and its flakes.
         (Some(Shading::Livery { .. }), Some(m)) => {
@@ -2703,6 +2751,7 @@ mod tests {
                 tiling: [1.0; 2],
                 dirt: [0.2, 0.8, 0.0],
             }),
+            dirt: None,
         });
         let under = map_under(&map, &scene).unwrap();
         assert_eq!((under.min, under.width), ([0.0, 4.0], 5));
@@ -3331,6 +3380,52 @@ mod tests {
             look(shader, &road),
             Some(([2; 16], Shading::Grey { tint: [1.0; 3] }))
         );
+    }
+
+    #[test]
+    fn asphalt_lays_its_dirt_only_under_its_wet_shader() {
+        let textures = [
+            ("Tarmac_FG_Diffuse", Some(2)),
+            ("Tarmac_BG_Diffuse", Some(3)),
+            ("Tarmac_BG_Normal", Some(4)),
+            ("detailMask", Some(5)),
+            ("Dirt_BG_Diffuse", Some(6)),
+            ("Dirt_BG_Normal", Some(7)),
+        ];
+        let road = material(
+            &textures,
+            &[
+                ("Dirt_Tint_BG", [0.5, 0.4, 0.3, 0.0]),
+                ("Dirt_Tiling_BG", [4.0, 4.0, 0.0, 0.0]),
+                ("Dirt_Height_Offset", [0.3, 0.0, 0.0, 0.0]),
+            ],
+        );
+        let asphalt = |shader: &str, m: &Material| match look(shader, m) {
+            Some((_, Shading::Asphalt(a))) => a,
+            other => panic!("not asphalt: {other:?}"),
+        };
+        // The material's tint, tiling and offset, the shader's contrast and paint boost.
+        let wet = asphalt(WETNESS, &road);
+        assert_eq!(
+            wet.dirt,
+            Some(Dirt {
+                tint: [0.5, 0.4, 0.3],
+                tiling: [4.0, 4.0],
+                height: [0.3, 0.814_847, 0.0],
+            })
+        );
+        // Its colour in the shoulder's slot, its normal map the section's.
+        let (layers, normal) = section_maps(Some(Shading::Asphalt(wet)), Some(&road), None);
+        assert_eq!(layers[5], Some([6; 16]));
+        assert_eq!(normal, Some([7; 16]));
+        // The blending shader's programs read no dirt layer: no dirt, no normal map.
+        let blending = asphalt("shaders/world/roads/rd_drv_blendwithterrain", &road);
+        assert_eq!(blending.dirt, None);
+        let (layers, normal) = section_maps(Some(Shading::Asphalt(blending)), Some(&road), None);
+        assert_eq!((layers[5], normal), (None, None));
+        // Nor does a material without both its textures.
+        let road = material(&textures[..5], &[]);
+        assert_eq!(asphalt(WETNESS, &road).dirt, None);
     }
 
     #[test]

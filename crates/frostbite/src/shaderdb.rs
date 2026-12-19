@@ -1056,4 +1056,93 @@ pub(crate) mod tests {
         // Counted 2026-12-19.
         assert_eq!(drawing, 5);
     }
+
+    /// `rd_drv_basesurface_wetness`'s G-buffer programs (those writing the colour,
+    /// o1): each lays a dirt layer over the road, its colour channel by channel
+    /// (`Dirt_BG_Diffuse`) and its height (`Dirt_BG_Normal`'s blue) in the colour, by
+    /// `Dirt_Tint_BG` and the dirt's offset, contrast and paint boost, both read at
+    /// coordinates times `Dirt_Tiling_BG`, the normal map's red and green in the
+    /// normal (o0); the defaults are the ones nfsh takes (render's `Asphalt::of`).
+    #[test]
+    fn the_wet_road_programs_lay_dirt_as_nfsh_draws_it() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/roads/rd_drv_basesurface_wetness";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        let mut drawing = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let register = |name: &str| {
+                let c = constants.iter().find(|c| c.name == name).unwrap();
+                (1, c.register)
+            };
+            let default = |name: &str| constants.iter().find(|c| c.name == name).unwrap().default;
+            let t = |slot, channel| dxbc::Source::Texture { slot, channel };
+            let colour: Vec<BTreeSet<dxbc::Source>> =
+                (0..3).map(|c| dxbc::output_sources(&code, 1, c)).collect();
+            let normal = dxbc::output_sources(&code, 0, 0);
+            let dirt: Vec<u32> = dxbc::read_slots(&code)
+                .into_iter()
+                .filter(|&s| dxbc::read_constants(&code, s).contains(&register("Dirt_Tiling_BG")))
+                .collect();
+            // The colour: the slot whose red, green and blue are each in that channel
+            // of the colour alone.
+            let diffuse: Vec<u32> = dirt
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    (0..3u8).all(|c| {
+                        (0..3u8).all(|k| colour[c as usize].contains(&t(s, k)) == (k == c))
+                    })
+                })
+                .collect();
+            let [diffuse] = diffuse[..] else {
+                panic!("{program}: dirt colours {diffuse:?} of {dirt:?}");
+            };
+            // The normal map: the other slot whose red and green make the normal.
+            let maps: Vec<u32> = dirt
+                .iter()
+                .copied()
+                .filter(|&s| s != diffuse && normal.contains(&t(s, 0)) && normal.contains(&t(s, 1)))
+                .collect();
+            let [map] = maps[..] else {
+                panic!("{program}: dirt normal maps {maps:?} of {dirt:?}");
+            };
+            for c in 0..3 {
+                assert!(colour[c].contains(&t(map, 2)), "{program}: the dirt's height in o1.{c}");
+                let k = dxbc::output_constants(&code, 1, c as u8);
+                for name in [
+                    "Dirt_Tint_BG",
+                    "Dirt_Height_Offset",
+                    "Dirt_Height_Contrast",
+                    "Dirt_Height_Paint_Boost",
+                ] {
+                    assert!(k.contains(&register(name)), "{program}: {name} in o1.{c}");
+                }
+            }
+            assert_eq!(default("Dirt_Tint_BG")[..3], [1.0; 3]);
+            assert_eq!(default("Dirt_Tiling_BG")[..2], [1.0; 2]);
+            assert!((default("Dirt_Height_Offset")[0] - 0.215_860).abs() < 1e-5);
+            assert!((default("Dirt_Height_Contrast")[0] - 0.814_847).abs() < 1e-5);
+            assert_eq!(default("Dirt_Height_Paint_Boost")[0], 0.0);
+            drawing += 1;
+        }
+        // Counted 2026-12-19.
+        assert_eq!(drawing, 15);
+    }
 }

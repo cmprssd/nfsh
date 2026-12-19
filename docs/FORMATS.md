@@ -567,7 +567,22 @@ The vertices carry two colours: the first (0x1E) scales the layers' blue (green 
    The terrain's colour is sampled from its virtual texture at the pixel's world
    position (squared, as if it were stored with a gamma of 2); nfsh takes its own
    ground's colour there instead.
-6. Clamped to 0.04 to 0.5, the terrain's share too.
+   `rd_drv_basesurface_wetness` lays a **dirt layer** over the road instead, before
+   step 4 (worked out on 2026-12-19 from its 15 G-buffer programs): `Dirt_BG_Diffuse`
+   (a colour texture, all three channels, a terrain gravel such as
+   `t_terrain_desert_gravel_tire_01_d`) times `Dirt_Tint_BG`, and `Dirt_BG_Normal`
+   (red and green a normal, blue a height), both at the first coordinates times
+   `Dirt_Tiling_BG`. The dirt is the same blend with `Dirt_Height_Offset` and
+   `…_Contrast`, taken from 1, of the mask's green g times 1 − `…_Paint_Boost` times
+   the layers' height less the dirt's height times (1 − g), and times 1 − the first
+   vertex colour's red. The colour is mixed toward the dirt's by it, and the normal
+   map's red and green toward the dirt's too (`Dirt_BG_SMD` mixes the smoothness and
+   reflectance the same way; nfsh draws neither). On a road the mask's green is
+   white, so the dirt shows only in its cracks, where the layers' height is low. The
+   shader's defaults: the tint and tiling 1, the offset, contrast and boost as
+   `rd_drv_blendwithterrain`'s.
+6. Clamped to 0.04 to 0.5, the terrain's share too (`rd_drv_basesurface_wetness`
+   clamps to 0.04 to 0.4; nfsh clamps both to 0.5).
 
 Besides these, the shader darkens it when wet (`WaterCycle`) and for occlusion
 (`OccShadow_*`, which leaves it as it is at the defaults), and adds the normal maps.
