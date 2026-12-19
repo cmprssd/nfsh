@@ -953,4 +953,107 @@ pub(crate) mod tests {
         // Counted 2026-12-19.
         assert_eq!(drawing, 5);
     }
+
+    /// `generic_2basecolor_2uv_tint`'s G-buffer programs (those writing the colour,
+    /// o1): each of the colour's red, green and blue is made of that channel and the
+    /// alpha of two textures, the foreground's and the background's (read at
+    /// coordinates times `Tiling`), with the four constants nfsh mixes them by; the
+    /// normal is a third texture's, read at the background's coordinates, its z made
+    /// up as 1 − xy (no dp2); the defaults are the ones nfsh takes (render's
+    /// `TwoLayer::of`).
+    #[test]
+    fn the_two_layer_programs_mix_their_layers_as_nfsh_draws_them() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/generic/generic_2basecolor_2uv_tint";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        let mut drawing = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let register = |name: &str| {
+                let c = constants.iter().find(|c| c.name == name).unwrap();
+                (1, c.register)
+            };
+            let default = |name: &str| constants.iter().find(|c| c.name == name).unwrap().default;
+            let tiling = register("Tiling");
+            // The two layers: the slots o1.x is read from, the background the one
+            // read at tiled coordinates.
+            let slots: BTreeSet<u32> = dxbc::output_sources(&code, 1, 0)
+                .into_iter()
+                .map(|s| match s {
+                    dxbc::Source::Texture { slot, .. } => slot,
+                    dxbc::Source::Input { .. } => panic!("{program}: o1.x from an input"),
+                })
+                .collect();
+            let tiled = |slot: u32| dxbc::read_constants(&code, slot).contains(&tiling);
+            let (back, fore): (Vec<u32>, Vec<u32>) = slots.iter().partition(|&&s| tiled(s));
+            let (&[back], &[fore]) = (&back[..], &fore[..]) else {
+                panic!("{program}: layers {slots:?}");
+            };
+            for c in 0..3 {
+                let t = |slot, channel| dxbc::Source::Texture { slot, channel };
+                assert_eq!(
+                    dxbc::output_sources(&code, 1, c),
+                    BTreeSet::from([t(fore, c), t(fore, 3), t(back, c), t(back, 3)]),
+                    "{program}: o1.{c}"
+                );
+                let colour = dxbc::output_constants(&code, 1, c);
+                for name in [
+                    "foregroundTintColor",
+                    "backgroundTintColor01",
+                    "backgroundTintColor02",
+                    "foregroundTransparency",
+                ] {
+                    assert!(colour.contains(&register(name)), "{program}: {name}");
+                }
+            }
+            // The normal map: the other tiled slot the normal (o0.x) is made from.
+            let normal: Vec<u32> = dxbc::output_sources(&code, 0, 0)
+                .into_iter()
+                .filter_map(|s| match s {
+                    dxbc::Source::Texture { slot, channel: 0 } if slot != back => Some(slot),
+                    _ => None,
+                })
+                .collect();
+            let [normal] = normal[..] else {
+                panic!("{program}: normal maps {normal:?}");
+            };
+            assert!(
+                tiled(normal),
+                "{program}: the normal map at the background's coordinates"
+            );
+            assert!(
+                !code.iter().any(|i| i.opcode == 0x0F),
+                "{program}: no dp2 (z is 1 − xy, not √(1 − x² − y²))"
+            );
+            for name in [
+                "foregroundTintColor",
+                "backgroundTintColor01",
+                "backgroundTintColor02",
+            ] {
+                assert_eq!(default(name)[..3], [1.0; 3], "{name}");
+            }
+            assert_eq!(default("foregroundTransparency")[0], 1.0);
+            assert_eq!(default("Tiling")[0], 1.0);
+            assert_eq!(default("Normal_Booster")[0], 0.0);
+            drawing += 1;
+        }
+        // Counted 2026-12-19.
+        assert_eq!(drawing, 5);
+    }
 }

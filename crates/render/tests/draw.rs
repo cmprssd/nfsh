@@ -5,7 +5,7 @@ use frostbite::level::{Mesh, Placement, Transform, Zone};
 use frostbite::mesh::{Frame, Geometry, Switches};
 use frostbite::texture::{Kind, Texture};
 use nfsh_render::cull;
-use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading, Trunk};
+use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading, Trunk, TwoLayer};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{Camera, Gpu, Light, Target, ZoneRenderer};
 
@@ -1403,6 +1403,73 @@ fn a_trim_swatch_takes_its_metal_maps_metalness() {
     // Without its metal map, the swatch's colour as it is.
     let (alone, _) = middle(swatch(None), load(rough));
     assert_eq!(alone, plain);
+}
+
+#[test]
+fn a_two_layer_surface_shows_its_background_where_its_foreground_is_clear() {
+    // The background green, at the second coordinates; its normal map flat.
+    let green = solid(0, 63, 0);
+    let load = move |t: &[u8; 16]| {
+        Ok(match t[0] {
+            1 => bc1(0x37, RED),
+            2 => bc1(0x39, CLEAR),
+            3 => bc1(0x37, green),
+            _ => bc1(0x36, solid(16, 32, 16)),
+        })
+    };
+    let layered = |foreground: u8, layer: TwoLayer, second: bool| {
+        move |g: &Geometry| {
+            let mut g = g.clone();
+            g.uvs2 = second.then(|| g.uvs.clone().unwrap());
+            g.frames = Some(vec![
+                Frame {
+                    normal: [0.0, 0.0, -1.0],
+                    tangent: [1.0, 0.0, 0.0],
+                    sign: 1.0,
+                };
+                g.positions.len()
+            ]);
+            let mut layers = [None; 6];
+            layers[0] = Some([3; 16]);
+            Section {
+                layers,
+                normal_map: Some([9; 16]),
+                ..textured(foreground, Shading::TwoLayer(layer))(&g)
+            }
+        }
+    };
+    let plain = TwoLayer {
+        foreground: [1.0; 3],
+        background: [[1.0; 3]; 2],
+        opacity: 1.0,
+        tiling: 1.0,
+    };
+    let (red, missing) = middle(layered(1, plain, true), load);
+    assert_eq!(missing, []);
+    assert!(red[0] > 100 && red[1] < 20, "red {red:?}");
+    // The foreground clear, or weighed to nothing: the background.
+    let (clear, _) = middle(layered(2, plain, true), load);
+    assert!(clear[1] > 100 && clear[0] < 20, "clear {clear:?}");
+    let none = TwoLayer {
+        opacity: 0.0,
+        ..plain
+    };
+    let (weighed, _) = middle(layered(1, none, true), load);
+    assert!(
+        weighed.iter().zip(&clear).all(|(a, b)| a.abs_diff(*b) <= 2),
+        "{weighed:?}"
+    );
+    // The background's tint where its alpha is 1 (the first): halved, darker.
+    let dark = TwoLayer {
+        background: [[0.5; 3], [1.0; 3]],
+        ..none
+    };
+    let (darker, _) = middle(layered(1, dark, true), load);
+    assert!(darker[1] + 20 < clear[1], "{darker:?} {clear:?}");
+    // Without the second coordinates, the foreground alone.
+    let (alone, _) = middle(layered(1, none, false), load);
+    let (colour, _) = middle(textured(1, Shading::Colour), load);
+    assert_eq!(alone, colour);
 }
 
 #[test]
