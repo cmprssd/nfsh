@@ -3287,7 +3287,8 @@ mod tests {
         // wood walls' colours, which their shader presets name (2026-11-19), 3; the
         // lamps and the rest the connections name, 8 (2026-12-05).
         // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
-        assert_eq!(scene.textures.len(), 340);
+        // The trunks' tiling bark, its colour and normal map, 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 342);
         assert_eq!(scene.instances.len(), 3190);
         assert_eq!(scene.triangles(), 3_290_119); // 5,088,256 with the depth-only copies
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
@@ -3413,7 +3414,8 @@ mod tests {
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
-        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13).
-        assert_eq!(scene.textures.len(), 441);
+        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
+        // the trunks' tiling bark 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 443);
     }
 }
