@@ -3733,6 +3733,11 @@ mod tests {
             .iter()
             .filter(|d| d.lod == 0 && matches!(d.shading, Shading::Asphalt(a) if a.edge.is_some()))
             .count();
+        let dirty = scene
+            .draws
+            .iter()
+            .filter(|d| d.lod == 0 && matches!(d.shading, Shading::Asphalt(a) if a.dirt.is_some()))
+            .count();
         // Counted on the owner's store, 2026-11-01: 88 asphalt sections, all with
         // their layers (the 36 with positions only are plain grey), 58 of them giving
         // way to the ground at their edges (the 30 others are the wet road's shader);
@@ -3747,6 +3752,8 @@ mod tests {
         // Six of those are tint-only, one colour each (2026-12-19).
         assert_eq!(count, [1048, 0, 6, 88, 130]);
         assert_eq!(edged, 58);
+        // The 30 sections of the wet road's shader lay its dirt (2026-12-19).
+        assert_eq!(dirty, 30);
         assert_eq!(painted, 53);
         // Counted 2026-11-18: 77 decals weigh by their selector, 67 of them the blue.
         assert_eq!((weighed.len(), blue), (77, 67));
@@ -3755,7 +3762,8 @@ mod tests {
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
         // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
         // the trunks' tiling bark 2 (2026-12-19); the vista structures' far LODs 4
-        // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19).
-        assert_eq!(scene.textures.len(), 449);
+        // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19); the wet
+        // road's dirt colour and normal map 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 451);
     }
 }

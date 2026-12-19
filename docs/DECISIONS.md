@@ -7034,7 +7034,8 @@ programs as "Two-layer surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
   road south of the speedway at 30 m (4397,70,2145,0,-45) changes 4,179 pixels by 39
   levels on average, its cracks from dark asphalt (90,76,67) to pale gravel
   (128,109,90); straight down at 27 m (4085,90,2118,0,-89), 1,957 pixels by 24. The
-  speedway's own roads draw no dirt. Tested by a unit test
+  speedway zone's 30 wet sections lay it (two more textures) but show none in those
+  views. Tested by a unit test
   (`asphalt_lays_its_dirt_only_under_its_wet_shader`), a lavapipe test (dirt where the
   mask's green is dark, kept by the vertex colour's red, let through at half green
   where the dirt stands high) and a store test on the 15 programs.
