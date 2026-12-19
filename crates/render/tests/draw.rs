@@ -5,7 +5,7 @@ use frostbite::level::{Mesh, Placement, Transform, Zone};
 use frostbite::mesh::{Frame, Geometry, Switches};
 use frostbite::texture::{Kind, Texture};
 use nfsh_render::cull;
-use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading};
+use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading, Trunk};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{Camera, Gpu, Light, Target, ZoneRenderer};
 
@@ -1370,6 +1370,65 @@ fn a_trim_swatch_takes_its_metal_maps_metalness() {
     // Without its metal map, the swatch's colour as it is.
     let (alone, _) = middle(swatch(None), load(rough));
     assert_eq!(alone, plain);
+}
+
+#[test]
+fn a_trunk_is_overlaid_by_its_tint_and_takes_its_tiling_layer_by_the_second_colours_blue() {
+    let grey = solid(16, 32, 16);
+    let trunk = |tint: f32, blend: bool, blue: Option<u8>| {
+        move |g: &Geometry| {
+            let mut g = g.clone();
+            g.colours2 = blue.map(|b| vec![[0, 0, b, 255]; g.positions.len()]);
+            let mut layers = [None; 6];
+            layers[0] = Some([2; 16]);
+            layers[1] = Some([3; 16]);
+            Section {
+                layers,
+                ..textured(
+                    1,
+                    Shading::Trunk(Trunk {
+                        tint: [tint; 3],
+                        blend,
+                        tiling: [1.0; 2],
+                        detail_tiling: [3.0; 2],
+                        relief: [1.0, 0.0],
+                    }),
+                )(&g)
+            }
+        }
+    };
+    // The bark grey, the tiling layer red, its normal map flat.
+    let load = move |t: &[u8; 16]| {
+        Ok(match t[0] {
+            1 => bc1(0x37, grey),
+            2 => bc1(0x37, RED),
+            _ => bc1(0x36, solid(16, 32, 16)),
+        })
+    };
+    let (plain, _) = middle(textured(1, Shading::Colour), load);
+    let (half, missing) = middle(trunk(0.5, false, None), load);
+    assert_eq!(missing, []);
+    let (dark, _) = middle(trunk(0.25, false, None), load);
+    // A tint of a half leaves the colour; under it darkens.
+    assert!(
+        half.iter().zip(&plain).all(|(a, b)| a.abs_diff(*b) <= 2),
+        "half {half:?}, plain {plain:?}"
+    );
+    assert!(dark[0] + 20 < half[0], "dark {dark:?}, half {half:?}");
+    // The tiling layer where the second colour's blue is 1; none where it is 0 or
+    // where the mesh has no second colour.
+    let (tiled, _) = middle(trunk(0.5, true, Some(255)), load);
+    assert!(
+        tiled[0] > half[0] + 20 && tiled[1] + 20 < half[1],
+        "tiled {tiled:?}"
+    );
+    for blue in [Some(0), None] {
+        let (bark, _) = middle(trunk(0.5, true, blue), load);
+        assert!(
+            bark.iter().zip(&half).all(|(a, b)| a.abs_diff(*b) <= 2),
+            "{blue:?}: {bark:?}"
+        );
+    }
 }
 
 #[test]

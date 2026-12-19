@@ -634,7 +634,8 @@ the meshes' alone), the ground's layers to follow.
   coordinates) and blue are left out. Why: they appear about a hundred times among
   zone 495's 1,081 materials, beside a `Normal` or in place of it, and what each does
   needs its shader read. (Since 2026-11-19 `_NT` is drawn: "Far vegetation";
-  since 2026-11-20 `ParallaxNH`'s height: "Parallax".)
+  since 2026-11-20 `ParallaxNH`'s height: "Parallax"; since 2026-12-19 `Normal_Tiling`:
+  "Tree trunks".)
 - **Asphalt blends its two layers' normal maps as its colour**: as much of the clean
   one as its colour shows, each at its layer's tiling, flat where the ground shows
   through at its edges. The shoulder's red and green (also a normal) are left out.
@@ -6889,3 +6890,41 @@ not only the newest twenty galleries and every tenth release's films.
   autopilot job after this merges, each kept if its tag still builds and draws.
 - **Checked:** the page built from the four releases held (0.199.0, 0.200.0, 0.201.0,
   0.205.0), shot headless in Firefox at 1400 and 390 pixels wide.
+
+## 2026-12-19: Tree trunks (decided by Claude, pending review)
+
+The first of the left-out materials in the later file (`Normal_Tiling`, then
+`Dirt_BG_Normal`, `backgroundNormal`, `Normal02`, vista structures, `generic_tintonly`,
+the cat's eyes' glint and the parallax decals' blending), read from its programs as
+"Parallax" was; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **Counted near zone 495 first** (each of its 271 meshes' materials, 3,190 placements):
+  `veg_ss_trunk_ao_vertex` 14 materials over 86 placements, `generic_tintonly` 8 over 47,
+  vista structures 2 over 2, `backgroundNormal` 1 over 1; `Dirt_BG_Normal` and
+  `Normal02` none (they are on the roads and plots of other zones). So the trunks first.
+- **The trunk as its program draws it unbroken** (FORMATS "Tree trunks";
+  `Shading::Trunk`): `ColorTint`'s overlay on every trunk, and the tiling layer
+  (`Diffuse_Tiling`, `Normal_Tiling` with its fine relief) mixed in by the second vertex
+  colour's blue where the material turns it on and names both. Why: the overlay is on
+  every trunk and is most of the change (the urban trees' 0.3 grey darkens their bark,
+  0.33 to 0.47 on the others); the blend is what the palms' lower trunks are made of.
+- **Which vertex colour is the blend was settled from the meshes**, not the vertex
+  program (not read): the second colour's blue is the only channel that varies over
+  the trunk on the four looked at, and the broken pieces, with one colour, have no blue.
+  Why: the pixel program says only "v1"; the mesh's `CustomVertexShader` fragments
+  were not read.
+- **The break surface is left out** (decided by Claude, pending review): read as the
+  second colour's green times ⌊u⌋ it would cover the standing trunks almost whole, so
+  v1 is not that there, and what it is needs the vertex program. The trunks draw as
+  unbroken, which is how the zones place them.
+- **The normal's z as the program makes it** (1 − xy, then unit length) for the trunk
+  only, not `bent`'s √(1 − x² − y²). Why: the program's own; the other shaders keep
+  theirs.
+- **Measured** headless on the devbox, 0.206.0's build against this one, at two close
+  views: a coconut palm (4452,81.5,3047,35,15) changes 39,632 pixels, by 21 levels on
+  average, its trunk brighter (43 to 55 over what changed) where its tiling layer shows;
+  an urban tree in its own shade (3790,82.5,3175,37,-5) 128,519 pixels by 11, darker
+  (7 to 2.5), as `ColorTint` 0.3 says. Tested by a unit test (`look`, `section_maps`)
+  and a store test on the five programs.
+- **The rest are split off** into the later file, one task each, in the order counted
+  above. Why: one material's program a session keeps each change measured.

@@ -118,6 +118,11 @@ pub enum Shading {
     /// in metres above it, the mesh's own over that; where it is 0, the mesh's own (see
     /// `docs/FORMATS.md`, "A verge's blend into the ground").
     TerrainBlend,
+    /// A tree's trunk ([`TRUNK`]), as its program draws it unbroken: the texture
+    /// overlaid by [`Trunk::tint`], and with [`Trunk::blend`] its tiling layer (the
+    /// first two of [`Draw::layers`], `Diffuse_Tiling` and `Normal_Tiling`) over it by
+    /// the second vertex colour's blue (see `docs/FORMATS.md`, "Tree trunks").
+    Trunk(Trunk),
     /// A car's window (`cs_pbr_glass_max`), blended over what is behind it after
     /// everything opaque, as its program draws clean glass: what is behind shows
     /// through by (1 − F) × the vertex colour's green × `tint` (the car's
@@ -187,6 +192,48 @@ impl Parallax {
             height: x("Parallax_Height", 0.2),
             steps: [x("Parallax_Min", 16.0), x("Parallax_Max", 32.0)],
             neutral: x("Parallax_NeutralHeight", 0.5),
+        }
+    }
+}
+
+/// The shader of tree trunks whose program nfsh reads ([`Shading::Trunk`]).
+pub const TRUNK: &str = "shaders/world/vegetation/veg_ss_trunk_ao_vertex";
+
+/// How [`TRUNK`]'s program colours and bends a trunk (see `docs/FORMATS.md`, "Tree
+/// trunks"). Each value is its material's, or else its shader's default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trunk {
+    /// What the colour is overlaid by (`ColorTint`; a half leaves it as it is).
+    pub tint: [f32; 3],
+    /// Whether the tiling layer is blended in (`UseTextureBlending`, with both its
+    /// textures named).
+    pub blend: bool,
+    /// The tiling layer's coordinates, times the first (`uvTilingMultiplier`)…
+    pub tiling: [f32; 2],
+    /// …and those of the fine relief its normal map adds to both layers
+    /// (`detailUvMultiplier`)…
+    pub detail_tiling: [f32; 2],
+    /// …how much of each layer's own relief is kept (`normalMultiplier`) and how much
+    /// of the fine relief is added (`detailMultiplier`).
+    pub relief: [f32; 2],
+}
+
+impl Trunk {
+    /// The trunk of material `m`, with the shader's defaults for what it doesn't set.
+    pub fn of(m: &Material) -> Self {
+        let xy = |name: &str, default: [f32; 2]| m.vector(name).map_or(default, |v| [v[0], v[1]]);
+        let x = |name: &str, default: f32| m.vector(name).map_or(default, |v| v[0]);
+        let tint = m
+            .vector("ColorTint")
+            .map_or([0.5; 3], |v| [v[0], v[1], v[2]]);
+        Self {
+            tint,
+            blend: m.bool("UseTextureBlending")
+                && m.texture("Diffuse_Tiling").is_some()
+                && m.texture("Normal_Tiling").is_some(),
+            tiling: xy("uvTilingMultiplier", [1.0, 1.0]),
+            detail_tiling: xy("detailUvMultiplier", [3.0, 3.0]),
+            relief: [x("normalMultiplier", 1.0), x("detailMultiplier", 0.5)],
         }
     }
 }
@@ -390,6 +437,9 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     }
     if shader == TERRAIN_BLEND {
         return Some((m.texture("Diffuse")?, Shading::TerrainBlend));
+    }
+    if shader == TRUNK {
+        return Some((m.texture("Diffuse")?, Shading::Trunk(Trunk::of(m))));
     }
     // The height is read from the normal map's blue, which is the parallax's in
     // every material near zone 495 (18 of 18).
@@ -1151,6 +1201,17 @@ fn add_model(
                     None => Shading::Colour,
                 }
             }
+            // The tiling layer needs both its textures and its weights, the second
+            // vertex colours.
+            Shading::Trunk(mut t) => {
+                if t.blend && g.colours2.is_some() && s.layers[..2].iter().all(Option::is_some) {
+                    layers[0] = s.layers[0].map(&mut index);
+                    layers[1] = s.layers[1].map(&mut index);
+                } else {
+                    t.blend = false;
+                }
+                Shading::Trunk(t)
+            }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
             // The blend's height is the normal map's blue, its say the vertex colour's.
@@ -1812,6 +1873,13 @@ fn section_maps(
             ([None; 6], None)
         }
         (Some(Shading::Vista), Some(m)) => ([None; 6], m.texture("_NT")),
+        // The tiling layer's colour and normal map.
+        (Some(Shading::Trunk(t)), Some(m)) if t.blend => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture("Diffuse_Tiling");
+            layers[1] = m.texture("Normal_Tiling");
+            (layers, m.texture("Normal"))
+        }
         // The tyre's tread and lettering.
         (Some(Shading::Tyre { .. }), Some(m)) => {
             ([None; 6], CAR_TYRE_NORMAL.iter().find_map(|n| m.texture(n)))
@@ -2830,6 +2898,57 @@ mod tests {
         }
     }
 
+    /// A trunk takes its tint and tiling from its material, else the shader's
+    /// defaults, and blends its tiling layer only when it turns that on and names
+    /// both its textures, which then go in its first two layers.
+    #[test]
+    fn a_trunk_blends_its_tiling_layer_only_with_both_its_textures() {
+        let mut bark = material(
+            &[
+                ("Diffuse", Some(1)),
+                ("Normal", Some(2)),
+                ("Diffuse_Tiling", Some(3)),
+                ("Normal_Tiling", Some(4)),
+            ],
+            &[
+                ("ColorTint", [0.3, 0.3, 0.3, 1.0]),
+                ("uvTilingMultiplier", [2.0, 4.0, 0.0, 0.0]),
+            ],
+        );
+        bark.bools.push(("UseTextureBlending".into(), true));
+        let Some(([1, ..], Shading::Trunk(t))) = look(TRUNK, &bark) else {
+            panic!("not a trunk: {:?}", look(TRUNK, &bark));
+        };
+        assert_eq!(
+            t,
+            Trunk {
+                tint: [0.3; 3],
+                blend: true,
+                tiling: [2.0, 4.0],
+                detail_tiling: [3.0, 3.0],
+                relief: [1.0, 0.5],
+            }
+        );
+        let (layers, normal) = section_maps(Some(Shading::Trunk(t)), Some(&bark), None);
+        assert_eq!(layers[..2], [Some([3; 16]), Some([4; 16])]);
+        assert_eq!(normal, Some([2; 16]));
+        // Without the switch, or without the tiling normal map: no blend, no layers.
+        bark.bools.clear();
+        assert!(matches!(
+            look(TRUNK, &bark),
+            Some((_, Shading::Trunk(Trunk { blend: false, .. })))
+        ));
+        let plain = material(&[("Diffuse", Some(1)), ("Diffuse_Tiling", Some(3))], &[]);
+        let Some((_, Shading::Trunk(t))) = look(TRUNK, &plain) else {
+            panic!("not a trunk");
+        };
+        assert_eq!((t.blend, t.tint), (false, [0.5; 3]));
+        assert_eq!(
+            section_maps(Some(Shading::Trunk(t)), Some(&plain), None).0,
+            [None; 6]
+        );
+    }
+
     #[test]
     fn only_the_vertex_terrainblend_verge_blends_into_the_ground() {
         let skirt = material(&[("Diffuse", Some(1)), ("Normal", Some(2))], &[]);
@@ -3168,7 +3287,8 @@ mod tests {
         // wood walls' colours, which their shader presets name (2026-11-19), 3; the
         // lamps and the rest the connections name, 8 (2026-12-05).
         // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
-        assert_eq!(scene.textures.len(), 340);
+        // The trunks' tiling bark, its colour and normal map, 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 342);
         assert_eq!(scene.instances.len(), 3190);
         assert_eq!(scene.triangles(), 3_290_119); // 5,088,256 with the depth-only copies
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
@@ -3240,6 +3360,7 @@ mod tests {
                 | Shading::FarGround
                 | Shading::Parallax(_)
                 | Shading::TerrainBlend
+                | Shading::Trunk(_)
                 | Shading::CopLight(_)
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,
@@ -3293,7 +3414,8 @@ mod tests {
         // The far trees' and bushes' colours and normal maps add 46 (2026-11-19), and
         // the wood walls' colours from their shader presets 3 (2026-11-19); the
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
-        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13).
-        assert_eq!(scene.textures.len(), 441);
+        // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
+        // the trunks' tiling bark 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 443);
     }
 }

@@ -776,4 +776,66 @@ pub(crate) mod tests {
             ]
         );
     }
+
+    /// `veg_ss_trunk_ao_vertex`'s G-buffer programs (those writing the colour, o1):
+    /// the tiling layer's colour is read at `uvTilingMultiplier` times the
+    /// coordinates, its normal map there and at `detailUvMultiplier`, and the
+    /// colour is made with `ColorTint` and `UseTextureBlending`; the defaults are the
+    /// ones nfsh takes (render's `Trunk::of`).
+    #[test]
+    fn the_trunk_programs_read_their_tiling_layer_as_nfsh_draws_it() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/vegetation/veg_ss_trunk_ao_vertex";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        let mut drawing = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let register = |name: &str| {
+                let c = constants.iter().find(|c| c.name == name).unwrap();
+                (1, c.register)
+            };
+            let default = |name: &str| constants.iter().find(|c| c.name == name).unwrap().default;
+            // The material's textures come after those the engine supplies, in the
+            // order Diffuse, Normal, Diffuse_Tiling, Normal_Tiling, then the break
+            // surface's two, the first the block binds (t5 with none supplied).
+            let broken = db.blocks[block as usize][0].slot;
+            let (tiled, tiled_normal) = (broken - 2, broken - 1);
+            assert!(
+                dxbc::read_constants(&code, tiled).contains(&register("uvTilingMultiplier")),
+                "{program}"
+            );
+            let normal = dxbc::read_constants(&code, tiled_normal);
+            for name in ["uvTilingMultiplier", "detailUvMultiplier"] {
+                assert!(normal.contains(&register(name)), "{program}: {name}");
+            }
+            let colour = dxbc::output_constants(&code, 1, 0);
+            for name in ["ColorTint", "UseTextureBlending"] {
+                assert!(colour.contains(&register(name)), "{program}: {name}");
+            }
+            assert_eq!(default("ColorTint")[..3], [0.5; 3]);
+            assert_eq!(default("uvTilingMultiplier")[..2], [1.0; 2]);
+            assert_eq!(default("detailUvMultiplier")[..2], [3.0; 2]);
+            assert_eq!(default("normalMultiplier")[0], 1.0);
+            assert_eq!(default("detailMultiplier")[0], 0.5);
+            drawing += 1;
+        }
+        // Counted 2026-12-19.
+        assert_eq!(drawing, 5);
+    }
 }
