@@ -2403,3 +2403,25 @@ fn the_local_light_darkens_the_suns_bounce_but_never_brightens_it() {
     let shade = bounce_under(0.25);
     assert!(shade[0] + 10 < open[0], "{shade:?} {open:?}");
 }
+
+#[test]
+fn a_tint_only_surface_is_drawn_in_its_base_colour() {
+    let tint = |colour: [f32; 3]| {
+        move |g: &Geometry| Section {
+            geometry: g.clone(),
+            shading: Shading::Tint { colour },
+            ..Section::default()
+        }
+    };
+    let none = |_: &[u8; 16]| -> frostbite::Result<Loaded> { unreachable!("no texture") };
+    let (red, missing) = middle(tint([0.8, 0.05, 0.05]), none);
+    assert_eq!(missing, []);
+    assert!(red[0] > 3 * red[1].max(red[2]), "red {red:?}");
+    // The shader's default, a half grey, is what a texture-less draw was.
+    let (half, _) = middle(tint([0.5; 3]), none);
+    let (plain, _) = middle(grey, none);
+    assert!(
+        half.iter().zip(&plain).all(|(a, b)| a.abs_diff(*b) <= 2),
+        "half {half:?}, plain {plain:?}"
+    );
+}

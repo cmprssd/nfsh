@@ -1708,6 +1708,18 @@ nfsh draws them so ([`Shading::Trunk`](../crates/render/src/scene.rs), `trunk` i
 zone.wgsl), the tiling layer only where the material names both its textures, turns
 it on and the mesh has a second colour.
 
+**Tint-only surfaces** (`shaders/world/generic/generic_tintonly`; worked out on
+2026-12-19 from its five G-buffer programs, 2834 the plainest, a store test in
+`frostbite::shaderdb` checking them): the colour target's red, green and blue are the
+material's `BaseColor` as it stands (a `mov` from the constant: no texture, no vertex
+input), its alpha 1 or a texture's red; `Smoothness` (0.5) and `MetalMask` (0) are the
+other targets'. `BaseColor`'s default is a half grey. Near zone 495 and the zones
+around it they are the barrier poles' paint (`prop_brk_barrierpolemetal_06`, yellow,
+33 placements), the gas station's ceiling lights (31) and the tube lights' bezels
+(`lgt_brk_tubelight_02`, `_03`: dark greys, 0.22 and 0.32; 61). nfsh draws them in
+that colour ([`Shading::Tint`](../crates/render/src/scene.rs)), solid as the other
+world surfaces; before, having no texture, they were the plain half grey.
+
 The header (0x84 bytes; every texture res is exactly that, and its 16 bytes of res
 metadata are 0x0C, then the flags below in byte 4, then zeros):
 
