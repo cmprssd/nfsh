@@ -3830,6 +3830,7 @@ pub(crate) fn solid(shading: &Shading) -> bool {
             | Shading::Ground
             | Shading::Parallax(_)
             | Shading::Trunk(_)
+            | Shading::TwoLayer(_)
             | Shading::Tint { .. }
     )
 }

@@ -983,6 +983,9 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let nm = textureSample(normal_map, filtered, uv);
     let n = bent(in.normal, in.tangent, nm.rg);
     let c = textureSample(colour, filtered, uv);
+    if look.tint.w > 6.5 {
+        return two_layer(in, c);
+    }
     if look.tint.w > 5.5 {
         return trunk(in, uv, c.rgb, nm.rg);
     }
@@ -1037,8 +1040,23 @@ fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
     return wet_shade(in.world, n, overlay(albedo, look.tint.rgb, 1.0));
 }
 
+// A surface of two colour layers (scene.rs, Shading::TwoLayer), as
+// generic_2basecolor_2uv_tint's program draws it (FORMATS "Two-layer surfaces"): the
+// background read at the second coordinates times look.tiling.x, tinted from
+// look.detail[0] where its alpha is 0 to look.tint_bg where it is 1; the foreground
+// `c`, at the first, times look.tint, over it by its alpha times look.tint_bg.w; the
+// normal the background's normal map's, z made up as 1 − xy.
+fn two_layer(in: Out, c: vec4<f32>) -> vec4<f32> {
+    let uv = in.uv2 * look.tiling.x;
+    let b = textureSample(damaged_diffuse, filtered, uv);
+    let back = b.rgb * mix(look.detail[0].rgb, look.tint_bg.rgb, b.a);
+    let albedo = mix(back, c.rgb * look.tint.rgb, c.a * look.tint_bg.w);
+    let rg = textureSample(normal_map, filtered, uv).rg;
+    return wet_shade(in.world, framed(in.normal, in.tangent, rg * 2.0 - 1.0), albedo);
+}
+
 // The mesh's normal `mesh` bent by a normal `xy` along its tangent and bitangent, as
-// the trunk's and the vista structures' programs make it up: z 1 − xy, the three made unit length; `mesh` as
+// the trunk's, the vista structures' and the two-layer surfaces' programs make it up: z 1 − xy, the three made unit length; `mesh` as
 // it is where it has no frame.
 fn framed(mesh: vec4<f32>, tangent: vec4<f32>, xy: vec2<f32>) -> vec4<f32> {
     if mesh.w < 0.5 || tangent.w == 0.0 {

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.211.0] - 2026-12-19
+
+### Changed
+
+- Two-layer surfaces (`generic_2basecolor_2uv_tint`: the speedway jump's metal frame)
+  are drawn as their program draws them: the decal sheet (`foregroundBasecolor`) over
+  the jump's own painted metal (`backgroundBasecolor`, at the other coordinates) by
+  the decal's alpha, with the background's normal map, instead of the decal sheet
+  alone: the frame is pale painted metal with rust drips and graffiti.
+
 ## [0.210.0] - 2026-12-19
 
 ### Changed

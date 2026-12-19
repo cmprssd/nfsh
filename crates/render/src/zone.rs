@@ -127,6 +127,7 @@ impl Pass {
             | Shading::Parallax(_)
             | Shading::TerrainBlend
             | Shading::Trunk(_)
+            | Shading::TwoLayer(_)
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
@@ -146,7 +147,8 @@ struct Look {
     /// 2 when it is this alone, 3 when it is under the texture by its alpha, 4 when
     /// the texture is a car's trim swatches ([`Shading::Swatch`]), 5 when it is a
     /// tyre's metal map and this its base colour ([`Shading::Tyre`]), 6 when it is a
-    /// trunk's overlay ([`Shading::Trunk`]).
+    /// trunk's overlay ([`Shading::Trunk`]), 7 when it is a two-layer surface's
+    /// foreground tint ([`Shading::TwoLayer`]).
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
     select: [f32; 4],
@@ -174,7 +176,10 @@ struct Look {
     blend: [f32; 4],
     // A trunk's ([`Shading::Trunk`]) are in `tiling` (its tiling layer's, then its
     // fine relief's) and `blend` (its relief kept and added, and 1 in `z` when its
-    // tiling layer is blended in).
+    // tiling layer is blended in). A two-layer surface's ([`Shading::TwoLayer`]) are
+    // in `tint_bg` (its background's tint where its alpha is 1, and in `w` the
+    // foreground's opacity), `detail[0]` (that tint where its alpha is 0) and
+    // `tiling.x` (the background's tiling).
     /// …the wheel paths' tint, with the bias both blends add in `w`…
     tyre_tint: [f32; 4],
     /// …the detail colours…
@@ -261,6 +266,12 @@ impl Look {
                 let ([tu, tv], [du, dv]) = (t.tiling, t.detail_tiling);
                 look.tiling = [tu, tv, du, dv];
                 look.blend = [t.relief[0], t.relief[1], f32::from(u8::from(t.blend)), 0.0];
+            }
+            Shading::TwoLayer(t) => {
+                look.tint = rgb(t.foreground, 7.0);
+                look.tint_bg = rgb(t.background[0], t.opacity);
+                look.detail[0] = rgb(t.background[1], 0.0);
+                look.tiling[0] = t.tiling;
             }
             Shading::Parallax(p) => {
                 look.parallax = [p.height, p.steps[0], p.steps[1], p.neutral];

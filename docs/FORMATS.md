@@ -1660,6 +1660,39 @@ come after any the engine supplies, `_CA` then `_NS`.
 nfsh draws them so ([`Shading::Structure`](../crates/render/src/scene.rs)), through
 the cut-out pass; before, naming no colour texture nfsh knew, they were plain grey.
 
+**Two-layer surfaces** (`shaders/world/generic/generic_2basecolor_2uv_tint`; worked
+out on 2026-12-19 from its five G-buffer programs, 1811 the plainest, a store test in
+`frostbite::shaderdb` checking them): near zone 495 one material, the speedway jump's
+metal frame (`prop_drv_speedwayJump_metalBlock_Mat`, 4 sections over its LODs), naming
+`foregroundBasecolor` (a decal sheet, `dcl_unique_d4_03_decal_01_d`: rust drips and
+graffiti in its alpha), `backgroundBasecolor`, `backgroundSMD` and `backgroundNormal`
+(the jump's own atlas, `prop_drv_urbanjump_01_*`). The block binds no texture; its
+constants, all left at their defaults by that material: `backgroundTintColor01`,
+`foregroundTintColor`, `backgroundTintColor02` (white), `foregroundTransparency` (1),
+`Tiling` (1), `Smoothness`, `AO_Reflect_Map_Off`, `MetalMask_Intensity`,
+`MetalMask_OnOff`, `Normal_Booster` (0), `SmoothnessAll`.
+
+- The foreground is read at the first coordinates; the background's three textures
+  together at the other coordinates (the program's `v4.zw`) times `Tiling`.
+- Colour: the background's colour times `backgroundTintColor02` where its alpha is 0
+  and `backgroundTintColor01` where it is 1 (mixed by it); the foreground's times
+  `foregroundTintColor` over that, by the foreground's alpha times
+  `foregroundTransparency`. No vertex colour.
+- Normal: `backgroundNormal`'s red and green, each × 2 − 1, z made up as 1 − xy, made
+  unit length and turned by the frame (as the trunks'); `Normal_Booster` mixes in a
+  steeper copy (0 by default: none).
+- `backgroundSMD`: its red the smoothness (× `Smoothness`, × `SmoothnessAll`), its
+  alpha the metal mask (× `MetalMask_Intensity`, where `MetalMask_OnOff`); not drawn.
+- Which mesh set the other coordinates are is not settled: the jump's meshes have a
+  second and a third set, one spread over the strip atlas (−1.7 to 4 by −0.4 to 1.7)
+  and one a layout inside the unit square with long runs of (0, 1), the second at LOD
+  0 and the third at LODs 1 and 2. The vertex program, which says, is not read.
+
+nfsh draws them so ([`Shading::TwoLayer`](../crates/render/src/scene.rs)), the
+background at whichever of the second and third sets is spread wider
+(`background_uvs`), and without those coordinates the foreground alone; before, it
+drew the foreground alone everywhere.
+
 **Parallax** (`shaders/world/roads/rd_dcl_base_parallax` and `…_noopacity`; worked out
 on 2026-11-20 from programs 1204 and 2969, a store test in `frostbite::shaderdb`
 checking all 18 that do it): manholes and the grass of planters and plots, near zone 495 18

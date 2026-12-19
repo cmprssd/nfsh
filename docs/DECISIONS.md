@@ -635,7 +635,7 @@ the meshes' alone), the ground's layers to follow.
   zone 495's 1,081 materials, beside a `Normal` or in place of it, and what each does
   needs its shader read. (Since 2026-11-19 `_NT` is drawn: "Far vegetation";
   since 2026-11-20 `ParallaxNH`'s height: "Parallax"; since 2026-12-19 `Normal_Tiling`:
-  "Tree trunks".)
+  "Tree trunks", and `backgroundNormal`: "Two-layer surfaces".)
 - **Asphalt blends its two layers' normal maps as its colour**: as much of the clean
   one as its colour shows, each at its layer's tiling, flat where the ground shows
   through at its edges. The shoulder's red and green (also a normal) are left out.
@@ -6976,3 +6976,34 @@ surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
   is past 800 m and was not shot. Tested by a unit test (`look`, `section_maps`), a
   lavapipe test (a flat `_NS` lit as a leaf's flat map, a tilted one not as a leaf's)
   and a store test on the five programs.
+
+## 2026-12-19: Two-layer surfaces (decided by Claude, pending review)
+
+The `backgroundNormal` task of the later file (`generic_2basecolor_2uv_tint`), read
+from its programs as "Vista structures" was; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **What it is** was counted: near zone 495 one material, the speedway jump's metal
+  frame, its foreground a decal sheet of rust drips and graffiti, its background the
+  jump's own painted metal with its normal map.
+- **Drawn as its program draws it** (`Shading::TwoLayer`; FORMATS "Two-layer
+  surfaces"): the background tinted by its alpha, the foreground tinted over it by its
+  alpha times `foregroundTransparency`, the normal from `backgroundNormal` with z
+  made up as 1 − xy. Why: all five G-buffer programs do just that; the material's
+  textures are told apart by the program, the three background ones read together at
+  one set of coordinates, the foreground alone at the first.
+- **The background's coordinates are the wider of the mesh's second and third
+  sets.** Why: the jump's meshes hold the atlas's coordinates in the second at LOD 0
+  and in the third at LODs 1 and 2, the other set a layout inside the unit square;
+  read as the second at every LOD, the frame drew one flat brown at LOD 0. The vertex
+  program, which would say how the engine picks, is not read; that is split off into
+  the later file.
+- **Left out**: `backgroundSMD` (smoothness and the metal mask; world surfaces draw
+  none) and `Normal_Booster` (0 by default and in this material).
+- **Measured** headless on the devbox, 0.210.0's build against this one, rings 1: the
+  jump at 10 m (4034,87.5,3131.8,-36,-10) changes 46,150 pixels by 45 levels on
+  average, the frame from the decal sheet's yellowish grey (145,131,104) to the pale
+  painted metal (138,128,113) with the rust drips and graffiti over it; at 45 m
+  (4058,92,3098,-36,-6), its coarser LODs, 2,518 pixels by 42. Tested by unit tests
+  (`look`, `section_maps`, `background_uvs`), a lavapipe test (the background where
+  the foreground is clear or weighed to nothing, its tint, the foreground alone
+  without the second coordinates) and a store test on the five programs.

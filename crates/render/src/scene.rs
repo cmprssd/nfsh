@@ -58,6 +58,13 @@ pub enum Shading {
     /// a half, and its normal map its `_NS`, red and green the normal along the frame,
     /// z made up as 1 − xy (see `docs/FORMATS.md`, "Vista structures").
     Structure,
+    /// A surface of two colour layers ([`TWO_LAYER`]: the speedway jump's metal
+    /// blocks): the texture is its `foregroundBasecolor`, at the first coordinates,
+    /// over the first of [`Draw::layers`], its `backgroundBasecolor`, at the second,
+    /// by the foreground's alpha; its normal map its `backgroundNormal`, at the
+    /// background's coordinates, z made up as 1 − xy (see `docs/FORMATS.md`,
+    /// "Two-layer surfaces").
+    TwoLayer(TwoLayer),
     /// The texture's red channel as a grey, times `tint`: a road's asphalt when its
     /// layers are not all there.
     Grey { tint: [f32; 3] },
@@ -251,6 +258,40 @@ impl Trunk {
 /// ([`Shading::Structure`]).
 pub const VISTA_STRUCTURES: &str = "shaders/world/vista/vista_structures_alpha";
 
+/// The shader of world surfaces of two colour layers whose program nfsh reads
+/// ([`Shading::TwoLayer`]).
+pub const TWO_LAYER: &str = "shaders/world/generic/generic_2basecolor_2uv_tint";
+
+/// How [`TWO_LAYER`]'s program mixes its two layers (see `docs/FORMATS.md`,
+/// "Two-layer surfaces"). Each value is its material's, or else its shader's default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TwoLayer {
+    /// What the foreground's colour is multiplied by (`foregroundTintColor`)…
+    pub foreground: [f32; 3],
+    /// …and the background's, where its alpha is 1 (`backgroundTintColor01`) and
+    /// where it is 0 (`backgroundTintColor02`), mixed between by it.
+    pub background: [[f32; 3]; 2],
+    /// What the foreground's alpha is multiplied by to weigh it over the background
+    /// (`foregroundTransparency`).
+    pub opacity: f32,
+    /// The background's coordinates, times this (`Tiling`).
+    pub tiling: f32,
+}
+
+impl TwoLayer {
+    /// The layers of material `m`, with the shader's defaults for what it doesn't set.
+    pub fn of(m: &Material) -> Self {
+        let rgb = |name: &str| m.vector(name).map_or([1.0; 3], |v| [v[0], v[1], v[2]]);
+        let x = |name: &str| m.vector(name).map_or(1.0, |v| v[0]);
+        Self {
+            foreground: rgb("foregroundTintColor"),
+            background: [rgb("backgroundTintColor01"), rgb("backgroundTintColor02")],
+            opacity: x("foregroundTransparency"),
+            tiling: x("Tiling"),
+        }
+    }
+}
+
 /// The shader of world surfaces coloured by their material alone ([`Shading::Tint`]).
 pub const TINT_ONLY: &str = "shaders/world/generic/generic_tintonly";
 
@@ -426,7 +467,8 @@ pub fn tangent(f: &frostbite::mesh::Frame) -> [i8; 4] {
 /// of its layers ([`asphalt_layers`]), else that texture's grey times
 /// `Tarmac_Tint_FG`, and gives way to the ground at its edges only with the shader
 /// that blends it (`…blendwithterrain`); far vegetation naming `_CA` and `_NT` is
-/// [`Shading::Vista`]; [`VISTA_STRUCTURES`]' `_CA` with `_NS` [`Shading::Structure`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
+/// [`Shading::Vista`]; [`VISTA_STRUCTURES`]' `_CA` with `_NS` [`Shading::Structure`]; [`TWO_LAYER`]'s `foregroundBasecolor`
+/// [`Shading::TwoLayer`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
 /// their `Diffuse`; anything else takes the first colour texture it names,
 /// moved by [`Parallax`] under `rd_dcl_base_parallax…` when its `ParallaxNH` is its
 /// `Normal`.
@@ -473,6 +515,10 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     if shader == TRUNK {
         return Some((m.texture("Diffuse")?, Shading::Trunk(Trunk::of(m))));
     }
+    if shader == TWO_LAYER {
+        let t = m.texture("foregroundBasecolor")?;
+        return Some((t, Shading::TwoLayer(TwoLayer::of(m))));
+    }
     // The height is read from the normal map's blue, which is the parallax's in
     // every material near zone 495 (18 of 18).
     let parallax = shader.starts_with("shaders/world/roads/rd_dcl_base_parallax")
@@ -488,6 +534,33 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
         };
         Some((m.texture(name)?, shading))
     })
+}
+
+/// The coordinates a [`Shading::TwoLayer`] section's background is read at, of its
+/// second (`TEXCOORD1`) and third (`TEXCOORD2`): the one spread wider. The jump's
+/// meshes hold the background's in one and a layout inside the unit square in the
+/// other, which one changing from LOD to LOD (decided by Claude, pending review: the
+/// vertex program, which would say, is not read; see `docs/FORMATS.md`, "Two-layer
+/// surfaces").
+pub fn background_uvs(
+    second: Option<Vec<[f32; 2]>>,
+    third: Option<Vec<[f32; 2]>>,
+) -> Option<Vec<[f32; 2]>> {
+    let spread = |uvs: &Option<Vec<[f32; 2]>>| {
+        let Some(uvs) = uvs else { return -1.0 };
+        let span = |k: usize| {
+            let (lo, hi) = uvs.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+                (lo.min(v[k]), hi.max(v[k]))
+            });
+            (hi - lo).max(0.0)
+        };
+        span(0) * span(1)
+    };
+    if spread(&third) > spread(&second) {
+        third
+    } else {
+        second
+    }
 }
 
 /// The textures material `m` names for [`ASPHALT_LAYERS`], the noise being `noise`
@@ -1191,7 +1264,7 @@ fn add_model(
         // Without its own texture coordinates a section samples one texel.
         let texture = s.texture.filter(|_| g.uvs.is_some()).map(&mut index);
         // A normal map needs the section's frame to bend.
-        let normal_map = s
+        let mut normal_map = s
             .normal_map
             .filter(|_| g.uvs.is_some() && g.frames.is_some())
             .map(&mut index);
@@ -1246,6 +1319,17 @@ fn add_model(
                     t.blend = false;
                 }
                 Shading::Trunk(t)
+            }
+            // The background needs its texture and its coordinates, the second; without
+            // them, the foreground alone.
+            Shading::TwoLayer(t) => {
+                if g.uvs2.is_some() && s.layers[0].is_some() {
+                    layers[0] = s.layers[0].map(&mut index);
+                    Shading::TwoLayer(t)
+                } else {
+                    normal_map = None;
+                    Shading::Colour
+                }
             }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
@@ -1870,6 +1954,9 @@ fn lod_sections(
                     geometry.uvs = geometry.uvs3.take();
                     geometry.uvs3 = geometry.uvs2.clone();
                 }
+                if matches!(look, Some((_, Shading::TwoLayer(_)))) {
+                    geometry.uvs2 = background_uvs(geometry.uvs2.take(), geometry.uvs3.take());
+                }
                 Section {
                     lod: k,
                     geometry,
@@ -1922,6 +2009,12 @@ fn section_maps(
         ) => ([None; 6], None),
         (Some(Shading::Vista), Some(m)) => ([None; 6], m.texture("_NT")),
         (Some(Shading::Structure), Some(m)) => ([None; 6], m.texture("_NS")),
+        // The background's colour and normal map.
+        (Some(Shading::TwoLayer(_)), Some(m)) => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture("backgroundBasecolor");
+            (layers, m.texture("backgroundNormal"))
+        }
         // The tiling layer's colour and normal map.
         (Some(Shading::Trunk(t)), Some(m)) if t.blend => {
             let mut layers = [None; 6];
@@ -2998,6 +3091,64 @@ mod tests {
         );
     }
 
+    /// A two-layer surface is its foreground over its background, the shader's
+    /// defaults where its material sets nothing, only under its own shader.
+    #[test]
+    fn a_two_layer_surface_takes_its_background_and_its_normal_map() {
+        let block = material(
+            &[
+                ("foregroundBasecolor", Some(1)),
+                ("backgroundBasecolor", Some(2)),
+                ("backgroundSMD", Some(3)),
+                ("backgroundNormal", Some(4)),
+            ],
+            &[],
+        );
+        let plain = TwoLayer {
+            foreground: [1.0; 3],
+            background: [[1.0; 3]; 2],
+            opacity: 1.0,
+            tiling: 1.0,
+        };
+        assert_eq!(
+            look(TWO_LAYER, &block),
+            Some(([1; 16], Shading::TwoLayer(plain)))
+        );
+        let (layers, normal) = section_maps(Some(Shading::TwoLayer(plain)), Some(&block), None);
+        assert_eq!((layers[0], normal), (Some([2; 16]), Some([4; 16])));
+        let tinted = material(
+            &[("foregroundBasecolor", Some(1))],
+            &[
+                ("backgroundTintColor02", [0.2, 0.3, 0.4, 0.0]),
+                ("foregroundTransparency", [0.5, 0.0, 0.0, 0.0]),
+                ("Tiling", [4.0, 0.0, 0.0, 0.0]),
+            ],
+        );
+        let Some((_, Shading::TwoLayer(t))) = look(TWO_LAYER, &tinted) else {
+            panic!("not two layers");
+        };
+        assert_eq!(t.background, [[1.0; 3], [0.2, 0.3, 0.4]]);
+        assert_eq!((t.opacity, t.tiling), (0.5, 4.0));
+        // Under another shader, the foreground's colour as before.
+        assert_eq!(look(TRUNK, &block).map(|l| l.0), None);
+        assert_eq!(
+            look("shaders/world/generic/other", &block),
+            Some(([1; 16], Shading::Colour))
+        );
+    }
+
+    /// The background takes the wider spread of the second and third coordinates.
+    #[test]
+    fn a_two_layer_background_takes_the_wider_coordinates() {
+        let layout = Some(vec![[0.0, 1.0], [0.0, 1.0], [0.9, 0.2]]);
+        let strip = Some(vec![[-1.6, 0.8], [3.9, 0.9], [2.0, 1.6]]);
+        assert_eq!(background_uvs(layout.clone(), strip.clone()), strip);
+        assert_eq!(background_uvs(strip.clone(), layout.clone()), strip);
+        assert_eq!(background_uvs(layout.clone(), None), layout);
+        assert_eq!(background_uvs(None, strip.clone()), strip);
+        assert_eq!(background_uvs(None, None), None);
+    }
+
     /// A tint-only surface is its material's `BaseColor`, else the shader's half
     /// grey, with no texture or maps; other shaders are not tint-only.
     #[test]
@@ -3370,7 +3521,13 @@ mod tests {
         // The pieces (2026-12-13) add 8 textures, an instance each and 475,120 triangles.
         // The trunks' tiling bark, its colour and normal map, 2 (2026-12-19).
         // The vista structures' far LODs, their `_CA` and `_NS`, 4 (2026-12-19).
-        assert_eq!(scene.textures.len(), 346);
+        // The jump's metal blocks' background, its colour and normal map, 2
+        // (2026-12-19), drawn as two layers: the mesh has the second coordinates.
+        assert_eq!(scene.textures.len(), 348);
+        let layered = (scene.draws.iter())
+            .filter(|d| matches!(d.shading, Shading::TwoLayer(_)))
+            .count();
+        assert_eq!(layered, 4);
         assert_eq!(scene.instances.len(), 3190);
         assert_eq!(scene.triangles(), 3_290_119); // 5,088,256 with the depth-only copies
         // Every LOD, 2026-11-03: 6,061 LODs over the placements, and half as many
@@ -3443,6 +3600,7 @@ mod tests {
                 | Shading::Parallax(_)
                 | Shading::TerrainBlend
                 | Shading::Trunk(_)
+                | Shading::TwoLayer(_)
                 | Shading::CopLight(_)
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,
@@ -3502,7 +3660,7 @@ mod tests {
         // cat's eyes' texture went with them (2026-12-05); the lamps and the rest
         // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
         // the trunks' tiling bark 2 (2026-12-19); the vista structures' far LODs 4
-        // (2026-12-19).
-        assert_eq!(scene.textures.len(), 447);
+        // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19).
+        assert_eq!(scene.textures.len(), 449);
     }
 }
