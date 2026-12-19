@@ -1123,9 +1123,9 @@ pub(crate) mod tests {
             let [map] = maps[..] else {
                 panic!("{program}: dirt normal maps {maps:?} of {dirt:?}");
             };
-            for c in 0..3 {
+            for (c, sources) in colour.iter().enumerate().take(3) {
                 assert!(
-                    colour[c].contains(&t(map, 2)),
+                    sources.contains(&t(map, 2)),
                     "{program}: the dirt's height in o1.{c}"
                 );
                 let k = dxbc::output_constants(&code, 1, c as u8);
