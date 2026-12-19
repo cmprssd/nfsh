@@ -1124,7 +1124,10 @@ pub(crate) mod tests {
                 panic!("{program}: dirt normal maps {maps:?} of {dirt:?}");
             };
             for c in 0..3 {
-                assert!(colour[c].contains(&t(map, 2)), "{program}: the dirt's height in o1.{c}");
+                assert!(
+                    colour[c].contains(&t(map, 2)),
+                    "{program}: the dirt's height in o1.{c}"
+                );
                 let k = dxbc::output_constants(&code, 1, c as u8);
                 for name in [
                     "Dirt_Tint_BG",

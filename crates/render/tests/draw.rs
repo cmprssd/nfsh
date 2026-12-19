@@ -1349,7 +1349,10 @@ fn dirt_lies_over_asphalt_where_the_mask_and_its_height_say() {
     let low = dirt_over_asphalt(half, 0, 0);
     let high = dirt_over_asphalt(half, 31, 0);
     assert!(grey(low), "low {low:?}");
-    assert!(high[2] > low[2] + 5 && high[0] < low[0] - 20, "high {high:?}, low {low:?}");
+    assert!(
+        high[2] > low[2] + 5 && high[0] < low[0] - 20,
+        "high {high:?}, low {low:?}"
+    );
 }
 
 #[test]
