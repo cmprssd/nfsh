@@ -111,6 +111,11 @@ pub struct Lighting {
     /// its `ExposureCompensation`, in stops.
     pub ev: [f32; 2],
     pub exposure_compensation: f32,
+    /// What the time's `ShaderParamsComponentData` sets the shaders'
+    /// `RetroRefIntensity_VE` to, its `w`: how brightly the roads' cat's eyes glint,
+    /// as a share of their `retroReflectiveSwitch` (cd/m²). 0 where the time sets
+    /// none, the shader's default (`docs/FORMATS.md`, "Cat's eyes").
+    pub retro_reflect: f32,
 }
 
 impl Lighting {
@@ -124,6 +129,7 @@ impl Lighting {
         ground_colour: [0.05; 3],
         ev: [14.0, 15.0],
         exposure_compensation: 0.0,
+        retro_reflect: 0.0,
     };
 
     /// Between `a` (at `t` = 0) and `b` (at 1): colours, the exposure's range and its
@@ -154,6 +160,7 @@ impl Lighting {
             ground_colour: mix3(a.ground_colour, b.ground_colour),
             ev: [mix(a.ev[0], b.ev[0]), mix(a.ev[1], b.ev[1])],
             exposure_compensation: mix(a.exposure_compensation, b.exposure_compensation),
+            retro_reflect: mix(a.retro_reflect, b.retro_reflect),
         }
     }
 
@@ -185,6 +192,7 @@ impl Lighting {
             ground_colour: colour("GroundColor")?,
             ev: [float(p, tonemap, "MinEV")?, float(p, tonemap, "MaxEV")?],
             exposure_compensation: float(p, tonemap, "ExposureCompensation")?,
+            retro_reflect: retro_reflect(p)?,
         })
     }
 
@@ -221,6 +229,27 @@ impl Lighting {
     pub fn exposure(&self) -> f32 {
         1.0 / (1.2 * self.ev().exp2())
     }
+}
+
+/// The `w` of the `RetroRefIntensity_VE` that visual environment `p`'s
+/// `ShaderParamsComponentData` sets ([`Lighting::retro_reflect`]); 0 where none does,
+/// or it isn't finite.
+fn retro_reflect(p: &Partition) -> Result<f32> {
+    for o in p.instances.iter().map(|i| p.object(i)) {
+        if p.type_name(o.type_index) != "ShaderParamsComponentData" {
+            continue;
+        }
+        let Some(Value::String(Some("RetroRefIntensity_VE"))) = field(p, o, "ParameterName")?
+        else {
+            continue;
+        };
+        let Some(Value::Struct(v)) = field(p, o, "Vec4Value")? else {
+            bail!("{}: RetroRefIntensity_VE has no Vec4Value", p.name);
+        };
+        let w = float(p, v, "w")?;
+        return Ok(if w.is_finite() { w } else { 0.0 });
+    }
+    Ok(0.0)
 }
 
 /// The visual environment `name`'s bytes in `store`.
@@ -756,12 +785,27 @@ mod tests {
     }
 
     fn environment() -> Vec<u8> {
+        environment_with(&[])
+    }
+
+    /// [`environment`] with a `ShaderParamsComponentData` setting each of `params`.
+    fn environment_with(params: &[(&'static str, [f32; 4])]) -> Vec<u8> {
         let colour = F::Struct("Vec3");
-        Builder::default()
+        let mut b = Builder::default()
             .ty(
                 "Vec3",
                 false,
                 &[("x", F::F32), ("y", F::F32), ("z", F::F32)],
+            )
+            .ty(
+                "Vec4",
+                false,
+                &[("x", F::F32), ("y", F::F32), ("z", F::F32), ("w", F::F32)],
+            )
+            .ty(
+                "ShaderParamsComponentData",
+                true,
+                &[("ParameterName", F::Str), ("Vec4Value", F::Struct("Vec4"))],
             )
             .ty("VisualEnvironmentBlueprint", true, &[])
             .ty(
@@ -802,8 +846,39 @@ mod tests {
                     V::F32(30.0),
                     V::F32(90.0),
                 ],
-            )
-            .build("lighting/day_ve", [4; 16])
+            );
+        for (k, (name, v)) in params.iter().enumerate() {
+            b = b.instance(
+                "ShaderParamsComponentData",
+                [10 + k as u8; 16],
+                vec![V::Str(name), V::Struct(v.map(V::F32).to_vec())],
+            );
+        }
+        b.build("lighting/day_ve", [4; 16])
+    }
+
+    /// The night's `RetroRefIntensity_VE` (15, 50, 0.3, 0.01 in
+    /// `lighting_mainlevel_twilight_02_neutral_ve`) gives the cat's eyes' glint its
+    /// `w`; another parameter doesn't, and a time setting none leaves it 0.
+    #[test]
+    fn reads_the_cat_eyes_glint_from_the_shader_parameters() {
+        let read = |params| {
+            let data = environment_with(params);
+            Lighting::parse(&Partition::parse(&data).unwrap())
+                .unwrap()
+                .retro_reflect
+        };
+        assert_eq!(read(&[]), 0.0);
+        assert_eq!(read(&[("Overall_NormalIntensity_VE", [1.0; 4])]), 0.0);
+        let night = [
+            ("Overall_NormalIntensity_VE", [1.0; 4]),
+            ("RetroRefIntensity_VE", [15.0, 50.0, 0.3, 0.01]),
+        ];
+        assert_eq!(read(&night), 0.01);
+        assert_eq!(
+            read(&[("RetroRefIntensity_VE", [0.0, 0.0, 0.0, f32::NAN])]),
+            0.0
+        );
     }
 
     #[test]
@@ -820,6 +895,7 @@ mod tests {
                 ground_colour: [0.05; 3],
                 ev: [14.0, 15.0],
                 exposure_compensation: 1.0,
+                retro_reflect: 0.0,
             }
         );
         // Bearing 90° is +x; 30° up.
@@ -938,6 +1014,7 @@ mod tests {
             sun_rotation: [153.0, 35.0],
             ev: [14.25, 15.0],
             exposure_compensation: 1.1,
+            retro_reflect: 0.0,
             ..Lighting::FALLBACK
         };
         let night = Lighting {
@@ -945,6 +1022,7 @@ mod tests {
             sun_intensity: 6.0,
             sun_rotation: [229.6, 90.0],
             ev: [0.75, 2.25],
+            retro_reflect: 0.01,
             exposure_compensation: -1.1,
             ..Lighting::FALLBACK
         };
@@ -961,6 +1039,7 @@ mod tests {
         assert!(close(&Lighting::blend(&day, &night, 1.0), &night));
         // Halfway, the sun is the geometric mean: 1,010 lux, not 85,000.
         let half = Lighting::blend(&day, &night, 0.5);
+        assert!((half.retro_reflect - 0.005).abs() < 1e-6);
         assert!((half.sun_intensity - (170_000.0f32 * 6.0).sqrt()).abs() < 1.0);
         assert!((half.sun_rotation[0] - 191.3).abs() < 1e-3);
         // Across north the short way: 350° to 10° passes 0°, not 180°.
@@ -1103,6 +1182,17 @@ mod tests {
         // Each at the top of its range: the sun meters brighter than it allows.
         assert_eq!(day.ev(), 15.0);
         assert_eq!(night.ev(), 2.25);
+        // The cat's eyes glint at night alone (2026-12-20): the days set no
+        // RetroRefIntensity_VE.
+        assert_eq!(night.retro_reflect, 0.01);
+        for (name, ve) in TIMES {
+            let want = if ve == TEALNIGHT { 0.01 } else { 0.0 };
+            assert_eq!(
+                Lighting::read(&store, ve).unwrap().retro_reflect,
+                want,
+                "{name}"
+            );
+        }
         // Their skies (2026-11-15): a photographed panorama each, in cd/m² over
         // LuminanceScale, with a gradient and a mask.
         let day = Sky::read(&store, MIDDAY).unwrap().unwrap();

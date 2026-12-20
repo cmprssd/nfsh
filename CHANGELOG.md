@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.214.0] - 2026-12-20
+
+### Added
+
+- The roads' cat's eyes are drawn as their programs draw them, left out since
+  0.102.0: past 50 to 80 m (their vertex alpha says which) the studs' cards blend
+  over the road, their `SMD`'s blue times the vertex colour, by their `Normal`'s
+  alpha; and at night they glint out to 150 m, at the night's
+  `RetroRefIntensity_VE` (0.01, from its visual environment; the days set none)
+  times `retroReflectiveSwitch` (15,000 cd/m²). They are still not solid.
+
 ## [0.213.0] - 2026-12-20
 
 ### Changed

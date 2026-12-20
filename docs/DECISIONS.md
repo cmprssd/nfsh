@@ -7071,3 +7071,35 @@ blending", read from the programs as "Parallax" was; Heat isn't run (CLAUDE.md
   `…_03_dark` (4019.9,81.6,2652.2,0,-28) 16.1%, by 22, the gravel fringe round its
   slab gone and the slab a little darker (tint 0.81); the gallery's `track-low` and
   `grandstand` views, nothing.
+
+## 2026-12-20: The cat's eyes' glint (decided by Claude, pending review)
+
+The other half of the later file's "cat's eyes' glint and parallax decals'
+blending", read from `wstroads/cateyes_retroreflective_tintd_opacity`'s five
+programs; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **The glint needs no headlights**: program 4403 adds it from the eye's distance,
+  the textures, the vertex colour and `RetroRefIntensity_VE`.w, which the night's
+  visual environment sets to 0.01 through a `ShaderParamsComponentData` and the days
+  leave at its default 0 (FORMATS "Cat's eyes"). So it is drawn, not closed.
+- **Drawn as a decal**, blended after everything opaque like the manholes: the
+  coverage and colour of the G-buffer program 4402, lit as nfsh lights decals, plus
+  the glint as an emission, held to `GLOW_MAX` times the vertex colour as a cop
+  bulb's glow is. Why: nfsh is forward-lit, and Heat's bloom and tonemap that keep a
+  150 cd/m² stud yellow aren't read.
+- **The night's share is carried per time of day** (`Lighting::retro_reflect`, the
+  fog's `retro`), blended between the clock's two times as the exposure is.
+- **Cat's eyes without their `SMD` and `Normal`, or coordinates, stay left out**, so
+  none falls back to a grey solid cross; their shading is never solid
+  (`drive::solid`).
+- **Measured** (headless, 0.213.0's build against this one, rings 1, a pixel changed
+  when a channel moves more than 8), along the road by the speedway at night
+  (4204,81.6,2798,70,-3): 0.03% of pixels by 42 levels on average, yellow glints
+  along the centre line and the far lane lines; the same view facing back (yaw 250)
+  0.03% by 41; at midday (yaw 70) 358 pixels, by 54: the studs' cards past 80 m,
+  which the G-buffer program draws at any hour. The asphalt there is washed out by the
+  lamps at night, which this doesn't change.
+- **Checked** by unit tests (the VE's parameter read, the look and maps, not solid), a
+  store test on the glint program's constants and channels, the store's times (the
+  night 0.01, the rest 0), and a lavapipe test (hidden near at alpha 0, shown at 1;
+  shown past 80 m; glinting at night only; nothing past 150 m).

@@ -129,7 +129,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   permutations, texture names, what the engine supplies (`supplied`).
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned), all outputs' sources in one pass (`outputs_sources`),
   overlays, what an output is made from, the constants a read or an output comes from.
-- `lighting.rs`: time-of-day sun, sky and exposure; sky panorama and gradient; the clock
+- `lighting.rs`: time-of-day sun, sky and exposure, the cat's eyes' glint (`retro_reflect`); sky panorama and gradient; the clock
   (`Clock`) and its blend between times (`KEYS`, `Lighting::blend`), the overcast look off the clock (`OVERCAST`), each time's rain look (`RAIN_LOOKS`); each time's colour
   grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake; each
   time's fog (`Fog`: read over its layers, `blend`, `amount`).

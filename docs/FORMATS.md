@@ -1513,9 +1513,20 @@ it (2026-11-16); nfsh leaves its sections out, as it draws no shadows.
 textures, `wstroads/cateye_02_…`), the only cat's-eye shader in the store: over each
 stud two crossed vertical cards, 0.65 m wide and 0.21 m tall, standing 2 to 3 cm off
 the asphalt along the lane lines (518 triangles in one bay view park piece at LOD 0,
-148 at LOD 1). By the shader's name, retroreflective with tinted opacity, only their
-headlight glint is seen. nfsh draws no glint and leaves them out: with no look read
-they were drawn as grey crosses, and the surface took them for walls.
+148 at LOD 1). Read from its five programs (2026-12-20; 4401 and 4404 lit forward,
+4402 the G-buffer, 4403 the glint, added with alpha 0): with d the eye's distance, a
+the vertex alpha, k = 80 − 30a and s = smoothstep(0, k, d), the cards cover by
+saturate(saturate(1.25s − 0.25) + a) times the `Normal`'s alpha, their colour the
+`SMD`'s blue times the vertex colour (smoothness from the `SMD`'s red). The glint adds
+that coverage × s × (1 − smoothstep(k, 150, d)) × the `Normal`'s alpha ×
+`RetroRefIntensity_VE`.w × `retroReflectiveSwitch` (default 15,000) × the `SMD`'s blue
+× the vertex colour, in cd/m² before the exposure (cb2[40]). `RetroRefIntensity_VE`
+defaults to (1, 1, 0, 0) and no material sets it: the visual environment's
+`ShaderParamsComponentData` does, (15, 50, 0.3, 0.01) in
+`lighting_mainlevel_twilight_02_neutral_ve` (the night) and nothing in the day ones,
+so the glint is the night's alone and needs no headlights. nfsh draws both
+(`Shading::CatEye`), never solid: as grey crosses with no look read (until 0.102.0)
+the surface took them for walls.
 
 Sections with positions only and no name (usually the last one or two of a LOD) look
 like shadow geometry: the same one often repeats in every LOD. Their materials don't

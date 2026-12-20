@@ -860,12 +860,13 @@ impl Times {
         let f = lighting::Fog::blend(&self.fogs[i], &self.rain_fogs[i], look);
         let fog = nfsh_render::fog::Fog::of(&f);
         let exposure = self.lightings[i].exposure();
-        match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
+        let fog = match self.skies[i].as_ref().filter(|s| s.gradient.is_some()) {
             Some(s) => fog
                 .with_sky(&f, &sky::Look::new(s, &self.lightings[i]))
                 .with_exposure(exposure),
             None => fog.with_exposure(exposure),
-        }
+        };
+        fog.with_retro_reflect(self.lightings[i].retro_reflect)
     }
 
     /// `dry`, the scene's fogs as [`Times::fog`] made them with no rain look, as far

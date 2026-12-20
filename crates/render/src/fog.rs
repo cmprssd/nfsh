@@ -44,6 +44,8 @@ pub struct Fog {
     /// Its points along x, y and z, and the index of its first in the scene's
     /// [`crate::scene::Scene::local_light`]; -1 there where the time has none.
     pub grid_size: [f32; 4],
+    /// The time's cat's eyes' glint ([`Fog::with_retro_reflect`]) in `x`; the rest 0.
+    pub retro: [f32; 4],
 }
 
 impl Fog {
@@ -57,6 +59,7 @@ impl Fog {
         probe: [[0.0; 4]; 4],
         grid: [0.0; 4],
         grid_size: [0.0, 0.0, 0.0, -1.0],
+        retro: [0.0; 4],
     };
 
     /// `f` for the shader; [`Fog::NONE`] when it is off or its numbers aren't finite.
@@ -119,6 +122,21 @@ impl Fog {
     pub fn with_exposure(mut self, exposure: f32) -> Self {
         self.sky[3] = if exposure.is_finite() && exposure > 0.0 {
             exposure
+        } else {
+            0.0
+        };
+        self
+    }
+}
+
+impl Fog {
+    /// `self` carrying its time's cat's eyes' glint, the share of their
+    /// `retroReflectiveSwitch` they glint at
+    /// ([`frostbite::lighting::Lighting::retro_reflect`]), 0 where it isn't finite or
+    /// is negative.
+    pub fn with_retro_reflect(mut self, retro: f32) -> Self {
+        self.retro[0] = if retro.is_finite() {
+            retro.max(0.0)
         } else {
             0.0
         };
