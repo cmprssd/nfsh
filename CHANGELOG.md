@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.212.0] - 2026-12-19
+
+### Changed
+
+- Wet asphalt (`rd_drv_basesurface_wetness`, 768 materials on 403 road meshes across
+  Palm City) lays its dirt layer as its program does: `Dirt_BG_Diffuse`'s gravel,
+  tinted, with `Dirt_BG_Normal`'s relief, where the road's mask and the layers'
+  height say: on the roads, the cracks fill with pale gravel instead of staying dark.
+
 ## [0.211.0] - 2026-12-19
 
 ### Changed

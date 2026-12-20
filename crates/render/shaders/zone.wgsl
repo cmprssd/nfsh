@@ -45,7 +45,7 @@ struct Look {
     select: vec4<f32>,
     opacity: vec4<f32>,
     // What a decal's texture's red is multiplied by: this when w = 1, else the vertex
-    // colour.
+    // colour. Asphalt's dirt's tint (scene.rs, Dirt).
     colour: vec4<f32>,
     // The ground's: each detail layer's scale (0: none), then the inverse of its
     // average colour, with 1 in w where it has a normal map; its far detail's scale
@@ -65,8 +65,9 @@ struct Look {
     tyre_tint: vec4<f32>,
     detail: array<vec4<f32>, 5>,
     // Asphalt's edge (scene.rs, Edge): the shoulder's tiling, with 1 in z where the
-    // road gives way to the ground; the dirt's offset, contrast and paint boost; the
-    // ground map's corner (x, z) and one over its size.
+    // road gives way to the ground, or its dirt's (scene.rs, Dirt), with 2 in z; the
+    // dirt's offset, contrast and paint boost; the ground map's corner (x, z) and one
+    // over its size.
     edge: vec4<f32>,
     dirt: vec4<f32>,
     ground_map: vec4<f32>,
@@ -91,6 +92,7 @@ struct Look {
 @group(0) @binding(4) var road_mask: texture_2d<f32>;
 @group(0) @binding(5) var noise: texture_2d<f32>;
 @group(0) @binding(6) var clean_normal: texture_2d<f32>;
+// The shoulder, or the dirt's colour (scene.rs, Dirt), whose normal map is the section's.
 @group(0) @binding(7) var shoulder: texture_2d<f32>;
 // The ground's colour, its weights (four a layer), its normal, then its packed height,
 // on a grid (zone.rs, upload_ground_map); and its detail layers' diffuse maps, one per layer.
@@ -1332,7 +1334,8 @@ fn overlay(c: vec3<f32>, detail: vec3<f32>, amount: f32) -> vec3<f32> {
 // colour's green and blue, and the noise times the second vertex colour; the wheel
 // paths (the mask's blue, dark) take their tint. The layers' normal maps bend the
 // normal as much as each layer shows, with the shoulder's added where the road gives
-// way to the ground, and not where the ground shows through.
+// way to the ground, and not where the ground shows through. Dirt, where a road has
+// it, lies over the layers before the wheel paths, its normal map as much as it.
 @fragment
 fn fs_asphalt(in: Out) -> @location(0) vec4<f32> {
     let clean_uv = in.uv * look.tiling.xy;
@@ -1351,14 +1354,23 @@ fn fs_asphalt(in: Out) -> @location(0) vec4<f32> {
     c = overlay(c, look.detail[2].rgb, n.r);
     c = overlay(c, look.detail[3].rgb, n.g);
     c = overlay(c, look.detail[4].rgb, n.b);
+    let dirty = look.edge.z > 1.5;
+    let edged = look.edge.z > 0.5 && !dirty;
+    var layers = mix(damaged_n.rg, clean_n.rg, s);
+    let dirt_uv = in.uv * look.edge.xy;
+    let dirt_c = textureSample(shoulder, filtered, dirt_uv).rgb;
+    let dirt_n = textureSample(normal_map, filtered, dirt_uv);
+    if dirty {
+        let d = dirt_shows(in, s, height, clean_n.b, mask.g, dirt_n.b);
+        c = mix(c, dirt_c * look.colour.rgb, d);
+        layers = mix(layers, dirt_n.rg, d);
+    }
     let tyre = 1.0 - blend(mask.b, look.blend.z, look.blend.w);
     c *= 1.0 + tyre * (2.0 * look.tyre_tint.rgb - 1.0);
     // The mesh's normal, or the triangle's where it has none, so the ground's can be
     // bent from it too.
     let base = vec4(select(upward(in.world), normalize(in.normal.xyz), in.normal.w > 0.5), 1.0);
-    let edged = look.edge.z > 0.5;
     let shoulder_n = textureSample(shoulder, filtered, in.uv3 * look.edge.xy);
-    let layers = mix(damaged_n.rg, clean_n.rg, s);
     var normal = bent(base, in.tangent, select(layers, shouldered(layers, shoulder_n.rg), edged));
     if edged {
         let road = road_shows(in, s, height, clean_n.b, mask.g, shoulder_n.b);
@@ -1390,6 +1402,16 @@ fn road_shows(in: Out, s: f32, damaged_height: f32, clean_height: f32, green: f3
     let edge = select(0.0, saturate(blue), across);
     let red = in.vertex_colour.r;
     return max(edge, red) * (1.0 - dirt * (1.0 - red));
+}
+
+// How much dirt lies over the road (scene.rs, Dirt), as `rd_drv_basesurface_wetness`
+// lays it: where the mask's green times the layers' height (as blended by `s`), less
+// the dirt's own height `dirt_height` where the green is under 1, falls under the
+// dirt's offset, unless the vertex colour's red keeps the road.
+fn dirt_shows(in: Out, s: f32, damaged_height: f32, clean_height: f32, green: f32, dirt_height: f32) -> f32 {
+    let height = mix(damaged_height, clean_height, s) - dirt_height * (1.0 - green);
+    let dirt = 1.0 - blend(green * (1.0 - look.dirt.z) * height, look.dirt.x, look.dirt.y);
+    return dirt * (1.0 - in.vertex_colour.r);
 }
 
 // Where `xz` falls on the ground's map.

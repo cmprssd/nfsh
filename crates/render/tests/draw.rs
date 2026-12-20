@@ -5,7 +5,7 @@ use frostbite::level::{Mesh, Placement, Transform, Zone};
 use frostbite::mesh::{Frame, Geometry, Switches};
 use frostbite::texture::{Kind, Texture};
 use nfsh_render::cull;
-use nfsh_render::scene::{self, Asphalt, Edge, Model, Section, Shading, Trunk, TwoLayer};
+use nfsh_render::scene::{self, Asphalt, Dirt, Edge, Model, Section, Shading, Trunk, TwoLayer};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{Camera, Gpu, Light, Target, ZoneRenderer};
 
@@ -1232,6 +1232,7 @@ fn asphalt_shows_its_damaged_layer_where_the_mask_is_dark() {
         bias: 0.21,
         detail: [[0.5; 3]; 5],
         edge: None,
+        dirt: None,
     });
     let section = |g: &Geometry| Section {
         lod: 0,
@@ -1268,6 +1269,89 @@ fn asphalt_shows_its_damaged_layer_where_the_mask_is_dark() {
     assert!(
         damaged[0] < 80 && damaged[0] == damaged[1],
         "damaged {damaged:?}"
+    );
+}
+
+/// The middle pixel of the square at 5 m drawn as asphalt with dirt (scene.rs, Dirt):
+/// a white clean layer at full height, the mask `mask` (its green keeps the road), a
+/// blue dirt at the height `dirt_height` (its normal map's blue, 0 to 31), the vertex
+/// colour's red `red` (255 keeps the road).
+fn dirt_over_asphalt(mask: [u8; 8], dirt_height: u16, red: u8) -> [u8; 4] {
+    const WHITE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    let frame = Frame {
+        normal: [0.0, 0.0, -1.0],
+        tangent: [1.0, 0.0, 0.0],
+        sign: 1.0,
+    };
+    let asphalt = Shading::Asphalt(Asphalt {
+        tint: [[0.4; 3]; 2],
+        tiling: [[1.0; 2]; 2],
+        blend: [0.17, 0.88],
+        tyre: [0.5, 0.88],
+        tyre_tint: [0.5; 3],
+        bias: 0.21,
+        detail: [[0.5; 3]; 5],
+        edge: None,
+        dirt: Some(Dirt {
+            tint: [1.0; 3],
+            tiling: [1.0; 2],
+            height: [0.216, 0.815, 0.0],
+        }),
+    });
+    let section = move |g: &Geometry| Section {
+        lod: 0,
+        geometry: Geometry {
+            uvs2: g.uvs.clone(),
+            colours: Some(vec![[red, 255, 255, 255]; 4]),
+            frames: Some(vec![frame; 4]),
+            ..g.clone()
+        },
+        texture: Some([1; 16]),
+        layers: [2, 3, 4, 5, 6, 7].map(|t| Some([t; 16])),
+        normal_map: Some([8; 16]),
+        shading: asphalt,
+        painted: false,
+    };
+    let (m, missing) = middle(section, move |guid| {
+        Ok(bc1(
+            0x36,
+            match guid[0] {
+                1 => WHITE,
+                // Flat, at full height.
+                3 | 6 => solid(16, 32, 31),
+                4 => mask,
+                7 => solid(0, 0, 31),
+                8 => solid(16, 32, dirt_height),
+                _ => [0; 8],
+            },
+        ))
+    });
+    assert_eq!(missing, []);
+    m
+}
+
+#[test]
+fn dirt_lies_over_asphalt_where_the_mask_and_its_height_say() {
+    const WHITE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+    let grey = |m: [u8; 4]| m[0] > 150 && m[0] == m[1] && m[2].abs_diff(m[0]) < 20;
+    let blue = |m: [u8; 4]| m[2] > m[0] + 60;
+    // The mask's green white: the road, grey.
+    let road = dirt_over_asphalt(WHITE, 31, 0);
+    assert!(grey(road), "road {road:?}");
+    // The mask's green black (red, its red keeping the clean layer): the dirt, blue.
+    let dirt = dirt_over_asphalt(RED, 0, 0);
+    assert!(blue(dirt), "dirt {dirt:?}");
+    // The vertex colour's red keeps the road.
+    let kept = dirt_over_asphalt(RED, 0, 255);
+    assert!(grey(kept), "kept {kept:?}");
+    // At half green, the dirt shows where it stands high, not where it lies low.
+    let half = solid(31, 32, 0);
+    let low = dirt_over_asphalt(half, 0, 0);
+    let high = dirt_over_asphalt(half, 31, 0);
+    assert!(grey(low), "low {low:?}");
+    assert!(
+        high[2] > low[2] + 5 && high[0] < low[0] - 20,
+        "high {high:?}, low {low:?}"
     );
 }
 
@@ -1881,6 +1965,7 @@ fn asphalt_over_ground(shoulder: [u8; 8], mask: [u8; 8], normal: [u8; 4], framed
             tiling: [1.0; 2],
             dirt: [0.216, 0.815, 0.0],
         }),
+        dirt: None,
     });
     let section = Section {
         lod: 0,

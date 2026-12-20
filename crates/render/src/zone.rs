@@ -156,7 +156,8 @@ struct Look {
     opacity: [f32; 4],
     /// What a decal's texture's red is multiplied by: this when `w` is 1, else the
     /// vertex colour; `w` 2 for [`Shading::Blend`]: the texture's own colour, its
-    /// opacity not weighed by the vertex colour.
+    /// opacity not weighed by the vertex colour. Asphalt's dirt's tint
+    /// ([`crate::scene::Dirt`]).
     colour: [f32; 4],
     /// The ground's: each detail layer's scale (0 for none)…
     scale: [[f32; 4]; 2],
@@ -186,9 +187,9 @@ struct Look {
     detail: [[f32; 4]; 5],
     /// …and its edge ([`crate::scene::Edge`]): the shoulder's tiling, with 1 in `z`
     /// where the road gives way to the ground (1 in `w`: a verge giving way to it,
-    /// [`Shading::TerrainBlend`])…
+    /// [`Shading::TerrainBlend`]), or its dirt's ([`crate::scene::Dirt`]), with 2 in `z`…
     edge: [f32; 4],
-    /// …the dirt's offset, contrast and paint boost…
+    /// …the dirt's offset, contrast and paint boost (the edge's or the dirt's)…
     dirt: [f32; 4],
     /// …and where the ground map lies: its corner (x, z) and one over its size.
     ground_map: [f32; 4],
@@ -288,6 +289,11 @@ impl Look {
                 if let Some(e) = a.edge {
                     look.edge = [e.tiling[0], e.tiling[1], 1.0, 0.0];
                     look.dirt = rgb(e.dirt, 0.0);
+                }
+                if let Some(d) = a.dirt {
+                    look.edge = [d.tiling[0], d.tiling[1], 2.0, 0.0];
+                    look.dirt = rgb(d.height, 0.0);
+                    look.colour = rgb(d.tint, 0.0);
                 }
             }
             Shading::Glass { tint } => look.opacity[1] = tint,
