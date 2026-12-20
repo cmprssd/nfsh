@@ -1266,6 +1266,132 @@ pub(crate) mod tests {
         assert_eq!(drawing, 5);
     }
 
+    /// `generic_2basecolor_2uv_tint`'s vertex programs, paired with the G-buffer
+    /// programs by their permutations: the background's coordinates are the
+    /// vertex's first two-component input as it is, the foreground's its second
+    /// (each traced from the pixel program's read, through the signatures, to the
+    /// vertex program's input), or nothing where a composite mesh's part is hidden.
+    /// The inputs are the mesh's elements in order, so the first is `TEXCOORD0` and
+    /// the second `TEXCOORD1` (render's `two_layer_uvs`).
+    #[test]
+    fn the_two_layer_vertex_programs_hand_on_the_first_coordinates_to_the_background() {
+        use crate::dxbc::Source;
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let mut read = |guid: &[u8; 16]| {
+            let asset = store.res(&program_name(guid)).unwrap();
+            entries.read(asset.location).unwrap()
+        };
+        let name = "shaders/world/generic/generic_2basecolor_2uv_tint";
+        let triples: BTreeSet<(u32, u32, u32)> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.vertex_program.unwrap(), p.block))
+            .collect();
+        let mut ways = BTreeMap::new();
+        for (program, vertex, block) in triples {
+            let ps = read(&db.programs[program as usize]);
+            let code = dxbc::parse(&ps).unwrap();
+            if !dxbc::outputs(&code).contains(&1) {
+                continue;
+            }
+            let tiling = db.constants[block as usize]
+                .iter()
+                .find(|c| c.name == "Tiling")
+                .map(|c| (1, c.register))
+                .unwrap();
+            let vs = read(&db.vertex_programs[vertex as usize]);
+            let vcode = dxbc::parse(&vs).unwrap();
+            let sources = dxbc::outputs_sources(&vcode);
+            let (pixel_in, vertex_out) = (
+                dxbc::signature(&ps, false).unwrap(),
+                dxbc::signature(&vs, true).unwrap(),
+            );
+            // The vertex's two-component inputs, in order.
+            let pairs: Vec<u32> = dxbc::signature(&vs, false)
+                .unwrap()
+                .iter()
+                .filter(|e| e.mask == 0b11 && e.semantic == "TEXCOORD")
+                .map(|e| e.register)
+                .collect();
+            // The vertex inputs texture `slot`'s coordinates come from, each copied
+            // as it is (no constant on the way); `None` where nothing reaches them.
+            let from = |slot: u32| -> Option<BTreeSet<u32>> {
+                let mut inputs = BTreeSet::new();
+                for (r, c) in dxbc::read_inputs(&code, slot) {
+                    let e = pixel_in.iter().find(|e| e.register == r).unwrap();
+                    let o = vertex_out
+                        .iter()
+                        .find(|o| o.semantic == e.semantic && o.index == e.index)
+                        .unwrap();
+                    let s = sources.get(&(o.register, c)).cloned().unwrap_or_default();
+                    assert!(
+                        dxbc::output_constants(&vcode, o.register, c).is_empty(),
+                        "{program}/{vertex}: o{}.{c} scaled",
+                        o.register
+                    );
+                    match s.into_iter().collect::<Vec<_>>()[..] {
+                        [] => return None,
+                        [
+                            Source::Input {
+                                register,
+                                component,
+                            },
+                        ] => {
+                            assert_eq!(component, c % 2, "{program}/{vertex}");
+                            inputs.insert(register);
+                        }
+                        ref other => {
+                            panic!("{program}/{vertex}: o{}.{c} from {other:?}", o.register)
+                        }
+                    }
+                }
+                Some(inputs)
+            };
+            let slots: BTreeSet<u32> = dxbc::output_sources(&code, 1, 0)
+                .into_iter()
+                .filter_map(|s| match s {
+                    Source::Texture { slot, .. } => Some(slot),
+                    Source::Input { .. } => None,
+                })
+                .collect();
+            let tiled = |slot: u32| dxbc::read_constants(&code, slot).contains(&tiling);
+            let (back, fore): (Vec<u32>, Vec<u32>) = slots.iter().partition(|&&s| tiled(s));
+            let (&[back], &[fore]) = (&back[..], &fore[..]) else {
+                panic!("{program}: layers {slots:?}");
+            };
+            let way = match (from(back), from(fore)) {
+                (Some(b), Some(f)) => {
+                    assert_eq!(
+                        b,
+                        BTreeSet::from([pairs[0]]),
+                        "{program}/{vertex}: background"
+                    );
+                    assert_eq!(
+                        f,
+                        BTreeSet::from([pairs[1]]),
+                        "{program}/{vertex}: foreground"
+                    );
+                    "first and second"
+                }
+                // A composite mesh's (its part index an input): in an `if` whose other
+                // arm hides the part, writing zeros last, all the tracer sees.
+                (None, None) => "hidden",
+                other => panic!("{program}/{vertex}: {other:?}"),
+            };
+            *ways.entry(way).or_insert(0) += 1;
+        }
+        // Counted 2026-12-20.
+        assert_eq!(
+            ways.into_iter().collect::<Vec<_>>(),
+            [("first and second", 89), ("hidden", 22)]
+        );
+    }
+
     /// `rd_drv_basesurface_wetness`'s G-buffer programs (those writing the colour,
     /// o1): each lays a dirt layer over the road, its colour channel by channel
     /// (`Dirt_BG_Diffuse`) and its height (`Dirt_BG_Normal`'s blue) in the colour, by

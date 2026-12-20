@@ -1070,9 +1070,9 @@ fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
 
 // A surface of two colour layers (scene.rs, Shading::TwoLayer), as
 // generic_2basecolor_2uv_tint's program draws it (FORMATS "Two-layer surfaces"): the
-// background read at the second coordinates times look.tiling.x, tinted from
-// look.detail[0] where its alpha is 0 to look.tint_bg where it is 1; the foreground
-// `c`, at the first, times look.tint, over it by its alpha times look.tint_bg.w; the
+// background read at uv2 (the mesh's first coordinates) times look.tiling.x, tinted
+// from look.detail[0] where its alpha is 0 to look.tint_bg where it is 1; the
+// foreground `c`, at uv (the mesh's second), times look.tint, over it by its alpha times look.tint_bg.w; the
 // normal the background's normal map's, z made up as 1 − xy.
 fn two_layer(in: Out, c: vec4<f32>) -> vec4<f32> {
     let uv = in.uv2 * look.tiling.x;
