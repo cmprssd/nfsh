@@ -125,7 +125,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `scatter.rs`: terrain scattering (VisualResource), each layer's meshes and their settings.
 - `decals.rs`: terrain decals (`DecalsResource`), meshes laid on the ground, their shaders'
   textures, coverage and supplied textures.
-- `shaderdb.rs`: level and cars' shader databases (`Layout`), parameter blocks and their constants (with defaults),
+- `shaderdb.rs`: level and cars' shader databases (`Layout`; pixel and vertex programs per permutation), parameter blocks and their constants (with defaults),
   permutations, texture names, what the engine supplies (`supplied`).
 - `dxbc.rs`: DXBC (SM5) bytecode: terrain texture sample scales (direct or turned), all outputs' sources in one pass (`outputs_sources`),
   overlays, what an output is made from, the constants a read or an output comes from.

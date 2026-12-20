@@ -35,6 +35,8 @@ const CONSTANT_DEFAULT: usize = CONSTANT_NAME + 12;
 /// are not worked out, so these are not found from the file but known per file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
+    /// The vertex programs' count (the programs follow it), when worked out.
+    pub vertex_program_count_at: Option<usize>,
     pub program_count_at: usize,
     pub permutation_count_at: usize,
 }
@@ -42,11 +44,13 @@ pub struct Layout {
 impl Layout {
     /// Palm City's ([`MAINLEVEL`]).
     pub const MAINLEVEL: Self = Self {
+        vertex_program_count_at: Some(0x36_7854),
         program_count_at: 0x39_8338,
         permutation_count_at: 0x3D_0808,
     };
     /// The cars' ([`VEHICLES`]): 707 blocks, 782 programs, 10228 permutations.
     pub const VEHICLES: Self = Self {
+        vertex_program_count_at: None,
         program_count_at: 0xB_4590,
         permutation_count_at: 0xB_D840,
     };
@@ -65,6 +69,9 @@ const PROGRAM_GUID: usize = 16;
 const PERMUTATION: usize = 176;
 const BLOCK_AT: usize = 68;
 const PROGRAM_AT: usize = 28;
+/// Where in a permutation's record its vertex program is, an index into
+/// [`ShaderDb::vertex_programs`].
+const VERTEX_PROGRAM_AT: usize = 20;
 const PERMUTATION_NAME: usize = 32;
 
 /// A texture a parameter block binds.
@@ -145,6 +152,9 @@ pub struct Permutation {
     pub block: u32,
     /// Its program, an index into [`ShaderDb::programs`].
     pub program: u32,
+    /// Its vertex program, an index into [`ShaderDb::vertex_programs`]; `None` where
+    /// the file's are not worked out, or it names none of them.
+    pub vertex_program: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +165,8 @@ pub struct ShaderDb {
     pub constants: Vec<Vec<Constant>>,
     /// Each program's GUID, as stored: its bytecode is the res [`program_name`] names.
     pub programs: Vec<[u8; 16]>,
+    /// Each vertex program's GUID, likewise; empty where not worked out.
+    pub vertex_programs: Vec<[u8; 16]>,
     pub permutations: Vec<Permutation>,
 }
 
@@ -186,18 +198,15 @@ impl ShaderDb {
         if program_count_at >= permutation_count_at {
             bail!("the programs at {program_count_at:#x} are past the permutations");
         }
-        let mut r = Reader::at(data, program_count_at)?;
-        let count = r.u32_le()? as usize;
-        if count > (permutation_count_at - r.pos()) / PROGRAM {
-            bail!("{count} programs run past the permutations");
-        }
-        let programs = (0..count)
-            .map(|_| {
-                Ok(r.bytes(PROGRAM)?[PROGRAM_GUID..][..16]
-                    .try_into()
-                    .expect("16"))
-            })
-            .collect::<Result<Vec<[u8; 16]>>>()?;
+        let programs = read_programs(data, program_count_at, permutation_count_at)?;
+        let vertex_programs = match layout.vertex_program_count_at {
+            Some(v) if v < at || v > program_count_at => {
+                bail!("the vertex programs at {v:#x} are not between the blocks and the programs")
+            }
+            Some(v) => read_programs(data, v, program_count_at)
+                .map_err(|e| Error(format!("vertex programs: {e}")))?,
+            None => Vec::new(),
+        };
         let count = Reader::at(data, permutation_count_at)?.u32_le()? as usize;
         let names = count
             .checked_mul(PERMUTATION)
@@ -219,16 +228,20 @@ impl ShaderDb {
             if program as usize >= programs.len() {
                 bail!("permutation {p}: program {program} of {}", programs.len());
             }
+            let vertex_program =
+                Some(word(VERTEX_PROGRAM_AT)).filter(|&v| (v as usize) < vertex_programs.len());
             permutations.push(Permutation {
                 shader,
                 block,
                 program,
+                vertex_program,
             });
         }
         Ok(Self {
             blocks,
             constants,
             programs,
+            vertex_programs,
             permutations,
         })
     }
@@ -293,6 +306,23 @@ pub fn texture_names(store: &Store, wanted: &BTreeSet<u32>) -> HashMap<u32, Stri
         }
     }
     names
+}
+
+/// A table of programs: the count at `at`, then a record each, which must end by
+/// `end`; each program's GUID.
+fn read_programs(data: &[u8], at: usize, end: usize) -> Result<Vec<[u8; 16]>> {
+    let mut r = Reader::at(data, at)?;
+    let count = r.u32_le()? as usize;
+    if count > end.saturating_sub(r.pos()) / PROGRAM {
+        bail!("{count} programs at {at:#x} run past {end:#x}");
+    }
+    (0..count)
+        .map(|_| {
+            Ok(r.bytes(PROGRAM)?[PROGRAM_GUID..][..16]
+                .try_into()
+                .expect("16"))
+        })
+        .collect()
 }
 
 /// The res holding the bytecode of the program whose GUID is `guid`:
@@ -406,6 +436,11 @@ pub(crate) mod tests {
         for b in blocks {
             d.extend_from_slice(&block(b));
         }
+        // Two vertex programs; the permutations name the second, then past them.
+        let vertex = Layout::MAINLEVEL.vertex_program_count_at.expect("known");
+        d.resize(vertex, 0);
+        d.extend_from_slice(&2u32.to_le_bytes());
+        d.extend_from_slice(&[0xBB; 2 * PROGRAM]);
         d.resize(Layout::MAINLEVEL.program_count_at, 0);
         let programs = 100 + permutations.len();
         d.extend_from_slice(&(programs as u32).to_le_bytes());
@@ -425,6 +460,11 @@ pub(crate) mod tests {
             let mut record = [0; PERMUTATION];
             put(&mut record, BLOCK_AT, &block.to_le_bytes());
             put(&mut record, PROGRAM_AT, &(100 + i as u32).to_le_bytes());
+            put(
+                &mut record,
+                VERTEX_PROGRAM_AT,
+                &(1 + i as u32).to_le_bytes(),
+            );
             d.extend_from_slice(&record);
         }
         for &(shader, _) in permutations {
@@ -452,13 +492,17 @@ pub(crate) mod tests {
             Permutation {
                 shader: 0xA,
                 block: 2,
-                program: 100
+                program: 100,
+                vertex_program: Some(1),
             }
         );
         let a: Vec<_> = db.textures(0xA).map(|b| b.texture).collect();
         assert_eq!(a, [9, 7, 8]);
         assert_eq!(db.textures(0xC).count(), 0);
         assert_eq!(db.programs.len(), 103);
+        assert_eq!(db.vertex_programs, [[0xBB; 16]; 2]);
+        // One naming a vertex program past the table names none.
+        assert_eq!(db.permutations[1].vertex_program, None);
         assert_eq!(db.programs[101][0], 101);
         assert_eq!(db.permutations_of(0xA).count(), 2);
     }
@@ -906,6 +950,102 @@ pub(crate) mod tests {
         }
         // Counted 2026-12-19.
         assert_eq!(drawing, 5);
+    }
+
+    /// `veg_ss_trunk_ao_vertex`'s vertex programs, paired with the G-buffer programs
+    /// by their permutations, hand the pixel program its weights (v1.y the break
+    /// weight, v1.z the blend) in one of two ways: an input colour's green and blue
+    /// as they are, or that colour's blue for both, unpacked (the trees' wind's
+    /// programs: its bits shifted and masked, then scaled by 1/3), per vertex. render's
+    /// `Trunk::weights` hands them on so.
+    #[test]
+    fn the_trunk_vertex_programs_hand_on_its_weights_as_nfsh_reads_them() {
+        use crate::dxbc::Source;
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        assert_eq!(db.vertex_programs.len(), 4154);
+        let mut entries = store.entries().unwrap();
+        let mut read = |guid: &[u8; 16]| {
+            let asset = store.res(&program_name(guid)).unwrap();
+            dxbc::parse(&entries.read(asset.location).unwrap()).unwrap()
+        };
+        let name = "shaders/world/vegetation/veg_ss_trunk_ao_vertex";
+        let pairs: BTreeSet<(u32, u32)> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.vertex_program.unwrap()))
+            .collect();
+        let mut ways = BTreeMap::new();
+        for (program, vertex) in pairs {
+            if !dxbc::outputs(&read(&db.programs[program as usize])).contains(&1) {
+                continue;
+            }
+            let code = read(&db.vertex_programs[vertex as usize]);
+            let sources = dxbc::outputs_sources(&code);
+            let of = |c: u8| sources.get(&(1, c)).cloned().unwrap_or_default();
+            let (y, z) = (of(1), of(2));
+            let input = |s: &BTreeSet<Source>| match s.iter().collect::<Vec<_>>()[..] {
+                [
+                    &Source::Input {
+                        register,
+                        component,
+                    },
+                ] => Some((register, component)),
+                _ => None,
+            };
+            // Whether o1's component `c` is somewhere scaled by 1/3: a two-bit field.
+            let unpacks = |c: u8| {
+                code.iter().any(|i| {
+                    i.opcode == 0x38
+                        && i.operands[0].kind == dxbc::Kind::Output
+                        && i.operands[0].register == 1
+                        && i.operands[0].components[..i.operands[0].written].contains(&c)
+                        && i.operands[1..].iter().any(|o| match o.kind {
+                            dxbc::Kind::Literal(v) => {
+                                v[o.components[c as usize] as usize] == 1.0 / 3.0
+                            }
+                            _ => false,
+                        })
+                })
+            };
+            // Whether o1's y and z are somewhere an input's, as they are.
+            let copies = || {
+                code.iter().any(|i| {
+                    i.opcode == 0x36
+                        && i.operands[0].kind == dxbc::Kind::Output
+                        && i.operands[0].register == 1
+                        && i.operands[1].kind == dxbc::Kind::Input
+                        && i.operands[1].components[1..3] == [1, 2]
+                })
+            };
+            let way = match (input(&y), input(&z)) {
+                (Some((a, 1)), Some((b, 2))) if a == b => "as they are",
+                (Some((a, 2)), Some((b, 2))) if a == b && unpacks(1) && unpacks(2) => "unpacked",
+                // A composite mesh's (its part index an input): in an `if` whose other
+                // arm hides the part, writing zeros last, all the tracer sees.
+                (None, None) if y.is_empty() && z.is_empty() && unpacks(1) && unpacks(2) => {
+                    "unpacked, or hidden"
+                }
+                (None, None) if y.is_empty() && z.is_empty() && copies() => {
+                    "as they are, or hidden"
+                }
+                _ => panic!("{program}/{vertex}: v1.y from {y:?}, v1.z from {z:?}"),
+            };
+            *ways.entry(way).or_insert(0) += 1;
+        }
+        // Counted 2026-12-20.
+        assert_eq!(
+            ways.into_iter().collect::<Vec<_>>(),
+            [
+                ("as they are", 52),
+                ("as they are, or hidden", 2),
+                ("unpacked", 36),
+                ("unpacked, or hidden", 18)
+            ]
+        );
     }
 
     /// `generic_tintonly`'s G-buffer programs (those writing the colour, o1): the

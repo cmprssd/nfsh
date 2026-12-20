@@ -434,6 +434,12 @@ pub struct Material {
     pub vectors: Vec<(String, [f32; 4])>,
     /// Each boolean parameter's name and value.
     pub bools: Vec<(String, bool)>,
+    /// Whether its mesh asset's vertices are moved by the trees' wind
+    /// (`ProceduralAnimation`'s `CustomVertexFragment` is `…/TreeWind/CVS_TreeWind`),
+    /// whose vertex programs hand the pixel program flags packed in the second vertex
+    /// colour's blue instead of the colour itself (see `docs/FORMATS.md`, "Tree
+    /// trunks").
+    pub tree_wind: bool,
 }
 
 impl Material {
@@ -482,6 +488,7 @@ impl Material {
             textures,
             vectors: join(&preset.vectors, self.vectors),
             bools: join(&preset.bools, self.bools),
+            tree_wind: self.tree_wind,
         }
     }
 }
@@ -526,7 +533,26 @@ pub fn materials(p: &Partition) -> Result<Vec<Material>> {
         };
         materials.push(parameters(p, shader)?);
     }
+    let tree_wind = tree_wind(p, asset)?;
+    for m in &mut materials {
+        m.tree_wind = tree_wind;
+    }
     Ok(materials)
+}
+
+/// Whether the mesh asset `asset` is moved by the trees' wind ([`Material::tree_wind`]).
+fn tree_wind(p: &Partition, asset: Object) -> Result<bool> {
+    let Some(Value::Class(Ref::Internal(animation))) = field(p, asset, "ProceduralAnimation")?
+    else {
+        return Ok(false);
+    };
+    let animation = instance_object(p, animation)?;
+    let Some(Value::Class(Ref::Internal(fragment))) = field(p, animation, "CustomVertexFragment")?
+    else {
+        return Ok(false);
+    };
+    let name = field(p, instance_object(p, fragment)?, "Name")?;
+    Ok(matches!(name, Some(Value::String(Some(n))) if n.ends_with("/TreeWind/CVS_TreeWind")))
 }
 
 /// The parameters of a shader struct (a material's `Shader`, a preset's
@@ -1115,6 +1141,7 @@ mod tests {
                     textures: vec![param("Mask", None)],
                     vectors: vec![],
                     bools: vec![],
+                    tree_wind: false,
                 },
                 Material {
                     shader: Some(shader),
@@ -1124,6 +1151,7 @@ mod tests {
                     ],
                     vectors: vec![("Tint".to_owned(), [0.2, 0.3, 0.4, 1.0])],
                     bools: vec![],
+                    tree_wind: false,
                 },
             ]
         );
@@ -1151,6 +1179,7 @@ mod tests {
             ],
             vectors: vec![named("Tint", 0.5), named("Dirt", 0.1)],
             bools: vec![("UseUVTint".to_owned(), true)],
+            tree_wind: false,
         };
         let own = Material {
             shader: Some([8; 16]),
@@ -1162,9 +1191,12 @@ mod tests {
             ],
             vectors: vec![named("Tint", 0.25)],
             bools: vec![("UseUVTint".to_owned(), false)],
+            tree_wind: true,
         };
         let m = own.over(&preset);
         assert_eq!(m.shader, Some([9; 16]));
+        // Its mesh's wind is its own: a preset has no mesh.
+        assert!(m.tree_wind);
         // Its own where it names a texture, the preset's where it names none.
         assert_eq!(m.texture("Diffuse"), Some([1; 16]));
         assert_eq!(m.texture("Normal"), Some([3; 16]));

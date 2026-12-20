@@ -2127,7 +2127,12 @@ pub(crate) fn dressed(
             shaders.fill(m, &shader, &look, |name| carshaders::partition(store, name));
         }
     }
-    scene::decode(plan, &mut store.entries()?, store, None)
+    scene::decode(
+        plan,
+        &mut store.entries()?,
+        store,
+        scene::ShaderTextures::default(),
+    )
 }
 
 /// Takes a traffic car's wheels out of its body's `model`, whose mesh holds them heaped

@@ -2059,8 +2059,8 @@ fn load(
             };
             (detail, ground, times)
         });
-        let noise = scene::texture_partition(store, scene::ASPHALT_NOISE);
-        let mut scene = build(store, &zone, &mut meshes, noise, decode_workers());
+        let shared = scene::ShaderTextures::of(store);
+        let mut scene = build(store, &zone, &mut meshes, shared, decode_workers());
         drop(meshes);
         parts.done("meshes built");
         let (detail, ground, times) = joined(ground).unwrap_or_else(|e| {
@@ -2176,7 +2176,7 @@ pub(crate) fn build(
     store: &Store,
     zone: &Zone,
     meshes: &mut Meshes,
-    noise: Option<[u8; 16]>,
+    shared: scene::ShaderTextures,
     workers: usize,
 ) -> Scene {
     let order = scene::drawn_meshes(zone);
@@ -2198,7 +2198,7 @@ pub(crate) fn build(
                         let plan = plan.lock().ok().and_then(|mut p| p.take());
                         let model = match (plan, &mut entries) {
                             (Some(Ok(plan)), Ok(entries)) => {
-                                scene::decode(plan, entries, store, noise)
+                                scene::decode(plan, entries, store, shared)
                             }
                             (Some(Err(e)), _) => Err(e),
                             (_, Err(e)) => Err(e.clone()),

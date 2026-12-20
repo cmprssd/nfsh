@@ -7103,3 +7103,41 @@ programs; Heat isn't run (CLAUDE.md "Autopilot").
   store test on the glint program's constants and channels, the store's times (the
   night 0.01, the rest 0), and a lavapipe test (hidden near at alpha 0, shown at 1;
   shown past 80 m; glinting at night only; nothing past 150 m).
+
+## 2026-12-20: The trunks' weights and break surface (decided by Claude, pending review)
+
+The later file's "trunks' break surface", which the 2026-12-19 trunk entry left out
+because the vertex program wasn't read; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **The vertex programs were found, not the fragments read.** `CVS_TreeWind`'s
+  `VertexShaderFragmentAsset`s hold no source, but the level's shader database holds
+  every permutation's vertex program (the 4,154-record table before the pixel
+  programs, the u32 at 20 in a permutation; FORMATS "The shader database"), so the
+  trunk's 108 vertex/pixel pairs were read. `ShaderDb` now reads that table
+  (`vertex_programs`, `Permutation::vertex_program`) for the level; the cars' file's
+  offset isn't worked out, so theirs stay empty.
+- **The weights are unpacked per vertex on the CPU** (`Trunk::weights`) where the
+  mesh is moved by the trees' wind (`Material::tree_wind`, from the mesh asset's
+  `ProceduralAnimation`): break weight (b >> 2 & 3) / 3, blend (b & 3) / 3, of the
+  second colour's blue b. Why: the vertex program unpacks per vertex and the pixel
+  program gets them interpolated; unpacking in the pixel shader read noise between
+  vertices (a first try drew the fan palms' whole trunks half broken). Other trunks
+  keep the colour's green and blue as they are, a mesh with one colour that one, a
+  wound mesh with one none.
+- **The wind itself is not drawn**: the trunks stand still. Only what the wind's
+  program hands the pixel program is taken.
+- **The break surface is drawn** where a material turns it on, its two textures
+  looked up once per store with asphalt's noise (`ShaderTextures`, which replaces the
+  `noise` parameter through `lods`/`decode`/`build`), ⌊u⌋ × weight unclamped, as the
+  program. Why: ⌊u⌋ runs 0 to 3 on the fan palms and the program clamps nothing.
+- **Measured** headless on the devbox, 0.214.0's build against this one (a pixel
+  changed when a channel moves more than 8): the coconut palm (4452,81.5,3047,35,15)
+  3.44% of pixels by 31 levels, its tiling bark now by the blue's bits, not a hard
+  ring where the gradient crossed; a Mexican fan palm (zone 494, 4284,81,2673,0,20)
+  1.05% by 22, the break surface on the band its bits mark near the crown, the rest
+  of the trunk as before.
+- **Checked** by unit tests (`Trunk::of`, `section_maps`, `Trunk::weights`, the
+  database's vertex table on a sample), store tests (every trunk pair hands on its
+  weights in one of the ways read; the beach palm's bits all-or-nothing, its wind
+  found, a stump's not), and a lavapipe test (packed blend, break surface by ⌊u⌋ and
+  bits).

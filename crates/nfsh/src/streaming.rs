@@ -705,7 +705,7 @@ pub fn palm_city(
         shore: None,
         race: None,
         detail,
-        noise: None,
+        shared: None,
     };
     let borders = streamer.borders();
     let mut streaming = Streaming::new(streamer.outlines, borders, surface, home, zones);
@@ -823,8 +823,8 @@ struct PalmCity {
     race: Option<(u32, Scene, bool)>,
     /// Each ground layer's detail.
     detail: BTreeMap<u16, scene::Detail>,
-    /// The asphalt's noise, looked up once.
-    noise: Option<Option<[u8; 16]>>,
+    /// The textures shaders bind themselves, looked up once.
+    shared: Option<scene::ShaderTextures>,
 }
 
 impl Zones for PalmCity {
@@ -905,9 +905,8 @@ impl Zones for PalmCity {
         let mut meshes = Meshes::new(store).map_err(text)?;
         let partitions: Vec<[u8; 16]> = placed.meshes.iter().map(|m| m.partition).collect();
         meshes.prefetch(&partitions);
-        let noise = *(self.noise)
-            .get_or_insert_with(|| scene::texture_partition(store, scene::ASPHALT_NOISE));
-        let mut scene = build(store, &placed, &mut meshes, noise, WORKERS);
+        let shared = *(self.shared).get_or_insert_with(|| scene::ShaderTextures::of(store));
+        let mut scene = build(store, &placed, &mut meshes, shared, WORKERS);
         drop(meshes);
         let built = started.elapsed();
         let tree = Tree::read(store).map_err(text)?;
@@ -975,9 +974,9 @@ impl Zones for PalmCity {
             let mut meshes = Meshes::new(&self.store).map_err(text)?;
             let partitions: Vec<[u8; 16]> = zone.meshes.iter().map(|m| m.partition).collect();
             meshes.prefetch(&partitions);
-            let noise = *(self.noise)
-                .get_or_insert_with(|| scene::texture_partition(&self.store, scene::ASPHALT_NOISE));
-            let mut scene = build(&self.store, &zone, &mut meshes, noise, WORKERS);
+            let shared =
+                *(self.shared).get_or_insert_with(|| scene::ShaderTextures::of(&self.store));
+            let mut scene = build(&self.store, &zone, &mut meshes, shared, WORKERS);
             scene.zones = vec![props.key; scene.instances.len()];
             eprintln!(
                 "  {}: {} placements, {} lights, {} triangles, read in {:.1} s",

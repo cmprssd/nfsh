@@ -164,11 +164,13 @@ mod tests {
                 .collect(),
             blocks,
             programs: vec![[0; 16]],
+            vertex_programs: Vec::new(),
             permutations: (0..n)
                 .map(|block| Permutation {
                     shader: hash,
                     block,
                     program: 0,
+                    vertex_program: None,
                 })
                 .collect(),
         };

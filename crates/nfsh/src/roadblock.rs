@@ -222,9 +222,16 @@ impl Roadblocks {
                 let model = models.entry(mesh.partition).or_insert_with(|| {
                     let plan = scene::plan(&mut meshes, mesh);
                     let store = meshes.store();
-                    plan.and_then(|plan| scene::decode(plan, &mut store.entries()?, store, None))
-                        .inspect_err(|e| eprintln!("  roadblock prop {}: {e}", mesh.name))
-                        .ok()
+                    plan.and_then(|plan| {
+                        scene::decode(
+                            plan,
+                            &mut store.entries()?,
+                            store,
+                            scene::ShaderTextures::default(),
+                        )
+                    })
+                    .inspect_err(|e| eprintln!("  roadblock prop {}: {e}", mesh.name))
+                    .ok()
                 });
                 let Some(model) = model.clone() else { continue };
                 let transform = p.transform.then(&s.transform);

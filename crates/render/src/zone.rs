@@ -181,8 +181,10 @@ struct Look {
     /// …the layers' blend and the wheel paths' (offset, contrast each)…
     blend: [f32; 4],
     // A trunk's ([`Shading::Trunk`]) are in `tiling` (its tiling layer's, then its
-    // fine relief's) and `blend` (its relief kept and added, and 1 in `z` when its
-    // tiling layer is blended in). A two-layer surface's ([`Shading::TwoLayer`]) are
+    // fine relief's), `blend` (its relief kept and added, and 1 in `z` when its
+    // tiling layer is blended in), `detail[0]` (its
+    // break surface's tint, with 1 in `w` when that is mixed in) and `detail[1]` (the
+    // break surface's tiling). A two-layer surface's ([`Shading::TwoLayer`]) are
     // in `tint_bg` (its background's tint where its alpha is 1, and in `w` the
     // foreground's opacity), `detail[0]` (that tint where its alpha is 0) and
     // `tiling.x` (the background's tiling).
@@ -271,7 +273,10 @@ impl Look {
                 look.tint = rgb(t.tint, 6.0);
                 let ([tu, tv], [du, dv]) = (t.tiling, t.detail_tiling);
                 look.tiling = [tu, tv, du, dv];
-                look.blend = [t.relief[0], t.relief[1], f32::from(u8::from(t.blend)), 0.0];
+                let on = |b: bool| f32::from(u8::from(b));
+                look.blend = [t.relief[0], t.relief[1], on(t.blend), 0.0];
+                look.detail[0] = rgb(t.break_tint, on(t.broken));
+                look.detail[1] = [t.break_tiling[0], t.break_tiling[1], 0.0, 0.0];
             }
             Shading::TwoLayer(t) => {
                 look.tint = rgb(t.foreground, 7.0);

@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.215.0] - 2026-12-20
+
+### Changed
+
+- Tree trunks take their weights as their vertex programs hand them on: on the
+  palms in the wind (`CVS_TreeWind`), the second vertex colour's blue packs the
+  tiling layer's blend in its two low bits and the break weight in the two above,
+  unpacked per vertex, where nfsh read the whole blue as the blend. The palms'
+  lower trunks now take their tiling bark by those bits.
+
+### Added
+
+- The trunks' break surface (`tree_breaksurface_c`, `_ns`, which the shader binds
+  itself), mixed in by ⌊u⌋ times the break weight where a material turns on
+  `brk_UseBreakageBlending`, tinted by `brk_BreakSurfaceColor` and read at
+  `brk_breakUvMutiplier`, where the meshes' bits mark it (on the beach palms and
+  the Mexican fan palms).
+- The level's shader database's vertex programs (4,154), and each permutation's.
+
 ## [0.214.0] - 2026-12-20
 
 ### Added
