@@ -1736,9 +1736,20 @@ first. Not worked out: `Parallax` (0.009, on 4), which no program's block names.
 
 nfsh draws them so ([`Shading::Parallax`](../crates/render/src/scene.rs), `parallaxed`
 in zone.wgsl), reading the height from the normal map it binds already, at most 64
-steps, and not where the eye is behind the surface. Their blending
-(`alphaSelector` over the colour's alpha and `SMD`'s blue, times `Opacity`) is not
-drawn: they are opaque as before.
+steps, and not where the eye is behind the surface.
+
+At the moved coordinates (worked out on 2026-12-20 from program 1204, a store test
+checking the 18 G-buffer programs of both shaders that write the colour), both
+multiply the colour by `Tint` (white by default; the manholes set greys from 0.39 to
+0.81). `rd_dcl_base_parallax` then covers: a = (colour alpha, `SMD` blue) ·
+`alphaSelector`.xy, times `Opacity` (defaults (1, 0) and 1: the colour's alpha), and
+writes every target (normal, colour, `SMD`) times a with a in its alpha, so each
+blends over what is under it by a. `…_noopacity` writes them whole. Near zone 495,
+14 of the 18 materials blend, 9 of them by the `SMD`'s blue (`alphaSelector` (0, 1):
+the raceway roads' `drv_plot_manholes_01` and the two `…_variation_2` manholes); the
+planters' and plots' grass is `…_noopacity`.
+nfsh draws the blended ones after everything opaque, as decals (`parallax_decal` in
+zone.wgsl, the `SMD` bound where its blue is read), lit and wet as before.
 
 **Tree trunks** (`shaders/world/vegetation/veg_ss_trunk_ao_vertex`; worked out on
 2026-12-19 from its five G-buffer programs, 4761 the plainest, a store test in

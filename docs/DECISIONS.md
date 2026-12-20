@@ -7039,3 +7039,35 @@ programs as "Two-layer surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
   (`asphalt_lays_its_dirt_only_under_its_wet_shader`), a lavapipe test (dirt where the
   mask's green is dark, kept by the vertex colour's red, let through at half green
   where the dirt stands high) and a store test on the 15 programs.
+
+## 2026-12-20: The manholes' blending (decided by Claude, pending review)
+
+The parallax half of the later file's "cat's eyes' glint and parallax decals'
+blending", read from the programs as "Parallax" was; Heat isn't run (CLAUDE.md
+"Autopilot"). The cat's eyes are left for their own PR.
+
+- **Counted near zone 495 first** (each mesh's materials): 18 parallax materials, 14
+  under `rd_dcl_base_parallax` (the manholes and the raceway roads'
+  `drv_plot_manholes_01`), 4 under `…_noopacity` (planters' and plots' grass).
+  `alphaSelector` is (1, 0) on 5 and (0, 1) on 9; `Opacity` 1 where set; `Tint` greys
+  from 0.39 to 0.81 on the manholes, white on the rest.
+- **Read in program 1204** (FORMATS "Parallax"): a = (colour alpha, `SMD` blue) ·
+  `alphaSelector`.xy × `Opacity`, every target written times a with a in its alpha;
+  the colour times `Tint` before that. A store test checks it on the 3 G-buffer
+  programs of `rd_dcl_base_parallax` and the 15 of `…_noopacity` (Tint only, no cover).
+- **Blended as decals, by a over the lit colour**: the blended ones move to the decal
+  pass (after everything opaque, no depth written, pulled towards the eye). Why: nfsh
+  is forward-lit, and the road decals already blend their lit colour so; Heat's G-buffer
+  blend of normal, colour and `SMD` by the same a comes to the same where the light is
+  even. They stay wet as before (`wet_shade`), unlike the road decals.
+- **The `SMD` as the first layer, only where its blue is read**; a material asking
+  for it without naming one is drawn opaque. Why: no new binding, and no guessed
+  coverage.
+- **Tint drawn on both shaders**: both programs multiply by it; nfsh had left it out.
+- **Measured** (headless, 0.212.0's build against this one, rings 1, a pixel changed
+  when a channel moves more than 8): `dcl_drv_manhole_07` from 3 m
+  (4179.1,81.6,2739.6,0,-28) 15.4% of pixels, by 57 levels on average, its dark
+  square patch gone, the round lid on the asphalt (the colour's alpha cuts it out);
+  `…_03_dark` (4019.9,81.6,2652.2,0,-28) 16.1%, by 22, the gravel fringe round its
+  slab gone and the slab a little darker (tint 0.81); the gallery's `track-low` and
+  `grandstand` views, nothing.
