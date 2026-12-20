@@ -1184,11 +1184,14 @@ and every shader by the hash of its lowercase name:
   record is 16 bytes not worked out, then a GUID (the in-memory order, its first
   three fields little-endian) naming a bytecode res, `shaders/bytecode/<guid>`
   (type `0x0E2B02F7`; every one of the 4,787 is in the store), then 16 bytes
-  (a small number, 1, 0, 1 in the first). The 4,154 records have the same shape
-  and also name bytecode res; which programs they are is not worked out.
+  (a small number, 1, 0, 1 in the first). The 4,154 records before them are the
+  **vertex programs**, the same shape, their res too (2026-12-20); the two tables
+  lie back to back.
 - At 0x3D0810, 57,340 **permutations** of 176 bytes (the count, u32 at 0x3D0808);
   the u32 at 17 × 4 bytes in is the permutation's parameter block, the u32 at 28 its
-  program, an index into the programs (the largest is 4,786). The 5.5 KB between the
+  program, an index into the programs (the largest is 4,786), and the u32 at 20 its
+  vertex program, an index into theirs (each pair's signatures match: the vertex
+  program's outputs are the pixel program's inputs). The 5.5 KB between the
   blocks and the first table (from a count of 65, then what look like packed u16s)
   and the 828 bytes after the programs are not worked out, so nfsh takes the
   offsets as constants and checks the counts and every block and program index.
@@ -1782,20 +1785,36 @@ made up as 1 − xy, the three made unit length, then turned by the frame.
   relief, (`Normal_Tiling` at `detailUvMultiplier` (3) times the coordinates − 0.5) ×
   `detailMultiplier` (0.5); the two layers' colours, and their normals in the world,
   are mixed by the vertex's blend, then the colour overlaid by `ColorTint`.
-- **The blend** is the program's v1.z. On the trunks with two vertex colours it is
-  the second's blue: the first is near grey (about 128 each, its alpha varying), the
-  second's blue runs from near 0 to 240 or more over the trunk (four trunks looked at), its
-  red and green near steady. The broken pieces (`…_dc_mesh`) have one colour whose blue is 0.
-- **The break surface** (`brk_UseBreakageBlending`, at `brk_breakUvMutiplier`, tinted
-  by `brk_BreakSurfaceColor` the same way) is mixed in by ⌊u⌋ × v1.y. On the standing
-  trees u runs 1 to 2 and the second colour's green is 0.8 to 0.9, which would cover
-  whole trunks in it, so v1 there is not read as that colour; not drawn.
+- **The weights** are the program's v1: v1.z the blend, v1.y the break weight. The
+  vertex program hands them on (read 2026-12-20 from the permutations' vertex
+  programs, "The shader database" above, 108 pairs with the G-buffer programs). It
+  either copies an input colour as it is (v1.yz its green and blue: the second
+  colour on a mesh with two, the only one on a mesh with one), or, on a mesh moved by
+  the trees' wind (its `ProceduralAnimation` a `ProceduralAnimationTypeCustomWind`
+  whose `CustomVertexFragment` is `Shaders/Vertex_Animations/TreeWind/CVS_TreeWind`),
+  unpacks the second colour's blue byte b: v1.x = (b >> 4) / 15, v1.y = (b >> 2 & 3)
+  / 3, v1.z = (b & 3) / 3 (its red and green a 5:6:5 direction the wind bends along).
+  On a composite mesh (its part index an input) the same happens in an `if` whose
+  other arm writes zeros, hiding a part that's gone. The fragments themselves
+  (`VertexShaderFragmentAsset`) hold no source. On the coconut palms b's high nibble
+  is a smooth gradient up the trunk and its two-bit fields are 0 or 3 (all or nothing),
+  which is why reading the whole blue as the blend looked right on four trunks.
+- **The break surface** (`brk_UseBreakageBlending`, at `brk_breakUvMutiplier` (1)
+  times the coordinates, overlaid by `brk_BreakSurfaceColor` (0.503) the same way as
+  the colour) is mixed over colour and normal by ⌊u⌋ × v1.y, unclamped, after the
+  tiling layer and `ColorTint`. Its textures, `tree_breaksurface_c` and `_ns` (z made
+  up as 1 − xy), the block binds itself. Two materials turn it on near the speedway,
+  the beach palms' and the Mexican fan palms'; on the fan palm's trunk 241 of 1,867
+  vertices carry the break bits, at u 1 to 4, the rest none.
 - The rest goes to the G-buffer's other targets: smoothness from the maps' blue, a
   wetness term from `WaterCycle` (not drawn).
 
 nfsh draws them so ([`Shading::Trunk`](../crates/render/src/scene.rs), `trunk` in
-zone.wgsl), the tiling layer only where the material names both its textures, turns
-it on and the mesh has a second colour.
+zone.wgsl), the tiling layer only where the material names both its textures and
+turns it on, the break surface where the material turns it on and the store has its
+textures, both only where the mesh has the colours their weights come from.
+`Trunk::weights` unpacks the packed ones per vertex, as the vertex program does:
+interpolated between vertices, the packed byte's low bits are noise.
 
 **Tint-only surfaces** (`shaders/world/generic/generic_tintonly`; worked out on
 2026-12-19 from its five G-buffer programs, 2834 the plainest, a store test in

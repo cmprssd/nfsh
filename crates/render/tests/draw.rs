@@ -1636,40 +1636,51 @@ fn a_two_layer_surface_shows_its_background_where_its_foreground_is_clear() {
 #[test]
 fn a_trunk_is_overlaid_by_its_tint_and_takes_its_tiling_layer_by_the_second_colours_blue() {
     let grey = solid(16, 32, 16);
-    let trunk = |tint: f32, blend: bool, blue: Option<u8>| {
+    // `shift` moves the coordinates by whole units (⌊u⌋, which the break weight
+    // multiplies).
+    let trunk = |t: Trunk, blue: Option<u8>, shift: f32| {
         move |g: &Geometry| {
             let mut g = g.clone();
             g.colours2 = blue.map(|b| vec![[0, 0, b, 255]; g.positions.len()]);
+            g.uvs = g
+                .uvs
+                .map(|uvs| uvs.iter().map(|&[u, v]| [u + shift, v]).collect());
             let mut layers = [None; 6];
             layers[0] = Some([2; 16]);
             layers[1] = Some([3; 16]);
+            layers[2] = Some([4; 16]);
+            layers[3] = Some([3; 16]);
             Section {
                 layers,
-                ..textured(
-                    1,
-                    Shading::Trunk(Trunk {
-                        tint: [tint; 3],
-                        blend,
-                        tiling: [1.0; 2],
-                        detail_tiling: [3.0; 2],
-                        relief: [1.0, 0.0],
-                    }),
-                )(&g)
+                ..textured(1, Shading::Trunk(t))(&g)
             }
         }
     };
-    // The bark grey, the tiling layer red, its normal map flat.
+    let plain_trunk = |tint: f32, blend: bool| Trunk {
+        tint: [tint; 3],
+        blend,
+        tiling: [1.0; 2],
+        detail_tiling: [3.0; 2],
+        relief: [1.0, 0.0],
+        packed: false,
+        broken: false,
+        break_tiling: [1.0; 2],
+        break_tint: [0.5; 3],
+    };
+    // The bark grey, the tiling layer red, the break surface blue, the normal maps
+    // flat.
     let load = move |t: &[u8; 16]| {
         Ok(match t[0] {
             1 => bc1(0x37, grey),
             2 => bc1(0x37, RED),
+            4 => bc1(0x37, solid(0, 0, 31)),
             _ => bc1(0x36, solid(16, 32, 16)),
         })
     };
     let (plain, _) = middle(textured(1, Shading::Colour), load);
-    let (half, missing) = middle(trunk(0.5, false, None), load);
+    let (half, missing) = middle(trunk(plain_trunk(0.5, false), None, 0.0), load);
     assert_eq!(missing, []);
-    let (dark, _) = middle(trunk(0.25, false, None), load);
+    let (dark, _) = middle(trunk(plain_trunk(0.25, false), None, 0.0), load);
     // A tint of a half leaves the colour; under it darkens.
     assert!(
         half.iter().zip(&plain).all(|(a, b)| a.abs_diff(*b) <= 2),
@@ -1678,16 +1689,50 @@ fn a_trunk_is_overlaid_by_its_tint_and_takes_its_tiling_layer_by_the_second_colo
     assert!(dark[0] + 20 < half[0], "dark {dark:?}, half {half:?}");
     // The tiling layer where the second colour's blue is 1; none where it is 0 or
     // where the mesh has no second colour.
-    let (tiled, _) = middle(trunk(0.5, true, Some(255)), load);
+    let (tiled, _) = middle(trunk(plain_trunk(0.5, true), Some(255), 0.0), load);
     assert!(
         tiled[0] > half[0] + 20 && tiled[1] + 20 < half[1],
         "tiled {tiled:?}"
     );
     for blue in [Some(0), None] {
-        let (bark, _) = middle(trunk(0.5, true, blue), load);
+        let (bark, _) = middle(trunk(plain_trunk(0.5, true), blue, 0.0), load);
         assert!(
             bark.iter().zip(&half).all(|(a, b)| a.abs_diff(*b) <= 2),
             "{blue:?}: {bark:?}"
+        );
+    }
+    // Packed (its wind's vertex program): the blend is the blue's two low bits, so
+    // 0xF0, smooth as a colour, is none, and 3 all of it.
+    let packed = Trunk {
+        packed: true,
+        ..plain_trunk(0.5, true)
+    };
+    let (high, _) = middle(trunk(packed, Some(0xF0), 0.0), load);
+    assert!(
+        high.iter().zip(&half).all(|(a, b)| a.abs_diff(*b) <= 2),
+        "{high:?}"
+    );
+    let (low, _) = middle(trunk(packed, Some(3), 0.0), load);
+    assert!(
+        low.iter().zip(&tiled).all(|(a, b)| a.abs_diff(*b) <= 2),
+        "{low:?}"
+    );
+    // The break surface where ⌊u⌋ is 1 and the break bits (the two above) are set;
+    // not where ⌊u⌋ is 0, nor without them.
+    let broken = Trunk {
+        broken: true,
+        ..packed
+    };
+    let (face, _) = middle(trunk(broken, Some(0b1100), 1.0), load);
+    assert!(
+        face[2] > half[2] + 20 && face[0] + 20 < half[0],
+        "face {face:?}"
+    );
+    for (blue, shift) in [(0b1100, 0.0), (0, 1.0)] {
+        let (bark, _) = middle(trunk(broken, Some(blue), shift), load);
+        assert!(
+            bark.iter().zip(&half).all(|(a, b)| a.abs_diff(*b) <= 2),
+            "{blue:#b} at +{shift}: {bark:?}"
         );
     }
 }

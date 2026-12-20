@@ -1034,16 +1034,20 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
 }
 
 // A tree's trunk (scene.rs, Shading::Trunk), its colour `c` and normal map's red and
-// green `rg`, as veg_ss_trunk_ao_vertex's program draws it unbroken (FORMATS "Tree
-// trunks"): with its tiling layer blended in (look.blend.z), each layer's relief is
-// kept by look.blend.x and the tiling normal map's, read at look.tiling.zw, added by
-// look.blend.y; the two layers' colours and normals are mixed by the second vertex
-// colour's blue. The colour is then overlaid by look.tint.
+// green `rg`, as veg_ss_trunk_ao_vertex's program draws it (FORMATS "Tree trunks"):
+// with its tiling layer blended in (look.blend.z), each layer's relief is kept by
+// look.blend.x and the tiling normal map's, read at look.tiling.zw, added by
+// look.blend.y; the two layers' colours and normals are mixed by the vertex's blend.
+// The colour is then overlaid by look.tint. With its break surface (look.detail[0].w),
+// that surface, read at look.detail[1].xy and overlaid by look.detail[0].rgb, is mixed
+// over both by ⌊u⌋ times the vertex's break weight (unclamped, as the program).
 fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
+    // The break weight and the blend, unpacked per vertex (scene.rs, Trunk::weights).
+    let weights = in.vertex_colour2.gb;
     var albedo = c;
     var n = framed(in.normal, in.tangent, rg * 2.0 - 1.0);
     if look.blend.z > 0.5 {
-        let w = saturate(in.vertex_colour2.b);
+        let w = weights.y;
         let tiled_uv = uv * look.tiling.xy;
         let fine = (textureSample(damaged_normal, filtered, uv * look.tiling.zw).rg - 0.5) * look.blend.y;
         let tiled_rg = textureSample(damaged_normal, filtered, tiled_uv).rg;
@@ -1052,7 +1056,16 @@ fn trunk(in: Out, uv: vec2<f32>, c: vec3<f32>, rg: vec2<f32>) -> vec4<f32> {
         n = vec4(normalize(mix(own.xyz, tiled.xyz, w)), own.w);
         albedo = mix(c, textureSample(damaged_diffuse, filtered, tiled_uv).rgb, w);
     }
-    return wet_shade(in.world, n, overlay(albedo, look.tint.rgb, 1.0));
+    albedo = overlay(albedo, look.tint.rgb, 1.0);
+    if look.detail[0].w > 0.5 {
+        let w = floor(in.uv.x) * weights.x;
+        let break_uv = in.uv * look.detail[1].xy;
+        let broken = overlay(textureSample(road_mask, filtered, break_uv).rgb, look.detail[0].rgb, 1.0);
+        let face = framed(in.normal, in.tangent, textureSample(noise, filtered, break_uv).rg * 2.0 - 1.0);
+        albedo = mix(albedo, broken, w);
+        n = vec4(normalize(mix(n.xyz, face.xyz, w)), n.w);
+    }
+    return wet_shade(in.world, n, albedo);
 }
 
 // A surface of two colour layers (scene.rs, Shading::TwoLayer), as

@@ -134,10 +134,13 @@ pub enum Shading {
     /// in metres above it, the mesh's own over that; where it is 0, the mesh's own (see
     /// `docs/FORMATS.md`, "A verge's blend into the ground").
     TerrainBlend,
-    /// A tree's trunk ([`TRUNK`]), as its program draws it unbroken: the texture
-    /// overlaid by [`Trunk::tint`], and with [`Trunk::blend`] its tiling layer (the
-    /// first two of [`Draw::layers`], `Diffuse_Tiling` and `Normal_Tiling`) over it by
-    /// the second vertex colour's blue (see `docs/FORMATS.md`, "Tree trunks").
+    /// A tree's trunk ([`TRUNK`]), as its program draws it: the texture overlaid by
+    /// [`Trunk::tint`]; with [`Trunk::blend`] its tiling layer (the first two of
+    /// [`Draw::layers`], `Diffuse_Tiling` and `Normal_Tiling`) over it by the vertex's
+    /// blend, and with [`Trunk::broken`] the break surface (the next two,
+    /// [`TRUNK_BREAK`]) over that by ⌊u⌋ times its break weight; both weights are the
+    /// second vertex colour's ([`Trunk::packed`]; see `docs/FORMATS.md`, "Tree
+    /// trunks").
     Trunk(Trunk),
     /// A car's window (`cs_pbr_glass_max`), blended over what is behind it after
     /// everything opaque, as its program draws clean glass: what is behind shows
@@ -272,6 +275,43 @@ pub struct Trunk {
     /// …how much of each layer's own relief is kept (`normalMultiplier`) and how much
     /// of the fine relief is added (`detailMultiplier`).
     pub relief: [f32; 2],
+    /// Whether the weights are packed in the vertex colour's blue (its mesh moved by
+    /// the trees' wind, [`Material::tree_wind`]): the blend its two low bits, the break
+    /// weight the two above, each out of 3; else the colour's blue and green
+    /// ([`Trunk::weights`]).
+    pub packed: bool,
+    /// Whether the break surface is mixed in (`brk_UseBreakageBlending`, with both its
+    /// textures)…
+    pub broken: bool,
+    /// …at the coordinates times this (`brk_breakUvMutiplier`)…
+    pub break_tiling: [f32; 2],
+    /// …overlaid by this (`brk_BreakSurfaceColor`).
+    pub break_tint: [f32; 3],
+}
+
+/// The break surface's colour and normal map, which [`TRUNK`]'s parameter block binds
+/// itself (no material names them).
+pub const TRUNK_BREAK: [&str; 2] = [
+    "worldassets_roboto/vegetation/textures/tree_breaksurface_c",
+    "worldassets_roboto/vegetation/textures/tree_breaksurface_ns",
+];
+
+/// The textures shaders bind themselves where a material names none, looked up once
+/// per store: asphalt's noise ([`ASPHALT_NOISE`]) and the trunks' break surface
+/// ([`TRUNK_BREAK`]). The default has none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ShaderTextures {
+    pub noise: Option<[u8; 16]>,
+    pub trunk_break: [Option<[u8; 16]>; 2],
+}
+
+impl ShaderTextures {
+    pub fn of(store: &frostbite::store::Store) -> Self {
+        Self {
+            noise: texture_partition(store, ASPHALT_NOISE),
+            trunk_break: TRUNK_BREAK.map(|name| texture_partition(store, name)),
+        }
+    }
 }
 
 impl Trunk {
@@ -290,9 +330,37 @@ impl Trunk {
             tiling: xy("uvTilingMultiplier", [1.0, 1.0]),
             detail_tiling: xy("detailUvMultiplier", [3.0, 3.0]),
             relief: [x("normalMultiplier", 1.0), x("detailMultiplier", 0.5)],
+            packed: m.tree_wind,
+            broken: m.bool("brk_UseBreakageBlending"),
+            break_tiling: xy("brk_breakUvMutiplier", [1.0, 1.0]),
+            break_tint: m
+                .vector("brk_BreakSurfaceColor")
+                .map_or([BREAK_TINT; 3], |v| [v[0], v[1], v[2]]),
         }
     }
+
+    /// Its weights at each of `g`'s vertices, as its vertex program hands them on: the
+    /// break weight in green, the blend in blue. They are the second vertex colours; a
+    /// mesh with one has them in that one, unless its wind's vertex program, which then
+    /// hands on none (zeros). Packed ([`Trunk::packed`]), they are unpacked here, per
+    /// vertex as that program does: the bits of colours between vertices mean nothing.
+    pub fn weights(&self, g: &Geometry) -> Option<Vec<[u8; 4]>> {
+        let colours = match (&g.colours2, &g.colours) {
+            (Some(c), _) => c,
+            (None, Some(c)) if !self.packed => c,
+            _ => return None,
+        };
+        if !self.packed {
+            return Some(colours.clone());
+        }
+        // Each two bits out of 3 is that many 85ths.
+        let unpack = |[r, _, b, a]: [u8; 4]| [r, (b >> 2 & 3) * 85, (b & 3) * 85, a];
+        Some(colours.iter().map(|&c| unpack(c)).collect())
+    }
 }
+
+/// `brk_BreakSurfaceColor`'s default, a grey that leaves the colour about as it is.
+const BREAK_TINT: f32 = 0.502_886_5;
 
 /// The shader of the structures' far LODs whose program nfsh reads
 /// ([`Shading::Structure`]).
@@ -1307,7 +1375,15 @@ fn add_model(
             Some(uvs) if uvs.len() == g.positions.len() => scene.uvs2.extend_from_slice(uvs),
             _ => scene.uvs2.resize(scene.positions.len(), [0.0; 2]),
         }
-        match &g.colours2 {
+        let weights;
+        let colours2 = match s.shading {
+            Shading::Trunk(t) => {
+                weights = t.weights(g);
+                weights.as_ref()
+            }
+            _ => g.colours2.as_ref(),
+        };
+        match colours2 {
             Some(c) if c.len() == g.positions.len() => scene.colours2.extend_from_slice(c),
             _ => scene.colours2.resize(scene.positions.len(), [0; 4]),
         }
@@ -1392,14 +1468,16 @@ fn add_model(
                     None => Shading::Colour,
                 }
             }
-            // The tiling layer needs both its textures and its weights, the second
-            // vertex colours.
+            // The tiling layer and the break surface each need both their textures,
+            // and their weights, the vertex colours.
             Shading::Trunk(mut t) => {
-                if t.blend && g.colours2.is_some() && s.layers[..2].iter().all(Option::is_some) {
-                    layers[0] = s.layers[0].map(&mut index);
-                    layers[1] = s.layers[1].map(&mut index);
-                } else {
-                    t.blend = false;
+                let weighed = t.weights(g).is_some();
+                for (on, k) in [(&mut t.blend, 0), (&mut t.broken, 2)] {
+                    *on = *on && weighed && s.layers[k..k + 2].iter().all(Option::is_some);
+                    if *on {
+                        layers[k] = s.layers[k].map(&mut index);
+                        layers[k + 1] = s.layers[k + 1].map(&mut index);
+                    }
                 }
                 Shading::Trunk(t)
             }
@@ -1893,15 +1971,15 @@ fn push_ground(scene: &mut Scene, ground: &Ground, shading: Shading, block: f32,
 }
 
 /// Every section of every LOD of the mesh asset `mesh`, each with its material's
-/// [`look`], from the store, and when its LODs take over; asphalt takes the texture
-/// `noise` (the partition of [`ASPHALT_NOISE`]) where its material names none. A
+/// [`look`], from the store, and when its LODs take over; the textures shaders bind
+/// themselves are `shared`'s (asphalt's noise where its material names none). A
 /// section whose material is out of range is drawn grey. A mesh whose lod group can't
 /// be read keeps its first LOD only, drawn at any distance; one whose later LOD can't
 /// be read keeps the LODs before it. [`plan`] then [`decode`], on one thread.
-pub fn lods(meshes: &mut Meshes, mesh: &Mesh, noise: Option<[u8; 16]>) -> frostbite::Result<Model> {
+pub fn lods(meshes: &mut Meshes, mesh: &Mesh, shared: ShaderTextures) -> frostbite::Result<Model> {
     let plan = plan(meshes, mesh)?;
     let store = meshes.store();
-    decode(plan, &mut store.entries()?, store, noise)
+    decode(plan, &mut store.entries()?, store, shared)
 }
 
 /// What [`decode`] needs of a mesh asset to make its [`Model`], found by [`plan`].
@@ -1960,13 +2038,13 @@ pub fn plan(meshes: &mut Meshes, mesh: &Mesh) -> frostbite::Result<Plan> {
 }
 
 /// The model [`plan`] found, its chunks decompressed by `entries` (one of `store`'s,
-/// the thread's own); asphalt takes `noise` as in [`lods`]. The first LOD that fails
+/// the thread's own); with `shared` as in [`lods`]. The first LOD that fails
 /// fails the mesh; a later one ends it, the LODs before drawn on past its distance.
 pub fn decode(
     plan: Plan,
     entries: &mut Entries,
     store: &Store,
-    noise: Option<[u8; 16]>,
+    shared: ShaderTextures,
 ) -> frostbite::Result<Model> {
     let mut sections = Vec::new();
     for (n, (k, lod, chunk)) in plan.lods.iter().enumerate() {
@@ -1974,7 +2052,7 @@ pub fn decode(
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|c| c.read(entries));
-        match read.and_then(|data| lod_sections(store, &plan.materials, lod, *k, &data, noise)) {
+        match read.and_then(|data| lod_sections(store, &plan.materials, lod, *k, &data, shared)) {
             Ok(s) => sections.extend(s),
             Err(e) if n == 0 => return Err(e),
             Err(_) => break,
@@ -2008,7 +2086,7 @@ fn lod_sections(
     lod: &frostbite::mesh::Lod,
     k: u8,
     data: &[u8],
-    noise: Option<[u8; 16]>,
+    shared: ShaderTextures,
 ) -> frostbite::Result<Vec<Section>> {
     // The depth-only copy repeats the named sections: drawn, it was grey under
     // their textures and cast every shadow twice. Kept only where it is all the
@@ -2054,7 +2132,7 @@ fn lod_sections(
             let second = car.is_some_and(|c| c.second);
             let painted = car.is_some() && car_paint(shader);
 
-            let (layers, normal_map) = section_maps(look.map(|l| l.1), material, noise);
+            let (layers, normal_map) = section_maps(look.map(|l| l.1), material, shared);
             Some(lod.section(s, data).map(|mut geometry| {
                 if second && geometry.uvs2.is_some() {
                     geometry.uvs = geometry.uvs2.take();
@@ -2093,17 +2171,17 @@ fn car_paint(shader: &str) -> bool {
 fn section_maps(
     shading: Option<Shading>,
     material: Option<&Material>,
-    noise: Option<[u8; 16]>,
+    shared: ShaderTextures,
 ) -> ([Option<[u8; 16]>; 6], Option<[u8; 16]>) {
     match (shading, material) {
         // The dirt's colour in the shoulder's place, which its shader has not, and
         // its normal map.
         (Some(Shading::Asphalt(a)), Some(m)) if a.dirt.is_some() => {
-            let mut layers = asphalt_layers(m, noise);
+            let mut layers = asphalt_layers(m, shared.noise);
             layers[5] = m.texture("Dirt_BG_Diffuse");
             (layers, m.texture("Dirt_BG_Normal"))
         }
-        (Some(Shading::Asphalt(_)), Some(m)) => (asphalt_layers(m, noise), None),
+        (Some(Shading::Asphalt(_)), Some(m)) => (asphalt_layers(m, shared.noise), None),
         // The paint's trim swatches beside its livery, and its flakes.
         (Some(Shading::Livery { .. }), Some(m)) => {
             let mut layers = [None; 6];
@@ -2133,11 +2211,16 @@ fn section_maps(
             layers[0] = m.texture("backgroundBasecolor");
             (layers, m.texture("backgroundNormal"))
         }
-        // The tiling layer's colour and normal map.
-        (Some(Shading::Trunk(t)), Some(m)) if t.blend => {
+        // The tiling layer's colour and normal map, then the break surface's.
+        (Some(Shading::Trunk(t)), Some(m)) => {
             let mut layers = [None; 6];
-            layers[0] = m.texture("Diffuse_Tiling");
-            layers[1] = m.texture("Normal_Tiling");
+            if t.blend {
+                layers[0] = m.texture("Diffuse_Tiling");
+                layers[1] = m.texture("Normal_Tiling");
+            }
+            if t.broken {
+                [layers[2], layers[3]] = shared.trunk_break;
+            }
             (layers, m.texture("Normal"))
         }
         // The Normal, whose alpha covers, beside the SMD.
@@ -2302,7 +2385,7 @@ mod tests {
         };
         let look = look(shader, &eyes).unwrap();
         assert_eq!(look, ([1; 16], Shading::CatEye { switch: 15_000.0 }));
-        let (layers, normal) = section_maps(Some(look.1), Some(&eyes), None);
+        let (layers, normal) = section_maps(Some(look.1), Some(&eyes), ShaderTextures::default());
         assert_eq!(
             (layers[0], layers[1], normal),
             (Some([2; 16]), None, Some([2; 16]))
@@ -2457,7 +2540,8 @@ mod tests {
             panic!("no look for the flaked paint");
         };
         assert!(matches!(shading, Shading::Livery { flakes: true, .. }));
-        let (layers, normal_map) = section_maps(Some(shading), Some(&flaked), None);
+        let (layers, normal_map) =
+            section_maps(Some(shading), Some(&flaked), ShaderTextures::default());
         assert_eq!((layers[0], normal_map), (Some([9; 16]), Some([10; 16])));
         let caliper = m(&[("Ext_Caliper_Diffuse", [0.3, 0.1, 0.0, 1.0])], &[]);
         assert_eq!(
@@ -2502,8 +2586,13 @@ mod tests {
         assert_eq!(look("cs_pbr_tire_max", "", &own), rubber(10));
         // Bent by its normal map, its own (its mesh's override) first, else its
         // shader's.
-        let maps =
-            |m: &Material| section_maps(Some(Shading::Tyre { colour: CAR_RUBBER }), Some(m), None);
+        let maps = |m: &Material| {
+            section_maps(
+                Some(Shading::Tyre { colour: CAR_RUBBER }),
+                Some(m),
+                ShaderTextures::default(),
+            )
+        };
         assert_eq!(maps(&tyre), ([None; 6], Some([8; 16])));
         let own = m(&[], &[("A_normal", 11), ("shared_tire_01_regular_n", 8)]);
         assert_eq!(maps(&own), ([None; 6], Some([11; 16])));
@@ -3203,7 +3292,7 @@ mod tests {
                 })
                 .collect(),
             vectors: vectors.iter().map(|&(n, v)| (n.into(), v)).collect(),
-            bools: vec![],
+            ..Material::default()
         }
     }
 
@@ -3236,11 +3325,30 @@ mod tests {
                 tiling: [2.0, 4.0],
                 detail_tiling: [3.0, 3.0],
                 relief: [1.0, 0.5],
+                packed: false,
+                broken: false,
+                break_tiling: [1.0, 1.0],
+                break_tint: [BREAK_TINT; 3],
             }
         );
-        let (layers, normal) = section_maps(Some(Shading::Trunk(t)), Some(&bark), None);
-        assert_eq!(layers[..2], [Some([3; 16]), Some([4; 16])]);
+        let shared = ShaderTextures {
+            noise: None,
+            trunk_break: [Some([7; 16]), Some([8; 16])],
+        };
+        let (layers, normal) = section_maps(Some(Shading::Trunk(t)), Some(&bark), shared);
+        assert_eq!(layers[..4], [Some([3; 16]), Some([4; 16]), None, None]);
         assert_eq!(normal, Some([2; 16]));
+        // Its break surface when it turns that on, its textures the shader's own.
+        bark.bools.push(("brk_UseBreakageBlending".into(), true));
+        bark.vectors
+            .push(("brk_breakUvMutiplier".into(), [2.0, 2.0, 0.0, 0.0]));
+        bark.tree_wind = true;
+        let Some((_, Shading::Trunk(t))) = look(TRUNK, &bark) else {
+            panic!("not a trunk");
+        };
+        assert_eq!((t.broken, t.packed, t.break_tiling), (true, true, [2.0; 2]));
+        let (layers, _) = section_maps(Some(Shading::Trunk(t)), Some(&bark), shared);
+        assert_eq!(layers[2..4], [Some([7; 16]), Some([8; 16])]);
         // Without the switch, or without the tiling normal map: no blend, no layers.
         bark.bools.clear();
         assert!(matches!(
@@ -3253,8 +3361,48 @@ mod tests {
         };
         assert_eq!((t.blend, t.tint), (false, [0.5; 3]));
         assert_eq!(
-            section_maps(Some(Shading::Trunk(t)), Some(&plain), None).0,
+            section_maps(
+                Some(Shading::Trunk(t)),
+                Some(&plain),
+                ShaderTextures::default()
+            )
+            .0,
             [None; 6]
+        );
+    }
+
+    /// A trunk's weights are its second vertex colours, unpacked from their blue when
+    /// its wind's vertex program packs them; with one, that one, unless wound.
+    #[test]
+    fn a_trunks_weights_are_its_second_colours_unpacked_when_wound() {
+        let Some((_, Shading::Trunk(still))) = look(TRUNK, &material(&[("Diffuse", Some(1))], &[]))
+        else {
+            panic!("not a trunk");
+        };
+        let wound = Trunk {
+            packed: true,
+            ..still
+        };
+        let one = Geometry {
+            colours: Some(vec![[1, 2, 3, 4]]),
+            ..Geometry::default()
+        };
+        let two = Geometry {
+            colours2: Some(vec![[5, 6, 7, 8]]),
+            ..one.clone()
+        };
+        assert_eq!(still.weights(&two), two.colours2);
+        assert_eq!(still.weights(&one), one.colours);
+        assert_eq!(wound.weights(&one), None);
+        assert_eq!(still.weights(&Geometry::default()), None);
+        // Wound, the blue's bits: 0b1110 is the break weight's 3 and the blend's 2.
+        let packed = Geometry {
+            colours2: Some(vec![[9, 6, 0b1110, 8], [9, 6, 0xF0, 8]]),
+            ..one
+        };
+        assert_eq!(
+            wound.weights(&packed),
+            Some(vec![[9, 255, 170, 8], [9, 0, 0, 8]])
         );
     }
 
@@ -3281,7 +3429,11 @@ mod tests {
             look(TWO_LAYER, &block),
             Some(([1; 16], Shading::TwoLayer(plain)))
         );
-        let (layers, normal) = section_maps(Some(Shading::TwoLayer(plain)), Some(&block), None);
+        let (layers, normal) = section_maps(
+            Some(Shading::TwoLayer(plain)),
+            Some(&block),
+            ShaderTextures::default(),
+        );
         assert_eq!((layers[0], normal), (Some([2; 16]), Some([4; 16])));
         let tinted = material(
             &[("foregroundBasecolor", Some(1))],
@@ -3334,7 +3486,7 @@ mod tests {
         assert_eq!(tint_only(TRUNK, &lamp), None);
         let tint = Shading::Tint { colour: [0.5; 3] };
         assert_eq!(
-            section_maps(Some(tint), Some(&lamp), None),
+            section_maps(Some(tint), Some(&lamp), ShaderTextures::default()),
             ([None; 6], None)
         );
     }
@@ -3380,7 +3532,11 @@ mod tests {
             Some(([6; 16], Shading::Structure))
         );
         assert_eq!(
-            section_maps(Some(Shading::Structure), Some(&structure), None),
+            section_maps(
+                Some(Shading::Structure),
+                Some(&structure),
+                ShaderTextures::default()
+            ),
             ([None; 6], Some([7; 16]))
         );
     }
@@ -3533,13 +3689,21 @@ mod tests {
             })
         );
         // Its colour in the shoulder's slot, its normal map the section's.
-        let (layers, normal) = section_maps(Some(Shading::Asphalt(wet)), Some(&road), None);
+        let (layers, normal) = section_maps(
+            Some(Shading::Asphalt(wet)),
+            Some(&road),
+            ShaderTextures::default(),
+        );
         assert_eq!(layers[5], Some([6; 16]));
         assert_eq!(normal, Some([7; 16]));
         // The blending shader's programs read no dirt layer: no dirt, no normal map.
         let blending = asphalt("shaders/world/roads/rd_drv_blendwithterrain", &road);
         assert_eq!(blending.dirt, None);
-        let (layers, normal) = section_maps(Some(Shading::Asphalt(blending)), Some(&road), None);
+        let (layers, normal) = section_maps(
+            Some(Shading::Asphalt(blending)),
+            Some(&road),
+            ShaderTextures::default(),
+        );
         assert_eq!((layers[5], normal), (None, None));
         // Nor does a material without both its textures.
         let road = material(&textures[..5], &[]);
@@ -3720,7 +3884,13 @@ mod tests {
             name: "SMD".into(),
             texture: Some([7; 16]),
         });
-        let smd = |p: Parallax| section_maps(Some(Shading::Parallax(p)), Some(&tinted), None);
+        let smd = |p: Parallax| {
+            section_maps(
+                Some(Shading::Parallax(p)),
+                Some(&tinted),
+                ShaderTextures::default(),
+            )
+        };
         let blended = Parallax::of(shader, &tinted);
         assert_eq!(
             smd(blended),
@@ -3757,8 +3927,8 @@ mod tests {
             .zone("levels/mainlevel/worldart_zs_495")
             .unwrap();
         let mut meshes = Meshes::new(&store).unwrap();
-        let noise = texture_partition(&store, ASPHALT_NOISE);
-        let scene = build(&zone, |m| lods(&mut meshes, m, noise));
+        let shared = ShaderTextures::of(&store);
+        let scene = build(&zone, |m| lods(&mut meshes, m, shared));
         assert_eq!(scene.failed, []);
         // Counted on the owner's store, 2026-10-31; the textures again on 2026-11-01,
         // with the normal maps (109 of them). 2026-12-05: with what only the zone's
@@ -3847,8 +4017,8 @@ mod tests {
         let mut zone = level.zone("levels/mainlevel/worldart_zs_495").unwrap();
         level.add_drivable_surfaces(&mut zone, 150.0).unwrap();
         let mut meshes = Meshes::new(&store).unwrap();
-        let noise = texture_partition(&store, ASPHALT_NOISE);
-        let scene = build(&zone, |m| lods(&mut meshes, m, noise));
+        let shared = ShaderTextures::of(&store);
+        let scene = build(&zone, |m| lods(&mut meshes, m, shared));
         assert_eq!(scene.failed, []);
         let mut count = [0; 5];
         for d in scene.draws.iter().filter(|d| d.lod == 0) {

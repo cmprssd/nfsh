@@ -1635,4 +1635,66 @@ mod tests {
             ]
         );
     }
+
+    /// A palm moved by the trees' wind packs its trunk's weights in its second
+    /// colours' blue: the blend in its two low bits and the break weight in the two
+    /// above, each all or nothing on the beach palm, whose broken top takes the break
+    /// surface; a stump, unmoved, has no wind (`Material::tree_wind`).
+    #[test]
+    fn a_palm_in_the_wind_packs_its_trunks_weights_in_its_second_colours_blue() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut meshes = Meshes::new(&store).unwrap();
+        let guid = |name: &str| {
+            let data = store
+                .entries()
+                .unwrap()
+                .read(store.ebx(name).unwrap().location)
+                .unwrap();
+            Partition::parse(&data).unwrap().header.guid
+        };
+        let palm =
+            "worldassets_roboto/vegetation/tree_coconutpalm/tree_brk_coconutpalm_beach_01_mesh";
+        let stump =
+            "worldassets_roboto/vegetation/brk_tree_treestump_01/tree_brk_treestump_01_mesh";
+        assert!(
+            meshes
+                .materials(&guid(palm))
+                .unwrap()
+                .iter()
+                .all(|m| m.tree_wind)
+        );
+        assert!(
+            !meshes
+                .materials(&guid(stump))
+                .unwrap()
+                .iter()
+                .any(|m| m.tree_wind)
+        );
+        let set = meshes.by_name(palm).unwrap();
+        let lod = &set.lods[0];
+        let chunk = meshes.chunk(lod).unwrap();
+        let s = lod
+            .sections
+            .iter()
+            .find(|s| s.name.contains("trunk"))
+            .unwrap();
+        let blues: Vec<u8> = lod
+            .section(s, &chunk)
+            .unwrap()
+            .colours2
+            .unwrap()
+            .iter()
+            .map(|c| c[2])
+            .collect();
+        for field in [0, 2] {
+            let mut seen: Vec<u8> = blues.iter().map(|b| b >> field & 3).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, [0, 3], "bits {field}");
+        }
+    }
 }

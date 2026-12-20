@@ -536,6 +536,7 @@ mod tests {
             shader: name_hash(shader),
             block,
             program: 0,
+            vertex_program: None,
         };
         // "a_2D" in two permutations binding the same pair; "a_ScatterMask" binds a
         // texture no ebx names; "b_2D" is not in the database.
@@ -547,6 +548,7 @@ mod tests {
             ],
             constants: vec![Vec::new(); 3],
             programs: vec![[0; 16]],
+            vertex_programs: Vec::new(),
             permutations: vec![
                 permutation("a_2d", 0),
                 permutation("a_scattermask", 2),
