@@ -1701,8 +1701,9 @@ constants, all left at their defaults by that material: `backgroundTintColor01`,
 `Tiling` (1), `Smoothness`, `AO_Reflect_Map_Off`, `MetalMask_Intensity`,
 `MetalMask_OnOff`, `Normal_Booster` (0), `SmoothnessAll`.
 
-- The foreground is read at the first coordinates; the background's three textures
-  together at the other coordinates (the program's `v4.zw`) times `Tiling`.
+- The background's three textures are read together at the mesh's first coordinates
+  (`TEXCOORD0`) times `Tiling`, the foreground at its second (`TEXCOORD1`); see the
+  last item.
 - Colour: the background's colour times `backgroundTintColor02` where its alpha is 0
   and `backgroundTintColor01` where it is 1 (mixed by it); the foreground's times
   `foregroundTintColor` over that, by the foreground's alpha times
@@ -1712,15 +1713,29 @@ constants, all left at their defaults by that material: `backgroundTintColor01`,
   steeper copy (0 by default: none).
 - `backgroundSMD`: its red the smoothness (× `Smoothness`, × `SmoothnessAll`), its
   alpha the metal mask (× `MetalMask_Intensity`, where `MetalMask_OnOff`); not drawn.
-- Which mesh set the other coordinates are is not settled: the jump's meshes have a
-  second and a third set, one spread over the strip atlas (−1.7 to 4 by −0.4 to 1.7)
-  and one a layout inside the unit square with long runs of (0, 1), the second at LOD
-  0 and the third at LODs 1 and 2. The vertex program, which says, is not read.
+- **Which coordinates** (read 2026-12-20 from the permutations' vertex programs,
+  "The shader database" above, 111 pairs with the G-buffer programs, a store test in
+  `frostbite::shaderdb` checking them): each pixel program's read is traced back
+  through its input signature (`ISGN`) to the vertex program's output of the same
+  semantic (`OSGN`) and on to its input. The background's coordinates (the pixel
+  program's `v4.zw` in 1811, `v5.zw` in the others) are the vertex's first
+  two-component input copied as it is, the foreground's (`v4.xy`, `v5.xy`) its
+  second; 22 pairs, for composite meshes, end in an `if` whose last arm writes zeros.
+  A vertex program's inputs are all `TEXCOORD`n, one per mesh element in the mesh's
+  order (their component masks match the elements' formats: the position's 4, each
+  coordinate set's 2, `0x2A`'s float3 3, the frame's 4), so the first two-component
+  input is the mesh's `TEXCOORD0` and the second its `TEXCOORD1`. A third set
+  (`TEXCOORD2`) is not read. On the jump the first is the background metal's tiling
+  (−24 to 7.4 by −5 to 2.1) and the second the decal sheet's strip (−1.7 to 4 by
+  −0.4 to 1.7), except on `prop_drv_speedwayjump_medium_01`'s LOD 0, whose second set
+  is (0, 1) at every vertex (the strip is in its third): the decal sheet is read at
+  one corner there, as the program reads it.
 
 nfsh draws them so ([`Shading::TwoLayer`](../crates/render/src/scene.rs)), the
-background at whichever of the second and third sets is spread wider
-(`background_uvs`), and without those coordinates the foreground alone; before, it
-drew the foreground alone everywhere.
+mesh's first coordinates the background's and its second the foreground's
+(`two_layer_uvs`), and without a second set the foreground alone at the first;
+before 0.216.0 it drew the foreground at the first and the background at whichever
+of the second and third was spread wider.
 
 **Parallax** (`shaders/world/roads/rd_dcl_base_parallax` and `…_noopacity`; worked out
 on 2026-11-20 from programs 1204 and 2969, a store test in `frostbite::shaderdb`

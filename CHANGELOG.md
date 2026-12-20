@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.216.0] - 2026-12-20
+
+### Fixed
+
+- Two-layer surfaces (the speedway jump's metal frame) take their coordinates as
+  their vertex programs hand them on: the background (the painted metal and its
+  normal map) at the mesh's first coordinates and the foreground (the decal sheet's
+  rust drips and graffiti) at its second. nfsh had drawn the foreground at the first
+  and the background at the wider of the second and third, which stretched the
+  drips along the frame.
+
+### Added
+
+- Shader programs' input and output signatures, and the inputs a texture read's
+  coordinates come from.
+
 ## [0.215.0] - 2026-12-20
 
 ### Changed

@@ -123,6 +123,18 @@ impl Instruction {
 
 /// Reads a bytecode res's instructions, leaving out the declarations.
 pub fn parse(data: &[u8]) -> Result<Vec<Instruction>> {
+    let code = chunk(data, &[b"SHEX", b"SHDR"])?.ok_or_else(|| Error("no shader code".into()))?;
+    let words = code
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .collect::<Vec<_>>();
+    instructions(&words)
+}
+
+/// The container's first chunk tagged one of `tags`, without its tag and size.
+fn chunk<'a>(data: &'a [u8], tags: &[&[u8; 4]]) -> Result<Option<&'a [u8]>> {
     let container = data
         .get(HEADER..)
         .filter(|c| c.starts_with(MAGIC))
@@ -134,18 +146,58 @@ pub fn parse(data: &[u8]) -> Result<Vec<Instruction>> {
         let mut chunk = Reader::at(container, at)?;
         let tag = chunk.array::<4>()?;
         let size = chunk.u32_le()? as usize;
-        if &tag == b"SHEX" || &tag == b"SHDR" {
-            let words = chunk
-                .bytes(size)?
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|w| u32::from_le_bytes(*w))
-                .collect::<Vec<_>>();
-            return instructions(&words);
+        if tags.contains(&&tag) {
+            return Ok(Some(chunk.bytes(size)?));
         }
     }
-    bail!("no shader code")
+    Ok(None)
+}
+
+/// One element of a program's input or output signature: the semantic its
+/// register carries (`TEXCOORD` 3 ...), and the components it holds (bit 0 x).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Element {
+    pub semantic: String,
+    pub index: u32,
+    pub register: u32,
+    pub mask: u8,
+}
+
+/// A bytecode res's input signature (`output` false) or output signature: `ISGN`
+/// or `OSGN` (24-byte elements), or the `ISG1`/`OSG1` form (32 bytes, a stream
+/// first and a precision last); empty where the container has none.
+pub fn signature(data: &[u8], output: bool) -> Result<Vec<Element>> {
+    let tags: [&[u8; 4]; 2] = if output {
+        [b"OSGN", b"OSG1"]
+    } else {
+        [b"ISGN", b"ISG1"]
+    };
+    let mut elements = Vec::new();
+    for (tag, size, skip) in [(tags[0], 24, 0), (tags[1], 32, 4)] {
+        let Some(body) = chunk(data, &[tag])? else {
+            continue;
+        };
+        let mut r = Reader::new(body);
+        let count = r.u32_le()?;
+        let first = r.u32_le()? as usize;
+        for k in 0..count as usize {
+            let mut e = Reader::at(body, first + k * size + skip)?;
+            let name = e.u32_le()? as usize;
+            let index = e.u32_le()?;
+            let _system_value = e.u32_le()?;
+            let _component_type = e.u32_le()?;
+            let register = e.u32_le()?;
+            let mask = e.u8()?;
+            elements.push(Element {
+                semantic: crate::reader::cstr_at(body, name)?.to_owned(),
+                index,
+                register,
+                mask,
+            });
+        }
+        break;
+    }
+    Ok(elements)
 }
 
 /// Decodes the instructions after the version and length words.
@@ -646,7 +698,28 @@ pub fn read_slots(code: &[Instruction]) -> BTreeSet<u32> {
 /// The constants (`(buffer, register)`) the coordinates of every read of texture
 /// `slot` are computed from, through the temporaries (not through other reads).
 pub fn read_constants(code: &[Instruction], slot: u32) -> BTreeSet<(u32, u32)> {
-    let mut out = BTreeSet::new();
+    read_leaves(code, slot)
+        .into_iter()
+        .filter_map(|(kind, register, _)| match kind {
+            Kind::Constant { buffer } => Some((buffer, register)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The inputs (`(register, component)`) the coordinates of every read of texture
+/// `slot` are computed from, through the temporaries (not through other reads).
+pub fn read_inputs(code: &[Instruction], slot: u32) -> BTreeSet<(u32, u8)> {
+    read_leaves(code, slot)
+        .into_iter()
+        .filter_map(|(kind, register, c)| (kind == Kind::Input).then_some((register, c)))
+        .collect()
+}
+
+/// The constants and inputs (kind, register, component) the coordinates of every
+/// read of texture `slot` are computed from.
+fn read_leaves(code: &[Instruction], slot: u32) -> Vec<(Kind, u32, u8)> {
+    let mut out = Vec::new();
     let mut todo = Vec::new();
     for (at, i) in code.iter().enumerate() {
         if read_slot(i) != Some(slot) {
@@ -658,14 +731,14 @@ pub fn read_constants(code: &[Instruction], slot: u32) -> BTreeSet<(u32, u32)> {
         for &k in &coords.components[..2] {
             match coords.kind {
                 Kind::Temp => todo.extend(definition(code, at, coords.register, k).map(|d| (d, k))),
-                Kind::Constant { buffer } => {
-                    out.insert((buffer, coords.register));
+                kind @ (Kind::Constant { .. } | Kind::Input) => {
+                    out.push((kind, coords.register, k));
                 }
                 _ => {}
             }
         }
     }
-    out.extend(constants(code, todo));
+    out.extend(leaves(code, todo));
     out
 }
 
@@ -682,8 +755,21 @@ pub fn output_constants(code: &[Instruction], register: u32, c: u8) -> BTreeSet<
 /// The constants the values the instructions in `todo` write (each an instruction
 /// and a component) are computed from, through the temporaries; a texture read ends
 /// the walk.
-fn constants(code: &[Instruction], mut todo: Vec<(usize, u8)>) -> BTreeSet<(u32, u32)> {
-    let mut out = BTreeSet::new();
+fn constants(code: &[Instruction], todo: Vec<(usize, u8)>) -> BTreeSet<(u32, u32)> {
+    leaves(code, todo)
+        .into_iter()
+        .filter_map(|(kind, register, _)| match kind {
+            Kind::Constant { buffer } => Some((buffer, register)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The constants and inputs (kind, register, component) the values the
+/// instructions in `todo` write are computed from, through the temporaries; a
+/// texture read ends the walk.
+fn leaves(code: &[Instruction], mut todo: Vec<(usize, u8)>) -> Vec<(Kind, u32, u8)> {
+    let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     while let Some((d, c)) = todo.pop() {
         if !seen.insert((d, c)) {
@@ -698,9 +784,7 @@ fn constants(code: &[Instruction], mut todo: Vec<(usize, u8)>) -> BTreeSet<(u32,
                 let k = o.components[k as usize];
                 match o.kind {
                     Kind::Temp => todo.extend(definition(code, d, o.register, k).map(|e| (e, k))),
-                    Kind::Constant { buffer } => {
-                        out.insert((buffer, o.register));
-                    }
+                    kind @ (Kind::Constant { .. } | Kind::Input) => out.push((kind, o.register, k)),
                     _ => {}
                 }
             }

@@ -7141,3 +7141,35 @@ because the vertex program wasn't read; Heat isn't run (CLAUDE.md "Autopilot").
   weights in one of the ways read; the beach palm's bits all-or-nothing, its wind
   found, a stump's not), and a lavapipe test (packed blend, break surface by ⌊u⌋ and
   bits).
+
+## 2026-12-20: The two-layer surfaces' coordinates (decided by Claude, pending review)
+
+The later file's task left by the 2026-12-19 "Two-layer surfaces" entry, which took
+the background's coordinates as the wider of the mesh's second and third sets
+because the vertex program was not read; Heat isn't run (CLAUDE.md "Autopilot").
+
+- **Read from the vertex programs**, found through the permutations as the trunks'
+  were: each pixel program's texture reads traced to the pixel inputs they use, those
+  matched by semantic to the vertex program's outputs (the containers' `ISGN` and
+  `OSGN`, now read by `dxbc::signature`), and those to the vertex inputs they copy
+  (FORMATS "Two-layer surfaces"). In all 89 pairs that trace (22 more end in a
+  composite mesh's hiding arm) the background's three textures take the vertex's
+  first two-component input and the foreground its second, copied as they are.
+- **The vertex inputs are the mesh's elements in order.** Why: the inputs are named
+  only `TEXCOORD`n, but there is one per element and their component masks match the
+  elements' formats in the mesh's order on the jump's meshes (and on the trunks', the
+  2026-12-20 entry). So the background is at `TEXCOORD0` and the foreground at
+  `TEXCOORD1`, the reverse of what nfsh drew; the third set is not read. The wider-set
+  rule is gone (`two_layer_uvs` replaces `background_uvs`).
+- **The medium jump's LOD 0 is drawn as the program reads it**, its decal sheet at
+  the one point (0, 1) its second set holds, though its third set holds the strip:
+  the program never reads the third.
+- **Measured** headless on the devbox, 0.215.0's build against this one, rings 1 (a
+  pixel changed when a channel moves more than 8): the jump at 10 m
+  (4034,87.5,3131.8,-36,-10) 45,834 pixels (4.97%) by 49 levels on average, the frame
+  now its painted metal with faint grime where the drips and graffiti had been
+  stretched along the bars; at 45 m (4058,92,3098,-36,-6) 2,439 pixels (0.26%) by
+  44, darker on average ((121,111,101) to (110,98,84)).
+- **Checked** by a unit test (`two_layer_uvs`) and a store test (every two-layer
+  pair's coordinates traced through the signatures to the first and second
+  two-component inputs, or hidden).

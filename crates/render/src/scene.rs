@@ -15,6 +15,9 @@ use frostbite::texture::Material;
 /// each followed by one coordinate of the translation.
 pub type Instance = [f32; 12];
 
+/// One texture coordinate per vertex.
+pub type Uvs = Vec<[f32; 2]>;
+
 /// One instanced indexed draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Draw {
@@ -680,30 +683,15 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     })
 }
 
-/// The coordinates a [`Shading::TwoLayer`] section's background is read at, of its
-/// second (`TEXCOORD1`) and third (`TEXCOORD2`): the one spread wider. The jump's
-/// meshes hold the background's in one and a layout inside the unit square in the
-/// other, which one changing from LOD to LOD (decided by Claude, pending review: the
-/// vertex program, which would say, is not read; see `docs/FORMATS.md`, "Two-layer
-/// surfaces").
-pub fn background_uvs(
-    second: Option<Vec<[f32; 2]>>,
-    third: Option<Vec<[f32; 2]>>,
-) -> Option<Vec<[f32; 2]>> {
-    let spread = |uvs: &Option<Vec<[f32; 2]>>| {
-        let Some(uvs) = uvs else { return -1.0 };
-        let span = |k: usize| {
-            let (lo, hi) = uvs.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
-                (lo.min(v[k]), hi.max(v[k]))
-            });
-            (hi - lo).max(0.0)
-        };
-        span(0) * span(1)
-    };
-    if spread(&third) > spread(&second) {
-        third
-    } else {
-        second
+/// A [`Shading::TwoLayer`] section's coordinates, (foreground's, background's), of
+/// its first (`TEXCOORD0`) and second (`TEXCOORD1`): as the shader's vertex programs
+/// hand them on, the background at the first and the foreground at the second (see
+/// `docs/FORMATS.md`, "Two-layer surfaces"). Without the second, the first stays the
+/// foreground's and there is no background.
+pub fn two_layer_uvs(first: Option<Uvs>, second: Option<Uvs>) -> (Option<Uvs>, Option<Uvs>) {
+    match second {
+        Some(second) => (Some(second), first),
+        None => (first, None),
     }
 }
 
@@ -1481,8 +1469,8 @@ fn add_model(
                 }
                 Shading::Trunk(t)
             }
-            // The background needs its texture and its coordinates, the second; without
-            // them, the foreground alone.
+            // The background needs its texture and its coordinates (the mesh's first,
+            // `two_layer_uvs`); without them, the foreground alone.
             Shading::TwoLayer(t) => {
                 if g.uvs2.is_some() && s.layers[0].is_some() {
                     layers[0] = s.layers[0].map(&mut index);
@@ -2144,7 +2132,9 @@ fn lod_sections(
                     geometry.uvs3 = geometry.uvs2.clone();
                 }
                 if matches!(look, Some((_, Shading::TwoLayer(_)))) {
-                    geometry.uvs2 = background_uvs(geometry.uvs2.take(), geometry.uvs3.take());
+                    (geometry.uvs, geometry.uvs2) =
+                        two_layer_uvs(geometry.uvs.take(), geometry.uvs2.take());
+                    geometry.uvs3 = None;
                 }
                 Section {
                     lod: k,
@@ -3456,16 +3446,19 @@ mod tests {
         );
     }
 
-    /// The background takes the wider spread of the second and third coordinates.
+    /// The background takes the first coordinates and the foreground the second;
+    /// without the second, the foreground keeps the first and there is no background.
     #[test]
-    fn a_two_layer_background_takes_the_wider_coordinates() {
-        let layout = Some(vec![[0.0, 1.0], [0.0, 1.0], [0.9, 0.2]]);
-        let strip = Some(vec![[-1.6, 0.8], [3.9, 0.9], [2.0, 1.6]]);
-        assert_eq!(background_uvs(layout.clone(), strip.clone()), strip);
-        assert_eq!(background_uvs(strip.clone(), layout.clone()), strip);
-        assert_eq!(background_uvs(layout.clone(), None), layout);
-        assert_eq!(background_uvs(None, strip.clone()), strip);
-        assert_eq!(background_uvs(None, None), None);
+    fn a_two_layer_background_takes_the_first_coordinates() {
+        let first = Some(vec![[-24.0, 0.1], [7.4, 2.0]]);
+        let second = Some(vec![[-1.6, 0.8], [3.9, 0.9]]);
+        assert_eq!(
+            two_layer_uvs(first.clone(), second.clone()),
+            (second.clone(), first.clone())
+        );
+        assert_eq!(two_layer_uvs(first.clone(), None), (first, None));
+        assert_eq!(two_layer_uvs(None, second.clone()), (second, None));
+        assert_eq!(two_layer_uvs(None, None), (None, None));
     }
 
     /// A tint-only surface is its material's `BaseColor`, else the shader's half
