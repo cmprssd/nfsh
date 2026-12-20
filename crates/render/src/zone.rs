@@ -132,7 +132,10 @@ impl Pass {
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
             Shading::Cutout | Shading::Vista | Shading::Structure => Self::Cutout,
-            Shading::Decal { .. } | Shading::Blend | Shading::Parallax(_) => Self::Decal,
+            Shading::Decal { .. }
+            | Shading::Blend
+            | Shading::Parallax(_)
+            | Shading::CatEye { .. } => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
             Shading::Shore => Self::Shore,
         }
@@ -151,7 +154,8 @@ struct Look {
     /// foreground tint ([`Shading::TwoLayer`]).
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`
-    /// (a [`Shading::Parallax`] blended, 1 in `z`: its alpha and its SMD's blue)…
+    /// (a [`Shading::Parallax`] blended, 1 in `z`: its alpha and its SMD's blue; 2 in
+    /// `z` for [`Shading::CatEye`], whose `switch` is `opacity[0]`)…
     select: [f32; 4],
     /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`.
     opacity: [f32; 4],
@@ -284,6 +288,10 @@ impl Look {
                 }
             }
             Shading::CopLight(c) => look.glow = c.glow(),
+            Shading::CatEye { switch } => {
+                look.select[2] = 2.0;
+                look.opacity[0] = switch;
+            }
             Shading::Asphalt(a) => {
                 look.tint = rgb(a.tint[0], 1.0);
                 look.tint_bg = rgb(a.tint[1], 0.0);
@@ -3461,6 +3469,7 @@ mod tests {
             ground_colour: [0.1, 0.2, 0.3],
             ev: [10.0, 10.0],
             exposure_compensation: 0.0,
+            retro_reflect: 0.0,
         };
         let light = Light::new(&l);
         // 1000 cd/m² for white, at 1 / (1.2 × 1024).

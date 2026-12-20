@@ -160,6 +160,16 @@ pub enum Shading {
     /// share of its colour in [`CopLight::colours`] at `strength` (cd/m²) times its
     /// level in `lights` (the game's `EXT_CopLights`; all 0, dark).
     CopLight(CopLight),
+    /// A road's cat's eyes (`wstroads/cateyes_retroreflective_tintd_opacity`: two
+    /// crossed cards over each stud), blended over the road after everything opaque as
+    /// their programs draw them (see `docs/FORMATS.md`, "Cat's eyes"): the texture is
+    /// their `SMD`, whose blue times the vertex colour is their colour, and the first
+    /// of [`Draw::layers`] their `Normal`, whose alpha covers. They show past a
+    /// distance the vertex alpha sets (80 m at 0, 50 at 1) and fade in from the eye,
+    /// unless that alpha is 1; and glint, added to their light, out to 150 m, at
+    /// `switch` (cd/m², `retroReflectiveSwitch`) times the time's
+    /// [`frostbite::lighting::Lighting::retro_reflect`] (0 by day). Never solid.
+    CatEye { switch: f32 },
 }
 
 /// [`Shading::CopLight`]'s colours and levels.
@@ -533,6 +543,10 @@ pub fn tangent(f: &frostbite::mesh::Frame) -> [i8; 4] {
 /// `Normal`.
 pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     let rgb = |v: [f32; 4]| [v[0], v[1], v[2]];
+    if frostbite::texture::cat_eyes(shader) {
+        let switch = m.vector("retroReflectiveSwitch").map_or(15_000.0, |v| v[0]);
+        return Some((m.texture("SMD")?, Shading::CatEye { switch }));
+    }
     if shader.contains("transparentdcl") {
         // Weighed by the selector only when the material turns that on, else the
         // alpha, whole (FORMATS, "A decal's programs").
@@ -1255,7 +1269,7 @@ pub fn build(zone: &Zone, mut load: impl FnMut(&Mesh) -> frostbite::Result<Model
 /// Adds `model` placed at each of `transforms`, its textures indexed in
 /// `texture_index` (each partition's index in [`Scene::textures`]). A model with no
 /// triangles is left out and listed: false. One with no sections at all (all of them
-/// never seen, as shadow casters and cat's eyes are) is left out unlisted: false.
+/// never seen, as shadow casters are) is left out unlisted: false.
 fn add_model(
     scene: &mut Scene,
     texture_index: &mut HashMap<[u8; 16], u32>,
@@ -1271,6 +1285,13 @@ fn add_model(
     }
     for s in &sections {
         let g = &s.geometry;
+        // Cat's eyes without their textures or coordinates aren't drawn: as grey
+        // crosses they were solid walls (2026-12-05).
+        if matches!(s.shading, Shading::CatEye { .. })
+            && (s.texture.is_none() || s.layers[0].is_none() || g.uvs.is_none())
+        {
+            continue;
+        }
         let vertex_offset = scene.positions.len() as i32;
         let index_start = scene.indices.len() as u32;
         scene.positions.extend_from_slice(&g.positions);
@@ -1392,6 +1413,11 @@ fn add_model(
                     normal_map = None;
                     Shading::Colour
                 }
+            }
+            // The Normal's alpha covers.
+            Shading::CatEye { .. } => {
+                layers[0] = s.layers[0].map(&mut index);
+                s.shading
             }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
@@ -1973,8 +1999,8 @@ pub fn rotor_slow_motion_blur(section: &str) -> bool {
 }
 
 /// The sections of `lod`, the `k`th LOD of a mesh with `materials`, from its chunk
-/// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`])
-/// and cat's eyes ([`frostbite::texture::cat_eyes`]), and its depth-only copy
+/// `data`, less those that only cast a shadow ([`frostbite::texture::shadow_only`]),
+/// and its depth-only copy
 /// ([`frostbite::mesh::Section::depth_only`]) where it has sections to draw besides.
 fn lod_sections(
     store: &Store,
@@ -1997,10 +2023,14 @@ fn lod_sections(
                 .and_then(|m| m.shader)
                 .and_then(|g| store.partition_name(&g))
                 .unwrap_or_default();
-            // Shadow casters are never seen, and cat's eyes only as a glint: not
-            // decoded, not drawn, not solid.
+            // Shadow casters are never seen: not decoded, not drawn, not solid. Nor
+            // are cat's eyes without both their textures: as grey crosses they were
+            // solid walls (2026-12-05).
+            let bare_cat_eyes = frostbite::texture::cat_eyes(shader)
+                && !material
+                    .is_some_and(|m| m.texture("SMD").is_some() && m.texture("Normal").is_some());
             if frostbite::texture::shadow_only(shader)
-                || frostbite::texture::cat_eyes(shader)
+                || bare_cat_eyes
                 || material.is_some_and(|m| car_light_bar_glass(shader, m))
                 || rotor_slow_motion_blur(&s.name)
             {
@@ -2108,6 +2138,12 @@ fn section_maps(
             let mut layers = [None; 6];
             layers[0] = m.texture("Diffuse_Tiling");
             layers[1] = m.texture("Normal_Tiling");
+            (layers, m.texture("Normal"))
+        }
+        // The Normal, whose alpha covers, beside the SMD.
+        (Some(Shading::CatEye { .. }), Some(m)) => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture("Normal");
             (layers, m.texture("Normal"))
         }
         // The SMD, whose blue its coverage reads.
@@ -2250,6 +2286,42 @@ mod tests {
     /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
     /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
     /// out, other light glass not.
+    /// Cat's eyes are their SMD as the colour, their Normal beside it (its alpha
+    /// covers) and as the normal map, at the shader's `retroReflectiveSwitch` unless
+    /// the material sets one; without their SMD they have no look.
+    #[test]
+    fn cat_eyes_glint_from_their_smd_and_cover_by_their_normals_alpha() {
+        let shader = "wstroads/cateyes_retroreflective_tintd_opacity";
+        let texture = |name: &str, k: u8| TextureParameter {
+            name: name.into(),
+            texture: Some([k; 16]),
+        };
+        let eyes = Material {
+            textures: vec![texture("SMD", 1), texture("Normal", 2)],
+            ..Material::default()
+        };
+        let look = look(shader, &eyes).unwrap();
+        assert_eq!(look, ([1; 16], Shading::CatEye { switch: 15_000.0 }));
+        let (layers, normal) = section_maps(Some(look.1), Some(&eyes), None);
+        assert_eq!(
+            (layers[0], layers[1], normal),
+            (Some([2; 16]), None, Some([2; 16]))
+        );
+        let brighter = Material {
+            vectors: vec![("retroReflectiveSwitch".into(), [30_000.0, 0.0, 0.0, 0.0])],
+            ..eyes.clone()
+        };
+        assert_eq!(
+            super::look(shader, &brighter).unwrap().1,
+            Shading::CatEye { switch: 30_000.0 }
+        );
+        let bare = Material {
+            textures: vec![texture("Normal", 2)],
+            ..Material::default()
+        };
+        assert_eq!(super::look(shader, &bare), None);
+    }
+
     #[test]
     fn a_cops_bulbs_glow_by_channel_and_its_bar_glass_is_left_out() {
         let red = [0.79, 0.014, 0.013, 0.0];
@@ -3797,9 +3869,11 @@ mod tests {
                 | Shading::Tint { .. }
                 | Shading::Livery { .. } => 2,
                 Shading::Asphalt(_) => 3,
-                Shading::Decal { .. } | Shading::Glass { .. } | Shading::Blend | Shading::Shore => {
-                    4
-                }
+                Shading::Decal { .. }
+                | Shading::Glass { .. }
+                | Shading::Blend
+                | Shading::Shore
+                | Shading::CatEye { .. } => 4,
             }] += 1;
         }
         let painted = scene
@@ -3837,12 +3911,17 @@ mod tests {
         // layers add 22 textures, and the normal maps 132. The far roads' baked
         // colours (2026-11-03) add 67.
         // The 20 cutouts were the trees' shadow casters, left out since 2026-11-16,
-        // and 23 meshes of cat's eyes alone are left out since 2026-12-05. What only
+        // and 23 meshes of cat's eyes alone were left out from 2026-12-05 until they
+        // were drawn as their programs draw them (2026-12-20), blended. What only
         // the zone's connections name (its lamps and more, 2026-12-05) adds 40 opaque.
         // The pieces of what breaks (2026-12-13) add 534 opaque. The meshes'
         // depth-only copies, left out since 2026-12-15, were 544 of the opaque.
         // Six of those are tint-only, one colour each (2026-12-19).
-        assert_eq!(count, [1048, 0, 6, 88, 130]);
+        assert_eq!(count, [1048, 0, 6, 88, 153]);
+        let cat_eyes = (scene.draws.iter())
+            .filter(|d| d.lod == 0 && matches!(d.shading, Shading::CatEye { .. }))
+            .count();
+        assert_eq!(cat_eyes, 23);
         assert_eq!(edged, 58);
         // The 30 sections of the wet road's shader lay its dirt (2026-12-19).
         assert_eq!(dirty, 30);
@@ -3856,8 +3935,9 @@ mod tests {
         // the trunks' tiling bark 2 (2026-12-19); the vista structures' far LODs 4
         // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19); the wet
         // road's dirt colour and normal map 2 (2026-12-19); the SMDs whose blue the
-        // manholes cover by 2 (2026-12-20).
-        assert_eq!(scene.textures.len(), 453);
+        // manholes cover by 2 (2026-12-20); the cat's eyes' SMD and Normal, back, 2
+        // (2026-12-20).
+        assert_eq!(scene.textures.len(), 455);
         // Counted 2026-12-20: the manholes and planters' grass at their first LOD,
         // blended (of those, covering by their SMD's blue) and opaque (`…_noopacity`).
         let parallax = |f: fn(&Parallax) -> bool| {

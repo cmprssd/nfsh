@@ -137,6 +137,8 @@ struct Fog {
     probe: array<vec4<f32>, 4>,
     grid: vec4<f32>,
     grid_size: vec4<f32>,
+    // The time's cat's eyes' glint in x (fog.rs, Fog::with_retro_reflect).
+    retro: vec4<f32>,
 }
 @group(2) @binding(3) var<storage, read> fogs: array<Fog>;
 // The times' local light grids (Heat's GI grid cells' probes over the default one):
@@ -961,6 +963,17 @@ fn exposure() -> f32 {
     return e;
 }
 
+// The cat's eyes' glint, a share of their retroReflectiveSwitch, as the clock's two
+// times set it (RetroRefIntensity_VE's w: 0 by day), blended between them.
+fn retro_reflect() -> f32 {
+    let last = arrayLength(&fogs) - 1u;
+    var r = fogs[min(u32(times() % 4.0), last)].retro.x;
+    if push.sun.w > 0.0 {
+        r = mix(r, fogs[min(u32(floor(times() / 4.0)), last)].retro.x, push.sun.w);
+    }
+    return r;
+}
+
 // The most a glow's colour is multiplied by once exposed: a bulb at night is
 // thousands of times white, which the tonemap, channel by channel, would turn white;
 // at four times its colour a red stays red (decided by Claude, pending review: how
@@ -1288,6 +1301,9 @@ fn vista(in: Out, albedo: vec3<f32>) -> vec4<f32> {
 // by its alpha, the vertex colour unread.
 @fragment
 fn fs_decal(in: Out) -> @location(0) vec4<f32> {
+    if look.select.z > 1.5 {
+        return cat_eye(in);
+    }
     if look.select.z > 0.5 {
         return parallax_decal(in);
     }
@@ -1313,6 +1329,29 @@ fn parallax_decal(in: Out) -> vec4<f32> {
     let alpha = saturate(dot(vec2(c.a, smd.b), look.select.xy)) * look.opacity.x;
     let shaded = wet_shade(in.world, n, c.rgb * look.tint.rgb);
     return vec4(shaded.rgb, alpha);
+}
+
+// A road's cat's eyes (scene.rs, Shading::CatEye), as their programs draw them
+// (FORMATS "Cat's eyes"): d the eye's distance, a the vertex alpha, k = 80 - 30a,
+// s = smoothstep(0, k, d); covering by saturate(saturate(1.25s - 0.25) + a) times
+// the Normal's alpha (the first layer, damaged_diffuse), the SMD's blue times the
+// vertex colour lit; and glinting, added to that, at the Normal's alpha times s,
+// fading out from k to 150 m, times the SMD's blue and the vertex colour, at
+// look.opacity.x (retroReflectiveSwitch, cd/m²) times the time's share, exposed and
+// held to GLOW_MAX times the vertex colour as a bulb's glow is.
+fn cat_eye(in: Out) -> vec4<f32> {
+    let smd = textureSample(colour, filtered, in.uv);
+    let opacity = textureSample(damaged_diffuse, filtered, in.uv).a;
+    let d = distance(in.world, push.eye.xyz);
+    let a = saturate(in.vertex_colour.a);
+    let k = 80.0 - 30.0 * a;
+    let s = smoothstep(0.0, k, d);
+    let far = 1.0 - smoothstep(k, 150.0, d);
+    let cover = saturate(saturate(1.25 * s - 0.25) + a) * opacity;
+    let albedo = smd.b * in.vertex_colour.rgb;
+    let glint = opacity * s * far * look.opacity.x * retro_reflect() * exposure();
+    emission = in.vertex_colour.rgb * min(smd.b * glint, GLOW_MAX);
+    return shade(in.world, mapped(in), albedo, cover);
 }
 
 // A car's window (scene.rs, Shading::Glass), as cs_pbr_glass_max's program draws

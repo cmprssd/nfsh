@@ -1217,4 +1217,102 @@ pub(crate) mod tests {
         // Counted 2026-12-19.
         assert_eq!(drawing, 15);
     }
+
+    /// The cat's eyes' glint program (the only one of the shader writing o0 alone,
+    /// its alpha 0: added over the lit scene): its colour from the eye's distance
+    /// (cb2[37], the eye), the time's `RetroRefIntensity_VE` (its `w`),
+    /// `retroReflectiveSwitch` and the exposure (cb2[40]), the `Normal`'s alpha and
+    /// the `SMD`'s blue and the vertex colour (render's `Shading::CatEye`;
+    /// `docs/FORMATS.md`, "Cat's eyes").
+    #[test]
+    fn the_cat_eyes_glint_program_reads_what_nfsh_draws_it_from() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "wstroads/cateyes_retroreflective_tintd_opacity";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        // Counted 2026-12-20: two lit ones (forward), the G-buffer one, the glint.
+        assert_eq!(programs.len(), 5);
+        let mut glints = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if dxbc::outputs(&code) != BTreeSet::from([0])
+                || !dxbc::output_sources(&code, 0, 3).is_empty()
+            {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let register = |name: &str| {
+                let c = constants.iter().find(|c| c.name == name).unwrap();
+                (1, c.register)
+            };
+            let default = |name: &str| constants.iter().find(|c| c.name == name).unwrap().default;
+            assert_eq!(default("retroReflectiveSwitch")[0], 15000.0);
+            assert_eq!(default("RetroRefIntensity_VE"), [1.0, 1.0, 0.0, 0.0]);
+            for c in 0..3 {
+                assert_eq!(
+                    dxbc::output_constants(&code, 0, c),
+                    BTreeSet::from([
+                        register("retroReflectiveSwitch"),
+                        register("RetroRefIntensity_VE"),
+                        (2, 37),
+                        (2, 40),
+                    ]),
+                    "{program}: o0.{c}"
+                );
+                // Two textures' channels (the Normal's alpha, the SMD's blue) and the
+                // vertex colour, its alpha, the place and the coordinates.
+                let sources = dxbc::output_sources(&code, 0, c);
+                use dxbc::Source::{Input, Texture};
+                let textures: BTreeSet<_> = sources
+                    .iter()
+                    .filter(|s| matches!(s, Texture { .. }))
+                    .copied()
+                    .collect();
+                let (normal, smd) = (1, 2);
+                assert_eq!(
+                    textures,
+                    BTreeSet::from([
+                        Texture {
+                            slot: normal,
+                            channel: 3
+                        },
+                        Texture {
+                            slot: smd,
+                            channel: 2
+                        },
+                    ]),
+                    "{program}: o0.{c}"
+                );
+                assert_eq!(
+                    db.blocks[block as usize]
+                        .iter()
+                        .map(|b| b.slot)
+                        .collect::<Vec<_>>(),
+                    [normal]
+                );
+                for component in [c, 3] {
+                    assert!(
+                        sources.contains(&Input {
+                            register: 1,
+                            component
+                        }),
+                        "{program}: o0.{c}"
+                    );
+                }
+            }
+            glints += 1;
+        }
+        assert_eq!(glints, 1);
+    }
 }

@@ -3820,7 +3820,8 @@ pub(crate) const SOLID_LOD: u8 = 2;
 const HEADROOM: f32 = 2.0;
 
 /// Whether what is drawn so is solid, to drive on or hit: not leaves, far trees,
-/// decals or the car's own paint and glass.
+/// decals, cat's eyes (cards standing over the road's studs, which rivals stalled on
+/// as walls before 2026-12-05) or the car's own paint and glass.
 pub(crate) fn solid(shading: &Shading) -> bool {
     matches!(
         shading,
@@ -4690,6 +4691,12 @@ pub(crate) mod tests {
         assert!(!nfsh_render::scene::driven(
             "worldassets_roboto/palmerabeach/infrastructure/plot_drv_pbh_infra_drawbridge/brdg_pbh_infra_drawbridge_02_mesh"
         ));
+    }
+
+    #[test]
+    fn cat_eyes_are_not_solid() {
+        assert!(!solid(&Shading::CatEye { switch: 15_000.0 }));
+        assert!(solid(&Shading::Colour));
     }
 
     #[test]

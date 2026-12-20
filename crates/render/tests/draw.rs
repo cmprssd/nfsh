@@ -2687,3 +2687,111 @@ fn a_tint_only_surface_is_drawn_in_its_base_colour() {
         "half {half:?}, plain {plain:?}"
     );
 }
+
+/// A dim night's light: the moon behind the camera, a faint sky.
+const NIGHT: Light = Light {
+    sun_light: [0.05; 3],
+    sky: [0.02; 3],
+    ground: 0.0,
+    ..LIGHT
+};
+
+/// The middle pixel of a cat's eye card ([`Shading::CatEye`]) `z` metres ahead, as
+/// large on screen as a 2 m square at 5 m, over a grey one a fifth further, its SMD white (texture 1) and its Normal
+/// opaque (texture 2), yellow with vertex alpha `a`, under a time whose glint is
+/// `retro` at an exposure of 1 / 150 (the default `switch`, 15,000 cd/m² times
+/// 0.01, is then 1 exposed).
+fn cat_eye_at(z: f32, a: u8, retro: f32) -> [u8; 4] {
+    use nfsh_render::fog::Fog;
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[z]);
+    let k = z / 5.0;
+    let n = square.positions.len();
+    let card = Geometry {
+        positions: square.positions.iter().map(|p| p.map(|v| v * k)).collect(),
+        colours: Some(vec![[255, 255, 0, a]; n]),
+        frames: Some(vec![
+            Frame {
+                normal: [0.0, 0.0, -1.0],
+                tangent: [1.0, 0.0, 0.0],
+                sign: -1.0,
+            };
+            n
+        ]),
+        ..square
+    };
+    let mut layers = [None; 6];
+    layers[0] = Some([2; 16]);
+    let section = Section {
+        layers,
+        ..textured(1, Shading::CatEye { switch: 15_000.0 })(&card)
+    };
+    let behind = Geometry {
+        positions: (card.positions.iter())
+            .map(|&[x, y, _]| [x * 1.2, y * 1.2, z * 0.2])
+            .collect(),
+        colours: None,
+        ..card.clone()
+    };
+    let sections = vec![section, grey(&behind)];
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(sections.clone())));
+    scene.fogs = vec![
+        Fog {
+            sky: [0.0, 0.0, 0.0, 1.0 / 150.0],
+            ..Fog::NONE
+        }
+        .with_retro_reflect(retro),
+    ];
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |id| {
+            Ok(match id[0] {
+                1 => bc1(0x36, solid(31, 63, 31)),
+                _ => bc1(0x37, solid(31, 63, 31)),
+            })
+        },
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(renderer.missing, []);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &NIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &NIGHT, inputs),
+        )
+        .unwrap();
+    pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn cat_eyes_show_past_their_distance_and_glint_at_night() {
+    let nothing = cat_eye_at(5.0, 0, 0.0);
+    // Near the eye they don't show, unless their vertex alpha is 1.
+    let near = cat_eye_at(5.0, 255, 0.0);
+    assert!(
+        near[0] > nothing[0] + 5 && near[2] <= nothing[2] + 2,
+        "{near:?} {nothing:?}"
+    );
+    // Past 80 m they show at alpha 0, yellow and lit; by day they don't glint.
+    let day = cat_eye_at(100.0, 0, 0.0);
+    assert!(
+        day[0] > nothing[0] + 5 && day[0] > day[2] + 5,
+        "{day:?} {nothing:?}"
+    );
+    // At night they glint, brighter, still yellow…
+    let night = cat_eye_at(100.0, 0, 0.01);
+    assert!(
+        night[0] > day[0] + 40 && night[0] > night[2] + 40,
+        "{night:?} {day:?}"
+    );
+    // …but not past 150 m.
+    assert_eq!(cat_eye_at(200.0, 0, 0.01), cat_eye_at(200.0, 0, 0.0));
+}
