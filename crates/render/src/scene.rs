@@ -15,6 +15,9 @@ use frostbite::texture::Material;
 /// each followed by one coordinate of the translation.
 pub type Instance = [f32; 12];
 
+/// One texture coordinate per vertex.
+pub type Uvs = Vec<[f32; 2]>;
+
 /// One instanced indexed draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Draw {
@@ -685,10 +688,7 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
 /// hand them on, the background at the first and the foreground at the second (see
 /// `docs/FORMATS.md`, "Two-layer surfaces"). Without the second, the first stays the
 /// foreground's and there is no background.
-pub fn two_layer_uvs(
-    first: Option<Vec<[f32; 2]>>,
-    second: Option<Vec<[f32; 2]>>,
-) -> (Option<Vec<[f32; 2]>>, Option<Vec<[f32; 2]>>) {
+pub fn two_layer_uvs(first: Option<Uvs>, second: Option<Uvs>) -> (Option<Uvs>, Option<Uvs>) {
     match second {
         Some(second) => (Some(second), first),
         None => (first, None),
