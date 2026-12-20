@@ -476,6 +476,8 @@ mod tests {
             radius: 100.0,
             cos_inner: 1.0,
             cos_outer: 20f32.to_radians().cos(),
+            right: [1.0, 0.0, 0.0],
+            profile: None,
         };
         let mut h = Helicopter::bare();
         let mut player = car([0.0, 0.0, 0.0], 0.0);

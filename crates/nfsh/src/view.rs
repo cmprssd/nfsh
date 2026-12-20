@@ -2062,6 +2062,8 @@ fn load(
         let shared = scene::ShaderTextures::of(store);
         let mut scene = build(store, &zone, &mut meshes, shared, decode_workers());
         drop(meshes);
+        // Every profile, not only these lights': the zones streamed in later use them.
+        scene.profiles = frostbite::lights::profiles(store);
         parts.done("meshes built");
         let (detail, ground, times) = joined(ground).unwrap_or_else(|e| {
             (

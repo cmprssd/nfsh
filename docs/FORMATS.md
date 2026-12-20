@@ -2132,9 +2132,29 @@ so the cone's width doesn't change how bright it is. `Dimmer` multiplies it.
 
 Zone 494 places 126 lights (2026-12-05): its eleven 10 m street lamps, 24 tube lights
 at 15,000 lm, floodlights of 8,000 to 66,000 lm reaching 30 to 60 m, wall lights and 8
-spheres of 50 lm. Not read: the IES profiles (each a mask over the cone), shadows,
-volumetrics, the radiosity scale, the lens flares, and the zone's interface values
-routed to the lamps at run time.
+spheres of 50 lm. Not read: shadows, volumetrics, the radiosity scale, the lens flares,
+`IESMultiplier` (1, 4 or 10), and the zone's interface values routed to the lamps at
+run time.
+
+**IES profiles** (read 2026-12-20; `frostbite::lights::Ies`, `profiles`): a light's
+`IESProfile` imports an `IesProfileAsset` (`iesprofile/<height>/ies_<lamp>`, 25 in the
+store), whose `SourceResource` res (type `0deafe10`, 32,804 bytes) is a 32-byte header
+(u32 columns, 128; f32 the source profile's lumens; f32 its peak candela; u32 the
+header's size, 32; zeros), then 128 × 128 half floats row by row, then 4 bytes more.
+Each value is the intensity as a share of the peak (at most 0.96 to 1). Rows run 0 to
+180° from the beam's axis: row 0 holds one value (the beam's own direction), and a
+street lamp's fall to nothing by about 90°. Columns run round the axis, 0 to 360°,
+wrapping. Read as: rows are linear in angle, not in its cosine (the table times its
+peak, integrated over the sphere, gives 5,012 lm for the 70 W profile's stated 4,186
+and 25,760 for the 250 W's 14,584; linear in cosine, 5,968 and 31,828); the columns'
+0° faces away from the light's `right`, 180° along it, as Frostbite's light space
+(atan2 over up and right), which puts a road lamp's dim side behind it (the 15 m
+dual lamp's `right` points back at its pole, where its profile is lowest, 0.07 to 0.15,
+against 0.16 to 0.3 to the front and 0.7 to 0.8 along the road both ways). Every light
+naming a profile has `UseIESProfileAsMask` true; those with it false name none. The
+lamps' Φ/π is close to their profiles' peaks (the 15 m dual lamp's 66,000 lm: 21,008
+cd against `ies_hps_250w_ovf25sxx2d`'s 21,538; the 10 m lamp's 13,000: 4,138 against
+`ies_hps_70w_115_07s_r2_dg`'s 4,994), so the mask scales the spot's Φ/π as its peak.
 
 A vehicle's searchlight (2026-12-08; `frostbite::lights::searchlight`): the police
 helicopter's blueprint (`vehicles/player/ai_helicopter/ai_helicopter`) has a

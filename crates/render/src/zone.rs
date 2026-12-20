@@ -663,6 +663,8 @@ struct Lamps {
     /// The model each of the zones' lights is part of ([`crate::lamps::models`]).
     models: Vec<[f32; 3]>,
     times: Arc<TimesOfDay>,
+    /// The IES profiles the lights may name, the scene's: zones that come later use them.
+    profiles: Arc<crate::lamps::Profiles>,
 }
 
 impl Drop for Lamps {
@@ -738,6 +740,7 @@ pub struct ZoneMaker {
     lights: Vec<(u32, Vec<frostbite::lights::Light>)>,
     moving: Vec<frostbite::lights::Light>,
     times: Arc<TimesOfDay>,
+    profiles: Arc<crate::lamps::Profiles>,
 }
 
 /// What draws one zone of the scene, or what is in none: all that comes and goes with
@@ -1296,6 +1299,7 @@ impl ZoneRenderer {
             &scene.lights,
             &scene.moving_lights,
             Arc::new(times),
+            Arc::new(crate::lamps::Profiles::new(&scene.profiles)),
             |data| Ok(Buffer::upload_all(gpu, data)?.map(Arc::new)),
         )?;
         r.lamps = Some(lamps);
@@ -1337,6 +1341,7 @@ impl ZoneRenderer {
             lights,
             moving: scene.moving_lights.clone(),
             times: lamps.times.clone(),
+            profiles: lamps.profiles.clone(),
         })
     }
 
@@ -1446,10 +1451,11 @@ impl Lamps {
         lit: &[frostbite::lights::Light],
         moving: &[frostbite::lights::Light],
         times: Arc<TimesOfDay>,
+        profiles: Arc<crate::lamps::Profiles>,
         upload: impl FnOnce([(vk::BufferUsageFlags, &[u8]); 2]) -> Result<[Arc<Buffer>; 2]>,
     ) -> Result<Self> {
         let (gpu, d) = (&layouts.gpu, &layouts.gpu.device);
-        let (mut lamps, mut grid) = crate::lamps::grid(lit);
+        let (mut lamps, mut grid) = crate::lamps::grid(lit, &profiles);
         crate::lamps::with_moving(&mut lamps, &mut grid, moving);
         let n = moving.len().min(crate::lamps::MOST_MOVING);
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
@@ -1507,6 +1513,7 @@ impl Lamps {
             moving: (lamps.len() - n, n),
             models: crate::lamps::models(lit),
             times,
+            profiles,
         })
     }
 }
@@ -1577,9 +1584,15 @@ impl ZoneMaker {
         self.lights.push((zone, scene.lights.clone()));
         let all: Vec<_> = (self.lights.iter().flat_map(|(_, l)| l)).copied().collect();
         let times = self.times.clone();
-        let lamps = Lamps::new(&maker.layouts, &all, &self.moving, times, |data| {
-            fill.buffers(data)
-        })?;
+        let profiles = self.profiles.clone();
+        let lamps = Lamps::new(
+            &maker.layouts,
+            &all,
+            &self.moving,
+            times,
+            profiles,
+            |data| fill.buffers(data),
+        )?;
         Ok(Arrival { zone, part, lamps })
     }
 }

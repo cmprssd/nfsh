@@ -45,6 +45,127 @@ pub struct Light {
     /// The origin of the model it is part of, where that is placed: broken, its light
     /// goes out. Its own place for a light of no model.
     pub model: [f32; 3],
+    /// Its transform's `right` (unit length, square to `direction`): where its IES
+    /// profile's horizontal angle 0 is.
+    pub right: [f32; 3],
+    /// The partition of the IES profile that masks it ([`Ies`]), if any.
+    pub profile: Option<[u8; 16]>,
+}
+
+/// An IES profile (`IesProfileAsset`): a light's intensity by direction, as a share of
+/// its brightest, which masks the light (`UseIESProfileAsMask`, true for every profile
+/// a light names). Its resource: a 32-byte header (the table's columns, the source
+/// profile's lumens and peak candela as `f32`, the header's size), then rows of
+/// half floats, `columns` a row: the vertical angle from the beam's axis, 0 to 180°
+/// down the rows; the horizontal angle round it, 0 to 360° along a row (see
+/// `docs/FORMATS.md`, "Lights").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ies {
+    pub columns: usize,
+    pub rows: usize,
+    /// The source profile's lumens and peak candela.
+    pub lumens: f32,
+    pub peak: f32,
+    /// Row by row, each value a share of the peak (0 to about 1).
+    pub values: Vec<f32>,
+}
+
+impl Ies {
+    /// The profile in the resource `data`.
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let word = |at: usize| -> Option<[u8; 4]> { data.get(at..at + 4)?.try_into().ok() };
+        let (Some(c), Some(lm), Some(pk), Some(h)) = (word(0), word(4), word(8), word(12)) else {
+            bail!("an IES profile of {} bytes", data.len());
+        };
+        let columns = u32::from_le_bytes(c) as usize;
+        let header = u32::from_le_bytes(h) as usize;
+        if !(1..=4096).contains(&columns) || !(16..=data.len()).contains(&header) {
+            bail!("an IES profile of {columns} columns after {header} bytes");
+        }
+        let rows = (data.len() - header) / 2 / columns;
+        if rows < 2 {
+            bail!("an IES profile of {columns} columns and {rows} rows");
+        }
+        let values: Vec<f32> = data[header..header + rows * columns * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| half(u16::from_le_bytes(b)))
+            .map(|x| if x.is_finite() { x.max(0.0) } else { 0.0 })
+            .collect();
+        Ok(Self {
+            columns,
+            rows,
+            lumens: f32::from_le_bytes(lm),
+            peak: f32::from_le_bytes(pk),
+            values,
+        })
+    }
+
+    /// The share of the peak at `vertical` radians from the beam's axis and
+    /// `horizontal` round it, bilinear between the table's points (rows from 0 to π,
+    /// both included; columns round the circle, wrapping).
+    pub fn at(&self, vertical: f32, horizontal: f32) -> f32 {
+        use std::f32::consts::{PI, TAU};
+        let v = (vertical / PI).clamp(0.0, 1.0) * (self.rows - 1) as f32;
+        let h = (horizontal / TAU).rem_euclid(1.0) * self.columns as f32;
+        let (r, c) = (v.floor() as usize, h.floor() as usize);
+        let (fv, fh) = (v - r as f32, h - c as f32);
+        let r1 = (r + 1).min(self.rows - 1);
+        let c1 = (c + 1) % self.columns;
+        let c = c % self.columns;
+        let x = |r: usize, c: usize| self.values[r * self.columns + c];
+        let top = x(r, c) + (x(r, c1) - x(r, c)) * fh;
+        let bottom = x(r1, c) + (x(r1, c1) - x(r1, c)) * fh;
+        top + (bottom - top) * fv
+    }
+}
+
+/// An IEEE half float's value.
+fn half(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((h >> 10) & 0x1f);
+    let frac = f32::from(h & 0x3ff);
+    sign * match exp {
+        0 => frac * (-24f32).exp2(),
+        31 if frac == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1.0 + frac / 1024.0) * ((e - 15) as f32).exp2(),
+    }
+}
+
+/// Every IES profile in `store` (the `iesprofile/` partitions: 25 in Heat), by
+/// partition, as lights name them; one that can't be read is left out (its lights
+/// then unmasked), with why on stderr.
+pub fn profiles(store: &crate::store::Store) -> Vec<([u8; 16], Ies)> {
+    let mut names: Vec<&str> = (store.superbundles.iter())
+        .flat_map(|sb| &sb.bundles)
+        .flat_map(|b| &b.bundle.ebx)
+        .map(|e| e.name.as_str())
+        .filter(|n| {
+            n.get(..11)
+                .is_some_and(|p| p.eq_ignore_ascii_case("iesprofile/"))
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let read = |name: &str| -> Result<([u8; 16], Ies)> {
+        let data = crate::progression::ebx(store, name)?;
+        let p = Partition::parse(&data)?;
+        let id = p.resource("SourceResource")?;
+        let Some(at) = store.res_by_id(id) else {
+            bail!("{name}: its resource {id:016x} isn't in the store");
+        };
+        Ok((p.header.guid, Ies::parse(&store.entries()?.read(at)?)?))
+    };
+    let mut out = Vec::new();
+    for name in names {
+        match read(name) {
+            Ok(x) => out.push(x),
+            Err(e) => eprintln!("  IES profile {name} left out: {e}"),
+        }
+    }
+    out
 }
 
 /// A blueprint's interface: each field's value as Heat writes it ("13000",
@@ -178,6 +299,18 @@ pub(crate) fn light(
     } else {
         [0.0, -1.0, 0.0]
     };
+    // Every light naming a profile uses it as a mask; one that didn't would set its
+    // intensity from the profile's own candela, which isn't read: it is left unmasked.
+    let mask = !matches!(
+        field(p, o, "UseIESProfileAsMask")?,
+        Some(Value::Bool(false))
+    );
+    let profile = match field(p, o, "IESProfile")? {
+        Some(Value::Class(crate::ebx::Ref::Import(i))) if mask => {
+            p.imports.get(i).map(|i| i.partition)
+        }
+        _ => None,
+    };
     Ok(Some(Light {
         position: t.trans,
         model: t.trans,
@@ -187,6 +320,8 @@ pub(crate) fn light(
         radius,
         cos_inner,
         cos_outer,
+        right: square_to(t.right, direction),
+        profile,
     }))
 }
 
@@ -268,19 +403,41 @@ pub fn searchlight(p: &Partition) -> Result<Option<Light>> {
     Ok(None)
 }
 
+/// `v` less its part along the unit `axis`, at unit length; some unit vector square
+/// to `axis` where nothing of `v` is left.
+fn square_to(v: [f32; 3], axis: [f32; 3]) -> [f32; 3] {
+    let along = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+    let w = [0, 1, 2].map(|k| v[k] - along * axis[k]);
+    let len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+    if len > 1e-6 && len.is_finite() {
+        return w.map(|x| x / len);
+    }
+    let other = if axis[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let along = other[0] * axis[0] + other[1] * axis[1] + other[2] * axis[2];
+    let w = [0, 1, 2].map(|k| other[k] - along * axis[k]);
+    let len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt().max(1e-6);
+    w.map(|x| x / len)
+}
+
 impl Light {
     /// This light moved by `t` (given in the space `t` is placed in).
     pub fn then(&self, t: &Transform) -> Self {
         let d = t.rotate(self.direction);
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let direction = if len > 0.0 {
+            d.map(|x| x / len)
+        } else {
+            self.direction
+        };
         Self {
             position: t.apply(self.position),
             model: t.apply(self.model),
-            direction: if len > 0.0 {
-                d.map(|x| x / len)
-            } else {
-                self.direction
-            },
+            direction,
+            right: square_to(t.rotate(self.right), direction),
             ..*self
         }
     }
@@ -320,6 +477,8 @@ mod tests {
             cos_inner: 0.0,
             cos_outer: 0.0,
             model: [0.0; 3],
+            right: [1.0, 0.0, 0.0],
+            profile: None,
         };
         let t = Transform {
             right: [0.0, 0.0, -2.0],
@@ -330,5 +489,69 @@ mod tests {
         let m = l.then(&t);
         assert_eq!(m.position, [104.0, 20.0, 0.0]);
         assert_eq!(m.direction, [0.0, -1.0, 0.0]);
+        assert_eq!(m.right, [0.0, 0.0, -1.0]);
+    }
+
+    /// A profile's resource: `columns` × `rows` halves after a 32-byte header.
+    fn resource(columns: u32, rows: usize, value: impl Fn(usize, usize) -> u16) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend(columns.to_le_bytes());
+        d.extend(14_584f32.to_le_bytes());
+        d.extend(21_538f32.to_le_bytes());
+        d.extend(32u32.to_le_bytes());
+        d.resize(32, 0);
+        for r in 0..rows {
+            for c in 0..columns as usize {
+                d.extend(value(r, c).to_le_bytes());
+            }
+        }
+        // Heat's end with four bytes more.
+        d.extend(12u32.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn reads_an_ies_profile() {
+        // 0x3c00 is 1, 0x3800 0.5, 0x34ea about 0.307 (the 250 W lamp's nadir).
+        let data = resource(4, 3, |r, c| match (r, c) {
+            (0, _) => 0x34ea,
+            (1, 1) => 0x3c00,
+            (1, _) => 0x3800,
+            _ => 0,
+        });
+        let ies = Ies::parse(&data).unwrap();
+        assert_eq!(
+            (ies.columns, ies.rows, ies.lumens, ies.peak),
+            (4, 3, 14_584.0, 21_538.0)
+        );
+        assert!((ies.values[0] - 0.307).abs() < 1e-3);
+        use std::f32::consts::{FRAC_PI_2, PI};
+        // Rows 0, 90 and 180 degrees; columns 0, 90, 180 and 270, wrapping.
+        assert!((ies.at(0.0, 1.0) - ies.values[0]).abs() < 1e-6);
+        assert_eq!(ies.at(FRAC_PI_2, FRAC_PI_2), 1.0);
+        assert_eq!(ies.at(FRAC_PI_2, PI), 0.5);
+        assert_eq!(ies.at(FRAC_PI_2, 3.0 * FRAC_PI_2 + FRAC_PI_2 / 2.0), 0.5);
+        assert_eq!(ies.at(FRAC_PI_2, FRAC_PI_2 / 2.0), 0.75);
+        assert_eq!(ies.at(3.0 * FRAC_PI_2 / 2.0, FRAC_PI_2), 0.5);
+        assert_eq!(ies.at(PI, 0.0), 0.0);
+        assert_eq!(ies.at(-1.0, -FRAC_PI_2), ies.at(0.0, 3.0 * FRAC_PI_2));
+    }
+
+    #[test]
+    fn a_short_or_odd_profile_is_an_error() {
+        assert!(Ies::parse(&[0; 8]).is_err());
+        assert!(Ies::parse(&resource(0, 2, |_, _| 0)).is_err());
+        assert!(Ies::parse(&resource(4, 1, |_, _| 0)).is_err());
+        let nan = Ies::parse(&resource(4, 2, |_, _| 0x7e00)).unwrap();
+        assert_eq!(nan.rows, 2);
+        assert!(nan.values.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn right_is_kept_square_to_the_beam() {
+        let r = square_to([0.0, -0.5, -1.0], [0.0, -1.0, 0.0]);
+        assert_eq!(r, [0.0, 0.0, -1.0]);
+        let r = square_to([0.0, -1.0, 0.0], [0.0, -1.0, 0.0]);
+        assert!((r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - 1.0).abs() < 1e-6 && r[1] == 0.0);
     }
 }

@@ -996,6 +996,9 @@ pub struct Scene {
     /// each lights all it reaches, not listed in the lamps' grid, and is moved with
     /// [`crate::zone::ZoneRenderer::move_light`] by its index here.
     pub moving_lights: Vec<frostbite::lights::Light>,
+    /// The IES profiles the lights name, by partition ([`frostbite::lights::profiles`]);
+    /// none read: every light unmasked.
+    pub profiles: Vec<([u8; 16], frostbite::lights::Ies)>,
     /// Each time of day's colour grading, baked into a LUT, one after another
     /// ([`crate::grade`]); none: no grading.
     pub grades: Vec<u32>,
