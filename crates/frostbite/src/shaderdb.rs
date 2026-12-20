@@ -777,6 +777,75 @@ pub(crate) mod tests {
         );
     }
 
+    /// The parallax shaders' G-buffer programs (those writing the colour, o1): each
+    /// tints the colour by `Tint`; `rd_dcl_base_parallax`'s cover every target by
+    /// `alphaSelector` over two channels, times `Opacity`, and nothing else, and
+    /// `…_noopacity`'s by neither (render's `Parallax::of`).
+    #[test]
+    fn the_parallax_programs_tint_and_cover_as_nfsh_draws_them() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let mut writing = BTreeMap::new();
+        for shader in ["rd_dcl_base_parallax", "rd_dcl_base_parallax_noopacity"] {
+            let name = format!("shaders/world/roads/{shader}");
+            let programs: BTreeMap<u32, u32> = db
+                .permutations_of(name_hash(&name))
+                .map(|p| (p.program, p.block))
+                .collect();
+            for (program, block) in programs {
+                let asset = store
+                    .res(&program_name(&db.programs[program as usize]))
+                    .unwrap();
+                let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+                if !dxbc::outputs(&code).contains(&1) {
+                    continue;
+                }
+                let constants = &db.constants[block as usize];
+                // A constant the block doesn't name is in no register.
+                let register = |name: &str| {
+                    let c = constants.iter().find(|c| c.name == name);
+                    (1, c.map_or(u32::MAX, |c| c.register))
+                };
+                assert!(
+                    dxbc::output_constants(&code, 1, 0).contains(&register("Tint")),
+                    "{program}"
+                );
+                let cover = [register("alphaSelector"), register("Opacity")];
+                for o in [0, 1, 2] {
+                    let w = dxbc::output_constants(&code, o, 3);
+                    if shader == "rd_dcl_base_parallax" {
+                        assert_eq!(w, cover.into_iter().collect(), "{program}: o{o}");
+                        let sources = dxbc::output_sources(&code, o, 3);
+                        assert_eq!(sources.len(), 2, "{program}: o{o} {sources:?}");
+                    } else {
+                        assert!(!cover.iter().any(|c| w.contains(c)), "{program}: o{o}");
+                    }
+                }
+                let default =
+                    |name: &str| constants.iter().find(|c| c.name == name).unwrap().default;
+                assert_eq!(default("Tint"), [1.0, 1.0, 1.0, 0.0]);
+                if shader == "rd_dcl_base_parallax" {
+                    assert_eq!(default("alphaSelector"), [1.0, 0.0, 0.0, 0.0]);
+                    assert_eq!(default("Opacity"), [1.0, 0.0, 0.0, 0.0]);
+                }
+                *writing.entry(shader).or_insert(0) += 1;
+            }
+        }
+        // Counted 2026-12-20.
+        assert_eq!(
+            writing.into_iter().collect::<Vec<_>>(),
+            [
+                ("rd_dcl_base_parallax", 3),
+                ("rd_dcl_base_parallax_noopacity", 15)
+            ]
+        );
+    }
+
     /// `veg_ss_trunk_ao_vertex`'s G-buffer programs (those writing the colour, o1):
     /// the tiling layer's colour is read at `uvTilingMultiplier` times the
     /// coordinates, its normal map there and at `detailUvMultiplier`, and the

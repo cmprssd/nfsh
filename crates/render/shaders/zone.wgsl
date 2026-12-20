@@ -1288,6 +1288,9 @@ fn vista(in: Out, albedo: vec3<f32>) -> vec4<f32> {
 // by its alpha, the vertex colour unread.
 @fragment
 fn fs_decal(in: Out) -> @location(0) vec4<f32> {
+    if look.select.z > 0.5 {
+        return parallax_decal(in);
+    }
     let c = textureSample(colour, filtered, in.uv);
     let own = look.colour.w > 1.5;
     let weight = select(in.vertex_colour.r, 1.0, own);
@@ -1295,6 +1298,21 @@ fn fs_decal(in: Out) -> @location(0) vec4<f32> {
     let line = c.r * select(in.vertex_colour.rgb, look.colour.rgb, look.colour.w > 0.5);
     let paint = select(line, c.rgb, own);
     return shade(in.world, mapped(in), paint, alpha);
+}
+
+// A manhole blended over the road (scene.rs, Parallax's cover), as
+// rd_dcl_base_parallax's programs blend it (FORMATS "Parallax"): at its moved
+// coordinates, the colour times look.tint, lit and wet as fs_main has it, covering by
+// the colour's alpha and its SMD's blue (the first layer, damaged_diffuse) weighed by
+// look.select.xy, times look.opacity.x.
+fn parallax_decal(in: Out) -> vec4<f32> {
+    let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
+    let c = textureSample(colour, filtered, uv);
+    let smd = textureSample(damaged_diffuse, filtered, uv);
+    let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
+    let alpha = saturate(dot(vec2(c.a, smd.b), look.select.xy)) * look.opacity.x;
+    let shaded = wet_shade(in.world, n, c.rgb * look.tint.rgb);
+    return vec4(shaded.rgb, alpha);
 }
 
 // A car's window (scene.rs, Shading::Glass), as cs_pbr_glass_max's program draws

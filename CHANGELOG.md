@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.213.0] - 2026-12-20
+
+### Changed
+
+- Manholes (`rd_dcl_base_parallax`) blend over the road as their program blends
+  them: by their colour's alpha or their `SMD`'s blue, as `alphaSelector` picks,
+  times `Opacity`, drawn after everything opaque, instead of standing as opaque
+  squares. Both parallax shaders now tint the colour by the material's `Tint` (the
+  manholes' greys, 0.39 to 0.81), which nfsh had left out.
+
 ## [0.212.0] - 2026-12-19
 
 ### Changed

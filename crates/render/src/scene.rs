@@ -197,18 +197,48 @@ pub struct Parallax {
     pub steps: [f32; 2],
     /// The blue that lies on the surface (`Parallax_NeutralHeight`).
     pub neutral: f32,
+    /// What the colour is multiplied by (`Tint`, linear).
+    pub tint: [f32; 3],
+    /// How `rd_dcl_base_parallax` blends it over what is under it; `None` for
+    /// `…_noopacity`, which draws it opaque.
+    pub cover: Option<Cover>,
+}
+
+/// A [`Parallax`] surface's coverage, as `rd_dcl_base_parallax`'s programs blend it:
+/// the colour's alpha and its `SMD`'s blue weighed by `select` (`alphaSelector`'s x
+/// and y), times `opacity` (`Opacity`). With `select`'s y not 0, the `SMD` is the
+/// first of [`Draw::layers`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cover {
+    pub select: [f32; 2],
+    pub opacity: f32,
 }
 
 impl Parallax {
-    /// The parallax of material `m`, with the shaders' defaults for what it doesn't
-    /// set.
-    pub fn of(m: &Material) -> Self {
+    /// The parallax of material `m` under the shader named `shader`, with the
+    /// shaders' defaults for what it doesn't set.
+    pub fn of(shader: &str, m: &Material) -> Self {
         let x = |name: &str, default: f32| m.vector(name).map_or(default, |v| v[0]);
+        let tint = m.vector("Tint").unwrap_or([1.0; 4]);
+        let cover = (!shader.ends_with("_noopacity")).then(|| {
+            let s = m.vector("alphaSelector").unwrap_or([1.0, 0.0, 0.0, 0.0]);
+            Cover {
+                select: [s[0], s[1]],
+                opacity: x("Opacity", 1.0),
+            }
+        });
         Self {
             height: x("Parallax_Height", 0.2),
             steps: [x("Parallax_Min", 16.0), x("Parallax_Max", 32.0)],
             neutral: x("Parallax_NeutralHeight", 0.5),
+            tint: [tint[0], tint[1], tint[2]],
+            cover,
         }
+    }
+
+    /// Whether its coverage reads the `SMD`'s blue.
+    pub fn reads_smd(&self) -> bool {
+        self.cover.is_some_and(|c| c.select[1] != 0.0)
     }
 }
 
@@ -560,7 +590,7 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
         let shading = if cutout {
             Shading::Cutout
         } else if parallax {
-            Shading::Parallax(Parallax::of(m))
+            Shading::Parallax(Parallax::of(shader, m))
         } else {
             Shading::Colour
         };
@@ -1365,6 +1395,16 @@ fn add_model(
             }
             // The height is in the normal map, which needs the frame.
             Shading::Parallax(_) if normal_map.is_none() => Shading::Colour,
+            // A coverage reading the SMD's blue needs it; without it, opaque.
+            Shading::Parallax(mut p) => {
+                if p.reads_smd() {
+                    layers[0] = s.layers[0].map(&mut index);
+                    if layers[0].is_none() {
+                        p.cover = None;
+                    }
+                }
+                Shading::Parallax(p)
+            }
             // The blend's height is the normal map's blue, its say the vertex colour's.
             Shading::TerrainBlend if normal_map.is_none() || g.colours.is_none() => Shading::Colour,
             // Asphalt without its layers or its mask's coordinates is its clean
@@ -2068,6 +2108,12 @@ fn section_maps(
             let mut layers = [None; 6];
             layers[0] = m.texture("Diffuse_Tiling");
             layers[1] = m.texture("Normal_Tiling");
+            (layers, m.texture("Normal"))
+        }
+        // The SMD, whose blue its coverage reads.
+        (Some(Shading::Parallax(p)), Some(m)) if p.reads_smd() => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture("SMD");
             (layers, m.texture("Normal"))
         }
         // The tyre's tread and lettering.
@@ -3539,20 +3585,33 @@ mod tests {
             ],
             &[("Parallax_Height", [0.15, 0.0, 0.0, 0.0])],
         );
-        let moved = |height, steps, neutral| {
+        let cover = Some(Cover {
+            select: [1.0, 0.0],
+            opacity: 1.0,
+        });
+        let moved = |height, steps, neutral, cover| {
             Some((
                 [4; 16],
                 Shading::Parallax(Parallax {
                     height,
                     steps,
                     neutral,
+                    tint: [1.0; 3],
+                    cover,
                 }),
             ))
         };
-        // What the material leaves out is the shader's default.
-        assert_eq!(look(shader, &manhole), moved(0.15, [16.0, 32.0], 0.5));
+        // What the material leaves out is the shader's default: blended by the
+        // colour's alpha, untinted; `…_noopacity` opaque.
+        assert_eq!(
+            look(shader, &manhole),
+            moved(0.15, [16.0, 32.0], 0.5, cover)
+        );
         let noopacity = "shaders/world/roads/rd_dcl_base_parallax_noopacity";
-        assert_eq!(look(noopacity, &manhole), moved(0.15, [16.0, 32.0], 0.5));
+        assert_eq!(
+            look(noopacity, &manhole),
+            moved(0.15, [16.0, 32.0], 0.5, None)
+        );
         manhole
             .vectors
             .push(("Parallax_Min".into(), [8.0, 0.0, 0.0, 0.0]));
@@ -3562,7 +3621,40 @@ mod tests {
         manhole
             .vectors
             .push(("Parallax_NeutralHeight".into(), [0.4, 0.0, 0.0, 0.0]));
-        assert_eq!(look(shader, &manhole), moved(0.15, [8.0, 8.0], 0.4));
+        assert_eq!(look(shader, &manhole), moved(0.15, [8.0, 8.0], 0.4, cover));
+        // The tint, the selector (the SMD's blue) and the opacity are the material's.
+        let mut tinted = manhole.clone();
+        tinted.vectors.extend([
+            ("Tint".into(), [0.39, 0.39, 0.39, 0.0]),
+            ("alphaSelector".into(), [0.0, 1.0, 0.0, 0.0]),
+            ("Opacity".into(), [0.5, 0.0, 0.0, 0.0]),
+        ]);
+        let Some((_, Shading::Parallax(p))) = look(shader, &tinted) else {
+            panic!("not a parallax");
+        };
+        assert_eq!(p.tint, [0.39; 3]);
+        let half = Cover {
+            select: [0.0, 1.0],
+            opacity: 0.5,
+        };
+        assert_eq!(p.cover, Some(half));
+        assert!(p.reads_smd());
+        let Some((_, Shading::Parallax(p))) = look(noopacity, &tinted) else {
+            panic!("not a parallax");
+        };
+        assert_eq!((p.tint, p.cover, p.reads_smd()), ([0.39; 3], None, false));
+        // Its SMD is the first layer only when the coverage reads it.
+        tinted.textures.push(TextureParameter {
+            name: "SMD".into(),
+            texture: Some([7; 16]),
+        });
+        let smd = |p: Parallax| section_maps(Some(Shading::Parallax(p)), Some(&tinted), None);
+        let blended = Parallax::of(shader, &tinted);
+        assert_eq!(
+            smd(blended),
+            ([Some([7; 16]), None, None, None, None, None], Some([5; 16]))
+        );
+        assert_eq!(smd(p), ([None; 6], Some([5; 16])));
         // Under another shader, the same material is an ordinary colour…
         let plain = Some(([4; 16], Shading::Colour));
         assert_eq!(look("shaders/world/roads/rd_dcl_base", &manhole), plain);
@@ -3763,7 +3855,24 @@ mod tests {
         // the zone's connections name add 8 (2026-12-05); the pieces 8 (2026-12-13);
         // the trunks' tiling bark 2 (2026-12-19); the vista structures' far LODs 4
         // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19); the wet
-        // road's dirt colour and normal map 2 (2026-12-19).
-        assert_eq!(scene.textures.len(), 451);
+        // road's dirt colour and normal map 2 (2026-12-19); the SMDs whose blue the
+        // manholes cover by 2 (2026-12-20).
+        assert_eq!(scene.textures.len(), 453);
+        // Counted 2026-12-20: the manholes and planters' grass at their first LOD,
+        // blended (of those, covering by their SMD's blue) and opaque (`…_noopacity`).
+        let parallax = |f: fn(&Parallax) -> bool| {
+            scene
+                .draws
+                .iter()
+                .filter(|d| d.lod == 0)
+                .filter(|d| matches!(&d.shading, Shading::Parallax(p) if f(p)))
+                .count()
+        };
+        let counted = (
+            parallax(|p| p.cover.is_some()),
+            parallax(Parallax::reads_smd),
+            parallax(|p| p.cover.is_none()),
+        );
+        assert_eq!(counted, (14, 9, 4));
     }
 }

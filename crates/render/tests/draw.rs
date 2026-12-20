@@ -468,6 +468,8 @@ fn parallax_moves_the_colour_towards_the_eye_where_the_blue_stands_out() {
             height,
             steps: [16.0, 32.0],
             neutral,
+            tint: [1.0; 3],
+            cover: None,
         })
     };
     let green = |p: [u8; 4]| i32::from(p[1]) - i32::from(p[0]);
@@ -1388,6 +1390,81 @@ fn decals_blend_over_what_is_under_them() {
         |_| Ok(bc1(0x39, CLEAR)),
     );
     assert_eq!(m, plain);
+}
+
+/// A manhole ([`Shading::Parallax`], flat: no height) of colour texture 1 over grey,
+/// its SMD texture 2, its flat normal map 9, the textures as `load` gives them.
+fn manhole_over_grey(
+    tint: f32,
+    cover: Option<scene::Cover>,
+    load: impl Fn(u8) -> Loaded,
+) -> [u8; 4] {
+    let manhole = move |g: &Geometry| {
+        let parallax = scene::Parallax {
+            height: 0.0,
+            steps: [8.0, 8.0],
+            neutral: 0.5,
+            tint: [tint; 3],
+            cover,
+        };
+        let mut layers = [None; 6];
+        layers[0] = Some([2; 16]);
+        // Facing the camera; a normal map needs the frame.
+        let frame = Frame {
+            normal: [0.0, 0.0, -1.0],
+            tangent: [1.0, 0.0, 0.0],
+            sign: -1.0,
+        };
+        let geometry = Geometry {
+            frames: Some(vec![frame; g.positions.len()]),
+            ..g.clone()
+        };
+        Section {
+            layers,
+            normal_map: Some([9; 16]),
+            ..textured(1, Shading::Parallax(parallax))(&geometry)
+        }
+    };
+    let (m, missing) = middle_of(
+        |g| vec![manhole(g), grey(g)],
+        |id| {
+            Ok(match id[0] {
+                9 => bc1(0x36, solid(16, 32, 31)),
+                k => load(k),
+            })
+        },
+    );
+    assert_eq!(missing, []);
+    m
+}
+
+#[test]
+fn a_manhole_blends_over_the_road_by_its_alpha_or_its_smds_blue() {
+    let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
+    let red = |k| bc1(0x37, if k == 1 { RED } else { CLEAR });
+    let clear = |_| bc1(0x39, CLEAR);
+    let by = |select, opacity| Some(scene::Cover { select, opacity });
+    // `…_noopacity`: opaque red, listed before the grey and still over it…
+    let opaque = manhole_over_grey(1.0, None, red);
+    assert!(opaque[0] > 100 && opaque[1] < 5, "{opaque:?}");
+    // …and its tint darkens it.
+    let tinted = manhole_over_grey(0.4, None, red);
+    assert!(
+        u16::from(tinted[0]) + 30 < u16::from(opaque[0]),
+        "{tinted:?} {opaque:?}"
+    );
+    // Covering by the colour's alpha: opaque where it is 1, the grey whole where 0.
+    assert_eq!(manhole_over_grey(1.0, by([1.0, 0.0], 1.0), red), opaque);
+    assert_eq!(manhole_over_grey(1.0, by([1.0, 0.0], 1.0), clear), plain);
+    // Half the opacity: between the red and the grey.
+    let half = manhole_over_grey(1.0, by([1.0, 0.0], 0.5), red);
+    assert!(
+        half[1] > opaque[1] + 30 && half[1] + 10 < plain[1] && half[0] > plain[0],
+        "{half:?} {opaque:?} {plain:?}"
+    );
+    // Covering by the SMD's blue: its clear SMD (blue 0) leaves the grey whole,
+    // whatever the colour's alpha.
+    assert_eq!(manhole_over_grey(1.0, by([0.0, 1.0], 1.0), red), plain);
 }
 
 #[test]

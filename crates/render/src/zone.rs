@@ -32,7 +32,7 @@ use crate::resource::{Buffer, DEPTH_FORMAT, Image, LIGHT_FORMAT, Mip, Uploader};
 /// The sun's shadow map's depth: 16 bits over a slice's few hundred metres is about a
 /// centimetre, half the memory of the scene's.
 const SHADOW_FORMAT: vk::Format = vk::Format::D16_UNORM;
-use crate::scene::{self, Instance, Lods, Scene, Shading};
+use crate::scene::{self, Instance, Lods, Parallax, Scene, Shading};
 
 const VERT: (&[u8], &CStr) = (
     include_bytes!(concat!(env!("OUT_DIR"), "/zone.vs_main.spv")),
@@ -124,7 +124,7 @@ impl Pass {
             | Shading::Livery { .. }
             | Shading::Swatch
             | Shading::Tyre { .. }
-            | Shading::Parallax(_)
+            | Shading::Parallax(Parallax { cover: None, .. })
             | Shading::TerrainBlend
             | Shading::Trunk(_)
             | Shading::TwoLayer(_)
@@ -132,7 +132,7 @@ impl Pass {
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
             Shading::Cutout | Shading::Vista | Shading::Structure => Self::Cutout,
-            Shading::Decal { .. } | Shading::Blend => Self::Decal,
+            Shading::Decal { .. } | Shading::Blend | Shading::Parallax(_) => Self::Decal,
             Shading::Glass { .. } => Self::Glass,
             Shading::Shore => Self::Shore,
         }
@@ -150,7 +150,8 @@ struct Look {
     /// trunk's overlay ([`Shading::Trunk`]), 7 when it is a two-layer surface's
     /// foreground tint ([`Shading::TwoLayer`]).
     tint: [f32; 4],
-    /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`…
+    /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`
+    /// (a [`Shading::Parallax`] blended, 1 in `z`: its alpha and its SMD's blue)…
     select: [f32; 4],
     /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`.
     opacity: [f32; 4],
@@ -276,6 +277,11 @@ impl Look {
             }
             Shading::Parallax(p) => {
                 look.parallax = [p.height, p.steps[0], p.steps[1], p.neutral];
+                look.tint = rgb(p.tint, 0.0);
+                if let Some(c) = p.cover {
+                    look.select = [c.select[0], c.select[1], 1.0, 0.0];
+                    look.opacity[0] = c.opacity;
+                }
             }
             Shading::CopLight(c) => look.glow = c.glow(),
             Shading::Asphalt(a) => {
