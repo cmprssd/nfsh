@@ -522,6 +522,37 @@ texture is t3 and:
   target 2's blue is `reflectance` (default 0.5) times the normal map's alpha, pulled
   toward 0.3 where wet. Everything is premultiplied by the coverage.
 
+**Water on the roads** (read 2026-12-23 from the smallest G-buffer program of each shader
+named here). 84 shaders of the level name `WaterCycle` (default 0) and use only its x, p:
+0 dry, 1 in rain, 1.2 after ("Weather"). None names the `Smoothness_` the looks set beside
+it, so that value draws nothing. The road, pavement, verge and ground programs share this:
+
+- **The film** r = sat(min(2.375 p, 3.4 − 2.4 p)): 1 in rain, 0.52 after it. **The water's
+  level** L = min(2.2 − 1.2 p, 1 + 1.695 (p − 1)), kept within 0 to `top`: `top` in rain and
+  after it. (p is taken modulo 2.)
+- **What it stands on** H = 0.01 + 0.98 sat(h + 5 (1 − n_y) + 0.4 s), n the mesh's normal,
+  s = smoothstep(0, 0.6, g) of the green of `ut_naturalnoises_d` at the world's x and z ×
+  0.03, h the surface's own height (below). The depth d = max(L − H, 0); a = smoothstep(0,
+  0.5, d) and b = smoothstep(0, 0.1, d).
+- **The colour** c is mixed toward c^((2.4 + a) / 2) by min(a + 0.8 r, 1). **The
+  smoothness** gains 0.37 r + a, kept within 0.1 to 0.9. **The reflectance** goes to 0.3 by
+  a, and **the normal** to the mesh's by b.
+
+| shader | h | top |
+|--------|---|----:|
+| `rd_drv_basesurface_wetness` | 0.8 α (layers' height, the dirt's mixed in, − 0.57 (1 − mask blue)), α the mask's alpha through t < ½ ? 2t² : 1 − 2(1 − t)² twice | 0.62 |
+| `rd_drv_blendwithterrain` | (layers' height − 0.492 (1 − mask blue)) × mix(1, mask alpha, road), mixed from the ground's by how much of the road shows | 0.4 to 0.62 by the same |
+| `plot_drv_sidewalk_dirt_tint` | its normal map's blue | 0.62 |
+| `verge_rgbs_n_2xrgbs_n_terrainblend` | 0.5 | 0.62 |
+| `rd_drv_basesurface_lod1`, `drivablesurfaces_vistashader` | the bake's alpha squared | 0.62 |
+| the ground (`defaultterrainsurfaceshader`) | its pages' second target's first value squared, 1 where level | 0.67 |
+
+The asphalt's own smoothness is its layers' greens, mixed as the layers, times their normal
+maps' alphas and `Smoothness_NEW` (2), less the `detailSmoothMult…` and `RoadTire_Tint_Smooth`
+terms. Ordinary surfaces (`generic`, `bldn_simple`) keep their colour: only their
+smoothness gains 0.3 (1 − |p − 1|) sat(n_y + 0.25). Some permutations add rain rings
+(`water_rainrings`, `IsRaining`), not read.
+
 **Asphalt** (`rd_drv_blendwithterrain`, `rd_drv_basesurface_wetness`; worked out on
 2026-11-01 from the material parameters, the textures and the shaders' programs).
 A material names a clean (`…_FG_…`) and a damaged (`…_BG_…`) layer, each a diffuse
@@ -584,8 +615,15 @@ The vertices carry two colours: the first (0x1E) scales the layers' blue (green 
 6. Clamped to 0.04 to 0.5, the terrain's share too (`rd_drv_basesurface_wetness`
    clamps to 0.04 to 0.4; nfsh clamps both to 0.5).
 
-Besides these, the shader darkens it when wet (`WaterCycle`) and for occlusion
-(`OccShadow_*`, which leaves it as it is at the defaults), and adds the normal maps.
+Besides these, the shader darkens it when wet ("Water on the roads" below) and for
+occlusion, and adds the normal maps. The **occlusion** (read 2026-12-23) comes after the
+detail colours, before the dirt and the wheel paths: with x and y the layers' normal
+map's red and green as stored (after the shoulder is joined to them), o = 16 x y (1 − x)
+(1 − y), 1 where the map is flat; the same blend (offset `OccShadow_Range_A`, contrast
+1, the bias) of o, or 1 − `OccShadow_Opacity_A` where that is more, multiplies the
+colour. Of 459 road materials naming them 431 set the opacity 0, like the default; 28 set
+0.172 with a range of 0, which darkens only where o is under 0.08: 0.05% of the texels
+of their layers' maps (`drv_set5_clean_n`, `…_medium_damage_n`), by 15% at most. Not drawn.
 The two layers' red and green are mixed as much as step 2's clean layer shows. In
 `rd_drv_blendwithterrain` the shoulder's red and green (`Shoulder_NH` at the third
 coordinates times `Shoulder_Tiling`, with no test of x, unlike its blue; at (0, 0)
@@ -596,8 +634,7 @@ its x and y unpacked (× 2 − 1) as a normal map's red and green. Flat maps giv
 third component is made 1 − xy rather than √(1 − x² − y²), then the whole turned by
 the vertex's frame and made unit length, mixed from the vertex normal by
 `Overall_NormalIntensity_VE` (1). nfsh draws the normal maps that way (red and green
-as in "Normal maps" below, the third component as on every map); the wet look and
-occlusion not yet.
+as in "Normal maps" below, the third component as on every map); the wet look as below.
 
 A parameter block's constants (between its third and fourth offsets) are records of
 60 bytes: the constant's name (32 bytes, zero-padded), its name hash, a slot word,
@@ -3743,7 +3780,9 @@ machines (`StateMachineDeclaration`s, their states, events and transitions by na
   end plays a looping hold (1 throughout); dry plays the drying (0.06; 1 at 6.3667, 0 by
   8.05). A `FloatHubEntityData` takes the three tracks to the rain look's
   `VisualEnvironmentReferenceObjectData` `Visibility`; the drying also brings the post-rain
-  look in (0 at 7, 1 by 8.98), and other tracks build the `WaterCycle` vector both get. So
+  look in (0 at 7, 1 by 8.98), and other tracks build the `WaterCycle` vector both get: its
+  x 1.2 to 1 over the onset, 1 while it rains, 1 to 1.2 over the drying (7 to 8.983), then
+  1.2 to its end at 14 (read 2026-12-23). So
   the look takes about 34 s to start, 42 s to come in, and 28 s to go. `Wetness` and `Fog`
   go only to the debug sublevel's on-screen values.
 - **What the look changes**: a rain look is blended in `Lerp` over the database's neutral and

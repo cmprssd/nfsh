@@ -560,11 +560,6 @@ impl World {
         }
     }
 
-    /// How wet the roads are, 0 to 1.
-    pub fn wet(&self) -> f32 {
-        self.weather.wetness
-    }
-
     /// Runs the weather and the particles `dt` seconds on: the car driven in `d`, if
     /// any, throwing smoke, spray and the sparks of its `blows` (its own, before
     /// [`Driving::take_blow`] took them), lit by `light`.

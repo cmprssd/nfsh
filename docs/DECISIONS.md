@@ -7222,3 +7222,43 @@ settled from the data:
   profile; 25 profiles of 128 × 128 peaking near 1) and a lavapipe test (a masked
   lamp lights only its profile's half, the other with `right` turned round; a
   profile not there leaves it unmasked).
+
+## 2026-12-23: The roads' water, and their occlusion (decided by Claude, pending review)
+
+The post-rain look, the puddles and the asphalt's occlusion, left open by "Weather, wet
+roads and particles" and "The look in rain". Heat isn't run (CLAUDE.md "Autopilot"): all of
+it is read from the shader programs, their defaults and the day's schematic.
+
+- **The post-rain 0.9 draws nothing.** No shader of the level names `Smoothness_`, so
+  neither it nor the rain's 0.45, which nfsh used, is Heat's look. Everything wet is
+  `WaterCycle`'s x (FORMATS "Water on the roads").
+- **The water follows Heat's timeline, not the wetness states** (`Weather::water`): 0 till
+  the rain look comes in, 1 in rain, then 1.2 within 44 s of its end, where it stays till
+  the next rain: the film half dries, the puddles stay. So a road once rained on doesn't
+  dry in a drive. Heat's timeline ends there and what follows it isn't stated; the states
+  only reach its debug screen. They still say how much spray the tyres throw.
+  Not followed: the onset's 1.2 to 1 under the look's fade, and the drying's dip where the
+  rain look goes before the post-rain one is in (a few seconds each).
+- **Drawn as the programs say**: the film and the puddles' darkening, height, noise, level
+  and flattened normal on asphalt, pavements, verges and the roads' far LODs
+  (`Shading::Paved`), and the ground, which holds no puddles where it is level (its height
+  is 1 there). Everything else keeps its colour and only gets smoother.
+- **What it reflects is ours**: the baked sky light from the mirrored direction (Karis's
+  fit) and the sun (GGX), by the programs' smoothness and reflectance, and only as much as
+  the surface is wet, since nfsh draws no reflection on dry roads. That light is smooth, so
+  a puddle brightens but mirrors nothing, and street lamps leave no streaks: a later task.
+  The pavement's, verge's and ground's own smoothness (their SMD maps) are constants here.
+- **The occlusion is not drawn**: the 28 materials that turn it on darken 0.05% of
+  their texels, by 15% at most (measured on their normal maps).
+- **Not done**: decals under water (`WaterColor`), the rain rings, the other terrain-blend
+  verges and `rd_dcl_…` shaders.
+- `--weather postrain` holds the roads as rain leaves them, for shots.
+- **Measured** headless on the devbox, 0.217.0's build against this one, rings 1 (a pixel
+  changed when a channel moves more than 8), the speedway (4204,81.6,2798,70,-3): dry, no
+  pixel differs. In rain 51.2% change by 27 levels on average, the mean level from 100.4 to
+  112.5 (dry 116.1): the road is no longer darkened by half. Post-rain against rain 18.2%
+  change, by 14. Sampling the asphalt's maps, about half a road stands in water, 0.15 deep
+  on average of the 0.62. The frame time wasn't measured.
+- **Checked** by unit tests (the water over a rain, its drying and the next rain), a
+  store test (`WaterCycle` in the programs' colour and smoothness; `Smoothness_` in none)
+  and a lavapipe test (film, puddle, drying, noise).

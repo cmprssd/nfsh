@@ -137,6 +137,11 @@ pub enum Shading {
     /// in metres above it, the mesh's own over that; where it is 0, the mesh's own (see
     /// `docs/FORMATS.md`, "A verge's blend into the ground").
     TerrainBlend,
+    /// The texture's colour on a surface whose program lays Heat's water over it
+    /// ([`paved`]): a pavement, its height its normal map's blue, or a road's far LOD
+    /// (`far`), its height its texture's alpha squared (see `docs/FORMATS.md`,
+    /// "Water on the roads").
+    Paved { far: bool },
     /// A tree's trunk ([`TRUNK`]), as its program draws it: the texture overlaid by
     /// [`Trunk::tint`]; with [`Trunk::blend`] its tiling layer (the first two of
     /// [`Draw::layers`], `Diffuse_Tiling` and `Normal_Tiling`) over it by the vertex's
@@ -573,6 +578,20 @@ pub struct Section {
 /// are drawn by their colour alone.
 pub const TERRAIN_BLEND: &str = "shaders/world/verges/verge_basergb_n_smd_terrainblend_vertex";
 
+/// Whether the shader named `shader` lays water over a surface that is otherwise its
+/// colour alone ([`Shading::Paved`]), and then whether it is a road's far LOD.
+fn paved(shader: &str) -> Option<bool> {
+    match shader.strip_suffix("_tunnels").unwrap_or(shader) {
+        "shaders/world/plots/plot_drv_sidewalk_dirt_tint" => Some(false),
+        "shaders/world/roads/rd_drv_basesurface_lod1"
+        | "shaders/vista/drivablesurfaces_vistashader" => Some(true),
+        _ => None,
+    }
+}
+
+/// The puddles' noise, which every shader laying Heat's water binds itself.
+pub const WATER_NOISE: &str = "shaders/generictextures/ut_naturalnoises_d";
+
 /// The texture parameters that hold a material's colour, in the order they are
 /// looked for, and whether the colour's alpha cuts the surface out. A road's far LODs
 /// take a baked colour of the whole road (`vista_texture`, then `_DS`).
@@ -676,6 +695,8 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
             Shading::Cutout
         } else if parallax {
             Shading::Parallax(Parallax::of(shader, m))
+        } else if let Some(far) = paved(shader) {
+            Shading::Paved { far }
         } else {
             Shading::Colour
         };
@@ -1012,6 +1033,8 @@ pub struct Scene {
     /// probe reaches); where each starts and lies is in its fog
     /// ([`crate::fog::Fog::with_local`]).
     pub local_light: Vec<[f32; 4]>,
+    /// The puddles' noise ([`WATER_NOISE`]); none: its middle everywhere.
+    pub water_noise: Option<[u8; 16]>,
     /// The sea, drawn by the pass after the scene where it is nearer than what the
     /// scene drew ([`crate::sea`]); none: no sea.
     pub sea: Option<crate::sea::Sea>,
@@ -3496,6 +3519,17 @@ mod tests {
         );
         let other = "shaders/world/verges/generic_basergb_n_smd_terrainblend";
         assert_eq!(look(other, &skirt), Some(([1; 16], Shading::Colour)));
+        // What its program lays water over: pavements and roads' far LODs.
+        for (shader, far) in [
+            (
+                "shaders/world/plots/plot_drv_sidewalk_dirt_tint_tunnels",
+                false,
+            ),
+            ("shaders/vista/drivablesurfaces_vistashader", true),
+        ] {
+            let paved = Some(([1; 16], Shading::Paved { far }));
+            assert_eq!(look(shader, &skirt), paved);
+        }
     }
 
     #[test]
@@ -4024,6 +4058,7 @@ mod tests {
                 | Shading::FarGround
                 | Shading::Parallax(_)
                 | Shading::TerrainBlend
+                | Shading::Paved { .. }
                 | Shading::Trunk(_)
                 | Shading::TwoLayer(_)
                 | Shading::CopLight(_)

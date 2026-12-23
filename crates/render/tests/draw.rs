@@ -2940,3 +2940,90 @@ fn cat_eyes_show_past_their_distance_and_glint_at_night() {
     // …but not past 150 m.
     assert_eq!(cat_eye_at(200.0, 0, 0.01), cat_eye_at(200.0, 0, 0.0));
 }
+
+/// The centre pixel of a grey pavement ([`Shading::Paved`]) seen edge on, facing up at
+/// a sun overhead with no sky, under the water `wet`: its normal map flat, its height
+/// `blue` (0 to 31), the puddles' noise white where `noisy`, else none.
+fn pavement(wet: f32, blue: u16, noisy: bool) -> [u8; 4] {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[5.0]);
+    let up = Frame {
+        normal: [0.0, 1.0, 0.0],
+        tangent: [1.0, 0.0, 0.0],
+        sign: 1.0,
+    };
+    let section = Section {
+        geometry: Geometry {
+            frames: Some(vec![up; 4]),
+            ..square.clone()
+        },
+        texture: Some([1; 16]),
+        normal_map: Some([2; 16]),
+        shading: Shading::Paved { far: false },
+        ..Default::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    scene.water_noise = noisy.then_some([3; 16]);
+    let load = move |guid: &[u8; 16]| {
+        let texel = match guid[0] {
+            1 => solid(12, 24, 12),
+            2 => solid(16, 32, blue),
+            _ => solid(31, 63, 31),
+        };
+        Ok(bc1(0x36, texel))
+    };
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        load,
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(renderer.missing, []);
+    let light = Light {
+        sun: [0.0, 1.0, 0.0],
+        sky: [0.0; 3],
+        ground: 0.0,
+        wet,
+        ..LIGHT
+    };
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &light),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &light, inputs),
+        )
+        .unwrap();
+    pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn water_darkens_a_pavement_by_its_film_and_more_where_it_stands_low() {
+    let dry = pavement(0.0, 31, false)[1];
+    assert_eq!(
+        pavement(0.0, 0, false)[1],
+        dry,
+        "dry, its height says nothing"
+    );
+    // In rain the high part takes the film, the low part a puddle.
+    let film = pavement(1.0, 31, false)[1];
+    let puddle = pavement(1.0, 0, false)[1];
+    assert!(film + 4 < dry, "film {film}, dry {dry}");
+    assert!(puddle + 4 < film, "puddle {puddle}, film {film}");
+    // After it the film half dries and the puddle stays.
+    let drying = pavement(1.2, 31, false)[1];
+    assert!(
+        film < drying && drying < dry,
+        "after {drying}: {film}..{dry}"
+    );
+    assert!(pavement(1.2, 0, false)[1] < drying);
+    // The noise lifts a middling height clear of the water.
+    let (low, lifted) = (pavement(1.0, 8, false)[1], pavement(1.0, 8, true)[1]);
+    assert!(low < lifted, "low {low}, lifted {lifted}");
+}

@@ -332,6 +332,13 @@ pub struct Weather {
     /// long it has rained towards its onset.
     pub look: f32,
     look_wait: f32,
+    /// The water on the world, Heat's `WaterCycle` x: 0 dry, 1 in rain, and
+    /// [`WATER_AFTER`] once it has stopped, where it stays till the next rain; the
+    /// shaders make the film and the puddles of it (see `docs/FORMATS.md`, "Water on
+    /// the roads").
+    pub water: f32,
+    /// Seconds since the rain was last above [`LOOK_RAIN`].
+    dry_for: f32,
     seed: u64,
     /// Held as it is: no changes (a shot's `--weather`).
     pub held: bool,
@@ -350,6 +357,8 @@ impl Weather {
             wetness: 0.0,
             look: 0.0,
             look_wait: 0.0,
+            water: 0.0,
+            dry_for: 0.0,
             seed,
             held: false,
         };
@@ -370,9 +379,18 @@ impl Weather {
         w.amount = w.rules.amount[rain as usize];
         w.wetness = w.rules.wetness[w.wet_state];
         if w.amount > LOOK_RAIN {
-            (w.look, w.look_wait) = (1.0, LOOK_ONSET);
+            (w.look, w.look_wait, w.water) = (1.0, LOOK_ONSET, 1.0);
         }
         w.held = true;
+        w
+    }
+
+    /// The weather held dry after rain: the roads as it leaves them.
+    pub fn held_after(rules: Rules) -> Self {
+        let mut w = Self::held(rules, Rain::None);
+        w.wet_state = 2;
+        w.wetness = w.rules.wetness[2];
+        w.water = WATER_AFTER;
         w
     }
 
@@ -469,11 +487,17 @@ impl Weather {
             self.rules.wet_ease,
         );
         if self.amount > LOOK_RAIN {
+            self.dry_for = 0.0;
             self.look_wait = (self.look_wait + dt).min(LOOK_ONSET);
             if self.look_wait >= LOOK_ONSET {
                 self.look = (self.look + dt / LOOK_RISE).min(1.0);
+                self.water = ease(self.water, 1.0, LOOK_RISE);
             }
         } else {
+            self.dry_for += dt;
+            if !self.held && self.water > 0.0 && self.dry_for > DRYING[0] {
+                self.water = ease(self.water, WATER_AFTER, DRYING[1] / (WATER_AFTER - 1.0));
+            }
             self.look_wait = 0.0;
             self.look = (self.look - dt / LOOK_FALL).max(0.0);
         }
@@ -491,6 +515,12 @@ pub const LOOK_RAIN: f32 = 0.1;
 pub const LOOK_ONSET: f32 = 1.016_666_7 / 0.03;
 pub const LOOK_RISE: f32 = (2.283_333_3 - 1.016_666_7) / 0.03;
 pub const LOOK_FALL: f32 = (8.05 - 6.366_667) / 0.06;
+/// The water left once the rain has stopped: the same schematic's drying timeline takes
+/// `WaterCycle`'s x from 1 to 1.2 and holds it to its end.
+pub const WATER_AFTER: f32 = 1.2;
+/// How long after the rain it starts to, and how long it takes, in seconds: 1 at 7,
+/// 1.2 by 8.9833, the timeline starting at 6.3667, at 0.06.
+pub const DRYING: [f32; 2] = [(7.0 - 6.366_667) / 0.06, (8.983_334 - 7.0) / 0.06];
 
 #[cfg(test)]
 mod tests {
@@ -588,6 +618,41 @@ mod tests {
         // No more changes of rain, no more drying.
         assert_eq!(w.wet_state, 1);
         assert!((w.wetness - 0.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_water_comes_with_the_rain_and_dries_to_puddles() {
+        let mut w = Weather::new(Rules::HEAT, 1);
+        (w.rain, w.next_rain) = (Rain::Rain, 1e6);
+        // The rain passes 0.1 in its first seconds; the look waits 33.9 s, then 42.2.
+        for _ in 0..30 {
+            w.tick(1.0);
+        }
+        assert_eq!(w.water, 0.0);
+        for _ in 0..50 {
+            w.tick(1.0);
+        }
+        assert!((w.water - 1.0).abs() < 1e-4, "{}", w.water);
+        // Stopped: as wet for 10 s more, 1.2 within 45, then no drier.
+        w.rain = Rain::None;
+        for _ in 0..10 {
+            w.tick(1.0);
+        }
+        assert!((w.water - 1.0).abs() < 1e-4, "{}", w.water);
+        for _ in 0..45 {
+            w.tick(1.0);
+        }
+        assert_eq!(w.water, 1.2);
+        w.tick(1000.0);
+        assert_eq!(w.water, 1.2);
+        // Rain again brings it back to 1.
+        w.rain = Rain::DownPour;
+        for _ in 0..60 {
+            w.tick(1.0);
+        }
+        assert!((w.water - 1.0).abs() < 1e-4, "{}", w.water);
+        let after = Weather::held_after(Rules::HEAT);
+        assert_eq!((after.water, after.amount), (1.2, 0.0));
     }
 
     #[test]
