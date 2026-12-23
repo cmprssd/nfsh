@@ -432,7 +432,7 @@ function render(d) {
   prs(d.history);
   $("#foot").textContent = `${fmt(d.commits)} commits, ${fmt(d.prs)} PRs: ` +
     Object.entries(d.pr_types).map(([t, n]) => `${n} ${t}`).join(", ") +
-    `. ${d.decisions.entries} decisions recorded, ${d.decisions.owner} chosen by the owner, ${d.decisions.claude} by Claude pending review.`;
+    `. ${d.decisions.entries} decisions recorded, ${d.decisions.owner} chosen by the owner, ${d.decisions.claude} by Claude.`;
 }
 
 // The long reads (scripts/progress_page.py's `reading`): each a section of the repo's own docs,
