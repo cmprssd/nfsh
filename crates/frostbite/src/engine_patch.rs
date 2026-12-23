@@ -299,7 +299,7 @@ impl NoiseTiers {
         self.control = self.tier + t / 5.0;
     }
 
-    /// Each tier's weight at `control`. Read (decided by Claude, pending review): a
+    /// Each tier's weight at `control`. Read (decided by Claude): a
     /// group is full at its `begin`, crossfaded linearly with its neighbours from the
     /// one before's `begin` and to its `end`; the first holds below its `begin` and the
     /// last above it, so some tier always plays. Without groups the car's own plays.

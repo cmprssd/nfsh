@@ -1,7 +1,7 @@
 # Decisions
 
-Dated entries, newest last. Each says what was asked, what was chosen and why. Entries
-made mid-build by Claude are marked "decided by Claude, pending review".
+Dated entries, newest last, from before 2026-12-23, when they also recorded how things work.
+New ones hold only what a later session might wrongly undo (CLAUDE.md). None waits for a review.
 
 ## 2026-10-30: Project direction (chosen by the owner)
 
@@ -67,7 +67,7 @@ Settled while writing the brief (`docs/BRIEF.md`), over six rounds of questions.
   (`/mnt/d/SteamLibrary/steamapps/common/Need for Speed Heat` from WSL). Found on disk
   when the repo was created.
 
-## 2026-10-30: The inventory tool (decided by Claude, pending review)
+## 2026-10-30: The inventory tool (decided by Claude)
 
 - **One command, `nfsh inventory [INSTALL]`, printing Markdown.** The same output reads
   in a terminal and goes into `docs/INVENTORY.md` unedited, so the doc is a real run's
@@ -84,7 +84,7 @@ Settled while writing the brief (`docs/BRIEF.md`), over six rounds of questions.
 - **Two PRs: the format readers (`crates/frostbite`), then the command.** Why: each
   stays reviewable, and the readers are the base for the import step and the viewer.
 
-## 2026-10-31: The overview and the progress page (decided by Claude, pending review)
+## 2026-10-31: The overview and the progress page (decided by Claude)
 
 - **docs/OVERVIEW.md and its counted numbers follow swjkja's** (`scripts/progress.py`,
   checked by `.local-ci`). The install's numbers are read from `docs/INVENTORY.md`, the
@@ -115,7 +115,7 @@ Settled while writing the brief (`docs/BRIEF.md`), over six rounds of questions.
   decoder, or Wine, can come later), and the tests that decompress real data run on
   the Windows side of local-ci.
 
-## 2026-10-31: `nfsh verify` (decided by Claude, pending review)
+## 2026-10-31: `nfsh verify` (decided by Claude)
 
 - **A command that decompresses every distinct entry the patched tables point at** and
   checks its size: ebx and res their listed size, a bundle's chunk entry the
@@ -137,7 +137,7 @@ Settled while writing the brief (`docs/BRIEF.md`), over six rounds of questions.
 - **A few large packs plus one index.** Why: easy to copy, few open files, and packs can
   be memory-mapped by the readers.
 
-## 2026-10-31: The store in detail (decided by Claude, pending review)
+## 2026-10-31: The store in detail (decided by Claude)
 
 - **Packs close at 1 GiB.** Why: about 30 packs for the install, each easy to copy, and
   every offset fits the 32-bit location the readers already use.
@@ -189,7 +189,7 @@ only one frame.
   import needs the C encoder anyway. The cost: building needs a C compiler on Linux too.
   This replaces "a pure-Rust decoder" in the entry above.
 
-## 2026-10-31: The zstd store in detail (decided by Claude, pending review)
+## 2026-10-31: The zstd store in detail (decided by Claude)
 
 - **Each frame carries its decompressed size and zstd's content checksum**, and a
   reader refuses a location that isn't exactly one frame. Why: a damaged pack is
@@ -224,7 +224,7 @@ lighting variants.
   without Oodle, there is one read path to test, and load time is measured on our
   own format.
 
-The plan, one PR each (decided by Claude, pending review):
+The plan, one PR each (decided by Claude):
 
 1. An ebx reader in `crates/frostbite`: a partition's types, instances, fields,
    arrays and references, bounds-checked; a test reads every ebx in the store, and
@@ -237,7 +237,7 @@ The plan, one PR each (decided by Claude, pending review):
 5. The viewer: a Vulkan window, fly camera, frame time shown, one zone drawn untextured.
 6. Textured and lit, with the midday/tealnight toggle; then zones outward.
 
-## 2026-10-31: The ebx reader (decided by Claude, pending review)
+## 2026-10-31: The ebx reader (decided by Claude)
 
 - **`Partition::parse` checks the whole layout before anything is read**: sections end
   at the meta size, every type's fields are in range, every instance fits the
@@ -258,7 +258,7 @@ The plan, one PR each (decided by Claude, pending review):
   fields fit their types, the header counts). Why: the rules were found on a sample of
   2,379 partitions; the test proves them on all 725,119.
 
-## 2026-10-31: The level graph (decided by Claude, pending review)
+## 2026-10-31: The level graph (decided by Claude)
 
 - **Each ebx's partition GUID is kept in the store's index** (version 3: a list after
   the superbundles, 16 bytes an ebx, 11.6 MB on 155 MB), and `nfsh reindex` adds it to
@@ -291,7 +291,7 @@ The plan, one PR each (decided by Claude, pending review):
   one line each (position, axes, mesh). Why: text is what the next PRs (meshes, then
   the viewer) need to check against, and it can be diffed.
 
-## 2026-10-31: Meshes (decided by Claude, pending review)
+## 2026-10-31: Meshes (decided by Claude)
 
 - **A composite mesh is drawn as one rigid mesh, its parts left in place.** Why: its
   geometry is already assembled (a palm tree, a lap counter, rendered from the decoded
@@ -312,7 +312,7 @@ The plan, one PR each (decided by Claude, pending review):
   first LOD; with OBJ it writes that LOD as a Wavefront .obj. Why: text can be diffed,
   and an .obj opens in any viewer for a look before nfsh has a window of its own.
 
-## 2026-10-31: Textures (decided by Claude, pending review)
+## 2026-10-31: Textures (decided by Claude)
 
 - **Pixels are kept block-compressed, as stored**, not decoded to RGBA. Why: Vulkan
   samples BC1-BC7 directly on every desktop GPU, so the viewer uploads the chunk's
@@ -336,7 +336,7 @@ The plan, one PR each (decided by Claude, pending review):
   header, layers regrouped as .dds wants them). Why: a .dds opens in common tools for
   a visual check before nfsh has a window, and keeps the exact compressed bytes.
 
-## 2026-10-31: The viewer's window (decided by Claude, pending review)
+## 2026-10-31: The viewer's window (decided by Claude)
 
 - **The renderer is its own crate, `crates/render` (`nfsh-render`)**, with the device,
   swapchain and frame loop adapted from swjkja's, and the window (winit) in `nfsh view`.
@@ -365,7 +365,7 @@ The plan, one PR each (decided by Claude, pending review):
 - **The frame is sRGB** (window and screenshot alike), so the shader works in linear
   colour; a UNORM window is accepted if it has no sRGB format.
 
-## 2026-10-31: Textured and lit (decided by Claude, pending review)
+## 2026-10-31: Textured and lit (decided by Claude)
 
 - **One draw per mesh section, each with its material's colour texture**, the mesh's
   placements shared as instances (780 draws for zone 495, from 199). Why: a section is
@@ -406,7 +406,7 @@ The plan, one PR each (decided by Claude, pending review):
   key, and a fixed camera lets a screenshot look closely (it showed the textures'
   orientation) and will be the baseline's camera positions.
 
-## 2026-11-01: The ground under a zone (decided by Claude, pending review)
+## 2026-11-01: The ground under a zone (decided by Claude)
 
 - **The viewer adds the drivable surfaces near the zone: from all 66 drivable-surface
   zones, the placements whose origin lies within 150 m of the zone's own placements.**
@@ -421,7 +421,7 @@ The plan, one PR each (decided by Claude, pending review):
   record; matching tiles by their samples places only part of the city, and the viewer
   must not depend on a guess. The terrain is the next task.
 
-## 2026-11-01: Drawing the terrain (decided by Claude, pending review)
+## 2026-11-01: Drawing the terrain (decided by Claude)
 
 - **The ground is drawn under the zone's placements and 150 m around them, the same
   margin as the roads, with a vertex every 2 m.** Why: the tiles have a sample every
@@ -437,7 +437,7 @@ The plan, one PR each (decided by Claude, pending review):
   which are in the blocks and the layer-combinations res not read yet.
 
 
-## 2026-11-01: Road materials (decided by Claude, pending review)
+## 2026-11-01: Road materials (decided by Claude)
 
 Supersedes "Road materials are drawn with the first colour texture" above.
 
@@ -477,13 +477,12 @@ Supersedes "The ground is one draw in plain grey" above.
   and seamlessly in a small change; the blend (the per-tile masks, the layer-
   combinations res, each layer's textures) has several unknowns and comes later, as
   the detail up close.
-- **The colour reaches the shader as vertex colour** (decided by Claude, pending
-  review): each ground vertex takes its leaf tile's colour, blended between the four
+- **The colour reaches the shader as vertex colour** (decided by Claude): each ground vertex takes its leaf tile's colour, blended between the four
   nearest texels' middles, or its nearest ancestor's when the leaf's chunk can't be
   read. Why: the ground has a vertex every 2 m, the finest tiles a texel every 2 m,
   so a texture per tile would add 143 images and descriptor sets for no visible
   gain; the vertex colour slot was already there.
-- **The colour is read as sRGB-encoded** (decided by Claude, pending review), like
+- **The colour is read as sRGB-encoded** (decided by Claude), like
   the meshes' colour textures. Why: read that way, the speedway's grass and asphalt
   come out as in the colour mosaic and match the road meshes' own asphalt beside them.
 
@@ -507,14 +506,13 @@ Supersedes "The ground is one draw in plain grey" above.
   samples are left out (docs/FORMATS.md, "Shader programs"). Why: one sample per
   layer keeps the ground's shader small and fast, and the primary scale is the one
   that sets the look up close.
-- **A shared texture's scale is the layer's, not the texture's** (decided by Claude,
-  pending review): a scale counts for a layer only when all its shaders sample the
+- **A shared texture's scale is the layer's, not the texture's** (decided by Claude): a scale counts for a layer only when all its shaders sample the
   diffuse at it, so mega grass is 0.2 for layer 1 and 0.25 for layer 4, and a layer
   whose shaders bind a diffuse without sampling it (layer 28) gets none. Why: two
   layers sharing one bound texture sample it at their own scales, and going by the
   texture would give one of them the other's.
 
-## 2026-11-01: The ground's detail as drawn (decided by Claude, pending review)
+## 2026-11-01: The ground's detail as drawn (decided by Claude)
 
 - **A layer's weight is its share of the tile's pages**: the pages don't sum to 255,
   so each vertex takes each layer's page value over the sum of all the tile's pages
@@ -535,7 +533,7 @@ Supersedes "The ground is one draw in plain grey" above.
   `drv_…_d` maps are left out (their channels are not plain colour). Why: the
   owner's one-sample rule, applied to the layers that have two diffuse maps.
 
-## 2026-11-01: The asphalt's layers (decided by Claude, pending review)
+## 2026-11-01: The asphalt's layers (decided by Claude)
 
 The owner chose the road layers as the next task. Supersedes "Asphalt is its clean
 layer only" above.
@@ -563,7 +561,7 @@ layer only" above.
   none). The look's uniform slot grows to 512 bytes. Why: the fewest changes to
   how draws are made, sorted and bound; a zone uses a few dozen combinations.
 
-## 2026-11-01: The asphalt's edges (decided by Claude, pending review)
+## 2026-11-01: The asphalt's edges (decided by Claude)
 
 The owner chose the road edges as the next task. Supersedes "Left out for now: the
 blend into the terrain's colour" in "The asphalt's layers" above.
@@ -597,7 +595,7 @@ derivatives), the normal maps to follow with it.
 - **Meshes are lit by their own normals** (element 0x34, docs/FORMATS.md, "Meshes"),
   smooth across a curved surface as the art made them; a section without the element
   and the ground keep the triangle's own. Why: it is the original's shading, and the normal maps need
-  the same frame's tangents next. (decided by Claude, pending review: what follows)
+  the same frame's tangents next. (decided by Claude: what follows)
 - **Decoded on the CPU when a zone loads, uploaded as four signed bytes a vertex**,
   the fourth saying whether there is one. Why: the same four bytes a vertex as the
   packed frame, one tested decoder in `frostbite::mesh` rather than one in Rust and
@@ -618,7 +616,7 @@ the meshes' alone), the ground's layers to follow.
   at the colour's coordinates. Only where the section has a frame: without one there
   is no tangent to bend along, and the triangle's normal is drawn as before. Why: it
   is how the original's surfaces get their fine relief, and the frame decoded in
-  0.18.0 was for this. (decided by Claude, pending review: what follows)
+  0.18.0 was for this. (decided by Claude: what follows)
 - **Green's direction was settled from the maps, not the programs**, by which way
   their slopes have no curl. Why: it needs no bytecode, and it agrees with the frame
   read from the meshes; a GPU test pins it.
@@ -653,8 +651,7 @@ page to be monochrome, as a rule for every cmprssd project (`~/projects/cmprssd/
 - **Every release since 0.10.0, at five fixed views of zone 495** (`bench/history-views.txt`),
   each release rebuilt from its tag. Why: 0.10.0 is the first with `--camera`; tags
   name every visible step already, so there is no milestones list to keep up, and a
-  release's label comes from this repo's milestone table. (decided by Claude, pending
-  review: which views)
+  release's label comes from this repo's milestone table. (decided by Claude: which views)
 - **Rendered on Windows, headless, on the real GPU** with the Windows toolchain. Why:
   lavapipe takes about 6.5 minutes a shot from WSL; no window opens either way. Old
   releases read today's store: its format has only gained readers since 0.10.0.
@@ -662,7 +659,7 @@ page to be monochrome, as a rule for every cmprssd project (`~/projects/cmprssd/
   each shows the share of pixels it changed (more than 8 in a channel). There is no
   original to compare against until milestone 5's baseline.
 
-## 2026-11-02: The ground's normal maps (decided by Claude, pending review)
+## 2026-11-02: The ground's normal maps (decided by Claude)
 
 Follows "Normal maps" above, which left the ground's layers for next.
 
@@ -841,17 +838,15 @@ groups").
   than its group's `CullScreenArea` is not drawn.
 - **A hard switch** (owner, over a dithered cross-fade): one LOD per placement per
   frame. Why: simplest and cheapest; a pop can show when flying.
-- **The distance is to the nearest point of the placement's box** (decided by Claude,
-  pending review). Why: measured to its middle, a 200 m road piece under the camera
+- **The distance is to the nearest point of the placement's box** (decided by Claude). Why: measured to its middle, a 200 m road piece under the camera
   was already past its 75 m switch and drawn at its far LOD; the game's road under the
   car is surely its first.
 - **`CullScreenArea` is a percentage of the screen**, covered by the sphere around the
-  box at that distance, with `CullScale` scaling its radius (decided by Claude,
-  pending review). Why: read as a fraction, a barrel (`props_m`, 0.005) would vanish
+  box at that distance, with `CullScale` scaling its radius (decided by Claude). Why: read as a fraction, a barrel (`props_m`, 0.005) would vanish
   14 m away and an armco 38 m away; as a percentage, 143 m and 381 m, a small bush
   47 m, a palm 1.7 km.
 - **A road's far LODs are drawn with their baked colour** (`vista_texture`, `_DS`;
-  decided by Claude, pending review). Why: it is what the game draws there. It is
+  decided by Claude). Why: it is what the game draws there. It is
   lighter than nfsh's near asphalt: the bake's mean albedo is 0.139 (linear), the
   asphalt layers' red decoded as sRGB 0.12 to 0.14 before their tint, which nfsh
   multiplies by `Tarmac_Tint_FG` (0.57), so the near asphalt is likely too dark (the
@@ -889,7 +884,7 @@ Supersedes "Asphalt is its clean layer only" on reading the red as sRGB-encoded.
   agree under nfsh's light; there is no baseline from the original to compare the
   light itself against.
 
-## 2026-11-06: Measuring the store (decided by Claude, pending review)
+## 2026-11-06: Measuring the store (decided by Claude)
 
 The method; the results and what they allow are in [SIZES.md](SIZES.md). The store's
 format is unchanged: none of the savings is built yet.
@@ -908,7 +903,7 @@ format is unchanged: none of the savings is built yet.
   still has to be built.
 
 
-## 2026-11-06: Choosing what gets installed, and what goes on the disc (proposed by Claude, pending review)
+## 2026-11-06: Choosing what gets installed, and what goes on the disc (proposed by Claude)
 
 Nothing here is built. The owner's request: the installer lets each player choose what gets
 installed, such as only the English voice-over when the game is in English, so each setting
@@ -1014,7 +1009,7 @@ owner wants far more offered than that table did.
 - **The chunks nothing names are deleted, not kept aside, if they aren't needed at all.**
   Why: zero bloat. The store never holds them and no way back is built. The steps are below.
 
-The rest of this entry is Claude's design, pending review. **It looks feasible**, with the
+The rest of this entry is Claude's design. **It looks feasible**, with the
 limits stated below. Figures marked "about" are sums and shares of [SIZES.md](SIZES.md), not
 measurements of a store built this way.
 
@@ -1136,7 +1131,7 @@ makes a disc stutter. So:
   new disc, not the data.
 - **Until then** the next store leaves them out, and the original install stays.
 
-## 2026-11-07: A frame per tier, measured (decided by Claude, pending review)
+## 2026-11-07: A frame per tier, measured (decided by Claude)
 
 The trial "One disc, stripping down" asked for is in [SIZES.md](SIZES.md) ("A frame per
 tier"): splitting a texture's chunk costs +0.65%, so the store does it.
@@ -1149,7 +1144,7 @@ tier"): splitting a texture's chunk costs +0.65%, so the store does it.
   second 9.6, third 9.1, meshes' LOD 0 and 1 6.3, cutscene video 4.8, voices 4.2, music 3.8.
   The gathered block fields still come off that.
 
-## 2026-11-07: The smaller store, as built (decided by Claude, pending review)
+## 2026-11-07: The smaller store, as built (decided by Claude)
 
 nfsh 0.26.0 builds the store "One disc, stripping down" describes: 23.08 GiB, under a BD-25's
 23.28 GiB ([SIZES.md](SIZES.md), "The store as built"). Choices made while building it:
@@ -1174,7 +1169,7 @@ nfsh 0.26.0 builds the store "One disc, stripping down" describes: 23.08 GiB, un
   reads the old one. `bench/history.sh` keeps the views old releases already drew; a view
   added later is "not drawn" by them.
 
-## 2026-11-09: The copy step, `nfsh install` (decided by Claude, pending review)
+## 2026-11-09: The copy step, `nfsh install` (decided by Claude)
 
 The copy "One disc, stripping down" asks for: `nfsh install STORE DEST` copies the
 frames a player keeps into one file per part and tier ([FORMATS.md](FORMATS.md), "nfsh's
@@ -1207,7 +1202,7 @@ Measured ([SIZES.md](SIZES.md), "Installs"): base plus English is 20.46 GiB with
 tier and draws the history views exactly as the store does; at the bare minimum it is
 8.49 GiB, softer and coarser, with nothing drawn grey.
 
-## 2026-11-10: Cutscene video, voices and music as install tiers (decided by Claude, pending review)
+## 2026-11-10: Cutscene video, voices and music as install tiers (decided by Claude)
 
 The rest of the settings table in "One disc, stripping down" that removes data: `nfsh
 install` can cut `video`, `voices` and `music`, and `--bare-minimum` cuts all three. They
@@ -1258,7 +1253,7 @@ only `loc/en`.
   those languages' chunks in their own parts on import, and `others` would hold only the
   rest.
 
-## 2026-11-11: Gathered block fields in the store (decided by Claude, pending review)
+## 2026-11-11: Gathered block fields in the store (decided by Claude)
 
 The largest saving left without loss in [SIZES.md](SIZES.md) ("The sample of lossless
 recompression"), built in nfsh 0.30.0.
@@ -1292,12 +1287,12 @@ console.
   Why: an exact path gives a frame-time and screenshot comparison on the same views, which
   standing at spots by hand would not.
 - **A path is text, `T X Y Z YAW PITCH` a key, interpolated linearly, angles as written**
-  (decided by Claude, pending review). Why: the format `--camera` already takes, readable
+  (decided by Claude). Why: the format `--camera` already takes, readable
   and diffable; a recorded path has a key per frame, so curves between keys add nothing.
 - **1% low is the mean of the slowest 1% of frames,** as swjkja reports it (decided by
-  Claude, pending review).
+  Claude).
 - **Headless mode draws a frame every 1/60 s of path time, one at a time** (decided by
-  Claude, pending review). Why: every run draws the same 2,400 frames, and no window
+  Claude). Why: every run draws the same 2,400 frames, and no window
   takes over the owner's screen; the window mode is the one compared with the original.
 - **The first frame is the load, not part of the path's times.** It builds the
   pipelines and is far slower than any after it.
@@ -1313,14 +1308,12 @@ taking screenshots and sending keys and mouse input, the owner's PC not in use m
 - **Not the speedway path, noted as such** (the owner's fallback): at 9 FPS and driving
   blind, the car stayed by the garage east of the raceway. The recorded drive is
   `bench/paths/garage-drive.path`.
-- **The camera reader looks down the matrix's -z** (decided by Claude, pending review).
+- **The camera reader looks down the matrix's -z** (decided by Claude).
   Why: measured in the game (BASELINE.md, "How the original's camera is read"); the
   reader as first written had the camera looking backwards.
-- **A recorded key more than 100 m from the last is skipped** (decided by Claude, pending
-  review). Why: a copy of the camera read as cleared for one poll, which the recorder
+- **A recorded key more than 100 m from the last is skipped** (decided by Claude). Why: a copy of the camera read as cleared for one poll, which the recorder
   took for the first move. A real camera never moves that far between 1 ms polls.
-- **Load is timed from Play Solo to the garage's menu** (decided by Claude, pending
-  review). Why: it is the game's own load into Palm City, the garage is in it, and a
+- **Load is timed from Play Solo to the garage's menu** (decided by Claude). Why: it is the game's own load into Palm City, the garage is in it, and a
   pixel of the menu tells exactly when it is up; the title screen and lobby before it
   are menus, not the world.
 
@@ -1338,18 +1331,17 @@ before reading.
   write next to a store that may be on a read-only disc.
 - **The textures in the next PR** (the owner's choice): this one does the read stage
   and the measurements.
-- **Only the meshes' rounds in this PR** (decided by Claude, pending review). Why: they
+- **Only the meshes' rounds in this PR** (decided by Claude). Why: they
   were 13.4 s of the 21 s; the zone's and the roads' walks follow blueprints, so their
   rounds mean walking again each time a blueprint is found, which costs warm loads
   time; they are 4.7 s cold and come after the textures.
-- **Neighbours closer than 64 KiB are read in one go** (decided by Claude, pending
-  review). Why: 4 KiB to 1 MiB gaps all read the meshes in about the same time; 64 KiB
+- **Neighbours closer than 64 KiB are read in one go** (decided by Claude). Why: 4 KiB to 1 MiB gaps all read the meshes in about the same time; 64 KiB
   makes about half as many reads as 4 KiB, which matters more where a seek costs more
   (a disc), for 1.3 times the bytes.
-- **An install's files are read as asked** (decided by Claude, pending review). Why: an
+- **An install's files are read as asked** (decided by Claude). Why: an
   install is copied to the local drive to be played from; a store is what sits on the
   USB disk or a disc. Its pieces can be sorted the same way when a disc needs it.
-- **`NFSH_READ_TRACE` and `nfsh replay`** (decided by Claude, pending review): every
+- **`NFSH_READ_TRACE` and `nfsh replay`** (decided by Claude): every
   store read written to a file, and read again past Windows' file cache. Why: the only
   repeatable cold measurement without an administrator; the disc check (org rules)
   needs the same trace of a recorded path.
@@ -1361,15 +1353,15 @@ order: 17 to 20 s cold, against 9.2 s for the same bytes sorted (BASELINE.md, "T
 textures in the packs' order").
 
 - **Upload the scene's textures in the order of their chunks in the packs, but number
-  them in the scene's** (decided by Claude, pending review). Why: the read-ahead then
+  them in the scene's** (decided by Claude). Why: the read-ahead then
   goes through the packs once, front to back; numbered as before, the draws keep their
   order, and the picture is byte for byte the same (draws that tie in depth showed it
   when they were numbered in upload order).
 - **Read the chunks on a second thread while the first decodes and uploads** (decided
-  by Claude, pending review). Why: sorted reads made before each batch is used saved
+  by Claude). Why: sorted reads made before each batch is used saved
   nothing in a real cold load, because reading and uploading took turns; overlapped,
   the stage went from 19 to 20 s to 11 s.
-- **64 MiB batches, each chunk dropped once used** (decided by Claude, pending review).
+- **64 MiB batches, each chunk dropped once used** (decided by Claude).
   Why: holding the zone's 609 MiB of chunks at once was the risk the handoff named; one
   batch read, one waiting and one in use cost 62 MiB of peak working set, and gave the
   same 570 reads as sorting all of them at once.
@@ -1380,11 +1372,11 @@ Warm, zone 494's texture stage was 4.3 to 4.5 s, 3.0 to 3.2 s of it decoding on 
 thread that uploads (BASELINE.md, "The textures decoded on threads").
 
 - **Decode each batch read ahead on all but one of the processor's threads, and hand
-  it over whole** (decided by Claude, pending review). Why: decoding is independent per
+  it over whole** (decided by Claude). Why: decoding is independent per
   chunk, and the uploading thread keeps one core; whole batches keep the read-ahead's
   bookkeeping as it was. The upload order is unchanged, so the picture is byte for byte
   the same; warm, the stage went to 2.2 to 2.3 s, and cold it is still the disk's time.
-- **The largest chunk left goes next** (decided by Claude, pending review). Why: a
+- **The largest chunk left goes next** (decided by Claude). Why: a
   zone's chunks range from a few KiB to 16 MiB; taken in order, one thread could be
   left decoding a large one while the others wait.
 
@@ -1395,11 +1387,11 @@ Windows, before anything else started (BASELINE.md, "The store's index decoded o
 core").
 
 - **Step over the index once without allocating, then decode the bundles on every core**
-  (decided by Claude, pending review). Why: the bundles are nearly all of the work (a
+  (decided by Claude). Why: the bundles are nearly all of the work (a
   string per name) and independent once each one's start is known; the step costs
   0.03 s, and the index's format, and so every store and install, stays as it is. An
   offset table in the index would save the step but needs a new version and a reindex.
-- **Accept about 6 MiB more peak working set** (decided by Claude, pending review).
+- **Accept about 6 MiB more peak working set** (decided by Claude).
   Why: 0.3% of the peak, against 0.2 s warm and 0.3 s cold at the start of every load.
 
 ## 2026-11-15: The progress page rehauled
@@ -1417,7 +1409,7 @@ The owner asked for more images, videos and data on the progress page, and chose
 - **All the data:** load time and peak memory by release, nfsh against Heat, and the
   sizes from the install to the discs.
 
-And, decided by Claude, pending review:
+And, decided by Claude:
 
 - **The measurements live in `bench/results.tsv`, copied from BASELINE.md and SIZES.md**,
   one value a line with its section. Why: those docs' tables differ from section to
@@ -1431,7 +1423,7 @@ And, decided by Claude, pending review:
   every browser plays them; at CRF 22 that film was 47 MB, and CRF 28 looked the same
   side by side on the asphalt (the finest detail drawn).
 
-## 2026-11-15: The sky (decided by Claude, pending review)
+## 2026-11-15: The sky (decided by Claude)
 
 The viewer cleared to black above the horizon. The owner chose drawing the sky as the
 next thing while timing runs wait on the PC's idle queue.
@@ -1470,7 +1462,7 @@ next thing while timing runs wait on the PC's idle queue.
   light (`SkyColor` with the sun), not the panorama's horizon behind it; the clouds don't
   move (`FlowPeriod`); the lens flares and sun glare are not drawn.
 
-## 2026-11-15: The textures decoded into the staging memory (decided by Claude, pending review)
+## 2026-11-15: The textures decoded into the staging memory (decided by Claude)
 
 A probe (BASELINE.md, "What limits decoding the textures") showed decoding into memory
 that is already there runs at 345 to 822 MiB/s on 1 to 3 threads against 266 to 554
@@ -1491,7 +1483,7 @@ the processor caches (`GpuToCpu`, `HOST_CACHED`) decodes as fast as its own.
 - **A full ring never makes anything wait: that chunk goes into memory of its own**, as
   before. Why: the upload thread can be waiting for the very batch a decoder would wait
   on, and a deadlock would hang the load; the load prints how many bytes went each way.
-- **The ring is 128 MiB** (2026-11-17, decided by Claude, pending review). The first
+- **The ring is 128 MiB** (2026-11-17, decided by Claude). The first
   guess was 256 MiB, about the three decoded batches the load holds at once; measured
   (BASELINE.md, "Decoding into the staging memory"), 64, 128 and 256 MiB all load
   warm about 0.2 to 0.3 s faster and cold the same, but cost +75, +106 and +192 MiB at
@@ -1502,7 +1494,7 @@ the processor caches (`GpuToCpu`, `HOST_CACHED`) decodes as fast as its own.
   Why: their chunks are read first, so they would hold the start of the ring until the
   end; the images keep their numbers, and the picture is byte for byte the same.
 
-## 2026-11-16: The normal without a frame (decided by Claude, pending review)
+## 2026-11-16: The normal without a frame (decided by Claude)
 
 1,646 sections store their normal as element 0x06, four halves, and no tangent frame;
 nfsh lit them with the triangle's normal.
@@ -1520,7 +1512,7 @@ nfsh lit them with the triangle's normal.
   (`shaders/shadowmeshalpha`), which nfsh draws as if they were seen. Leaving them out
   is the next task.
 
-## 2026-11-16: Shadow casters left out (decided by Claude, pending review)
+## 2026-11-16: Shadow casters left out (decided by Claude)
 
 251 sections (vegetation, material shader `shaders/shadowmeshalpha`) only cast the
 tree's shadow, and nfsh, which draws no shadows, drew them as if they were seen.
@@ -1537,7 +1529,7 @@ tree's shadow, and nfsh, which draws no shadows, drew them as if they were seen.
 ## 2026-11-16: `nfsh level STORE X,Z` keeps the zones' extents
 
 Finding the zones that hold a point read all 205 zones on every call (17 s warm, 43 s
-cold). Decided by Claude, pending review.
+cold). Decided by Claude.
 
 - **Kept in `zone-extents.nfsh` in the store's folder**, a text file of one line per zone.
   Why `.nfsh`: writing a new store into a folder clears only files with that ending and
@@ -1558,8 +1550,7 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
 (docs/FORMATS.md, "The zones' neighbours"): a hexagonal grid, six around most zones.
 
 - **"Around" is the game's own neighbour lists, by rings** (a ring is every zone bordering
-  the one before), not distance from the zone's middle (decided by Claude, pending
-  review). Why: the zones' places are known only by walking all
+  the one before), not distance from the zone's middle (decided by Claude). Why: the zones' places are known only by walking all
   of them (50 s over the store) or by guessing a grid from their numbers, which fits
   badly (the zones are staggered and their extents ragged); the lists are one small
   partition and are what Heat itself streams by.
@@ -1569,12 +1560,12 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
 - **The baseline and the history views keep the zone alone** (`bench/baseline.sh`'s
   `RINGS`, default 0; `bench/history.sh` passes `--rings 0` to builds that know it), so
   their numbers stay comparable across releases. The gallery and the fly-throughs
-  (`bench/media.sh`) show the default (decided by Claude, pending review).
+  (`bench/media.sh`) show the default (decided by Claude).
 - **The zones are merged into one scene, as the roads already were**: one walk each,
   their placements added to the named zone's (each mesh listed once), then the roads and
   the ground under all of them, the ground over the box that holds them. Why: the scene,
   culling and LODs already handle a zone of any size; streaming zones in and out as the
-  camera moves is a later step (decided by Claude, pending review).
+  camera moves is a later step (decided by Claude).
 - **A zone around the named one that fails to walk is left out and printed**; only the
   named zone must load. A zone the streamer doesn't list (a drivable-surface zone named
   on the command line) or a streamer that can't be read draws the zone alone.
@@ -1584,8 +1575,7 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
   The load and frame times are measured on an idle PC (nightq).
 - **Measured** (docs/BASELINE.md, "The zones around one"): one ring is 1.5 times the warm
   load (19.6 to 29.5 s), 1.8 times cold, twice the peak (2.0 to 4.4 GiB), and the path's
-  1% low falls from 60 to 28 FPS on the integrated GPU. Decided by Claude, pending
-  review: the baseline stays at 0 rings (as above) and the viewer's default one ring
+  1% low falls from 60 to 28 FPS on the integrated GPU. Decided by Claude: the baseline stays at 0 rings (as above) and the viewer's default one ring
   stays as the owner chose; streaming zones by the camera is the way to take the cost off.
 
 ## 2026-11-17
@@ -1596,7 +1586,7 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
   Later: the owner had it deleted on 2026-12-11 as unused; `vol_003` now holds only the
   current store's copy and the Steam install (2026-12-14, "Old media pruned").
 
-## 2026-11-17: SHA-1s checked (decided by Claude, pending review)
+## 2026-11-17: SHA-1s checked (decided by Claude)
 
 - **Heat's SHA-1s are of an entry's stored bytes, as its archive holds them**, not of what
   they decompress to: 45 of 45 decompressed entries didn't match, 30 of 30 stored ones did
@@ -1606,7 +1596,7 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
   checked against the whole chunk; a whole chunk no bundle names in part has none to
   check.
 - **`nfsh verify` checks them for an install, and `nfsh import` on its first read of each
-  entry, failing on a mismatch** (decided by Claude, pending review). Why: the import's
+  entry, failing on a mismatch** (decided by Claude). Why: the import's
   byte-for-byte check only proves the copy matches the install; a damaged install would be
   copied faithfully, and the install may be deleted afterwards. A store isn't checked
   against them: its frames are recompressed and carry zstd's own checksums.
@@ -1614,7 +1604,7 @@ The art zones' streamer (`ZoneStreamerEntityData` in `levels/mainlevel/worldart`
   (186 pairs, 76 MB) is a bundle's copy of a chunk's end inside the whole chunk, ending
   where it ends, which the store already reads from the whole chunk (0.26.0, `plan.rs`).
 
-## 2026-11-16: The ground walked as its chunks come (decided by Claude, pending review)
+## 2026-11-16: The ground walked as its chunks come (decided by Claude)
 
 Cold, the ground's walk (0.2 to 0.3 s) followed the last of its tiles' reads (1.2 to
 1.3 s). The tiles' chunks lie in the packs in no order the walk could follow: walked
@@ -1637,7 +1627,7 @@ packs' order, so handing them over in that order to the same walk would hide not
   for the ground falls from 0.95 to 0.7 s and the load from 21.6 to 21.1 s; warm is the
   same (3.68 against 3.67 s).
 
-## 2026-11-18: The ground's seams closed (decided by Claude, pending review)
+## 2026-11-18: The ground's seams closed (decided by Claude)
 
 Where a leaf meets one drawn coarser (a 512 m tile next to 256 m ones at the 2 m
 spacing, or a leaf drawn from an ancestor's heights), the finer side's vertices between
@@ -1661,7 +1651,7 @@ the coarser side's left the coarser side's straight lines, by up to 2.9 m (docs/
   also close the cracks (the data are made for it), but is new drawn data; that is the
   owner's call.
 
-## 2026-11-18: what the layer textures' channels go into (decided by Claude, pending review)
+## 2026-11-18: what the layer textures' channels go into (decided by Claude)
 
 - **Read from the programs, not the pixels**: a channel's use is the layer targets its
   value reaches (`dxbc::output_sources`), across every shader with the layer. Why: the
@@ -1674,7 +1664,7 @@ the coarser side's left the coarser side's straight lines, by up to 2.9 m (docs/
 - **A channel reaching the coverage is a weight, and only that**: it reaches every
   target, so its other uses can't be told apart.
 
-## 2026-11-18: road decals cover by their blue and alpha (decided by Claude, pending review)
+## 2026-11-18: road decals cover by their blue and alpha (decided by Claude)
 
 - **Off, the alpha whole; on, `alphaSelector.xy` on the blue and alpha times
   `Opacity`**, chosen in `scene::look` from the material's `BoolParameters`, so the
@@ -1691,7 +1681,7 @@ the coarser side's left the coarser side's straight lines, by up to 2.9 m (docs/
   so their paleness is the asphalt's, not decal coverage.
 
 
-## 2026-11-18: The near road and its bake agree (decided by Claude, pending review)
+## 2026-11-18: The near road and its bake agree (decided by Claude)
 
 Follows "The road textures' greys are linear" (2026-11-06), which left the near road
 10 to 15% under the far road's bake.
@@ -1717,7 +1707,7 @@ Follows "The road textures' greys are linear" (2026-11-06), which left the near 
   all). LOD 1's program (`rd_drv_basesurface_lod1`) writes its bake's colour as it
   stands when dry, as nfsh draws it.
 
-## 2026-11-18: No lighter line where a road gives way to the ground (decided by Claude, pending review)
+## 2026-11-18: No lighter line where a road gives way to the ground (decided by Claude)
 
 Follows "The near road and its bake agree" above. A faint lighter line had been noted
 where a road mesh ends over the ground in zone 495; the plan was to tell which side it
@@ -1747,7 +1737,7 @@ the shoulder atlas's sampling) with a throwaway build writing one term to a chan
   road mesh's outer band would differ from the ground beside it; the `road-edge` profile
   above is the check.
 
-## 2026-11-18: The shoulder's normal (decided by Claude, pending review)
+## 2026-11-18: The shoulder's normal (decided by Claude)
 
 Follows "Normal maps" (2026-11-01), which left `Shoulder_NH`'s red and green out.
 
@@ -1773,7 +1763,7 @@ Follows "Normal maps" (2026-11-01), which left `Shoulder_NH`'s red and green out
   the shoulder's own normal tilts, changes most (5.8 on average, 95% within 18, at
   most 70).
 
-## 2026-11-19: Far vegetation (decided by Claude, pending review)
+## 2026-11-19: Far vegetation (decided by Claude)
 
 Follows "Normal maps" (2026-11-01), which left the other normal maps out.
 
@@ -1807,7 +1797,7 @@ Follows "Normal maps" (2026-11-01), which left the other normal maps out.
   The grey slabs on the skyline become trees; a few light specks show at the crowns'
   edges, where the filtered alpha passes the cut over a light colour.
 
-## 2026-11-19: Shader presets (decided by Claude, pending review)
+## 2026-11-19: Shader presets (decided by Claude)
 
 Follows "Far vegetation" (2026-11-19), whose next step was vista structures.
 
@@ -1835,7 +1825,7 @@ Follows "Far vegetation" (2026-11-19), whose next step was vista structures.
   (3640,95,3075,140,-18), 0.30% (2,732 pixels), the walls' posts from grey (99, 102,
   111 on average) to wood (66, 57, 42). Vista structures and `ParallaxNH` are next.
 
-## 2026-11-20: Parallax (decided by Claude, pending review)
+## 2026-11-20: Parallax (decided by Claude)
 
 Follows "Shader presets" (2026-11-19), which named vista structures and `ParallaxNH`
 next.
@@ -1895,17 +1885,16 @@ next.
   `~/nfsh-data/nfsh-store` as the default store; their outputs and the page are
   unchanged. baseline and media build into `~/.nfsh/target-bench` (pruned by
   `scripts/disk.sh` like `target/`), so a tag's worktree doesn't start a build from
-  nothing. media.sh encodes with the system ffmpeg when there is one. Decided by Claude,
-  pending review.
+  nothing. media.sh encodes with the system ffmpeg when there is one. Decided by Claude.
 - **`MODE=window` refuses unless `NFSH_ALLOW_WINDOW=1`**, with no idle check: the
   Windows one read the last input through `user32`, and Wayland gives no portable
   equivalent. Why: a window on the owner's desktop needs their say (workspace rule), and
-  the autopilot measures headless anyway. Decided by Claude, pending review.
+  the autopilot measures headless anyway. Decided by Claude.
 - **The history views are rendered again from scratch on the devbox**: the renders made
   on the Windows PC stayed there. Every release since 0.10.0 is built once on Linux;
   one that no longer builds with today's toolchain is "build failed" and its views are
   left out of the page, as a release that couldn't read the store already was.
-  Decided by Claude, pending review.
+  Decided by Claude.
 
 ## 2026-12-04: Driving, the first step
 
@@ -1915,27 +1904,26 @@ next.
   `ChassisConfig.Mass` and `WheelBase`, `AerodynamicsConfig.TopSpeed`,
   `SteeringConfig.MaxSteeringAngle`. Why: the first player car whose body, tuning and
   textures were all found in the store; one car keeps the first PR small. Decided by
-  Claude, pending review.
+  Claude.
 - **`TopSpeed` is read as km/h** (230 for the GT-R). Heat's tuning mixes units (its
   torque curve peaks at 458, the GT-R's torque in lb-ft), and 230 mph would be beyond
   the real car; km/h is the slower, safer reading until the engine and gears give
-  the speed. Decided by Claude, pending review.
+  the speed. Decided by Claude.
 - **Arcade kinematics first, no physics**: 7 m/s² at full throttle from rest, fading
   to none at the top speed; 12 m/s² braking, 1.5 m/s² coasting, reverse up to 8 m/s;
   steering about the rear axle (a bicycle with the car's wheelbase), the lock halved
   at 15 m/s and turned at 120°/s. These constants are ours, not the game's, until the
-  torque curve, gears, tyres and brakes drive the car. Decided by Claude, pending review.
+  torque curve, gears, tyres and brakes drive the car. Decided by Claude.
 - **The car follows the roads and the ground only**: their triangles (asphalt and the
   terrain, at each placement's first LOD, none near vertical) within 1 km of the start,
   in 8 m cells; the highest at most 0.6 m above the car carries it, so it climbs a kerb
   step but not onto a bridge or a roof. Pavements, kerbs and walls wait for collision
   with physics. Around the speedway: 2.1 million triangles, gathered in 0.34 s. Every
-  solid draw was 15.5 million, too much memory for one car. Decided by Claude, pending
-  review.
+  solid draw was 15.5 million, too much memory for one car. Decided by Claude.
 - **A moved instance is written into the instance buffer with a buffer update
   recorded before each frame's rendering**, so the frames still in flight draw it
   where it was. Its box moves too, for culling. Why: the zone's buffers stay
-  GPU-only, and nothing else changes. Decided by Claude, pending review.
+  GPU-only, and nothing else changes. Decided by Claude.
 - **Checked headless, no window**: a `--drive --shot` on the speedway (zone 495,
   `--camera 3780,83.5,3010,40,-4`) shows the car on the track from behind, and a draw
   test on the device moves an instance and finds it drawn and culled where it moved.
@@ -1949,23 +1937,23 @@ next.
   `BlueprintGuid` (and, for a wheel's part, the same corner tag). The permutations'
   offsets and restrictions (a bumper moved a few millimetres when another part is
   fitted) are not applied yet. Why: the item is what the game sells the car with; the
-  first permutation is its own default. Decided by Claude, pending review.
+  first permutation is its own default. Decided by Claude.
 - **A mesh blueprint is found by its bundle's name less `_Bundle`**, and checked by
   its instance's GUID: the store indexes partitions by their own GUID, while items
   name the blueprint's instance. Every one of the GT-R's 37 parts resolves this way.
-  Decided by Claude, pending review.
+  Decided by Claude.
 - **The wheels are where `RaceWheelComponentData` puts them**, and a slot's wheel is
   the one its `LinkConnection` targets. A front wheel is one ahead of the origin
   (z > 0). Rims, tyres and discs turn with the distance rolled over the tyre's radius;
-  calipers only steer. Decided by Claude, pending review.
+  calipers only steer. Decided by Claude.
 - **A tyre is scaled to its rim**: of its sizes (`TireMeshInfos`), the one whose
   inside is nearest the rim's diameter, scaled evenly so its inside is the rim's
   (0.497 → 0.54 m on the GT-R, outside 0.68 m). Heat may instead keep the sidewall
   and stretch only the inside; the shot looks right, and the executable's code would
-  settle it. Decided by Claude, pending review.
+  settle it. Decided by Claude.
 - **The car stands at its wheels' radius less their centres' height** (0.15 m on the
   GT-R, its body 0.11 m off the ground), rather than its origin on the road. Decided
-  by Claude, pending review.
+  by Claude.
 - **The car's right is −x in its own space** (its rear-right parts link to the wheel
   at x −0.80), while nfsh's camera puts +x on the right. The car is placed as its data
   says, as the zones' meshes are; whether the world itself is shown mirrored is a
@@ -1982,25 +1970,25 @@ next.
   0xB4590, permutations' at 0xBD840), as Palm City's is with its own: the sections
   between the blocks and the programs are still not worked out. Found by where its
   permutations' name records start (each shader's name hash 32 bytes apart) and the
-  program count that fits before them. Decided by Claude, pending review.
+  program count that fits before them. Decided by Claude.
 - **A material takes its shader's fullest block**: the constants it doesn't set at their
   defaults, and the textures the shader binds named as the texture is
   (`shared_car_chassis_d`), since blocks bind textures by name hash, not by parameter.
-  Decided by Claude, pending review.
+  Decided by Claude.
 - **The paint is the item's `DefaultPaint`, linear**, drawn as one colour over the
   whole paint section: the program's swatch branch (where the vertex's selector is
   under 0.99: the body's black trim) and the paint types are left for later. Decided
-  by Claude, pending review.
+  by Claude.
 - **Light glass is coloured by its material's name** (red, orange, else clear), not by
   the program's per-vertex index, whose input the vertex program would tell; the
   vertex colour's alpha was tried and is the light's function (left and right
-  differ). Decided by Claude, pending review.
+  differ). Decided by Claude.
 - **Windows are opaque and near black** (0.02), **tyres a rubber 0.03**, both linear:
   Heat's windows are see-through and its tyres take their `_m` map; a blend pass and
-  the material maps are later work. Decided by Claude, pending review.
+  the material maps are later work. Decided by Claude.
 - **Metal swatches are drawn as their colour**, lighter than Heat draws them (its
   metals take their colour as reflectance, `swatches_m` the metalness). Decided by
-  Claude, pending review.
+  Claude.
 - **Checked headless** (`--drive --shot`, zone 495, `--camera 3780,83.5,3010,40,-4`,
   with `--orbit 0`, `90` and `200`; the original not run): the body orange, the
   windows dark, the tail lights red, the side markers amber, the headlights clear,
@@ -2012,7 +2000,7 @@ next.
 - **gilrs reads the gamepads** (0.11, default features off, `xinput` on: its Linux
   backend is evdev through udev and inotify, its Windows one XInput, smaller than its
   default Windows Gaming Input, which pulls the `windows` crate). The only new
-  dependency, as the handoff asked. Decided by Claude, pending review.
+  dependency, as the handoff asked. Decided by Claude.
 - **Left stick across steers, right trigger is the throttle, left trigger the brake**,
   the usual layout of driving games (Heat's own bindings not read yet). Other buttons (handbrake, nitrous, camera)
   wait for the systems they drive.
@@ -2020,11 +2008,10 @@ next.
   act as one, throttle minus brake, so both floored coast as both keys held did, and a
   light pedal scales the keys' acceleration and braking. The top speed stays the same
   at any throttle (arcade, until the engine's torque curve drives it). Decided by
-  Claude, pending review.
+  Claude.
 - **A dead zone of 12% of each stick's and trigger's travel**, the rest scaled back to
   the full range so the pedal rises from 0 without a step. Out-of-range and NaN values
-  are clamped (NaN as 0): a misbehaving pad must not stop the game. Decided by Claude,
-  pending review.
+  are clamped (NaN as 0): a misbehaving pad must not stop the game. Decided by Claude.
 - **Keys and pad together**: each pedal as far as either presses it, the steering
   summed within the lock. The pad last touched drives (the first connected one until
   then). No gamepad support on the system (no udev) leaves the keys alone.
@@ -2043,7 +2030,7 @@ next.
   (0.71.0) was wrong and is replaced.
 - **Curves are cubic splines**, z each point's second derivative: the GT-R's torque
   points satisfy the spline's continuity equations to four figures.
-- **The model** (decided by Claude, pending review): one dimension along the heading.
+- **The model** (decided by Claude): one dimension along the heading.
   Engine speed from the wheels through the gear and final drive, never under idle
   (the clutch slips at launch); the torque times the pedal through the gear's ratio
   and efficiency to the driven wheels' rolling radius, cut at `MaxRpm`; an automatic
@@ -2069,7 +2056,7 @@ next.
 
 ## 2026-12-04: The driven car's tyres and body
 
-- **Split** (decided by Claude, pending review): this step makes the car a rigid body
+- **Split** (decided by Claude): this step makes the car a rigid body
   on four tyres on the level. Suspension (springs, dampers, pitch and roll) and
   collision with the zone's kerbs and walls are the next steps.
 - **The body** is planar: position, velocity along and across the heading, heading
@@ -2081,7 +2068,7 @@ next.
 - **Fixed time step**: 1/120 s ticks, the frame time carried over, so a drive is the
   same at any frame rate (tested at 30 and 120 frames a second).
 - **How the curves' numbers draw a curve** (our reading of their names, decided by
-  Claude, pending review): a `LongGripCurve` is straight from 0 to `PeakGrip` at
+  Claude): a `LongGripCurve` is straight from 0 to `PeakGrip` at
   `SpinRatioForPeakGrip`, straight on to `FinalGrip` at `SpinRatioForFinalGrip`, then
   flat. A `LateralGripCurve` is a cubic from 0 to `PeakGrip` at
   `SlipAngleForPeakGrip` degrees, arriving flat and leaving 0 at `InitialGripRate`
@@ -2093,7 +2080,7 @@ next.
   its `…InfluencePower` between; it blends a grip between its zero-slip and its
   large-slip curve.
 - **The wheels aren't spun up and down by their inertia** (stiff at 120 Hz, decided
-  by Claude, pending review): each tick a tyre is asked for its torque over its
+  by Claude): each tick a tyre is asked for its torque over its
   radius and settles at the least spin ratio that gives it; asked for more than its
   most, it spins (or locks) up from its peak by one spin ratio per
   `TorqueRatioToSlipRatioConstant` of the share it can't take, and gives that spin
@@ -2109,7 +2096,7 @@ next.
   take) does. Traction control and ESC are off in Heat's defaults, and off here.
 - **The drive is split by `TorqueSplit`** between the axles and evenly between left
   and right (open differentials; the tuning's differential settings are later work).
-- **No load transfer** (decided by Claude, pending review): each tyre carries its
+- **No load transfer** (decided by Claude): each tyre carries its
   share of the weight by `FrontWeightBias` at the car's speed, not shifted by the
   acceleration. With transfer through a centre of mass 0.39 m up (`TumbleLocalCOG`'s
   0.236 m over the origin, plus the 0.15 m ride), the GT-R at full lock and 25 m/s
@@ -2136,7 +2123,7 @@ next.
 
 The car in `nfsh view --drive` now meets the zone: walls stop it and kerbs lift it
 (`Car::collide`, `Surface` in `crates/nfsh/src/drive.rs`). Suspension is the next step,
-apart. The calls below were decided by Claude, pending review.
+apart. The calls below were decided by Claude.
 
 - **What is solid**: every placement drawn as a road, the ground, a textured surface
   or a parallax one; not leaves and far trees (cut out), decals, or the car. Of these,
@@ -2179,7 +2166,7 @@ apart. The calls below were decided by Claude, pending review.
 
 The car in `nfsh view --drive` now rides on springs, dampers and anti-roll bars
 (`Car::suspend` in `crates/nfsh/src/drive.rs`, read by `crates/frostbite/src/suspension.rs`).
-The calls below were decided by Claude, pending review.
+The calls below were decided by Claude.
 
 - **Units** (our reading; the original wasn't run): `SpringSpecs` and `SwaySpecs` in
   lb/in, `ShockSpecs` and `ShockExtSpecs` in lb·s/in, `ShockValving` in mm/s,
@@ -2222,7 +2209,7 @@ The calls below were decided by Claude, pending review.
 
 `nfsh view --drive` plays the GT-R's engine (`crates/nfsh/src/engine.rs`), from its
 recordings read by `crates/frostbite/src/audio.rs` (FORMATS "Engine sound"). The calls
-below were decided by Claude, pending review.
+below were decided by Claude.
 
 - **The audio backend is cpal** (0.18, ALSA on Linux, through PipeWire's ALSA plugin on the
   devbox; WASAPI on Windows), output only, with our own mixer: the smallest cross-platform
@@ -2253,7 +2240,7 @@ below were decided by Claude, pending review.
 
 `nfsh view --race RACE` reads a race's route (`crates/frostbite/src/race.rs`, FORMATS
 "Races") and times a drive through it (`crates/nfsh/src/race.rs`). The calls below were
-decided by Claude, pending review.
+decided by Claude.
 
 - **The first race is `d7_circuitrace_01`**, a 2.1 km night circuit by the docks in zone
   544: compact enough for the zone and its ring to hold all of it, so it can be driven
@@ -2284,7 +2271,7 @@ decided by Claude, pending review.
 
 `nfsh view --drive --cop` sets a police car behind the driven car and has it chase
 (`crates/nfsh/src/pursuit.rs`, FORMATS "Police cars"). The calls below were decided by
-Claude, pending review.
+Claude.
 
 - **The Crown Victoria first.** Of Heat's three cop cars (Crown Victoria, Charger SRT8,
   Corvette Grand Sport) it is the low-heat patrol car, and the only one laid out whole
@@ -2321,8 +2308,7 @@ Claude, pending review.
 
 With `--cop` the driven car and the cop collide (`drive::collide_cars`), and the pursuit
 ends in a bust or an escape (`pursuit::Pursuit`, FORMATS "Police cars"). Values are
-Heat's where its data has them; the rules joining them were decided by Claude, pending
-review, since how Heat applies them is in its executable.
+Heat's where its data has them; the rules joining them were decided by Claude, since how Heat applies them is in its executable.
 
 - **Two boxes, one impulse.** Each car's `Body` box in plan, where their height bands
   overlap; the separating axes are the boxes' four; they are pushed apart by the
@@ -2355,7 +2341,7 @@ review, since how Heat applies them is in its executable.
   counts as out of range. Headless `--drive --race d7_circuitrace_01 --cop --shot` on
   zone 544 still draws (14.5 s). Not driven live (no window opened unattended).
 
-## 2026-12-04: a clock that blends Heat's times of day (decided by Claude, pending review)
+## 2026-12-04: a clock that blends Heat's times of day (decided by Claude)
 
 Heat's data has four Palm City looks (midday, low sun, overcast, tealnight) and no
 hours: the game switches between day and night, it doesn't run a clock. nfsh runs one,
@@ -2388,7 +2374,7 @@ as the finish line's "day and night" asks:
 `nfsh view --drive` plays the driven car's skids and blows beside its engine
 (`crates/nfsh/src/effects.rs`), from Heat's shared recordings read by
 `frostbite::audio::CarEffects` (FORMATS "Tyres and blows"). The calls below were
-decided by Claude, pending review.
+decided by Claude.
 
 - **The recordings are dry asphalt's**: `wheel_asphalt_dry_lat1` for the sideways
   slide, `_peel` for wheelspin, `_lock` for a locked wheel. The surface under the
@@ -2421,10 +2407,10 @@ decided by Claude, pending review.
   the engine); the store test stands for that run. Not heard live (no window opened
   unattended).
 
-## 2026-12-04: Metal blows, and EA's layer 3 (decided by Claude, pending review)
+## 2026-12-04: Metal blows, and EA's layer 3 (decided by Claude)
 
 Blows now play Heat's metal impacts, decoded from EA's layer 3 (SPS codec 6, FORMATS
-"EA layer 3"). The calls below were decided by Claude, pending review.
+"EA layer 3"). The calls below were decided by Claude.
 
 - **The layer III maths come from a crate, `symphonia-bundle-mp3`** (MPL-2.0, pure
   Rust, with `symphonia-core`; default features off but `mp3`), not written here:
@@ -2459,11 +2445,11 @@ Blows now play Heat's metal impacts, decoded from EA's layer 3 (SPS codec 6, FOR
   error. Not heard: the devbox has no listener; the next step for the blows is the
   scrapes (`audio/collisions/scrapes`) along a wall.
 
-## 2026-12-04: Wind and wall scrapes (decided by Claude, pending review)
+## 2026-12-04: Wind and wall scrapes (decided by Claude)
 
 The driven car now has wind past it and a scrape along a wall (FORMATS "Tyres and
 blows"). Heat wasn't run: the wind's curves are read from its sound graph, and the
-rest are simple rules. The calls below were decided by Claude, pending review.
+rest are simple rules. The calls below were decided by Claude.
 
 - **The wind is `veh_aero_intense`, by `AerodynamicsPatch`'s own curves**: amplitude
   the square of 10 to 150 mph mapped to 0 to 1, pitch 0.9 to 1.1 over 10 to 200 mph,
@@ -2490,11 +2476,10 @@ rest are simple rules. The calls below were decided by Claude, pending review.
   drive test (a car steered into a wall scrapes it tick after tick, a square blow
   barely). Not heard: the devbox has no listener.
 
-## 2026-12-04: A career from Heat's progression values (decided by Claude, pending review)
+## 2026-12-04: A career from Heat's progression values (decided by Claude)
 
 nfsh keeps a career: bank, rep and the cars owned (FORMATS "Progression"). Heat wasn't
-run; the values are its data's, the rules below are simple ones, decided by Claude,
-pending review.
+run; the values are its data's, the rules below are simple ones, decided by Claude.
 
 - **Our own save file, text**, `~/.nfsh/career.txt` (`$NFSH_SAVE` overrides), one `key
   value` a line, written to a `.tmp` and renamed over. Heat's own save isn't read or
@@ -2519,7 +2504,7 @@ pending review.
   and six bad files plus bad bytes and an oversized file starting afresh; and a headless
   shot with `--race` loading a new career, then setting a bad file aside.
 
-## 2026-12-04: Any dealership car driven, bought and sold (decided by Claude, pending review)
+## 2026-12-04: Any dealership car driven, bought and sold (decided by Claude)
 
 `nfsh view --drive --car CAR` drives any dealership car and `nfsh career STORE [buy CAR |
 sell CAR]` keeps the garage. Heat wasn't run; the values are its data's, the rules are
@@ -2549,7 +2534,7 @@ simple ones.
   level 1, then bought and sold at level 26, the GT-R refused once sold, and headless
   shots driving the career's Mustang and, with no career, the 991 Turbo S icon.
 
-## 2026-12-04: A career starts with a starter car (decided by Claude, pending review)
+## 2026-12-04: A career starts with a starter car (decided by Claude)
 
 `nfsh career STORE start CAR` begins a career with one of Heat's three starter cars.
 Heat wasn't run; the cars come from its starter templates, the rules are simple ones.
@@ -2573,7 +2558,7 @@ Heat wasn't run; the cars come from its starter templates, the rules are simple 
   live with a scratch save: the GT-R refused, the 180SX started and saved, then a second
   start refused.
 
-## 2026-12-04: Text in Heat's own font, rasterized by fontdue (decided by Claude, pending review)
+## 2026-12-04: Text in Heat's own font, rasterized by fontdue (decided by Claude)
 
 nfsh draws text over the frame, starting with the speed when driving.
 
@@ -2597,7 +2582,7 @@ nfsh draws text over the frame, starting with the speed when driving.
   capitals on the baseline); a headless `view STORE 495 --drive --shot` shows "0 MPH"
   legibly at the bottom right.
 
-## 2026-12-04: A race's clock and gates at the top centre (decided by Claude, pending review)
+## 2026-12-04: A race's clock and gates at the top centre (decided by Claude)
 
 `view --drive --race` shows the race clock and the gate count over the frame.
 
@@ -2610,7 +2595,7 @@ nfsh draws text over the frame, starting with the speed when driving.
   headless `view STORE 544 --drive --race d7_circuitrace_01 --shot` shows "0:00.00" and
   "GATE 0/13" legibly at the top centre, the speed unchanged at the bottom right.
 
-## 2026-12-04: The career's bank and rep at the top right (decided by Claude, pending review)
+## 2026-12-04: The career's bank and rep at the top right (decided by Claude)
 
 `view --drive` shows the career over the frame whenever one is in play.
 
@@ -2623,7 +2608,7 @@ nfsh draws text over the frame, starting with the speed when driving.
   `NFSH_SAVE=… view STORE 495 --drive --shot` with bank 123456 and rep 4200 shows
   "$123,456" and "REP 4,200  LV 3" legibly at the top right.
 
-## 2026-12-04: A garage list over the zone (decided by Claude, pending review)
+## 2026-12-04: A garage list over the zone (decided by Claude)
 
 `view --garage` shows the career's cars and the dealership's as one list.
 
@@ -2647,7 +2632,7 @@ nfsh draws text over the frame, starting with the speed when driving.
   headless `NFSH_SAVE=… view STORE 495 --garage --shot` (bank 45000, rep 4200, two
   cars) shows the list legibly, 115 rows, locked ones tagged from LV 4.
 
-## 2026-12-05: Heat level (decided by Claude, pending review)
+## 2026-12-05: Heat level (decided by Claude)
 
 A chase builds heat and the escape or bust settles it by heat, from the ebx (Heat isn't
 run; `docs/FORMATS.md`, "Heat").
@@ -2674,7 +2659,7 @@ run; `docs/FORMATS.md`, "Heat").
   headless `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 shows
   `HEAT 1` at the top left. Not driven live (no window opened unattended).
 
-## 2026-12-05: More cops by heat (decided by Claude, pending review)
+## 2026-12-05: More cops by heat (decided by Claude)
 
 The cops a chase sends come from Heat's escalation tables, read from the ebx (Heat isn't
 run; `docs/FORMATS.md`, "Heat").
@@ -2707,7 +2692,7 @@ run; `docs/FORMATS.md`, "Heat").
   --shot` on zone 544 shows two Crown Vics behind the car, 30 and 40 m back, and no
   parked one in sight. Not driven live (no window opened unattended).
 
-## 2026-12-05: The Charger and Corvette cops (decided by Claude, pending review)
+## 2026-12-05: The Charger and Corvette cops (decided by Claude)
 
 The escalation tables' tags now drive their own cars (`drive::cop_model`).
 
@@ -2732,7 +2717,7 @@ The escalation tables' tags now drive their own cars (`drive::cop_model`).
   --shot` on zone 544 still shows the heat-1 Crown Vics behind the car, with the Charger
   and Corvette read and parked. Not driven live (no window opened unattended).
 
-## 2026-12-05: Cop collisions' heat and rep (decided by Claude, pending review)
+## 2026-12-05: Cop collisions' heat and rep (decided by Claude)
 
 Hitting a cop in a chase raises the heat and scores rep, by Heat's
 `addheatoncopcollision` prefab read from the ebx (Heat isn't run; `docs/FORMATS.md`,
@@ -2755,7 +2740,7 @@ Hitting a cop in a chase raises the heat and scores rep, by Heat's
   `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs and
   shows `HEAT 1`. Not driven live (no window opened unattended).
 
-## 2026-12-05: Cop takedowns (decided by Claude, pending review)
+## 2026-12-05: Cop takedowns (decided by Claude)
 
 Chasing cops are worn by the player's blows and a wrecked one leaves the chase and
 scores a takedown, by Heat's health profiles, police damage graph and
@@ -2792,7 +2777,7 @@ and "Damage").
   `--drive --race d7_circuitrace_01 --cop --night --shot` on zone 544 still runs with
   the graph and profiles read. Not driven live (no window opened unattended).
 
-## 2026-12-05: Circuits run their laps (decided by Claude, pending review)
+## 2026-12-05: Circuits run their laps (decided by Claude)
 
 A circuit is driven round its gates as many times as Heat's data says, read from the
 gameplay info collection (Heat isn't run; `docs/FORMATS.md`, "Gameplay info").
@@ -2815,7 +2800,7 @@ gameplay info collection (Heat isn't run; `docs/FORMATS.md`, "Gameplay info").
   count; a headless `--drive --race d7_circuitrace_01 --night --shot` on zone 544 shows
   `LAP 1/3  GATE 0/13`. Not driven live (no window opened unattended).
 
-## 2026-12-05: Races start on a countdown (decided by Claude, pending review)
+## 2026-12-05: Races start on a countdown (decided by Claude)
 
 A race starts with the car held on the grid while 3, 2, 1 show, the clock from GO, by
 Heat's data (Heat isn't run; `docs/FORMATS.md`, "Countdown").
@@ -2840,7 +2825,7 @@ Heat's data (Heat isn't run; `docs/FORMATS.md`, "Countdown").
   `--drive --race d7_circuitrace_01 --shot` on zone 544 shows `3` under `0:00.00`. Not
   driven live (no window opened unattended).
 
-## 2026-12-05: Races have rivals (decided by Claude, pending review)
+## 2026-12-05: Races have rivals (decided by Claude)
 
 Rivals start on the race's grid and race the player along the event's path; the
 player's place is shown and paid (Heat isn't run; `docs/FORMATS.md`, "Races" and
@@ -2883,7 +2868,7 @@ player's place is shown and paid (Heat isn't run; `docs/FORMATS.md`, "Races" and
   544 shows the 3 rivals staggered behind the player and `POS 1/4`. Not driven live (no
   window opened unattended).
 
-## 2026-12-05: Rivals round Palm City's corners (decided by Claude, pending review)
+## 2026-12-05: Rivals round Palm City's corners (decided by Claude)
 
 The "known limit" of "Races have rivals" (rivals stalling at the tight corners of
 `d7_circuitrace_01`) is settled from Heat's data, without running Heat.
@@ -2910,7 +2895,7 @@ The "known limit" of "Races have rivals" (rivals stalling at the tight corners o
   Heat's par is nearer a minute: the follower's speeds are cautious (bends at 7 m/s²
   of grip), a separate step.
 
-## 2026-12-05: A sprint is loaded along its route (decided by Claude, pending review)
+## 2026-12-05: A sprint is loaded along its route (decided by Claude)
 
 `view --drive --race` loaded one zone and its ring, with the car's surfaces gathered
 1 km around the start, so a sprint that left that zone ran off the world. Now the race's
@@ -2949,7 +2934,7 @@ route decides what is loaded, settled from Heat's data:
   `d7_sprintrace_16` (rivals 10:25 to 11:10, the player 11:35, 4th): the follower's
   cautious speeds, as on the circuit. `rivals_drive_a_circuit_of_palm_city` unchanged.
 
-## 2026-12-05: Palm City's street lamps, and their light at night (decided by Claude, pending review)
+## 2026-12-05: Palm City's street lamps, and their light at night (decided by Claude)
 
 nfsh drew no street lamps, and nothing lit a street at night but the moon. Settled from
 Heat's data (Heat not run; `docs/FORMATS.md`, "Objects only the zone's connections name"
@@ -2991,7 +2976,7 @@ and "Lights"):
   the lamps standing along the roads and pools of light under them (the night's grading
   and fog, which would darken around them, are the next pieces).
 
-## 2026-12-05: colour grading (decided by Claude, pending review)
+## 2026-12-05: colour grading (decided by Claude)
 
 Heat's grading for each time of day is in its post-effects visual environment, which
 wins over the neutral one by priority (20 over 10): a 33³ LUT and saturation and
@@ -3020,7 +3005,7 @@ three gradings and their LUTs' values above. A headless `--night` shot of zone 4
 mean colour (96, 107, 92) before, (92, 106, 91) after; midday's whites go warm and
 a little dim.
 
-## 2026-12-05: a stuck rival is put back on its path (decided by Claude, pending review)
+## 2026-12-05: a stuck rival is put back on its path (decided by Claude)
 
 With the 15,551 placements the street-lamp PR adds, one of d7_sprintrace_16's three
 rivals stopped at gate 13 of 27 and never left: backing away (`Unstick`) for 1.5 s and
@@ -3032,7 +3017,7 @@ where. The player is never moved. Safest choice: a race always ends, whatever a 
 meets, and a rival that never sticks is untouched.
 
 
-## 2026-12-06: fog (decided by Claude, pending review)
+## 2026-12-06: fog (decided by Claude)
 
 nfsh's made-up distance haze (`1 - e^(-d / 5000 m)`) is replaced by each time's
 `FogComponentData` (FORMATS "Fog"), read by `frostbite::lighting::Fog` and reckoned in
@@ -3073,7 +3058,7 @@ rings) the night's layer hides the far hills and the sea's edge (5.0%), midday's
 lies faint along the ground (0.4%).
 
 
-## 2026-12-06: fog gradient (decided by Claude, pending review)
+## 2026-12-06: fog gradient (decided by Claude)
 
 The fog of 0.106.0 faded to the light in the air, so at night the far city went grey
 under a teal horizon. Every time sets `FogGradientEnable` (FORMATS "Fog"), read here as
@@ -3111,7 +3096,7 @@ night and 0.04% at midday. Settles the later file's "distant haze" item.
 (`crates/frostbite/src/engine_patch.rs`, FORMATS "The mix"), in place of 0.79.0's equal
 weights (2026-12-04 "The driven car's engine sound"). Heat isn't run: the wiring was read
 from the shared graph's nodes and every number comes from the car's configuration over
-it. The calls below were decided by Claude, pending review.
+it. The calls below were decided by Claude.
 
 - **The wiring is written out, the numbers are read.** The graph has 1,163 nodes; nfsh
   doesn't run it. Each layer's gain path (trims, rpm curves in decibels, load curve, fade
@@ -3158,7 +3143,7 @@ at each cut, and the pops and backfires on the limiter and on a lift. Heat isn't
 the wiring was traced from the shared graph (a throwaway tracer over `nfsh ebx`'s dump,
 following each port's `ValueIndex`), the parameters' names found by their hashes, and
 every number and recording is the car's configuration over the graph. The calls below
-were decided by Claude, pending review.
+were decided by Claude.
 
 - **Stock cars don't pop.** The patch multiplies every pop and backfire chance by a
   scale-clamp of `IN_ExhaustCustomOverrun`, the player's exhaust customisation; the
@@ -3201,7 +3186,7 @@ engine's one-shots, the names `Start`, `Stop`, `Distance` and `LocalPlayer` foun
 their hashes, and the recordings, mode count, speed decibels, attenuation curve and
 loudness are read from the configuration `siren_z3_config` (the one the cops' prefab
 `sirenaudio_player` plays) and the curve collection. The calls below were decided by
-Claude, pending review.
+Claude.
 
 - **On and off.** A cop's siren starts when it joins the chase (Heat's `Start`, sent by
   game code not read) and stops when it leaves it or the pursuit is over (`Stop`); a
@@ -3241,7 +3226,7 @@ seconds (no audio device): rms 0.0112 at 10 m, 0.0053 at 100 m; each mode's loop
 0.095 at full scale. Not heard live (no window or device opened unattended).
 
 
-## 2026-12-06: The cops' liveries (decided by Claude, pending review)
+## 2026-12-06: The cops' liveries (decided by Claude)
 
 The chasing police cars wear Heat's police liveries over the paint their livery's template
 sets (`vehicle::police_livery`, `drive::liveried`, `Shading::Livery`; FORMATS "Police
@@ -3290,7 +3275,7 @@ bars on. A debug build driving the Crown Vic in its livery, seen close from four
 shows the panels as the colour maps lay them out, the lettering mirrored as above. Not
 driven live (no window opened unattended).
 
-## 2026-12-07: Cars drawn the right way round (decided by Claude, pending review)
+## 2026-12-07: Cars drawn the right way round (decided by Claude)
 
 A car mesh's +x is the car's left (DECISIONS "The cops' liveries", FORMATS "Handedness"),
 and nfsh drew it as the car's right, so every car was mirrored. Heat isn't run: settled
@@ -3319,7 +3304,7 @@ lettering read the right way, the Ford badge on the grille, lit as before; the c
 by day and with `--night` (`--cop --orbit 168`), and the GT-R and the M3, drawn and lit
 as before but for the mirror. Not driven live (no window opened unattended).
 
-## 2026-12-07: The cops' lights (decided by Claude, pending review)
+## 2026-12-07: The cops' lights (decided by Claude)
 
 A chasing police car's lights glow red and blue in turn (`drive::Bar`, `bar`,
 `Shading::CopLight`; FORMATS "Car materials", "Police cars"). Heat isn't run: the
@@ -3361,7 +3346,7 @@ the blue phase the other way round; `--drive --cop --orbit 168 --shot` by day an
 unattended).
 
 
-## 2026-12-07: Roadblocks (decided by Claude, pending review)
+## 2026-12-07: Roadblocks (decided by Claude)
 
 During a pursuit, Heat's roadblocks rise ahead of the player on the spots its level
 places them (`roadblock::Roadblocks`, `frostbite::roadblock`; FORMATS "Roadblocks").
@@ -3409,7 +3394,7 @@ and 0.2, none by day). Headless `view 544 --night --drive --cop --roadblock --ca
 road 85 m ahead (22 spots placed, 586 props, 84 solid). Not driven live (no window
 opened unattended).
 
-## 2026-12-07: Waves of cops (decided by Claude, pending review)
+## 2026-12-07: Waves of cops (decided by Claude)
 
 A pursuit sends reinforcements as Heat's escalation tables say, each entry's
 `NumberOfWaveCops` and `TimeBetweenWaves` read with its cars (FORMATS, "Heat").
@@ -3441,7 +3426,7 @@ the pursuit is over); store tests (both tables' waves; with Heat's night table a
 of 2 cops sent after 40 s` and their two joins). Not driven live (no window opened
 unattended).
 
-## 2026-12-07: Night heat carried (decided by Claude, pending review)
+## 2026-12-07: Night heat carried (decided by Claude)
 
 By night, a pursuit's heat and rep carry through the night and are banked later, as
 Heat's banking prefabs say (FORMATS, "Heat": `heatconversionplb`, `sec2sec_scorebanking`,
@@ -3477,7 +3462,7 @@ by day `career: banked at the night's end, 1000 rep at heat 3: ... rep +3000`;
 `nfsh career STORE bank` banks the same and then says `nothing to bank`. No pursuit
 driven to an escape live (no window opened unattended).
 
-## 2026-12-07: Spike strips (decided by Claude, pending review)
+## 2026-12-07: Spike strips (decided by Claude)
 
 A raised spike strip roadblock's spikes burst the tyres that roll over them, and a
 burst tyre's wheel rolls on its rim until it reinflates (`roadblock::meet`,
@@ -3515,7 +3500,7 @@ over 0 to 15 degrees, matching `drive::RIM_GRIP` and `RIM_DRAG`). Not looked at:
 change shows only in driving, and no window is opened unattended.
 
 
-## 2026-12-07: Rivals race at their tyres' grip (decided by Claude, pending review)
+## 2026-12-07: Rivals race at their tyres' grip (decided by Claude)
 
 Rivals lapped `d7_circuitrace_01` in 1:41, planning every bend on a fixed 7 m/s² of grip
 and braking at 6 m/s². They now plan on their own car's tyres and are paced by Heat's
@@ -3550,7 +3535,7 @@ racing AI tuning, read from its data (Heat isn't run; `docs/FORMATS.md`, "Racing
   `NFSH_RIVAL_SECONDS=300` now asserts every rival finishes the 3 laps.
 
 
-## 2026-12-07: Heat's own day (decided by Claude, pending review)
+## 2026-12-07: Heat's own day (decided by Claude)
 
 The handoff asked for Heat's time-of-day clock. Heat's data has none: night is a mode
 the player enters, and by day a selector holds one of three looks for a while and then
@@ -3587,7 +3572,7 @@ from its ebx.
   `--heat-day 0` (overcast: grey sky, the city in fog) and `--heat-day 1` (the low sun).
 
 
-## 2026-12-07: Heat's baked sky light (decided by Claude, pending review)
+## 2026-12-07: Heat's baked sky light (decided by Claude)
 
 The handoff asked for each zone's precomputed indirect light in place of the flat sky
 ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`,
@@ -3624,7 +3609,7 @@ ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`
   breakwater in shade, at night a dark teal city under its lamps.
 
 
-## 2026-12-07: Heat's baked local light (decided by Claude, pending review)
+## 2026-12-07: Heat's baked local light (decided by Claude)
 
 The handoff asked for the zones' own GI grid probes, so shade darkens where Heat baked
 it. Heat isn't run; the format is read from the data alone (`docs/FORMATS.md`, "The
@@ -3674,7 +3659,7 @@ packed probes").
 
 ## 2026-12-07: Fog, tonemap and grading in one pass after the scene (0.122.0)
 
-Decided by Claude, pending review.
+Decided by Claude.
 
 - **What moved**: fog (`fog_of`, `fog_colour`, now in `fogged`), the filmic tonemap and
   the grading's LUTs leave every fragment shader of `zone.wgsl` for one full-screen pass
@@ -3716,7 +3701,7 @@ Decided by Claude, pending review.
 
 ## 2026-12-07: The disc and installer, in steps (0.123.0)
 
-Decided by Claude, pending review. The finish line asks for the disc and installer
+Decided by Claude. The finish line asks for the disc and installer
 (cmprssd's "On a disc"). What is settled already: one complete disc, the choice made when
 copying ("One disc, stripping down", 2026-11-07), `nfsh install` copying a store into one
 file per part and tier (2026-11-09). The steps from there, each a PR:
@@ -3764,7 +3749,7 @@ Choices in step 1:
 
 ## 2026-12-07: The disc image, written by nfsh (0.124.0)
 
-Decided by Claude, pending review. Step 2 of "The disc and installer, in steps":
+Decided by Claude. Step 2 of "The disc and installer, in steps":
 `nfsh disc image DIR OUT [EXTRA…]` writes the plan's disc as an image file.
 
 - **UDF 1.02, one folder.** Every system that reads UDF reads 1.02 (Windows since 98,
@@ -3791,7 +3776,7 @@ Decided by Claude, pending review. Step 2 of "The disc and installer, in steps":
 
 ## 2026-12-07: The disc holds a complete install (0.125.0)
 
-Decided by Claude, pending review. Step 3 of "The disc and installer, in steps".
+Decided by Claude. Step 3 of "The disc and installer, in steps".
 
 - **The complete install is `nfsh install STORE DEST` with no choice**: every language
   and tier, one file per part and tier. No `--all` flag: keeping everything was already
@@ -3814,7 +3799,7 @@ Decided by Claude, pending review. Step 3 of "The disc and installer, in steps".
 
 ## 2026-12-07: The setup screen (0.126.0)
 
-Decided by Claude, pending review. Step 4 of "The disc and installer, in steps":
+Decided by Claude. Step 4 of "The disc and installer, in steps":
 `nfsh setup SOURCE [DEST]` over a complete install.
 
 - **Text in the terminal, driven by typed lines** (a row's number, `a`, `g`, `q`). Why:
@@ -3846,7 +3831,7 @@ Decided by Claude, pending review. Step 4 of "The disc and installer, in steps":
 
 ## 2026-12-08: The disc's root (0.127.0)
 
-Decided by Claude, pending review. Step 7 of "The disc and installer, in steps": the
+Decided by Claude. Step 7 of "The disc and installer, in steps": the
 disc's root holds a read-me and a start file for each system, and burning is written
 down as the owner's own steps.
 
@@ -3884,7 +3869,7 @@ down as the owner's own steps.
 
 ## 2026-12-08: The disc check (0.128.0)
 
-Decided by Claude, pending review. Step 5 of "The disc and installer, in steps":
+Decided by Claude. Step 5 of "The disc and installer, in steps":
 `nfsh disc check DIR TRACE [EXTRA…]` (`crates/nfsh/src/disc_check.rs`) plays a recorded
 read trace against a model of the disc's drive.
 
@@ -3924,7 +3909,7 @@ read trace against a model of the disc's drive.
 
 ## 2026-12-08: An install's load reads sorted and merged (0.129.0)
 
-Decided by Claude, pending review. Step 6 of "The disc and installer, in steps", its
+Decided by Claude. Step 6 of "The disc and installer, in steps", its
 first half: the reads `nfsh disc check` failed on (0.128.0) were an install's, read as
 asked ("An install's files are read as asked", 2026-11-12), so this revises that entry.
 
@@ -3961,7 +3946,7 @@ asked ("An install's files are read as asked", 2026-11-12), so this revises that
 
 ## 2026-12-08: An install in its load's order; play from the disc passes (0.130.0)
 
-Decided by Claude, pending review. Step 6b of "The disc and installer, in steps": the
+Decided by Claude. Step 6b of "The disc and installer, in steps": the
 layout the 0.129.0 entry left as what remained.
 
 - **An install's files hold a recorded load's frames first** (`nfsh install SOURCE DEST
@@ -4012,9 +3997,8 @@ layout the 0.129.0 entry left as what remained.
   (mip 0), under the livery as the paint is. The swatch atlas rides in the draw's
   first asphalt slot, which a car's paint doesn't use, and its count in the look's
   spare `cut.z`, rather than a new binding. The trim's paint type (its row) is left
-  with the paint types. Decided by Claude, pending review.
-- **Heat's format 0x14 is taken as 8-bit RGBA sRGB** (decided by Claude, pending
-  review): its textures are colour maps (the swatches, UI logos, HUD art, drop
+  with the paint types. Decided by Claude.
+- **Heat's format 0x14 is taken as 8-bit RGBA sRGB** (decided by Claude): its textures are colour maps (the swatches, UI logos, HUD art, drop
   shadows) while 0x12, the same size a pixel, holds tables and normals; and the
   block formats pair UNORM then sRGB codes (0x36/0x37, 0x42/0x43), which 0x12/0x14
   doesn't settle. A paint without its swatches' atlas stays all paint.
@@ -4037,20 +4021,19 @@ layout the 0.129.0 entry left as what remained.
 - **`TEXCOORD0.y` is taken as the vertex colour's green**, as the paint's selector
   (`TEXCOORD0.x`) is its red; the vertex program isn't in the database. The GT-R's
   windows' green is 0 only on a band at their edge, which then lets nothing
-  through: the black frit. Decided by Claude, pending review.
+  through: the black frit. Decided by Claude.
 - **The tint is the car item's `WindowTint`, else the vehicle's
   `DefaultWindowTint`**, taken as how much light gets through, as the shader's
   default of 1 is clear glass. Most items say 0.9 and most vehicles 0.6; which one the
   game passes, and whether it maps the value first, would need the executable.
   The item's is taken, and a 0 (traffic cars, bikes) counts as unset. Decided by
-  Claude, pending review.
+  Claude.
 - **Left out**: the dust, dirt, rain and damage layers (nfsh sets none of their
   amounts, so the program's cover is 0); the sun's highlight (the program's lobe
   isn't read, and a sharp Blinn-Phong one over a flat rear window turned the whole of
   it white at midday); lamplight in the reflection. What the glass reflects is the
   sky light nfsh has from the mirrored direction (`ambient_of`) at glass's
-  reflectance (0.04 face on, rising with Schlick's term). Decided by Claude, pending
-  review.
+  reflectance (0.04 face on, rising with Schlick's term). Decided by Claude.
 - **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
   `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.131.0). The
   windscreen, side and rear windows go from near black to see-through. The seats,
@@ -4067,15 +4050,13 @@ layout the 0.129.0 entry left as what remained.
   colour is 0.6 × the swatch's colour. This replaces "metal swatches are drawn as
   their colour" (2026-12-04). Every car shader whose one colour map is `swatches_d`
   and which binds `swatches_m` is drawn so (`M_Opaque_ChromeSmooth_Max` and the
-  like); only `cs_pbr_opaque_max`'s programs were read. Decided by Claude, pending
-  review.
+  like); only `cs_pbr_opaque_max`'s programs were read. Decided by Claude.
 - **Lit the way the windows are**: a metal diffuses nothing, the rest diffuses its
   base colour; both reflect the sky light nfsh has from the mirrored direction
   (`ambient_of`) at F0 = mix(0.04, base, metal), rising towards the smoothness
   edge on (Schlick's term with the smoothness as its top). The sun's highlight and
   a sharper reflection (Heat's reflection probes) are left out, as on the glass:
-  chrome shows the sky's colour, not the world around it. Decided by Claude, pending
-  review.
+  chrome shows the sky's colour, not the world around it. Decided by Claude.
 - **The metal map rides in the draw's first asphalt slot**, as the paint's trim
   swatches do, and the look's tint `w` 4 says so; a trim without the map draws its
   swatch's colour as before.
@@ -4096,11 +4077,11 @@ layout the 0.129.0 entry left as what remained.
   (the sky from the mirrored direction, rising to the smoothness edge on; no sun
   highlight). The map is the material's `A_Smoothness`, else the shader's
   `shared_tire_01_m`. This replaces "a tyre's rubber is 0.03 grey" (decided by
-  Claude, pending review). The forward program (552 instructions) was not read.
+  Claude). The forward program (552 instructions) was not read.
 - **Left out**: the reflectance's two factors from the vertex (its colour's green
   and 1 − ((`TEXCOORD0`.y + 1) / 2)⁸), whose meaning on the meshes is not worked
   out (taken as 1); the normal maps (`A_normal`, the tread and lettering), the blur at
-  speed, the tyrebomb lettering, dirt and dust. Decided by Claude, pending review.
+  speed, the tyrebomb lettering, dirt and dust. Decided by Claude.
 - **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
   `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.133.0): the
   tyres go darker, with a soft sky sheen where they curve away; 2, 1,084 and 732
@@ -4119,7 +4100,7 @@ layout the 0.129.0 entry left as what remained.
   (× clamp(green² × …, 0.2, 1)), plus the flakes reflecting the sky at metal ×
   0.6 × the paint, plus the coat reflecting 4% face on, all of it edge on
   (Schlick's term, its smoothness 1). How Heat's lighting pass lights the paint (its
-  material 195) isn't read. Decided by Claude, pending review.
+  material 195) isn't read. Decided by Claude.
 - **Left out**: the flakes' normal map (`paintnormalarray`, each pixel's normal and
   metal; layer 0's metal averages 0.75, taken as the row's 1), the smoothness the row
   picks (0.6 on the GT-R; nfsh's sky reflection has no blur to take it), the view's
@@ -4143,7 +4124,7 @@ layout the 0.129.0 entry left as what remained.
   coordinates as the metal map, read as the deferred program reads it (BC5, along the
   frame). No original running: the program was read from the cars' shader database.
 - **Left out**: the blurred normal at speed (`Ext_TireBlur`, 0 when still), the
-  tyrebomb lettering and dirt, as before. Decided by Claude, pending review.
+  tyrebomb lettering and dirt, as before. Decided by Claude.
 - **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
   `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.135.0): the
   GT-R's paint shades smoothly across its flanks and bonnet, the tyres' sidewalls
@@ -4159,16 +4140,16 @@ layout the 0.129.0 entry left as what remained.
   buffer, 45 for layer 0) bends the flakes' normal, and its blue scales the clear
   coat's reflectance. The flakes' metal reflects the sky along that normal; the coat
   and the diffused colour keep the mesh's normal, as the program's fifth output
-  keeps the geometric one. Decided by Claude, pending review.
+  keeps the geometric one. Decided by Claude.
 - **The flakes are read at the second texture coordinates** (element 0x22), as the
   vertex program that would say which input feeds `TEXCOORD7`.zw isn't in the
   database: of the paint's four sets, only 0x22 puts a texel at a flake's size
-  (0.07 mm; 0x24 would make them 20 cm). Decided by Claude, pending review.
+  (0.07 mm; 0x24 would make them 20 cm). Decided by Claude.
 - **Only layer 0 is uploaded** (5.6 MB with its mips, of the array's 56 MB): every
   car item's type is row 0, 2 or 3 (FORMATS "Car materials"), so it is the only layer
   a car item reaches; a trim cell on row 4 or more, which would read another, is
   drawn flat. Format 0x12 is now read as 8-bit unorm, and any array a draw names
-  draws as its first layer. Decided by Claude, pending review.
+  draws as its first layer. Decided by Claude.
 - **Checked headless** (`view 495 --drive --car car_nissan_gtr_2017 --shot`,
   `--camera 3780,83.5,3010,40,-4`, `--orbit 0`, `90`, `200`, against 0.136.0): fewer
   than 35 pixels of 921,600 change at all and none by over 1%. At that distance a
@@ -4185,23 +4166,22 @@ layout the 0.129.0 entry left as what remained.
   earlier releases' videos and 63 MB of their gallery that `progress_page.py` left in
   its reused output folder and no page linked. Dropping them builds 135 MB (the
   history views, 96 MB, grow about 1 MB a release), so the films keep their
-  quality. Decided by Claude, pending review.
+  quality. Decided by Claude.
 - **A page over 800 MB isn't published**: `progress_page.py` exits with an error
   above it, leaving room under Pages' 1 GB limit, so a publish fails here before an
-  upload instead of timing out at GitHub. Decided by Claude, pending review.
+  upload instead of timing out at GitHub. Decided by Claude.
 
-## 2026-12-08: The engine load takes the car's speed (decided by Claude, pending review)
+## 2026-12-08: The engine load takes the car's speed (decided by Claude)
 
 - **The speed is in m/s**: the shared engine graph's `PhysicsNodeData` `Velocity` goes
   straight into a `ScaleClamp` of 0 to 60 onto 0 to 1, to the fourth power, times 0.5,
   added to `IN_EngineLoad` and clamped to -1..1 before the load's slew (FORMATS "The
   mix"). The wind patch reads the same port and turns it into mph with a ×2.23694 node,
   so the port is m/s; with 60 read as mph the term would be full at 27 m/s, against
-  60 m/s (134 mph) here. Settled from the graph, as Heat isn't run. Decided by Claude,
-  pending review.
+  60 m/s (134 mph) here. Settled from the graph, as Heat isn't run. Decided by Claude.
 - **The speed is the car's over the ground**, its forward speed and slide together,
   the one the wind takes, and either way: the port is a speed the graph never signs.
-  Decided by Claude, pending review.
+  Decided by Claude.
 - **Not taken**: the graph's other use of the same velocity, a `ScaleClamp` of 0 to
   10 m/s onto a received value down to 0, feeding a product elsewhere in the graph, is
   left for the layer it belongs to.
@@ -4210,7 +4190,7 @@ layout the 0.129.0 entry left as what remained.
   at 60 m/s, the accelerating and decelerating layers a quarter against three
   quarters). Not heard: the devbox has no listener.
 
-## 2026-12-08: The police helicopter (decided by Claude, pending review)
+## 2026-12-08: The police helicopter (decided by Claude)
 
 The escalation tables' `helicoptervehicletag` now sends the helicopter (`heli.rs`).
 Heat isn't run; what the data doesn't say is ruled here.
@@ -4245,7 +4225,7 @@ Heat isn't run; what the data doesn't say is ruled here.
   5440,80,-640,-20,6` shows it flying in behind the player, its blades drawn. Not
   driven live (no window opened unattended).
 
-## 2026-12-08: The helicopter's sound (decided by Claude, pending review)
+## 2026-12-08: The helicopter's sound (decided by Claude)
 
 - **What plays**: the helicopter's own patch, read as the sirens' is (FORMATS "The
   helicopter"): its eight loops at their trims, distance curves, facing weights, pulses
@@ -4270,7 +4250,7 @@ Heat isn't run; what the data doesn't say is ruled here.
   store tests read the patch and play Heat's helicopter at 40 and 400 m. Not heard live
   (no window or sound device opened unattended).
 
-## 2026-12-08: The helicopter's searchlight (decided by Claude, pending review)
+## 2026-12-08: The helicopter's searchlight (decided by Claude)
 
 - **What lights**: the helicopter's own spot light, read from its blueprint
   (`SearchLightComponentData` → `LightComponentData` → `PbrSpotLightEntityData`,
@@ -4299,7 +4279,7 @@ Heat isn't run; what the data doesn't say is ruled here.
   by the helicopter flying in 80 m off at the countdown's end. Not seen live (no
   window opened unattended).
 
-## 2026-12-08: The helicopter's rotors turn (decided by Claude, pending review)
+## 2026-12-08: The helicopter's rotors turn (decided by Claude)
 
 - **Which parts**: its mesh is composite, each vertex on a part (FORMATS "The
   helicopter", "Its parts"). The main rotor's hub and blades (parts 1 to 3) and the tail
@@ -4325,7 +4305,7 @@ Heat isn't run; what the data doesn't say is ruled here.
   rotors held still, show the same body with its blades at another angle, and the tail
   rotor on the tail. Not seen live (no window opened unattended).
 
-## 2026-12-08: The helicopter's rotor blurs and its livery (decided by Claude, pending review)
+## 2026-12-08: The helicopter's rotor blurs and its livery (decided by Claude)
 
 - **Its livery was already worn**: the handoff took its dark look for a missing paint
   (its item's `DefaultPaint` is 0, 0, 0). Its body's shader, `hs_pbr_paint_max`, is
@@ -4361,7 +4341,7 @@ Heat isn't run; what the data doesn't say is ruled here.
   in it. Not seen live (no window opened unattended).
 
 
-## 2026-12-08: A burst tyre heard and seen (decided by Claude, pending review)
+## 2026-12-08: A burst tyre heard and seen (decided by Claude)
 
 A tyre burst by a spike strip now plays its deflate, plays the reinflate when it is
 whole again, and its wheel sinks onto its rim (`frostbite::burst_sound`,
@@ -4405,7 +4385,7 @@ same shot without `--burst`: the car sits lower on its left side, its sill neare
 road and its wheels sunk to their rims. Not heard live (no sound device opened
 unattended).
 
-## 2026-12-08: The cops' radio on roadblocks (decided by Claude, pending review)
+## 2026-12-08: The cops' radio on roadblocks (decided by Claude)
 
 A roadblock raised, hit or avoided is now called in on the cops' radio, said as Heat's
 own sentences (`frostbite::cop_radio`, `radio.rs`, `roadblock::Call`; FORMATS "The cops'
@@ -4455,7 +4435,7 @@ another with stale ones dropped, a line resampled to the output). Not heard live
 sound device opened unattended). Which spots each heat raises (the
 `TaggedRoadblockProviderEntityData` wiring) stays in the later file.
 
-## 2026-12-08: Roadblocks by heat group (decided by Claude, pending review)
+## 2026-12-08: Roadblocks by heat group (decided by Claude)
 
 Which roadblock spots each heat raises now comes from Heat's wiring, not every spot
 from heat 1 (as "Roadblocks" had it). Heat isn't run: it is read from the level's
@@ -4487,7 +4467,7 @@ not past the table, an unwired spot at any level; a heat 5 spot certain by its c
 left down at levels 1 and 4, raised at 5 and 6). Not driven live (no window opened
 unattended; a pursuit reaching heat 5 headless isn't scripted).
 
-## 2026-12-08: The cops' radio in the pursuit (decided by Claude, pending review)
+## 2026-12-08: The cops' radio in the pursuit (decided by Claude)
 
 The pursuit's moments are now called in on the cops' radio as Heat's own sentences, as
 roadblocks were in 0.146.0 (`radio.rs`'s events, `drive.rs`'s `Cops::take_calls`;
@@ -4525,7 +4505,7 @@ called in once: start, search, found, search, escaped, then silence; busted; a c
 joining in its voice; a wreck; the helicopter sent, arriving and leaving). Not heard
 live (no sound device opened unattended).
 
-## 2026-12-08: The exhaust noise tiers (decided by Claude, pending review)
+## 2026-12-08: The exhaust noise tiers (decided by Claude)
 
 The engine's exhaust noise now follows the patch's tier switch
 (`crates/frostbite/src/engine_patch.rs`'s `NoiseTiers`, `audio.rs`, `crates/nfsh/src/engine.rs`;
@@ -4558,7 +4538,7 @@ rpm and more); unit tests of the weights (between neighbours, held at the ends, 
 groups, a recording's weight) and of the engine playing two tiers three to one a quarter
 of the way across. Not heard live (no sound device opened unattended).
 
-## 2026-12-09: The exhaust customisation (decided by Claude, pending review)
+## 2026-12-09: The exhaust customisation (decided by Claude)
 
 The garage sets each owned car's exhaust customisation, saved in the career and taken by
 the engine sound when the car is driven (`crates/nfsh/src/garage.rs`, `career.rs`'s
@@ -4599,7 +4579,7 @@ forgotten, bad lines refused, a car not owned forgotten) and of the garage (step
 held at stock, round the settings, saved, none on an offer). Not heard live (no sound
 device opened unattended).
 
-## 2026-12-09: The exhaust's tone and resonance (decided by Claude, pending review)
+## 2026-12-09: The exhaust's tone and resonance (decided by Claude)
 
 All four exhaust settings are now heard: the tone, resonance and timbre's filters run
 on the engine's exhaust (`crates/nfsh/src/exhaust_fx.rs`, `engine.rs`'s `Bus` and
@@ -4643,7 +4623,7 @@ lifted at tone 0.1, an engine recording untouched at 1); a store test reads the 
 ranges (115 to 500 Hz, the boosts, the comb's 100 to 400 Hz, its cutoff and feedback).
 Not heard live (no sound device opened unattended).
 
-## 2026-12-09: More of the pursuit on the cops' radio (decided by Claude, pending review)
+## 2026-12-09: More of the pursuit on the cops' radio (decided by Claude)
 
 The cops' radio now calls in more of the pursuit's moments, after "The cops' radio in
 the pursuit" (FORMATS "The pursuit's later moments"). Heat isn't run: which event fits
@@ -4693,7 +4673,7 @@ busting; a level up once; a car lost behind once until back; a hit inside the ga
 called and one after it called by its blow; health low once; the second wreck taken
 out). Not heard live (no sound device opened unattended).
 
-## 2026-12-09: A burst tyre shakes the chase camera (decided by Claude, pending review)
+## 2026-12-09: A burst tyre shakes the chase camera (decided by Claude)
 
 A tyre bursting while driving now shakes the chase camera, as Heat's
 `ChaseCamera_BurstTiresShake` prefab wires it (`frostbite::camera_shake`, `shake.rs`,
@@ -4727,7 +4707,7 @@ target by under 2 degrees; a drive's camera shaken after a burst, not for one be
 it, and exactly the car's chase once settled). Headless: the `--burst` shot is
 unchanged by this (no burst while driving), checked by comparing it against 0.152.0's.
 
-## 2026-12-09: The cops' radio names where the player is (decided by Claude, pending review)
+## 2026-12-09: The cops' radio names where the player is (decided by Claude)
 
 The cops' radio now says the place lines the earlier entries left out ("The cops'
 radio in the pursuit", "More of the pursuit on the cops' radio"): the player's heading
@@ -4772,7 +4752,7 @@ the compass; a call naming the heading, district and location, backing up; the
 busting run out told as the location update). Not heard live (no sound device opened
 unattended).
 
-## 2026-12-09: The cops' radio names the player's car (decided by Claude, pending review)
+## 2026-12-09: The cops' radio names the player's car (decided by Claude)
 
 The pursuit's start now names the car's make, the last part of it left unsaid ("The
 cops' radio names where the player is"; FORMATS "The car the radio names"). Heat isn't
@@ -4803,7 +4783,7 @@ pursuit's 19 start sentences are all kept and decoded. A unit test passes the ca
 label through `Cops::place` with and without a place. Not heard live (no sound device
 opened unattended).
 
-## 2026-12-09: Parked cars (decided by Claude, pending review)
+## 2026-12-09: Parked cars (decided by Claude)
 
 The streets get their first traffic: Heat's parked cars (FORMATS "Parked cars"), the
 step before cars driving the roads. Heat isn't run: the spots, cars and palettes are
@@ -4839,7 +4819,7 @@ nearest 32 within reach, and stop a car against a parked one that holds. Seen he
 (`--drive --shot`, zone 496, `--camera 4335,100,3890,25,-30`): 8 cars of 4 models in a
 lot's bays, square to their lines, red, blue and white.
 
-## 2026-12-09: Heat's road lanes (decided by Claude, pending review)
+## 2026-12-09: Heat's road lanes (decided by Claude)
 
 Moving traffic needs the lanes. They ship whole, in the level's own partition (FORMATS
 "The road network"), which "Parked cars" had not searched: a scan of every partition's
@@ -4865,7 +4845,7 @@ Checked by a store test: the counts, the curves meeting their nodes and each oth
 lanes at their offsets, and every way on starting within 0.1 m of where its lane ends.
 No change to what nfsh shows, so no release.
 
-## 2026-12-09: The world right-handed (decided by Claude, pending review)
+## 2026-12-09: The world right-handed (decided by Claude)
 
 nfsh took Heat's space as left-handed, so it drew Palm City mirrored ("Heat's road
 lanes"). It is right-handed: y up, and looking along +z, +x is on the left.
@@ -4902,7 +4882,7 @@ livery (a local patch, not committed) reads "POLICE" on both sides; two freeway 
 stand on the right of their road, facing the traffic that comes up to them. Not driven
 live (no window opened unattended).
 
-## 2026-12-09: The first traffic car (decided by Claude, pending review)
+## 2026-12-09: The first traffic car (decided by Claude)
 
 One traffic car drives Heat's lanes near the driven car's start, from the network read in
 "Heat's road lanes". Heat isn't run: the lanes and links are its data, the rest is below.
@@ -4937,7 +4917,7 @@ drives 200 cars 600 m each over 1,469 nodes: no jump, 6 ran out of road. Headles
 between 1 and 4 s, an ambulance turns through it, a hatchback steers into its bend; the
 parked cars stand on their wheels. Not driven live (no window opened unattended).
 
-## 2026-12-09: Traffic around the player (decided by Claude, pending review)
+## 2026-12-09: Traffic around the player (decided by Claude)
 
 A pool of traffic cars drives the lanes around the driven car, where one drove off for good.
 Heat isn't run: the lanes and each edge's `TrafficDensityScale` are its data, the rest is below.
@@ -4968,7 +4948,7 @@ and 6 s show cars on both sides of the road, moved on between them. The pool loa
 its tick took 0.13 to 0.20 ms on average, 1.2 ms at worst, at 120 ticks a second. Not driven
 live (no window opened unattended), so joining while the player drives is covered by tests only.
 
-## 2026-12-09: Traffic slows for bends and gives way (decided by Claude, pending review)
+## 2026-12-09: Traffic slows for bends and gives way (decided by Claude)
 
 Traffic cars took every bend at full speed and could brush through each other at junctions.
 Heat isn't run: the ways across, `YieldToTheLeft` and each road's speed are its data, the rest
@@ -5006,7 +4986,7 @@ two traffic cars' boxes overlapped, and no pair was within 3 m at the 5 s steps 
 worst, against 0.13 to 0.20 and 1.2 before; neither was timed on an idle machine. Not driven
 live.
 
-## 2026-12-10: Traffic is shoved and recovers (decided by Claude, pending review)
+## 2026-12-10: Traffic is shoved and recovers (decided by Claude)
 
 A traffic car held its lane like a wall on rails when hit. Heat isn't run and its data
 don't say how its traffic recovers; each car's mass, tyres and body are its data, the rest
@@ -5039,7 +5019,7 @@ on a lane 3 to 17 s later, except the last van of each run: the GT-R stayed stop
 front of it, and it was still trying when the run ended. At 16 m/s the GT-R hit nothing. Not driven live (no window opened unattended), and the tick's cost
 wasn't timed.
 
-## 2026-12-10: Cops and rivals hit traffic (decided by Claude, pending review)
+## 2026-12-10: Cops and rivals hit traffic (decided by Claude)
 
 They drove through traffic, and traffic didn't see them.
 
@@ -5064,7 +5044,7 @@ cop hit any. Two rivals were put back on their path in the 90 s; whether traffic
 wasn't checked. Not driven live (no window opened unattended), and the tick's cost wasn't
 timed.
 
-## 2026-12-10: Parked cars are shoved (decided by Claude, pending review)
+## 2026-12-10: Parked cars are shoved (decided by Claude)
 
 They held like walls to the player, and cops and rivals drove through them. Heat's are
 shoved; Heat isn't run and its data don't say how they come to rest, so nfsh picks as below.
@@ -5093,7 +5073,7 @@ player stopping against it, seen in the shots before and after; into its side it
 took 0.06 us a tick (one run, not on the idle queue). Not driven live (no window opened
 unattended); a cop and a rival hitting one were not seen in a real zone.
 
-## 2026-12-10: The world streams round the car (decided by Claude, pending review)
+## 2026-12-10: The world streams round the car (decided by Claude)
 
 A free drive held one zone and its ring and ran off the world past them. Palm City's 232
 art zones are to come and go round the car. The design, and its first step, 0.163.0:
@@ -5141,7 +5121,7 @@ to 29. The longest steps, 6.6 to 8.9 ms over three runs, were in the driving tic
 Unit tests: zones coming ahead and dropped behind, a fast car's, one that can't be read, a
 slow and a panicking thread. Not driven live: no window is opened unattended.
 
-## 2026-12-10: The zones round the start are drawn each from its own buffers (decided by Claude, pending review)
+## 2026-12-10: The zones round the start are drawn each from its own buffers (decided by Claude)
 
 Step 1 of "The world streams round the car". `ZoneRenderer` draws a list of parts: one for
 what is in no zone (the cars, moved by the same instance index as before), then one a zone,
@@ -5200,7 +5180,7 @@ rounds of three runs; 0.163.0 took 23.52 to 23.55 in 016, so the last row gains 
 - **Drawing the nearest zone first was tried and not kept**: 24.3 to 24.5 ms, against 24.2
   in the zones' order in the same build.
 
-## 2026-12-10: A zone comes in pieces (decided by Claude, pending review)
+## 2026-12-10: A zone comes in pieces (decided by Claude)
 
 Step 2 of "The world streams round the car", its renderer half: `ZoneRenderer` takes in a
 zone made on another thread and drops one, while frames go on. Nothing uses it yet, so
@@ -5235,7 +5215,7 @@ Drawing as before costs nothing more: the speedway path with one ring took 23.47
 (p99 31.4 to 31.6), against 23.45 to 23.47 before (job 2026-12-10-016, two rounds of three
 runs each, the builds' hashes checked to differ).
 
-## 2026-12-10: Each road and block of ground is drawn by one zone (decided by Claude, pending review)
+## 2026-12-10: Each road and block of ground is drawn by one zone (decided by Claude)
 
 Step 2 of "The world streams round the car", before the frame loop takes zones in. Zones are
 read with the roads and ground round them, so neighbours overlap; drawn so, a road's blended
@@ -5271,7 +5251,7 @@ store's drives: ground under all 30 and all 20 points, the longest step 7.9 ms.
 - `Streaming`'s drop stops and joins its thread, after the renderer is dropped: a `make` waiting
   for frames would never end otherwise, and the GPU must outlive it.
 
-## 2026-12-10: The zones are drawn as the car drives (decided by Claude, pending review)
+## 2026-12-10: The zones are drawn as the car drives (decided by Claude)
 
 Step 2 of "The world streams round the car", its last part, 0.164.0: a free drive in a window
 draws the zones it reaches and drops those behind. As designed above, with these settled on
@@ -5323,7 +5303,7 @@ Not won back yet: they should go up together. This build takes 0.7 s more again 
 time from either folder, so it comes with how this program is compiled; which change brings
 it wasn't found. That stage is over a third of the load and the one to shorten.
 
-## 2026-12-11: Parked cars come and go (decided by Claude, pending review)
+## 2026-12-11: Parked cars come and go (decided by Claude)
 
 Step 4 of "The world streams round the car", its first half, 0.165.0: a free drive in a window
 has Heat's parked cars on the streets it reaches. Before, they stood near the start alone.
@@ -5364,7 +5344,7 @@ Cost, five runs with the pool and one without, not on the idle queue:
 **Not done**: cars of one model sharing their meshes; their dirt. **Not driven live**: no
 window is opened unattended.
 
-## 2026-12-11: Cars of one model share their meshes (decided by Claude, pending review)
+## 2026-12-11: Cars of one model share their meshes (decided by Claude)
 
 0.166.0. Parked and traffic cars are Heat's same ten models, and each car had its own copy of
 its model's vertices and indices.
@@ -5402,7 +5382,7 @@ truck in view. The streamed drive test passes, moving the cars in 0.14 ms at mos
 before). Unit test: a car placed again adds no vertices, takes its own paint and leaves its
 trim's colour. **Not compared**: traffic close up; it is placed by the same code.
 
-## 2026-12-11: Races stream their zones (decided by Claude, pending review)
+## 2026-12-11: Races stream their zones (decided by Claude)
 
 Step 4 of "The world streams round the car", its second half, 0.167.0: a race in a window loads
 its grid's zone and ring, as a free drive does its start's, and the rest comes and goes round
@@ -5457,7 +5437,7 @@ the player. This replaces "A sprint is loaded along its route".
   Its load takes 19.9 s for 17.9, as the whole ring is read and not only the route's 3 zones.
 - Not driven live in a window.
 
-## 2026-12-11: The ground's layers are worked out in one pass (decided by Claude, pending review)
+## 2026-12-11: The ground's layers are worked out in one pass (decided by Claude)
 
 Every drive and race waited on this stage (`layers::textures`, 7.1 s on its own here). 6.5 s of it
 went on one question, asked of 282 shader programs: which texture channels each output is
@@ -5476,7 +5456,7 @@ its start, and each program was gone through twice, once per permutation.
   zone 495 in 13.1 s from 20.4, zone 496 in 12.3 s from 19.8. The scene is read in 1.8 to 1.9 s
   from 9.0 to 9.3. The pictures are the same in both zones.
 
-## 2026-12-11: The gates come in the order of the event's path (decided by Claude, pending review)
+## 2026-12-11: The gates come in the order of the event's path (decided by Claude)
 
 Replaces "The order comes from the list, mended" for the 154 races with a path: driving Heat's
 path past the mended list's gates, only 51 passed them all in turn. `frostbite::route` now
@@ -5505,7 +5485,7 @@ orders them by where the path crosses them (FORMATS "Races"); the 3 without a pa
   passed all 78 gates and finished, in 18:40, 21:55 and 23:47. The player's car, driven as
   they are, passed 68 and then missed one: the next entry.
 
-## 2026-12-11: A car that misses a gate is put back before it (decided by Claude, pending review)
+## 2026-12-11: A car that misses a gate is put back before it (decided by Claude)
 
 The player's car in the drive above left a bridge between gates 68 and 69 and drove on along
 the river bed, 20 m under its road, beneath gate 69. It went on to the path's end, where it
@@ -5524,7 +5504,7 @@ was put back every 10 s until the hour was up. A rival could be lost the same wa
   car, driven as they are, in 27:18. 165 zones came, 12 drawn at most; frames 28.6 ms median,
   99 in 100 under 44.4, longest 95.7; the player was never without ground.
 
-## 2026-12-11: Which races a free drive meets (decided by Claude, pending review)
+## 2026-12-11: Which races a free drive meets (decided by Claude)
 
 The first half of starting a race from a free drive: where the starts are and what they are
 called, read from the data (FORMATS "Gameplay info", "Text"). Nothing uses it yet; the drive does
@@ -5542,7 +5522,7 @@ next.
   `d7_circuitrace_01` reads as "MCQUEEN", a night circuit started on its grid. The 154 read in
   0.3 s.
 
-## 2026-12-11: A race is entered from a free drive (decided by Claude, pending review)
+## 2026-12-11: A race is entered from a free drive (decided by Claude)
 
 At a race's start its name shows; Enter or the gamepad's A puts the car on its grid, and after the
 finish the drive goes on (`crates/nfsh/src/events.rs`).
@@ -5570,7 +5550,7 @@ finish the drive goes on (`crates/nfsh/src/events.rs`).
   on. A shot shows the name at the start. The keys, the gamepad and a race drawn after entering
   weren't seen in a window: none is opened unattended.
 
-## 2026-12-11: A race entered from a free drive has its props streamed in (decided by Claude, pending review)
+## 2026-12-11: A race entered from a free drive has its props streamed in (decided by Claude)
 
 The gates, flags and barriers of a race entered on the way are read on the streaming thread and
 stand in the zones held and in those that come; when it is over they go (`Streaming::race`).
@@ -5592,7 +5572,7 @@ stand in the zones held and in those that come; when it is over they go (`Stream
   then none after it; a headless run by the clock drew it to the finish, its first gate in a shot.
   Not seen in a window.
 
-## 2026-12-11: What breaks in Heat doesn't stop a car (decided by Claude, pending review)
+## 2026-12-11: What breaks in Heat doesn't stop a car (decided by Claude)
 
 The cars got stuck in d7_sprintrace_21 on lamps, bins, trees, benches and hedges: Heat's path runs
 straight through them, since there they break. The path and the follower were right; the walls
@@ -5615,7 +5595,7 @@ a car goes through"), and the car's surfaces leave those out.
   million triangles.
 - **Not seen in a window or drawn**: what is drawn hasn't changed.
 
-## 2026-12-11: What a car hits falls (decided by Claude, pending review)
+## 2026-12-11: What a car hits falls (decided by Claude)
 
 What breaks in Heat (FORMATS "What a car goes through") now tips over when the player, a chasing
 cop or a rival runs into it (`props.rs`), instead of standing there as the car passes through it.
@@ -5642,7 +5622,7 @@ cop or a rival runs into it (`props.rs`), instead of standing there as the car p
   the longest whole frame, with its picture read back, was 25 ms. Not a timing job, and not seen in
   a window.
 
-## 2026-12-11: Safehouses (decided by Claude, pending review)
+## 2026-12-11: Safehouses (decided by Claude)
 
 A free drive goes into Heat's 13 safehouses (FORMATS "Safehouses"), which bank the night, open the
 garage and switch day and night, as Heat's garage does (`safehouse.rs`).
@@ -5665,7 +5645,7 @@ garage and switch day and night, as Heat's garage does (`safehouse.rs`).
   to 48 m in 3 s. The label seen in a headless shot by day and by night, at Eden Shores, where
   it stands before a garage door. The keys and gamepad weren't tried in a window.
 
-## 2026-12-11: The car picked in a safehouse, driven from its door (decided by Claude, pending review)
+## 2026-12-11: The car picked in a safehouse, driven from its door (decided by Claude)
 
 Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.rs`,
 `streaming.rs`'s `Streaming::car`, `drive.rs`'s `Swap`), in place of "driven from the next start".
@@ -5689,7 +5669,7 @@ Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.
   Shores: out in the BMW M3 E30 with its exhaust pops kept, then back in and out in the GT-R. Not seen
   or heard in a window.
 
-## 2026-12-11: A main menu and a pause menu (decided by Claude, pending review)
+## 2026-12-11: A main menu and a pause menu (decided by Claude)
 
 `nfsh` with no command plays, under a main menu; a drive pauses (`menu.rs`, `view.rs`'s `menu_pick`,
 `main.rs`'s `play_store`).
@@ -5711,7 +5691,7 @@ Leaving a safehouse's garage in another car swaps it in at the door (`safehouse.
   and a store test: held under the menu, New career brings the BMW M3 E30 and drives it, paused by
   Start and resumed by it, paused and quit. Not seen in a window (no window unattended).
 
-## 2026-12-11: The map from the road network (decided by Claude, pending review)
+## 2026-12-11: The map from the road network (decided by Claude)
 
 A minimap in the drive's HUD and a full map on a key, with a waypoint (`map.rs`; lines and boxes
 added to the text pass, `text.rs`'s `Shape`).
@@ -5737,7 +5717,7 @@ added to the text pass, `text.rs`'s `Shape`).
   a store test of Heat's roads, and headless shots of zone 495 with the minimap and with `--map`.
   Not seen in a window (no window unattended).
 
-## 2026-12-12: Weather, wet roads and particles (decided by Claude, pending review)
+## 2026-12-12: Weather, wet roads and particles (decided by Claude)
 
 Rain and wet roads as Heat's weather controller runs them, tyre smoke, sparks and spray, in a
 small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`; FORMATS "Weather").
@@ -5778,7 +5758,7 @@ small particle pass (`frostbite::weather`, `particles.rs`, render `particles.rs`
   downpour. Frame time on the HD 630 queued as a timing job (the speedway path dry and in a
   downpour). Not seen in a window (no window unattended).
 
-## 2026-12-12: The crash check, a headless soak (decided by Claude, pending review)
+## 2026-12-12: The crash check, a headless soak (decided by Claude)
 
 The finish line needs "no known crash"; nothing had driven nfsh for longer than a test's few
 minutes. The check is `view --drive --soak MINUTES [--seed N]` (`soak.rs`, `view.rs`'s `soak`)
@@ -5817,7 +5797,7 @@ and `bench/soak.sh`, run as an autopilot job, never in a window (no window unatt
   sampling far places when none was near (now the nearest). The multi-hour run is queued; its
   result is the next entry.
 
-## 2026-12-12: The crash check's first soak (decided by Claude, pending review)
+## 2026-12-12: The crash check's first soak (decided by Claude)
 
 `bench/soak.sh` at 013da9e, seed 1, headless on the devbox's HD 630 (job
 2026-12-12-006-soak-013da9e, 3 h 23 min of wall time for 200 minutes of driving):
@@ -5849,7 +5829,7 @@ and `bench/soak.sh`, run as an autopilot job, never in a window (no window unatt
 - **What to do with it:** nothing to fix in the engine. The soak stays the crash check; it is rerun
   after a release that touches streaming, physics or the frame loop.
 
-## 2026-12-12: The car step's cost (decided by Claude, pending review)
+## 2026-12-12: The car step's cost (decided by Claude)
 
 The whole game timed (0.178.0) found the car step reaching 27 to 41.5 ms. `Driving::step` now
 times its parts (`StepTimes`; the soak prints the longest step's), and temporary timers inside
@@ -5892,7 +5872,7 @@ a cop; release build, headless on the HD 630, seed 1):
   what is left is one structure (the surface's lookups) whose fix touches every car's physics
   and needs its own measurement, so it is its own task rather than this one grown.
 
-## 2026-12-12: The wheels' ground lookups (decided by Claude, pending review)
+## 2026-12-12: The wheels' ground lookups (decided by Claude)
 
 The car step's cost (0.179.0) left the traffic's wheel heights (`Car::suspend` →
 `Surface::height`) as its largest part. Measured with the race leg (`view 495 --drive --soak 3
@@ -5938,7 +5918,7 @@ build varies by about 20% from run to run:
   heights a step. The next step toward the goal is the sight checks (walls by cell are already
   read in place); the goal stays a windowed one.
 
-## 2026-12-12: A race's grid away from its locator (decided by Claude, pending review)
+## 2026-12-12: A race's grid away from its locator (decided by Claude)
 
 Five of the 78 races a free drive meets placed no rivals, because `race::slots` looked for
 a spawn grid only within 20 m of the race's grid locator. The routes' ebx do not name one
@@ -5967,7 +5947,7 @@ drove a headless race soak each, 8 minutes at seed 1: each put 3 rivals on its g
 8 racers by Heat's grid, 12 for `d3_offroad_circuitrace_10`), none failed or crashed, the
 longest frame 82 ms.
 
-## 2026-12-12: The waypoint's route (decided by Claude, pending review)
+## 2026-12-12: The waypoint's route (decided by Claude)
 
 A set waypoint shows the shortest way to it along Heat's roads, on the minimap and the full map
 (`map.rs`'s `Roadmap::route`, `Map::follow`).
@@ -5992,7 +5972,7 @@ A set waypoint shows the shortest way to it along Heat's roads, on the minimap a
   roads driven against are never driven down); headless shots of zone 495 with `--waypoint
   400,900`, minimap and `--map` (an 8.7 km route along the roads). Not seen in a window.
 
-## 2026-12-12: The rain heard (decided by Claude, pending review)
+## 2026-12-12: The rain heard (decided by Claude)
 
 The rain is heard as Heat's two weather patches play it (`frostbite::rain_sound`, `rain.rs`;
 docs/FORMATS.md, "The rain's sound"): the world's rain bed, light into medium, and the rain
@@ -6030,7 +6010,7 @@ with the weather's 5 s ease.
   out, quieter at speed, finite on bad input); a store test reading both patches and their
   four recordings from the owner's data. Not heard on a sound device (the devbox runs headless).
 
-## 2026-12-12: The crash heard (decided by Claude, pending review)
+## 2026-12-12: The crash heard (decided by Claude)
 
 What a car knocks over (DECISIONS "What a car hits falls") is now heard as it breaks, with the
 recording Heat's own data names for it (FORMATS "What breaking sounds like"; `level.rs`'s
@@ -6065,7 +6045,7 @@ recording Heat's own data names for it (FORMATS "What breaking sounds like"; `le
   pole's recording read (8 variations), playing at 0.80 with a peak of 0.77. Not heard on a sound
   device (the devbox runs headless).
 
-## 2026-12-13: What is hit breaks into its pieces (decided by Claude, pending review)
+## 2026-12-13: What is hit breaks into its pieces (decided by Claude)
 
 What a car knocks over (DECISIONS "What a car hits falls") is now drawn as the pieces Heat's
 data breaks it into, thrown by the hit and lying on the ground, instead of tipping over whole
@@ -6108,7 +6088,7 @@ data breaks it into, thrown by the hit and lying on the ground, instead of tippi
   pieces, its post lying along the road with its head by it, its light out, and standing again
   after a trip 3 km away. Not seen in a window.
 
-## 2026-12-13: What breaks throws its debris (decided by Claude, pending review)
+## 2026-12-13: What breaks throws its debris (decided by Claude)
 
 What a car knocks over now throws its crash effect: the broken health state's
 `EffectReferenceObjectData` (a tree's `fx_car_col_wood_m`), read from its emitters' own graphs
@@ -6145,7 +6125,7 @@ guessed from its name. Heat itself isn't run; this follows its data.
   most, its chips gone by 2.5 s (shots seen: a dark burst round the palm). Around zone 495,
   9,795 of 92,445 breaking placements start one of 11 effects that read. Not seen in a window.
 
-## 2026-12-13: The soak chases and races throughout (decided by Claude, pending review)
+## 2026-12-13: The soak chases and races throughout (decided by Claude)
 
 The first soak's chase leg was busted at 93 s and drove the other 38 minutes with no cop, and its
 race leg finished its race at 4:48 and roamed for 35 minutes (2026-12-12, "The crash check's
@@ -6172,7 +6152,7 @@ first soak"). Both legs now keep doing what they are for:
   and `Driving::regrid` (nothing unfinished; the car and rival back on their slots, fresh runs).
   Not yet soaked: `bench/soak.sh` is queued on autopilot after the release.
 
-## 2026-12-13: The look in rain (decided by Claude, pending review)
+## 2026-12-13: The look in rain (decided by Claude)
 
 The handoff asked which look Heat lays under its rain, and to darken the sky, sun and fog as
 it says. Heat isn't run; all of this is read from its ebx (`docs/FORMATS.md`, "Weather": "How
@@ -6205,7 +6185,7 @@ the look is laid", "What the look changes").
   `WaterCycle` vector's animation; the bloom's sharpness and the wind (nfsh reads neither yet);
   the `Fog` amount the controller sends, which only Heat's debug sublevel shows.
 
-## 2026-12-14: The soak at 0.186.0, chasing and racing throughout (decided by Claude, pending review)
+## 2026-12-14: The soak at 0.186.0, chasing and racing throughout (decided by Claude)
 
 `bench/soak.sh` at e695285 (0.186.0, the pursuits and races re-armed), seed 1, headless on the
 devbox's HD 630 (job 2026-12-13-012-soak-e695285, 3 h 23 min of wall time for 200 minutes of
@@ -6240,7 +6220,7 @@ driving), against the first soak at 013da9e (2026-12-12, "The crash check's firs
 - **What to do with it:** nothing to fix for crashes. Nothing goes in BASELINE or results.tsv:
   the soak is a crash check, its frame times are those of a headless run with swap in use.
 
-## 2026-12-14: Rain kept off what is under a roof (decided by Claude, pending review)
+## 2026-12-14: Rain kept off what is under a roof (decided by Claude)
 
 The rain fell through bridges, garages and tunnels: its streaks are placed round the camera with
 nothing above them known (2026-12-12, "Weather, wet roads and particles").
@@ -6279,7 +6259,7 @@ nothing above them known (2026-12-12, "Weather, wet roads and particles").
   the ground a second ahead of the player is still being read, so they check the order zones
   come in, not how loaded the machine is. Alone, the test passes either way (186 s).
 
-## 2026-12-14: A road's skirt is no wall on a climb (decided by Claude, pending review)
+## 2026-12-14: A road's skirt is no wall on a climb (decided by Claude)
 
 The 0.186.0 soak put a rival (the F-150 Raptor, the 370Z twice) back on d1_circuitrace_07's path
 at [3642.1, 67.2, 1774.0] 31 times. That point is where `Recover` puts a car back before the race's
@@ -6308,7 +6288,7 @@ that gate. It never missed the gate.
   cars), and the car model has no pull of gravity along a slope (a start up 25% is as quick as on
   the level). Both go to the later file.
 
-## 2026-12-14: A car's weight pulls it down a slope (decided by Claude, pending review)
+## 2026-12-14: A car's weight pulls it down a slope (decided by Claude)
 
 `Car::step` moved a car as if the ground were always level: a GT-R started up a 25% grade as fast
 as on the level, and cars coasted up hills at full speed.
@@ -6337,7 +6317,7 @@ as on the level, and cars coasted up hills at full speed.
   `view --drive --soak 6 --seed 1 --race d1_circuitrace_07 --weather rain` put no car back at all
   (the hill at point 474 included); the soak's driver won in 3:55, the Impreza 4:15, the F-150 4:19.
 
-## 2026-12-14: The soak chases from heat 5 (decided by Claude, pending review)
+## 2026-12-14: The soak chases from heat 5 (decided by Claude)
 
 The 0.186.0 soak's 16 pursuits all stayed at heat 1 ("The soak at 0.186.0"): the pilot is busted
 before the score climbs, so waves past the first, roadblocks at their higher chances, the Corvettes,
@@ -6361,7 +6341,7 @@ the killswitch cars and the helicopter were never soaked.
   helicopter leaving and joining again); exit 0, longest frame 99 ms, cops' step 10.7 ms of 16.1.
   The full 40-minute leg runs with the next soak.
 
-## 2026-12-14: Old media pruned (decided by Claude, pending review)
+## 2026-12-14: Old media pruned (decided by Claude)
 
 - **`scripts/disk.sh prune` keeps only the newest 2 releases' folders in `~/.nfsh/media`**
   (`NFSH_MEDIA_KEEP`): each release's gallery and films take about 51 MB, and the folder
@@ -6373,7 +6353,7 @@ the killswitch cars and the helicopter were never soaked.
   3 GB budget** as the other build folders, and each job script removes its own worktree
   and build folder when its result is written.
 
-## 2026-12-14: A rival slows to turn in to its line (decided by Claude, pending review)
+## 2026-12-14: A rival slows to turn in to its line (decided by Claude)
 
 The 0.190.0 run of d1_circuitrace_07 (3 laps in rain, seeds 1 to 3) still put rivals back as stuck
 at points 441, 42 and 373, a different place each time.
@@ -6403,7 +6383,7 @@ at points 441, 42 and 373, a different place each time.
 - **Left as it is:** a point inside the car's tightest circle at 4 m/s is still circled slowly,
   until `Recover` puts a rival back; none was in these runs.
 
-## 2026-12-14: The look's gaps, ranked (decided by Claude, pending review)
+## 2026-12-14: The look's gaps, ranked (decided by Claude)
 
 Each of the gallery's views at 0.191.0 (`~/.nfsh/media/v0.191.0`: the speedway and garage
 overviews, palms, track-low, barrels-night, garage-night) and bench/history.sh's fixed views,
@@ -6458,7 +6438,7 @@ normal maps and cat's eyes' glint; the asphalt's occlusion and the wet look's re
 signs' lettering; the road's close-up light and the sky's panorama light (both waiting on a
 baseline the game's data can give).
 
-## 2026-12-14: The sea (decided by Claude, pending review)
+## 2026-12-14: The sea (decided by Claude)
 
 Gap 1 of "The look's gaps, ranked". Heat's sea (docs/FORMATS.md, "The sea") is drawn by the pass
 after the scene (`zone.wgsl`'s `sea_at`), with no new geometry: where the view ray from above
@@ -6490,7 +6470,7 @@ Cost: a few texture reads and one storage read per pixel the sea covers, the map
 the two textures 1.05 MiB on the GPU; its frame time not measured apart (the speedway's
 baseline path sees little of the sea).
 
-## 2026-12-15: Sun shadows (decided by Claude, pending review)
+## 2026-12-15: Sun shadows (decided by Claude)
 
 Gap 2 of "The look's gaps, ranked". By day, what stands in the sun now shadows what is behind
 it. Heat isn't run, so the shape of the pass is ours. What the game's data gives is only the
@@ -6526,7 +6506,7 @@ sun's direction and brightness by the clock (lighting.rs).
   (tests/draw.rs, `what_stands_between_the_sun_and_a_surface_shadows_it`).
 - **Cost:** at first 14.4 ms a frame at the median on the speedway path (20.98 to 35.40 ms,
   +69 %), far over the ~3 ms it was meant to cost: the three slices redrew most of the view's
-  casters three times. Kept merged (decided by Claude, pending review: the look's gap it closes
+  casters three times. Kept merged (decided by Claude: the look's gap it closes
   was ranked second) and made cheaper in 0.198.0, 37.30 to 23.01 ms at the median and 45.55 to
   28.60 at the 1% low (docs/BASELINE.md, "Sun shadows made cheaper"):
   - **Each slice culls its casters to its own view outline** (the view's frustum cut to the
@@ -6552,7 +6532,7 @@ sun's direction and brightness by the clock (lighting.rs).
   pixels differ by more than 8 levels, all where the grey copy had shown (track-low 0.21,
   grandstand 0.37, palms 0.94, garage-overview 0.99).
 
-## 2026-12-15: The night's sky light no longer glows orange (decided by Claude, pending review)
+## 2026-12-15: The night's sky light no longer glows orange (decided by Claude)
 
 Gap 3 of "The look's gaps, ranked": at `tealnight` the stands by the barrels glowed orange
 and the grass was a bright olive. Heat isn't run; the light was split instead. A debug build
@@ -6592,7 +6572,7 @@ wrote each term of `lit()` raw (no tonemap or grading) at barrels-night (zone 49
   bushes no longer orange; the day's RMSE 1.2% (its local ratios stay between 0.63 and 1.34).
 - **Cost**: none measurable: a `min` per pixel.
 
-## 2026-12-15: Steep terrain faces, under the sea (decided by Claude, pending review)
+## 2026-12-15: Steep terrain faces, under the sea (decided by Claude)
 
 Gap 4 of "The look's gaps, ranked": the breakwaters' and islands' faces ran down in long
 vertical streaks (palms). Heat isn't run; settled from its data and headless shots, with no
@@ -6618,7 +6598,7 @@ change to the code.
   shoreline meshes (`slm_*`) and foam at the waterline, are a later task.
 
 
-## 2026-12-15: The sea past the streamed world (decided by Claude, pending review)
+## 2026-12-15: The sea past the streamed world (decided by Claude)
 
 Gap 5 of "The look's gaps, ranked", its first half. From the air (the speedway and garage
 overviews), the world ended in a straight cut where the last streamed zone's ground ends,
@@ -6648,7 +6628,7 @@ heights and colour of their own (docs/FORMATS.md, "Terrain").
   a pixel under the scene, where it drew nothing, is the sea over water and left alone over
   land). Frame cost not measured apart: the speedway path's sky is above the horizon.
 
-## 2026-12-16: The land past the streamed world (decided by Claude, pending review)
+## 2026-12-16: The land past the streamed world (decided by Claude)
 
 Gap 5 of "The look's gaps, ranked", its second half. Since "The sea past the streamed
 world", the sea went on past the last streamed zone but the land beyond still showed the
@@ -6686,7 +6666,7 @@ and colour of their own (docs/FORMATS.md, "Terrain").
   median on the speedway path, compared at the same GPU clock level (docs/BASELINE.md, "The
   land past the streamed world"), well under the 0.5 ms that would have had it cut.
 
-## 2026-12-16: The coastal rocks' skirts blend into the ground (decided by Claude, pending review)
+## 2026-12-16: The coastal rocks' skirts blend into the ground (decided by Claude)
 
 The first half of the waterline task (handoff of 2026-12-16): the band at the coastal
 rocks' foot, their `ground` skirt, was drawn in its own grey-brown where it meets the
@@ -6716,7 +6696,7 @@ into the ground").
 - **Cost:** a texture read and four texel loads more per pixel of these skirts only, and
   a quarter more bytes for the ground map where it is uploaded (an RGBA8 layer).
 
-## 2026-12-16: The shore's waves (decided by Claude, pending review)
+## 2026-12-16: The shore's waves (decided by Claude)
 
 The second half of the waterline task (handoff of 2026-12-16): Heat's shoreline meshes, the
 `slm_*` strips the sea's layer places, drawn. Heat isn't run; its data and the
@@ -6761,7 +6741,7 @@ The second half of the waterline task (handoff of 2026-12-16): Heat's shoreline 
   mesh's; nothing drawn where no strip is in view, as on the speedway's baseline path, so
   its frame time is not measured apart.
 
-## 2026-12-17: The progress page restyled (decided by Claude, pending review)
+## 2026-12-17: The progress page restyled (decided by Claude)
 
 The owner asked, 2026-12-12 and 2026-12-17, for lix's look, dark only, and "way more
 information, more images, more videos", with the release-by-release view and the merged
@@ -6803,7 +6783,7 @@ and for old media to be kept rather than deleted.
 - **Films:** every film of the newest release is on the page at once, each a `<video
   autoplay muted loop playsinline>` with no controls; an IntersectionObserver plays each
   while it is on screen and pauses it off screen, so a phone doesn't decode films nobody
-  sees (decided by Claude, pending review), and a first touch starts any a browser
+  sees (decided by Claude), and a first touch starts any a browser
   refused to start (iOS in Low Power Mode). `bench/media.sh` encodes with `-an`: the
   films were already drawn from frames with no sound; now no track can be added.
 - **Media kept:** `scripts/disk.sh prune` (run after every local-ci) removed all but the
@@ -6814,7 +6794,7 @@ and for old media to be kept rather than deleted.
   every tenth release" plays one picked film as each of them drew it, so the change over
   time shows, while the page stays under GitHub Pages' 1 GB. Releases before 0.200.0
   lost their films to the old pruning; the row starts with 0.200.0 and gains one every
-  tenth release (decided by Claude, pending review).
+  tenth release (decided by Claude).
 
 ## 2026-12-17: The progress page tells everything, folded (owner)
 
@@ -6823,8 +6803,7 @@ not concise: every part of the project in full detail, folded rather than cut. T
 now carries the repo's own docs in full, rather than new prose written for it, so it
 never disagrees with them: the finish line and the success criteria at the top, the
 look's gaps ranked, and every release's notes, decision, format, measurement and module,
-each a line until opened, searchable, linked to its place on GitHub (decided by Claude,
-pending review: which docs, and their order). Bodies are put in the page only when
+each a line until opened, searchable, linked to its place on GitHub (decided by Claude: which docs, and their order). Bodies are put in the page only when
 opened, so the page stays light on a phone; the data is about 1.3 MB.
 
 ## 2026-12-17: The progress page on Cloudflare (owner)
@@ -6839,7 +6818,7 @@ size cap, so `progress_page.py` checks those instead of GitHub Pages' 1 GB; publ
 every release's films, not only every tenth's, is now possible and left for later. The
 `gh-pages` branch keeps only a page that redirects to the new address, path included.
 
-## 2026-12-17: The sea's mask, and no foam of its own (decided by Claude, pending review)
+## 2026-12-17: The sea's mask, and no foam of its own (decided by Claude)
 
 The waterline's last part (handoff of 2026-12-17): the sea's own shore foam from
 `ocean_masks_global`. Heat isn't run; the mask's bytes and `water_ocean`'s programs were
@@ -6872,7 +6851,7 @@ read instead (docs/FORMATS.md, "The sea").
 - **Cost:** the mask 4 MiB on the GPU (one mip, uncompressed, as stored) and one more
   texture read per pixel of sea.
 
-## 2026-12-19: Every release's media on the page (owner; layout decided by Claude, pending review)
+## 2026-12-19: Every release's media on the page (owner; layout decided by Claude)
 
 The owner asked (2026-12-17) for every release's films and gallery on the progress page,
 not only the newest twenty galleries and every tenth release's films.
@@ -6891,7 +6870,7 @@ not only the newest twenty galleries and every tenth release's films.
 - **Checked:** the page built from the four releases held (0.199.0, 0.200.0, 0.201.0,
   0.205.0), shot headless in Firefox at 1400 and 390 pixels wide.
 
-## 2026-12-19: Tree trunks (decided by Claude, pending review)
+## 2026-12-19: Tree trunks (decided by Claude)
 
 The first of the left-out materials in the later file (`Normal_Tiling`, then
 `Dirt_BG_Normal`, `backgroundNormal`, `Normal02`, vista structures, `generic_tintonly`,
@@ -6913,7 +6892,7 @@ the cat's eyes' glint and the parallax decals' blending), read from its programs
   the trunk on the four looked at, and the broken pieces, with one colour, have no blue.
   Why: the pixel program says only "v1"; the mesh's `CustomVertexShader` fragments
   were not read.
-- **The break surface is left out** (decided by Claude, pending review): read as the
+- **The break surface is left out** (decided by Claude): read as the
   second colour's green times ⌊u⌋ it would cover the standing trunks almost whole, so
   v1 is not that there, and what it is needs the vertex program. The trunks draw as
   unbroken, which is how the zones place them.
@@ -6929,7 +6908,7 @@ the cat's eyes' glint and the parallax decals' blending), read from its programs
 - **The rest are split off** into the later file, one task each, in the order counted
   above. Why: one material's program a session keeps each change measured.
 
-## 2026-12-19: Tint-only surfaces (decided by Claude, pending review)
+## 2026-12-19: Tint-only surfaces (decided by Claude)
 
 The `generic_tintonly` task of the later file, read from its programs as "Tree trunks"
 was; Heat isn't run (CLAUDE.md "Autopilot").
@@ -6954,7 +6933,7 @@ was; Heat isn't run (CLAUDE.md "Autopilot").
   test (`tint_only`, `section_maps`), a lavapipe test (a red `BaseColor` drawn red, the
   default as the plain grey) and a store test on the five programs.
 
-## 2026-12-19: Vista structures (decided by Claude, pending review)
+## 2026-12-19: Vista structures (decided by Claude)
 
 The vista structures task of the later file, read from its programs as "Tint-only
 surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
@@ -6977,7 +6956,7 @@ surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
   lavapipe test (a flat `_NS` lit as a leaf's flat map, a tilted one not as a leaf's)
   and a store test on the five programs.
 
-## 2026-12-19: Two-layer surfaces (decided by Claude, pending review)
+## 2026-12-19: Two-layer surfaces (decided by Claude)
 
 The `backgroundNormal` task of the later file (`generic_2basecolor_2uv_tint`), read
 from its programs as "Vista structures" was; Heat isn't run (CLAUDE.md "Autopilot").
@@ -7008,7 +6987,7 @@ from its programs as "Vista structures" was; Heat isn't run (CLAUDE.md "Autopilo
   the foreground is clear or weighed to nothing, its tint, the foreground alone
   without the second coordinates) and a store test on the five programs.
 
-## 2026-12-19: Wet asphalt's dirt (decided by Claude, pending review)
+## 2026-12-19: Wet asphalt's dirt (decided by Claude)
 
 The `Dirt_BG_Normal` task of the later file (it named `Normal02` first), read from its
 programs as "Two-layer surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
@@ -7040,7 +7019,7 @@ programs as "Two-layer surfaces" was; Heat isn't run (CLAUDE.md "Autopilot").
   mask's green is dark, kept by the vertex colour's red, let through at half green
   where the dirt stands high) and a store test on the 15 programs.
 
-## 2026-12-20: The manholes' blending (decided by Claude, pending review)
+## 2026-12-20: The manholes' blending (decided by Claude)
 
 The parallax half of the later file's "cat's eyes' glint and parallax decals'
 blending", read from the programs as "Parallax" was; Heat isn't run (CLAUDE.md
@@ -7072,7 +7051,7 @@ blending", read from the programs as "Parallax" was; Heat isn't run (CLAUDE.md
   slab gone and the slab a little darker (tint 0.81); the gallery's `track-low` and
   `grandstand` views, nothing.
 
-## 2026-12-20: The cat's eyes' glint (decided by Claude, pending review)
+## 2026-12-20: The cat's eyes' glint (decided by Claude)
 
 The other half of the later file's "cat's eyes' glint and parallax decals'
 blending", read from `wstroads/cateyes_retroreflective_tintd_opacity`'s five
@@ -7104,7 +7083,7 @@ programs; Heat isn't run (CLAUDE.md "Autopilot").
   night 0.01, the rest 0), and a lavapipe test (hidden near at alpha 0, shown at 1;
   shown past 80 m; glinting at night only; nothing past 150 m).
 
-## 2026-12-20: The trunks' weights and break surface (decided by Claude, pending review)
+## 2026-12-20: The trunks' weights and break surface (decided by Claude)
 
 The later file's "trunks' break surface", which the 2026-12-19 trunk entry left out
 because the vertex program wasn't read; Heat isn't run (CLAUDE.md "Autopilot").
@@ -7142,7 +7121,7 @@ because the vertex program wasn't read; Heat isn't run (CLAUDE.md "Autopilot").
   found, a stump's not), and a lavapipe test (packed blend, break surface by ⌊u⌋ and
   bits).
 
-## 2026-12-20: The two-layer surfaces' coordinates (decided by Claude, pending review)
+## 2026-12-20: The two-layer surfaces' coordinates (decided by Claude)
 
 The later file's task left by the 2026-12-19 "Two-layer surfaces" entry, which took
 the background's coordinates as the wider of the mesh's second and third sets
@@ -7174,7 +7153,7 @@ because the vertex program was not read; Heat isn't run (CLAUDE.md "Autopilot").
   pair's coordinates traced through the signatures to the first and second
   two-component inputs, or hidden).
 
-## 2026-12-20: Street lamps masked by their IES profiles (decided by Claude, pending review)
+## 2026-12-20: Street lamps masked by their IES profiles (decided by Claude)
 
 At night the road by the speedway (zone 495, 4204,81.6,2798,70,-3) was washed out
 white, and the buildings and signs round it with it. Heat isn't run (CLAUDE.md

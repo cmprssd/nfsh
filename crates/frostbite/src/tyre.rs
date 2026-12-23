@@ -6,7 +6,7 @@
 //!
 //! How the curves' numbers make a curve is our reading of their names, settled on
 //! the data's values (DECISIONS "2026-12-04: The driven car's tyres and body",
-//! decided by Claude, pending review): see [`LongCurve`] and [`LateralCurve`].
+//! decided by Claude): see [`LongCurve`] and [`LateralCurve`].
 
 use crate::ebx::{Partition, Value};
 use crate::level::{field, float};

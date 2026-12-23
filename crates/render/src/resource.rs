@@ -733,7 +733,7 @@ pub const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
 /// The scene's light before fog, tonemap and grading: linear, never negative, and
 /// above 1 where bright, so a float format; 32 bits a pixel, as the swapchain's, the
-/// least memory traffic one of these has (decided by Claude, pending review: its 6-
+/// least memory traffic one of these has (decided by Claude: its 6-
 /// and 5-bit mantissas round a channel by under 1.6%, under one step of 8 bits once
 /// tonemapped and graded).
 pub const LIGHT_FORMAT: vk::Format = vk::Format::B10G11R11_UFLOAT_PACK32;

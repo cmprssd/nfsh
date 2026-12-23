@@ -407,7 +407,7 @@ impl Escalation {
     }
 
     /// The cars a wave at `score` brings: `cops` of them, taking the level's car tags
-    /// in turn (no ebx names a wave's cars; decided by Claude, pending review).
+    /// in turn (no ebx names a wave's cars; decided by Claude).
     pub fn wave_cars(&self, score: i64, night: bool) -> Vec<&str> {
         let cars = self.cars(score, night);
         let wave = self.wave(score, night);

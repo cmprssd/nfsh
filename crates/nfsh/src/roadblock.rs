@@ -43,7 +43,7 @@ pub const PLACED_WITHIN: f32 = crate::drive::REACH;
 const SOLID_MASS: f32 = 1.0e7;
 /// How long after touching a smashable roadblock, seconds, it is called in as having
 /// slowed the car or not, and below what part of its speed when it touched the car
-/// has slowed (decided by Claude, pending review).
+/// has slowed (decided by Claude).
 pub const HIT_VERDICT: f32 = 1.0;
 pub const SLOWED: f32 = 0.5;
 
@@ -89,8 +89,7 @@ pub fn events() -> Vec<&'static str> {
 }
 
 /// Whether a prop whose mesh is `name` stops a car (barriers, bollards, vehicles),
-/// else is knocked away (cones, sawhorses, signs, lamps, spikes): decided by Claude,
-/// pending review, from the meshes' names (`prop_brk_*`, breakable, are knocked).
+/// else is knocked away (cones, sawhorses, signs, lamps, spikes): decided by Claude, from the meshes' names (`prop_brk_*`, breakable, are knocked).
 pub fn solid(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     !n.contains("_brk_")
@@ -105,7 +104,7 @@ pub fn spikes(name: &str) -> bool {
 }
 
 /// How far past a spike strip's box, metres, a tyre's contact still meets it: about
-/// half a tyre's width (decided by Claude, pending review).
+/// half a tyre's width (decided by Claude).
 pub const SPIKE_MARGIN: f32 = 0.1;
 
 /// Whether a spot at `to` from the player (x, z), the player facing `forward`, is in

@@ -671,7 +671,7 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
     }
     // A car whose item names no body part (a cop's names its wheels alone) keeps
     // each body slot's first mesh: its hood, bumpers, doors and light bar (decided by
-    // Claude, pending review: the slot's mesh index taken to start at 0). A player
+    // Claude: the slot's mesh index taken to start at 0). A player
     // car's item names its body, and its other slots' first meshes are add-ons
     // (canards, spoilers) it isn't sold with.
     let bare = !items.iter().any(|i| matches!(i.role, Role::Body));
@@ -693,7 +693,7 @@ pub fn fit(store: &Store, folder: &str, car: &str) -> Result<(Vec<Part>, Vec<Whe
 
 /// How a mesh of `role` is fitted: turned half round about up if `turned`, a tyre
 /// scaled to its rim (its inside to the rim's diameter, its width with it, decided
-/// by Claude, pending review); and a tyre's rolling radius (else [`DEFAULT_RADIUS`]).
+/// by Claude); and a tyre's rolling radius (else [`DEFAULT_RADIUS`]).
 pub fn fitted(role: Role, turned: bool, rims: &HashMap<bool, f32>) -> (Transform, f32) {
     let mut t = Transform::IDENTITY;
     let mut radius = DEFAULT_RADIUS;
@@ -1036,7 +1036,7 @@ pub fn paint_material(p: &Partition) -> Option<[f32; 3]> {
 /// (its first instance) when above 0, else the `DefaultWindowTint` of the
 /// `RaceVehicleCustomizationComponentData` in its vehicle partition `vehicle` when
 /// above 0. Traffic cars, bikes and test items set 0, which is taken as unset
-/// (decided by Claude, pending review).
+/// (decided by Claude).
 pub fn window_tint(item: Option<&Partition>, vehicle: Option<&Partition>) -> Option<f32> {
     let set = |t: f32| (t > 0.0 && t <= 1.0).then_some(t);
     let own = item.and_then(|p| float(p, p.object(p.instances.first()?), "WindowTint").ok());

@@ -18,7 +18,7 @@ use crate::{Result, bail};
 pub const SELECTOR: &str = "gameplay/daynight/presentation/daynighttimeselector";
 /// The schematic that turns the selector's index into a time-of-day database by name.
 pub const DATABASES: &str = "levels/mainlevel/timeofday_databases_schematic";
-/// Seconds a change of look takes, eased (decided by Claude, pending review: Heat
+/// Seconds a change of look takes, eased (decided by Claude: Heat
 /// streams the new database's sublevel in and its blend time isn't in the data read).
 pub const CHANGE_SECONDS: f64 = 30.0;
 
