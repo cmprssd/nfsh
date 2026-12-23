@@ -291,7 +291,7 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
 // rain raises the world's smoothness (its wetness environments' `Smoothness_`, 0.45
 // in rain) and darkens what soaks it up. The colour darkened by up to half, the
 // surface reflecting the sky as water does, 2% face on rising to the smoothness edge
-// on, and the sun's highlight off it (decided by Claude, pending review: Heat's
+// on, and the sun's highlight off it (decided by Claude: Heat's
 // deferred programs' use of `Smoothness_` isn't read).
 fn wet_shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>) -> vec4<f32> {
     let n = seen_normal(world, mesh);
@@ -636,10 +636,10 @@ fn vs_shore(
 // tint × 1.2 across the strip, foam white; the strip fades out over its last tenth
 // towards the sea, the foam less so where the scene lies a metre or more under it.
 // What of it lies under the sea's plane is hidden by the sea, as if the sea were drawn
-// first with its depth (decided by Claude, pending review: Heat's order isn't read).
+// first with its depth (decided by Claude: Heat's order isn't read).
 // The frame and its phase are the vertex shader's in Heat, whose program isn't read:
 // here the frames run at SHORE_FPS from the vertex colour's red as the phase, two
-// frames blended (decided by Claude, pending review).
+// frames blended (decided by Claude).
 @fragment
 fn fs_shore(in: Out) -> @location(0) vec4<f32> {
     let flags = select(0u, sea[7], arrayLength(&sea) >= 8u);
@@ -690,7 +690,7 @@ fn fs_shore(in: Out) -> @location(0) vec4<f32> {
     // to the sea's tint × 1.2, the colour of Heat's water there; here to the light of
     // what is drawn behind, the sea where there is one (its shallows show more of the
     // floor than Heat's tint), else the ground where the strip's sea edge lies on land
-    // (decided by Claude, pending review).
+    // (decided by Claude).
     emission = vec3(0.0);
     let n = seen_normal(in.world, bent(in.normal, in.tangent, frame.rg));
     let sand = lit(in.world, n, SHORE_SAND, 1.0).rgb;
@@ -1014,7 +1014,7 @@ fn retro_reflect() -> f32 {
 
 // The most a glow's colour is multiplied by once exposed: a bulb at night is
 // thousands of times white, which the tonemap, channel by channel, would turn white;
-// at four times its colour a red stays red (decided by Claude, pending review: how
+// at four times its colour a red stays red (decided by Claude: how
 // Heat keeps the hue, its bloom and tonemap, isn't read).
 const GLOW_MAX: f32 = 4.0;
 
@@ -1141,7 +1141,7 @@ fn framed(mesh: vec4<f32>, tangent: vec4<f32>, xy: vec2<f32>) -> vec4<f32> {
 // height there to `reach` metres over that (the normal map's blue), smoothly, where the
 // vertex colour's red `red` is 1; all of it where red is 0, or where the map has no
 // height. The programs raise the reach to a power the vertex shader passes, which
-// isn't read: taken as 1 (decided by Claude, pending review).
+// isn't read: taken as 1 (decided by Claude).
 fn verge_shows(world: vec3<f32>, reach: f32, red: f32) -> f32 {
     let under = ground_height_under(world.xz);
     if under.y < 0.5 {
@@ -1178,8 +1178,7 @@ fn ground_height_under(xz: vec2<f32>) -> vec2<f32> {
 // "Car materials"): the base colour is 0.6 c; a metal diffuses none of it and
 // reflects it, the rest diffuses it and reflects 4%, rising to the smoothness edge on
 // (Schlick's term). What it reflects is the sky's light from the mirrored direction;
-// the sun's highlight is left out, as on the glass (decided by Claude, pending
-// review).
+// the sun's highlight is left out, as on the glass (decided by Claude).
 fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
     return sheen(world, n, 0.6 * c, saturate(m.r), saturate(m.g), 0.04);
 }
@@ -1196,7 +1195,7 @@ fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f3
 // (its smoothness 1), by the mesh's normal. What the
 // flakes and the coat reflect is the sky's light from the mirrored direction; the
 // sun's highlight is left out, as on the glass. How Heat's lighting pass lights the
-// paint's layers isn't read (decided by Claude, pending review).
+// paint's layers isn't read (decided by Claude).
 fn car_paint(world: vec3<f32>, n: vec3<f32>, flake: vec3<f32>, c: vec4<f32>, v: vec4<f32>, up: f32, reflectance: f32) -> vec4<f32> {
     let colour = albedo(c, v);
     let metal = mix(paint_metal(paint_row(v.r)), 0.0, c.a);
@@ -1253,7 +1252,7 @@ fn tyre(world: vec3<f32>, n: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
 // `f0` face on: a metal diffuses none of its base colour and reflects it, the rest
 // diffuses it and reflects f0, rising to the smoothness edge on (Schlick's term). What
 // it reflects is the sky's light from the mirrored direction; the sun's highlight is
-// left out, as on the glass (decided by Claude, pending review).
+// left out, as on the glass (decided by Claude).
 fn sheen(world: vec3<f32>, n: vec3<f32>, base: vec3<f32>, metal: f32, smoothness: f32, f0: f32) -> vec4<f32> {
     let v = normalize(push.eye.xyz - world);
     let face = mix(vec3(f0), base, metal);
@@ -1411,7 +1410,7 @@ fn cat_eye(in: Out) -> vec4<f32> {
 // car's tint (look.opacity.y), F = (1 - n·v)^5, as the alpha's complement; and
 // gives back the sky it reflects (its light from the mirrored direction) at glass's
 // reflectance, 0.04 face on rising as F. The sun's highlight is left out (decided
-// by Claude, pending review: the program's lobe isn't read, and a sharp one over a
+// by Claude: the program's lobe isn't read, and a sharp one over a
 // flat window turns all of it white).
 @fragment
 fn fs_glass(in: Out) -> @location(0) vec4<f32> {

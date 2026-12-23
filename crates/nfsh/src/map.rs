@@ -6,8 +6,7 @@
 //! Enter or South (on the race start, safehouse or road nearest the cursor), cleared on
 //! Backspace or West, closed on M, Esc, East or Start. Nothing moves while it is open.
 //!
-//! nfsh's own drawing over the frame, not Heat's Rime map screens (decided by Claude,
-//! pending review: DECISIONS "The map from the road network").
+//! nfsh's own drawing over the frame, not Heat's Rime map screens (decided by Claude: DECISIONS "The map from the road network").
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};

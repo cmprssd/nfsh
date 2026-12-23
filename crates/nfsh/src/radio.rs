@@ -118,11 +118,11 @@ pub fn voice(id: usize) -> u32 {
     (id % PATROL_CARS as usize) as u32 + 1
 }
 
-/// How loud the radio plays, of full scale (decided by Claude, pending review: under
+/// How loud the radio plays, of full scale (decided by Claude: under
 /// the blows' 0.8, over the engine at cruise).
 pub const LEVEL: f32 = 0.6;
 /// A sentence not begun this long after it was called in is dropped: it would be
-/// about something long past (decided by Claude, pending review).
+/// about something long past (decided by Claude).
 pub const STALE: Duration = Duration::from_secs(4);
 /// The most sentences waiting their turn; the oldest give way.
 pub const WAITING: usize = 2;

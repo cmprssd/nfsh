@@ -40,7 +40,7 @@ pub(crate) const ENGINE_LEVEL: f32 = 0.5;
 /// The low-pass by distance, from the cops' `VehicleAudioDistancing`: open (24 kHz)
 /// up to the first distance, closed to the far cutoff (between its far minimum and
 /// maximum, 800 and 1,200 Hz) at its `DspMaxDistance`, falling evenly in octaves
-/// between (decided by Claude, pending review: the entity's own curve isn't read).
+/// between (decided by Claude: the entity's own curve isn't read).
 const OPEN: (f32, f32) = (7.0, 24_000.0);
 const CLOSED: (f32, f32) = (180.0, 1_000.0);
 /// The speed of sound, m/s, for the Doppler shift (the patch's `DopplerFactor` is 1);

@@ -7,8 +7,7 @@
 //! A safehouse driven into opens it too ([`crate::safehouse`]).
 //!
 //! Heat's own garage (its Rime UI) isn't read: a plain list in its HUD font, the
-//! locked offers tagged with the level they unlock at (decided by Claude, pending
-//! review).
+//! locked offers tagged with the level they unlock at (decided by Claude).
 
 use std::ops::Range;
 

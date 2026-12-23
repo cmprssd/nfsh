@@ -105,15 +105,15 @@ def reading():
     return [
         {"id": "finish", "nav": "Finish line", "eyebrow": "Where it ends", "title": "The finish line, and where nfsh stands",
          "note": f"The finish line (CLAUDE.md): {finish}",
-         "html": html(section("docs/BASELINE.md", "Success criteria"), "docs/BASELINE.md"), "items": []},
+         "html": html((ROOT / "docs/FINISH.md").read_text().split("\n", 1)[1].replace("- [x] ", "- ☑ ").replace("- [ ] ", "- ☐ "), "docs/FINISH.md")
+         + html(section("docs/BASELINE.md", "Success criteria"), "docs/BASELINE.md"), "items": []},
         {"id": "gaps", "nav": "Gaps", "eyebrow": "What still looks wrong", "title": "The look's gaps, ranked",
          "note": "Held against what the game's own data says each view should show, ranked by how much of the screen they take; "
                  "each says when it was drawn.", "html": gaps["html"], "items": [], "fold": True, "url": gaps["url"]},
         {"id": "notes", "nav": "Changelog", "eyebrow": "Every release", "title": "What each release changed",
          "note": f"{len(releases)} releases, newest first, from CHANGELOG.md.", "items": releases, "open": 3},
         {"id": "decisions", "nav": "Decisions", "eyebrow": "Why it is built this way", "title": "Every decision",
-         "note": f"{len(decisions)} entries of docs/DECISIONS.md, newest first: the owner's choices and Claude's, "
-                 "the latter pending review.", "items": decisions[::-1]},
+         "note": f"{len(decisions)} entries of docs/DECISIONS.md, newest first: the owner's choices and Claude's.", "items": decisions[::-1]},
         {"id": "formats", "nav": "Formats", "eyebrow": "Heat's data, read", "title": "The formats nfsh reads",
          "note": "docs/FORMATS.md: each of Heat's file formats as nfsh reads it, in our own words.",
          "items": items("docs/FORMATS.md")},

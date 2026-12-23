@@ -404,7 +404,7 @@ pub fn read_octane(store: &Store, name: &str) -> Result<Octane> {
 }
 
 /// The most variations read of a one-shot (the GT-R's pops have 19): enough that a
-/// run of pops doesn't repeat (decided by Claude, pending review).
+/// run of pops doesn't repeat (decided by Claude).
 pub const MOST_SHOTS: usize = 12;
 
 /// The first chunk of the sound asset `name`: its first instance's `Chunks[0].ChunkId`.
@@ -494,7 +494,7 @@ pub const WIND: &str = "audio/cars/carboltons/aerodynamics/veh_aero_intense";
 /// The wave asset of a car's metal scraping along a guardrail (EA layer 3).
 pub const WALL_SCRAPE: &str = "audio/collisions/scrapes/impact_scrape_vehiclemetaltometal";
 /// The most car impacts read of `CAR_IMPACT`'s 79: enough that a run of blows doesn't
-/// repeat, a fraction of the memory and load time (decided by Claude, pending review).
+/// repeat, a fraction of the memory and load time (decided by Claude).
 pub const MOST_CAR_IMPACTS: usize = 16;
 
 /// A car's sounds beside its engine: its tyres' skid loops, its blows' variations, the

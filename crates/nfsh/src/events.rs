@@ -18,8 +18,7 @@ use crate::drive::{Driving, PARKED_DEPTH};
 use crate::pursuit::distance;
 use crate::race::{Pacer, Run};
 
-/// How near a race's start the car is offered it, in metres (decided by Claude, pending
-/// review: Heat's trigger there isn't read).
+/// How near a race's start the car is offered it, in metres (decided by Claude: Heat's trigger there isn't read).
 pub const OFFERED_WITHIN: f32 = 25.0;
 /// Rivals placed at the load: every race a free drive meets has a grid of four.
 pub const POOL: usize = 3;

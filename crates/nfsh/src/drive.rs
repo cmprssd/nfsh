@@ -36,25 +36,22 @@ use frostbite::places::{self, Places};
 pub const G: f32 = 9.81;
 /// Air density at sea level, kg/m³.
 pub const AIR: f32 = 1.225;
-/// The tyres' rolling resistance, of the car's weight (decided by Claude, pending
-/// review: a road tyre's; the tuning's `RollingResistanceScalarVSpeed` scales a base
+/// The tyres' rolling resistance, of the car's weight (decided by Claude: a road tyre's; the tuning's `RollingResistanceScalarVSpeed` scales a base
 /// not yet found).
 pub const ROLLING: f32 = 0.015;
 /// A burst tyre's wheel on its rim against the asphalt, as Heat's material grid relates
 /// the wheels' rim material and the asphalt ([`frostbite::rim::Rim::read`], FORMATS
 /// "Burst tyres"; a store test checks these against it): its grip along and across, of
 /// a tyre's, and its drag (`MinDrag` 9 to `MaxDrag` 12 from 0 to 15 degrees of slip)
-/// read as hundredths of its load (decided by Claude, pending review: the units
+/// read as hundredths of its load (decided by Claude: the units
 /// aren't in the data).
 pub const RIM_GRIP: [f32; 2] = [0.2, 0.3];
 pub const RIM_DRAG: [[f32; 2]; 2] = [[9.0, 0.0], [12.0, 15.0]];
-/// How long a burst tyre takes to reinflate, seconds (decided by Claude, pending
-/// review: Heat's tyres reinflate, its reinflatable-tyres items cutting the time by
+/// How long a burst tyre takes to reinflate, seconds (decided by Claude: Heat's tyres reinflate, its reinflatable-tyres items cutting the time by
 /// 0.4 and 0.8, but the base time isn't in the data read).
 pub const REINFLATE: f32 = 15.0;
 /// How much of a tyre's sidewall (its outside's radius less its rim's) a burst wheel
-/// sinks by, the rest the flattened rubber under the rim (decided by Claude, pending
-/// review: Heat's data gives the rim's and the tyre's sizes, not a flat tyre's shape).
+/// sinks by, the rest the flattened rubber under the rim (decided by Claude: Heat's data gives the rim's and the tyre's sizes, not a flat tyre's shape).
 pub const FLAT_SAG: f32 = 0.8;
 
 /// How far each of a car's corners sinks when its tyre is burst, metres, front left,
@@ -131,7 +128,7 @@ fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
 }
 
 /// How far a stick or trigger must move before it counts, of its full travel: a worn
-/// stick at rest rarely reads 0 (decided by Claude, pending review).
+/// stick at rest rarely reads 0 (decided by Claude).
 pub const DEAD_ZONE: f32 = 0.12;
 
 /// A gamepad's state as [`Input`]: the left stick across steers, the right trigger is
@@ -346,7 +343,7 @@ pub struct Wear {
     /// Seconds since the player's last blow that counted.
     pub since_hit: f32,
     /// Whether it touched the player last tick: a hit counts once per contact
-    /// (decided by Claude, pending review: Heat's prefab has no cooldown of its own).
+    /// (decided by Claude: Heat's prefab has no cooldown of its own).
     pub touching: bool,
     /// Whether it has called its health low ([`LOW_HEALTH`]), once while it chases.
     pub low_said: bool,
@@ -376,14 +373,14 @@ impl Default for Wear {
 }
 
 /// Seconds after a takedown before the escalation sends another (the wrecked car
-/// itself, repaired, may be the one): decided by Claude, pending review: Heat's
+/// itself, repaired, may be the one): decided by Claude: Heat's
 /// reinforcement logic sends one when fewer chase than the table wants, its delay
 /// not in the data.
 pub const REJOIN_TIME: f32 = 10.0;
 /// The least damage a blow must do to count (the cops' health profiles'
 /// `MinimumGameplayDamageToCount`).
 pub const LEAST_DAMAGE: f32 = 1.0;
-/// The cops' side calls on the radio, decided by Claude, pending review (Heat's
+/// The cops' side calls on the radio, decided by Claude (Heat's
 /// timings aren't in its data): a collision is called in at this closing speed or
 /// more, m/s (18 km/h); a side call keeps this many seconds from the last; a cop calls
 /// its health low below this share of its full health.
@@ -469,7 +466,7 @@ pub fn pool(escalation: Option<&Escalation>, night: bool) -> Vec<String> {
 /// The car a cop's vehicle `tag` drives as, its folder and model, by the tag's name
 /// (Heat's ebx don't tie a tag to a car): the Charger for `cop_dodgecharger_*` and the
 /// killswitch cops (`killswitchvehicletag_*`, a trait whose car isn't named; decided by
-/// Claude, pending review), the Corvette for `cop_corvette_*`, else the Crown Vic.
+/// Claude), the Corvette for `cop_corvette_*`, else the Crown Vic.
 pub fn cop_model(tag: &str) -> (&'static str, &'static str) {
     let tag = tag.to_ascii_lowercase();
     if tag.starts_with("cop_dodgecharger") || tag.starts_with("killswitchvehicletag") {
@@ -541,7 +538,7 @@ impl Bar {
 pub const BAR_CYCLE: f32 = 0.15;
 
 /// The light bar's phase `lit` seconds after it started flashing (none: dark): red
-/// for [`BAR_CYCLE`], then blue, and over (decided by Claude, pending review: the data
+/// for [`BAR_CYCLE`], then blue, and over (decided by Claude: the data
 /// gives the interval and each cycle's levels, not which comes first).
 pub fn bar(lit: Option<f32>) -> Bar {
     match lit {
@@ -1605,8 +1602,7 @@ impl Cops {
 
     /// Runs the wave clock one [`TICK`] of chase: every `TimeBetweenWaves` seconds at
     /// the level reached, a wave brings the chase back up to the level's cars and
-    /// `NumberOfWaveCops` more, even right after a takedown (decided by Claude,
-    /// pending review: the data names the wave's size and period, not whether waves
+    /// `NumberOfWaveCops` more, even right after a takedown (decided by Claude: the data names the wave's size and period, not whether waves
     /// pile up; refilling keeps a long chase hard without an endless swarm). Returns
     /// the wave's line when one comes.
     pub fn wave(&mut self) -> Option<String> {
@@ -1687,7 +1683,7 @@ impl Cops {
             let start = [0, 1, 2].map(|k| p[k] - forward[k] * behind + [0.0, 2.0, 0.0][k]);
             d.put(start, player.heading);
             // Its bar starts flashing as it joins, every other cop a cycle on, so two
-            // side by side show red and blue (decided by Claude, pending review).
+            // side by side show red and blue (decided by Claude).
             d.lights = Some(BAR_CYCLE * (self.chasing % 2) as f32);
             self.chasing += 1;
             behind += COP_SPACING;
@@ -2865,22 +2861,18 @@ impl Wheels {
 }
 
 /// The lowest a wall stands above the car's ground and still stops it, in metres:
-/// a kerb's face below this is driven over, onto its top (decided by Claude, pending
-/// review: about the tyres' sidewall).
+/// a kerb's face below this is driven over, onto its top (decided by Claude: about the tyres' sidewall).
 pub const CLIMB: f32 = 0.25;
-/// Of the car's speed into a wall, what comes back out of it (decided by Claude,
-/// pending review: the tuning's `VehicleVsVehicleBounceScalar` is 0.125 between cars;
+/// Of the car's speed into a wall, what comes back out of it (decided by Claude: the tuning's `VehicleVsVehicleBounceScalar` is 0.125 between cars;
 /// nothing was found for walls).
 pub const RESTITUTION: f32 = 0.1;
-/// The friction between the car's body and a wall, of the blow (decided by Claude,
-/// pending review: painted metal on concrete).
+/// The friction between the car's body and a wall, of the blow (decided by Claude: painted metal on concrete).
 pub const WALL_FRICTION: f32 = 0.3;
 
 /// Of two cars' speed into each other, what comes back out (the tuning's
 /// `VehicleVsVehicleBounceScalar`, 0.125 on the cars read).
 pub const CAR_RESTITUTION: f32 = 0.125;
-/// The friction between two cars' bodies, of the blow (decided by Claude, pending
-/// review: as [`WALL_FRICTION`]).
+/// The friction between two cars' bodies, of the blow (decided by Claude: as [`WALL_FRICTION`]).
 pub const CAR_FRICTION: f32 = 0.3;
 
 /// The car `h`'s mass, kg, and its turning inertia about up from its tuning's
@@ -3815,7 +3807,7 @@ fn road_or_ground(shading: &Shading) -> bool {
 }
 
 /// How many LODs past its first a solid placement other than roads and the ground is
-/// gathered at, or its last if it has fewer (decided by Claude, pending review: at
+/// gathered at, or its last if it has fewer (decided by Claude: at
 /// the first, zone 495's surroundings held 16 million triangles, gathered in 32 s;
 /// at this, 4 million in 2.4 s, the shapes of kerbs and barriers kept).
 pub(crate) const SOLID_LOD: u8 = 2;

@@ -4,7 +4,7 @@
 //! pauses it (resume, quit). Picked with the arrows and Enter, or the d-pad and South.
 //!
 //! nfsh's own lists in the HUD font, as the garage's are, not Heat's Rime screens
-//! (decided by Claude, pending review).
+//! (decided by Claude).
 
 use nfsh_render::{Align, Label};
 

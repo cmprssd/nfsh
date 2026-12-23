@@ -16,7 +16,7 @@ use frostbite::pacing::Paced;
 /// The share of its tyres' peak grip a rival plans on, sideways through a bend and
 /// braking for one, before Heat's pacing scales its bends
 /// ([`frostbite::pacing::Paced::grip`]): the car's own tyres, as Heat's racers drive
-/// their own cars' physics (decided by Claude, pending review: what Heat's AI counts
+/// their own cars' physics (decided by Claude: what Heat's AI counts
 /// on isn't in its data; the tyres' peak isn't held through a bend by pure pursuit,
 /// which steers late and loads one side).
 pub const GRIP_SHARE: f32 = 0.7;
@@ -37,7 +37,7 @@ pub const BACK_SPEED: f32 = 4.0;
 pub const CRAWL: f32 = 1.0;
 /// Seconds of racing without reaching a new path point before a rival is put back
 /// on its path, [`RECOVER_AHEAD`] points on from the last it reached, facing along
-/// it (decided by Claude, pending review: Heat's AI recovery isn't read; backing
+/// it (decided by Claude: Heat's AI recovery isn't read; backing
 /// away alone can leave a car wedged between props for good).
 pub const RECOVER_TIME: f32 = 10.0;
 pub const RECOVER_AHEAD: usize = 2;

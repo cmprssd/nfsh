@@ -121,7 +121,7 @@ pub const BUSTING_TIME: f32 = 5.2;
 /// (`Gameplay/GameModes/AcceleratingTimeToEscapeBusting`).
 pub const ESCAPE_BUSTING_RATE: f32 = 1.0;
 /// Further from the cop than this many metres, the player is out of its range
-/// (decided by Claude, pending review: no distance was found in the data; about
+/// (decided by Claude: no distance was found in the data; about
 /// three times `ChaseFarBustDistance`, 50 m).
 pub const RANGE: f32 = 150.0;
 /// Seconds out of range before the cop loses the player and searches

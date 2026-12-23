@@ -39,7 +39,7 @@ pub struct Save {
 /// A car's exhaust customisation: Heat's four settings (its `ExhaustCustom_…`
 /// tweakables, which the engine graph takes as `IN_ExhaustCustom…`), each in
 /// [`Exhaust::STEPS`] steps from 0 (stock) to 1. Heat's own steps aren't in the data
-/// read: tenths (decided by Claude, pending review).
+/// read: tenths (decided by Claude).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Exhaust {
     /// The steps of each setting, in [`Exhaust::NAMES`]' order.
@@ -289,7 +289,7 @@ fn is_name(s: &str) -> bool {
 }
 
 /// The car a career made without a choice starts with: Heat's first starter, by name
-/// (decided by Claude, pending review), else [`frostbite::vehicle::DEFAULT_CAR`].
+/// (decided by Claude), else [`frostbite::vehicle::DEFAULT_CAR`].
 pub fn first_starter(p: &Progression) -> &str {
     p.starters
         .first()
