@@ -770,6 +770,8 @@ fn a_zone_that_comes_in_pieces_is_drawn_as_one_loaded_and_goes() {
         radius: 20.0,
         cos_inner: -1.0,
         cos_outer: -1.0,
+        right: [1.0, 0.0, 0.0],
+        profile: None,
     };
     let lit = Light {
         sun_light: [0.2; 3],
@@ -899,6 +901,8 @@ fn what_breaks_falls_and_its_light_goes_out() {
         radius: 20.0,
         cos_inner: -1.0,
         cos_outer: -1.0,
+        right: [1.0, 0.0, 0.0],
+        profile: None,
     };
     let lit = Light {
         sun_light: [0.2; 3],
@@ -945,6 +949,100 @@ fn what_breaks_falls_and_its_light_goes_out() {
         scene.lights = vec![lamp([0.0, 0.0, 6.0])];
         assert!(drawn(&scene, Some(&away)) != dark);
     }
+}
+
+/// A lamp masked by an IES profile lights only where its profile does: here the half
+/// of its beam toward its `right` (columns 0 to 360° from facing away from it), and
+/// with `right` turned round, the other half.
+#[test]
+fn an_ies_profile_masks_its_lamp() {
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[6.0]);
+    let section = Section {
+        geometry: Geometry {
+            colours: Some(vec![[255; 4]; 4]),
+            ..square
+        },
+        shading: Shading::Solid {
+            colour: [0.5, 0.5, 0.5],
+        },
+        ..Section::default()
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    let profile = [7; 16];
+    scene.profiles = vec![(
+        profile,
+        frostbite::lights::Ies {
+            columns: 8,
+            rows: 2,
+            lumens: 1.0,
+            peak: 1.0,
+            // Lit from 135 to 225° (toward `right`), dark from -45 to 45°.
+            values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0].repeat(2),
+        },
+    )];
+    let lamp = |right: [f32; 3], profile: Option<[u8; 16]>| frostbite::lights::Light {
+        position: [0.0, 0.0, 4.0],
+        model: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+        colour: [1.0; 3],
+        candela: 3.0,
+        radius: 20.0,
+        cos_inner: -1.0,
+        cos_outer: -1.0,
+        right,
+        profile,
+    };
+    let lit = Light {
+        sun_light: [0.2; 3],
+        lamps: 0.5,
+        ..LIGHT
+    };
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let mut sides = |lights: Vec<frostbite::lights::Light>| {
+        let mut scene = scene.clone();
+        scene.lights = lights;
+        let r = ZoneRenderer::new(
+            &gpu,
+            &scene,
+            Target::COLOR_FORMAT,
+            |_| unreachable!(),
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let drawn = target
+            .render_layered(
+                |_| {},
+                |cmd| r.record(cmd, &camera, extent, &lit),
+                |cmd, inputs| r.post(cmd, &camera, extent, &lit, inputs),
+            )
+            .unwrap();
+        [W / 2 - 3, W / 2 + 3].map(|x| pixel(&drawn, x, H / 2)[0])
+    };
+    let dark = sides(Vec::new());
+    let open = sides(vec![lamp([1.0, 0.0, 0.0], None)]);
+    assert!(
+        open[0] > dark[0] + 20 && open[1] > dark[1] + 20,
+        "{open:?} {dark:?}"
+    );
+    let near = |a: u8, b: u8| a.abs_diff(b) <= 2;
+    let x = sides(vec![lamp([1.0, 0.0, 0.0], Some(profile))]);
+    let turned = sides(vec![lamp([-1.0, 0.0, 0.0], Some(profile))]);
+    assert!(
+        (near(x[0], dark[0]) && near(x[1], open[1]))
+            || (near(x[0], open[0]) && near(x[1], dark[1])),
+        "{x:?} {open:?} {dark:?}"
+    );
+    assert!(
+        near(turned[0], x[1]) && near(turned[1], x[0]),
+        "{turned:?} {x:?}"
+    );
+    // A profile the scene doesn't have: unmasked.
+    assert_eq!(sides(vec![lamp([1.0, 0.0, 0.0], Some([8; 16]))]), open);
 }
 
 /// A lamp in a zone, hit, in pieces: put away, and its one piece, held where it stood but
@@ -1131,6 +1229,8 @@ fn a_moving_light_lights_what_its_beam_reaches_where_it_is_moved() {
         radius: 20.0,
         cos_inner: 1.0,
         cos_outer: 20f32.to_radians().cos(),
+        right: [1.0, 0.0, 0.0],
+        profile: None,
     };
     scene.moving_lights = vec![beam];
     let mut renderer = ZoneRenderer::new(

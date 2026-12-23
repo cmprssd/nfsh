@@ -108,11 +108,14 @@ struct Look {
 
 // The zone's lights (lamps.rs): where each is and its reach, where its beam points and
 // its outer cone's half-angle cosine, its colour times its candela and its inner
-// cone's; and the grid over x and z listing in each cell the lights that reach it.
+// cone's, where its IES profile's horizontal angle 0 is and the grid word its profile
+// starts at (-1: none); and the grid over x and z listing in each cell the lights that
+// reach it, then the profiles (lamps.rs Profiles).
 struct Lamp {
     position: vec4<f32>,
     direction: vec4<f32>,
     colour: vec4<f32>,
+    axis: vec4<f32>,
 }
 @group(2) @binding(0) var<storage, read> lamps: array<Lamp>;
 @group(2) @binding(1) var<storage, read> lamp_grid: array<u32>;
@@ -910,7 +913,42 @@ fn lamp_of(l: Lamp, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let window = saturate(1.0 - ratio * ratio);
     let scale = 1.0 / max(l.colour.w - l.direction.w, 1e-3);
     let cone = saturate((dot(-towards, l.direction.xyz) - l.direction.w) * scale);
-    return l.colour.rgb * (facing * window * window * cone * cone / d2);
+    var mask = 1.0;
+    if l.axis.w >= 0.0 {
+        mask = ies_mask(u32(l.axis.w), -towards, l.direction.xyz, l.axis.xyz);
+    }
+    return l.colour.rgb * (facing * window * window * cone * cone * mask / d2);
+}
+
+// The share of a lamp's peak its IES profile (at grid word `at`) gives along the unit
+// `v` from it, its beam along `beam` and horizontal angle 0 facing away from `right`
+// (Frostbite's light space: the angle is atan2 over up and right, plus π): bilinear
+// over the profile's rows, 0 to 180° from the beam, and its columns round it, wrapping
+// (frostbite lights.rs Ies::at).
+fn ies_mask(at: u32, v: vec3<f32>, beam: vec3<f32>, right: vec3<f32>) -> f32 {
+    let columns = lamp_grid[at];
+    let rows = lamp_grid[at + 1u];
+    if columns == 0u || rows < 2u {
+        return 1.0;
+    }
+    let up = cross(right, beam);
+    let vertical = acos(clamp(dot(v, beam), -1.0, 1.0)) / PI * f32(rows - 1u);
+    let horizontal = (atan2(dot(v, up), dot(v, right)) / (2.0 * PI) + 0.5) * f32(columns);
+    let r = min(u32(vertical), rows - 2u);
+    let c = u32(horizontal) % columns;
+    let fv = saturate(vertical - f32(r));
+    let fh = fract(horizontal);
+    let c1 = (c + 1u) % columns;
+    let top = mix(ies_value(at, columns, r, c), ies_value(at, columns, r, c1), fh);
+    let bottom = mix(ies_value(at, columns, r + 1u, c), ies_value(at, columns, r + 1u, c1), fh);
+    return mix(top, bottom, fv);
+}
+
+// The profile at grid word `at`'s value at row `r`, column `c`: unorm16s two a word.
+fn ies_value(at: u32, columns: u32, r: u32, c: u32) -> f32 {
+    let i = r * columns + c;
+    let pair = unpack2x16unorm(lamp_grid[at + 2u + i / 2u]);
+    return select(pair.x, pair.y, (i & 1u) == 1u);
 }
 
 // An sRGB-encoded value, linear: the ground's tile colours (the road textures' greys

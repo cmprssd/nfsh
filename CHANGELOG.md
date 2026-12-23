@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.217.0] - 2026-12-20
+
+### Fixed
+
+- Street lamps light as their IES profiles shape them: each lamp's light is masked
+  by the profile its blueprint names, bright along the road, dim behind and below,
+  dark above. nfsh had lit each lamp's whole 179° cone at its peak, which washed the
+  road and the buildings by the speedway out white at night (45% of a shot white,
+  now 1%).
+
 ## [0.216.0] - 2026-12-20
 
 ### Fixed

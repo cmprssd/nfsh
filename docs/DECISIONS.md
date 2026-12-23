@@ -7173,3 +7173,52 @@ because the vertex program was not read; Heat isn't run (CLAUDE.md "Autopilot").
 - **Checked** by a unit test (`two_layer_uvs`) and a store test (every two-layer
   pair's coordinates traced through the signatures to the first and second
   two-component inputs, or hidden).
+
+## 2026-12-20: Street lamps masked by their IES profiles (decided by Claude, pending review)
+
+At night the road by the speedway (zone 495, 4204,81.6,2798,70,-3) was washed out
+white, and the buildings and signs round it with it. Heat isn't run (CLAUDE.md
+"Autopilot"), so the cause was found by turning terms off in a headless shot and
+settled from the data:
+
+- **The cause: the lamps lit their whole cones at their peak.** With the lamps off
+  the shot is an ordinary night; with the baked local light capped it is as white as
+  before. The lamps near the camera are 15 m dual street lamps, two heads of 66,000 lm
+  (21,008 cd) reaching 60 m, 10 m lamps of 26,000 lm and ground lights, every cone
+  179° wide; under the night's EV 2.25 the road summed 100 to 150 lux. Each of these
+  lights names an IES profile with `UseIESProfileAsMask` true, which the 2026-12-05
+  entry left unread.
+- **The profiles are read** (FORMATS "Lights", "IES profiles"): a 128 × 128 table of
+  each direction's share of the peak, rows 0 to 180° from the beam linear in angle,
+  columns round it from facing away from the light's `right`. A street lamp's is
+  about 0.3 straight down, 0.7 to 0.8 along the road both ways, low behind and
+  nothing above about 90°.
+- **As a mask on Φ/π:** the light's intensity stays its luminous power over π (the
+  2026-12-05 entry), times the profile's value in the direction lit, times the cone
+  as before. Why: every lamp's Φ/π is close to its profile's own peak (21,008 cd
+  against 21,538; 4,138 against 4,994), so the artists set the power for the peak
+  the profile scales. `IESMultiplier` (4 on the 10 m long lamps, 10 on some
+  bollards) is not read: as an intensity factor it would put those lamps at four
+  times their profile's peak.
+- **The orientation is taken as Frostbite's light space** (Lagarde and de Rousiers'
+  IES lookup as remembered, not checked against the paper here: the angle round the
+  beam from atan2 over the light's up and right). Why: it puts the lamps' dim side behind them, toward the pole, as a road
+  lamp is built, where the other ways round would light the pavement behind more
+  than the road in front.
+- **Drawn**: every profile in the store (25) is packed after the lamps' grid as
+  16-bit unorms, about 820 KB on the GPU, once a renderer (streamed zones use the
+  same); each lamp carries its `right` and where its profile starts (`Lamp::axis`),
+  and `lamp_of` reads the profile bilinearly. A profile the store lacks leaves its
+  lamps unmasked, as before. The frame time at night was not timed: four storage
+  reads and an `acos` and `atan2` a lamp a pixel, under the 32-lamp cap a cell.
+- **Measured** headless on the devbox, 0.216.0's build against this one, rings 1 (a
+  pixel changed when a channel moves more than 8): the speedway shot changed 66.1% of
+  its pixels, its mean level from 193.7 to 135.2, and the white ones (every channel
+  over 240) from 45.2% to 1.1%: the road is grey asphalt with its lane paint showing,
+  brightest along the road between the lamps.
+- **Checked** by unit tests (a profile read, sampled and wrapped; a short or odd one
+  an error; `right` kept square to the beam; profiles packed after the cells and
+  found by their lamps), a store test (zone 494's 10 m lamps masked by the 70 W
+  profile; 25 profiles of 128 × 128 peaking near 1) and a lavapipe test (a masked
+  lamp lights only its profile's half, the other with `right` turned round; a
+  profile not there leaves it unmasked).

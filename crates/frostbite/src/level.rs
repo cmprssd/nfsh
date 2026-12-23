@@ -2457,8 +2457,41 @@ mod light_store_tests {
                 (l.position[1] - y - 9.88).abs() < 0.01 && d < 2.3
             });
             assert!(post, "{l:?}");
+            // Masked by the 70 W profile, whose peak its 13,000 lm over π (4,138 cd)
+            // nearly is: 4,994 cd.
+            let name = l.profile.and_then(|g| store.partition_name(&g));
+            assert_eq!(
+                name.map(str::to_ascii_lowercase).as_deref(),
+                Some("iesprofile/10m/ies_hps_70w_115_07s_r2_dg")
+            );
+            let right = l.right;
+            let dot: f32 = (0..3).map(|k| right[k] * l.direction[k]).sum();
+            let len: f32 = right.iter().map(|x| x * x).sum();
+            assert!(dot.abs() < 1e-4 && (len - 1.0).abs() < 1e-4, "{l:?}");
         }
         assert!(zone.lights.len() >= 100, "{}", zone.lights.len());
+        // Every profile in the store: 25, each 128 by 128, peaking at about 1.
+        let profiles = crate::lights::profiles(&store);
+        assert_eq!(profiles.len(), 25);
+        let g = lit[0].profile.unwrap();
+        let (_, ies) = profiles.iter().find(|(p, _)| *p == g).unwrap();
+        assert_eq!((ies.columns, ies.rows), (128, 128));
+        assert_eq!((ies.lumens, ies.peak.round()), (4186.0, 4994.0));
+        // The nadir row is one value; past 90° from the beam, under 3%; nothing
+        // straight up.
+        assert!(
+            ies.values[..128]
+                .iter()
+                .all(|&x| x == ies.values[0] && x > 0.2)
+        );
+        assert!(ies.values[65 * 128..].iter().all(|&x| x < 0.03));
+        assert!(ies.values[120 * 128..].iter().all(|&x| x == 0.0));
+        let top = ies.values.iter().copied().fold(0.0, f32::max);
+        assert!((0.95..=1.0).contains(&top), "{top}");
+        for (p, ies) in &profiles {
+            let top = ies.values.iter().copied().fold(0.0, f32::max);
+            assert!((0.9..=1.001).contains(&top), "{p:?}: {top}");
+        }
     }
 }
 

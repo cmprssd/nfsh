@@ -134,7 +134,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   grading (`Grading`, `GRADINGS`), its LUT (`read_lut`, `decode_lut`) and the bake; each
   time's fog (`Fog`: read over its layers, `blend`, `amount`).
 - `lights.rs`: the lights a zone places (`Light`): a lamp's spot or sphere light as its
-  blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`.
+  blueprint's interface sets its controller (`of_model`), in candela, reach and cone; a vehicle's `searchlight`;
+  the IES profiles that mask them (`Ies`, `profiles`).
 - `level.rs`: level graph, sub-level bundles, zones, placed meshes and lights in world space,
   with the layer objects only the zone's connections name (`connected`); what a car that meets it does (`Meets`, `meets`), what breaking is heard as (`Crash`, `Level::crash`: `patch_wave`, `pieces_wave`), what it breaks into (`Debris`, `Level::add_debris`, `read_debris`; `PIECES_HELD` placements of each part, `Meets::Piece`); a
   partition's blueprint placed on its own (`Level::prefab`: a race's checkpoints); the
@@ -233,7 +234,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   zones that come and go: made on a thread (`ZoneMaker::make`), taken in a piece a frame (`advance`, `upload_moves`), dropped (`drop_zone`, `Trash`).
 - `src/pieces.rs`: a coming zone's upload cut into pieces of staging memory (`Pieces`, `Piece`, `PIECE`); `Fill`, what fills buffers and images, at the load or streamed.
 - `src/lamps.rs`: the zone's lights for the shader (`Lamp`) and the grid over x and z
-  listing each cell's lights (`grid`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
+  listing each cell's lights (`grid`), then their IES profiles (`Profiles`); the moving lights after them (`with_moving`), moved by `ZoneRenderer::move_light`.
 - `src/sky.rs`: sky upload and the one-triangle draw.
 - `src/shadow.rs`: the sun's shadow slices (`cascades`: `CASCADES`, `ENDS`, `TILE`, `tile_corner`; casters culled to each slice's outline, `Cascade::holds`; the far slices drawn in turn, `schedule`) and what the shaders read of them (`Shadows`).
 - `src/sea.rs`: a scene's sea (`Sea`: Heat's plane and map, its textures' partitions: tint, ripples, mask, the shore's frames and foam) as the post pass reads it (`words`), bound by `zone.rs`'s `Maker::sea`; its ripples' clock `ZoneRenderer::set_clock`, set by `view.rs`'s loops.
