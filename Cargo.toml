@@ -20,6 +20,11 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 opt-level = 3
 
+# The tests read the whole game and drive across it: lightly optimized, with debug
+# assertions and overflow checks still on.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
