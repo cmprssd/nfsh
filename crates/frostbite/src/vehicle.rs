@@ -555,7 +555,8 @@ pub(crate) fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Re
 }
 
 /// The ebx name of the car's item: `items/<folder>/<car>` (`items/<car>/<car>` for a
-/// player car that is its own model); a police
+/// player car that is its own model), else the folder's that drives as `car`
+/// (`car_porsche_991turbos_2018_icon` as `car_porsche_991turbos_2018`); a police
 /// car's folder holds one item as a cop and one as a player car instead
 /// (`items/car_ford_crownvictoriapoliceinterceptor_2008/car_ford_crownvictoria_2008_cop`),
 /// and the cop one is taken, else the first the folder holds.
@@ -567,7 +568,8 @@ pub(crate) fn item_name(store: &Store, folder: &str, car: &str) -> String {
     if store.ebx(&own).is_some() {
         return own;
     }
-    let folder = format!("items/{folder}/");
+    let model = folder;
+    let folder = format!("items/{model}/");
     let mut found: Vec<String> = (store.superbundles.iter())
         .flat_map(|sb| &sb.bundles)
         .flat_map(|b| &b.bundle.ebx)
@@ -579,6 +581,17 @@ pub(crate) fn item_name(store: &Store, folder: &str, car: &str) -> String {
         .collect();
     found.sort();
     found.dedup();
+    let drives_as = |n: &str| {
+        let data = ebx(store, n).ok()?;
+        crate::progression::model_of(store, &Partition::parse(&data).ok()?, model)
+    };
+    let own_name: Vec<String> = (found.iter())
+        .filter(|n| found.len() > 1 && drives_as(n).as_deref() == Some(car))
+        .cloned()
+        .collect();
+    if !own_name.is_empty() {
+        found = own_name;
+    }
     (found.iter().find(|n| n.ends_with("_cop")))
         .or(found.first())
         .cloned()

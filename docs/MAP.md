@@ -55,7 +55,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `cornering`, `stopping`, paced by `Pacer`; `Unstick` off walls, `Recover` back on the path when stuck or past a missed gate, said as a `Put`; on their path's height off the zones in, `Rival::ride`) and
   places (`Standing`, `place`, `ordinal`); placed and ticked by `drive.rs` (`add_rivals`).
 - `career.rs`: bank, rep, cars owned and the one driven (`Save`, our text file
-  `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`; each car's `Exhaust`, `set_exhaust`), earned on a race finish, bust or
+  `~/.nfsh/career.txt` or `$NFSH_SAVE`; `start` with a starter, `buy`, `sell`; each car's `Exhaust`, `set_exhaust`; the parts bought for each, `bought`, `buy_part`), earned on a race finish, bust or
   escape (`Career`), the night's carried heat and unbanked rep (`escaped`, `bank`, `busted`), fed by `drive.rs`; `nfsh career` (`run`, `listing`). `view.rs`'s
   `chosen_car` picks the car driven.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
@@ -148,11 +148,11 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   the cops' liveries (`police_livery`, `template_paint`); the cars driven (`DEFAULT_CAR`, `COP_CAR`, `COP_CHARGER`, `COP_CORVETTE`);
   a traffic car's wheels among its mesh's parts (`wheel_of_part`; taken out by `drive.rs`'s `baked_wheels`);
   `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`); the voice-over label the radio names it by (`voice_label`).
-- `nitrous.rs`: a nitrous tank's tuning (`Nitrous`: capacity, flow, refill, push, torque; `FIRST`, the one every driven car carries).
+- `nitrous.rs`: a nitrous tank's tuning (`Nitrous`: capacity, flow, refill, push, torque).
 - `parts.rs`: performance parts (`catalog`: every part `Item`, its price, level lock, grade and
-  `Modification`s; `Stock`: a car's own parts and what fits it; `Buckets`: what its handling styles
+  `Modification`s; `Stock`: a car's own parts, or another engine's, and what fits it; `Buckets`: what its handling styles
   do; `Engine`: torque, the parts' `share` of the added, `power`; `Induction`: boost by revs).
-- `fitting.rs`: a car with its parts on (`Kit`: the parts and the tunings they name, `read`;
+- `fitting.rs`: a car with its parts on (`Bought`: the parts bought for it, by kind; `Kit`: its parts and the tunings they name, `read`, `of` a car with some bought; put on by `drive.rs`'s `fit_parts`, `refit`;
   `fit`: a `Handling` changed by them).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).

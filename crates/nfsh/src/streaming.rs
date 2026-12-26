@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use frostbite::audio::EngineSound;
+use frostbite::fitting::Bought;
 use frostbite::level::{ART_ZONE, Level, Streamer, WORLD_ART, Zone, add_within};
 use frostbite::mesh::Meshes;
 use frostbite::store::Store;
@@ -92,12 +93,14 @@ pub struct Props {
 }
 
 /// A car to drive from now on: its model's folder and model
-/// ([`frostbite::vehicle::read_in`]), and the exhaust customisation a career keeps for it.
+/// ([`frostbite::vehicle::read_in`]), the exhaust customisation a career keeps for it
+/// and the parts bought for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wanted {
     pub folder: String,
     pub model: String,
     pub kept: Option<Exhaust>,
+    pub bought: Bought,
 }
 
 /// A car read to drive from now on ([`Streaming::car`]): put together, its instances
@@ -1007,15 +1010,17 @@ impl Zones for PalmCity {
         let started = Instant::now();
         let store = &*self.store;
         let text = |e: frostbite::Error| e.to_string();
-        let car =
+        let mut car =
             frostbite::vehicle::read_in(store, &wanted.folder, &wanted.model).map_err(text)?;
+        crate::drive::fit_parts(store, &wanted.folder, &mut car, &wanted.bought);
         let mut meshes = Meshes::new(store).map_err(text)?;
         // Without the cars' shaders the car is drawn as its materials name it alone.
         let mut shaders = frostbite::carshaders::Shaders::read(store)
             .inspect_err(|e| eprintln!("  car shaders: {e}"))
             .ok();
         let mut scene = Scene::default();
-        let fitted = Fitted::new(&mut meshes, shaders.as_mut(), &mut scene, &car)?;
+        let mut fitted = Fitted::new(&mut meshes, shaders.as_mut(), &mut scene, &car)?;
+        fitted.bought.clone_from(&wanted.bought);
         drop(meshes);
         for why in &car.left_out {
             eprintln!("  car part left out: {why}");
@@ -1155,7 +1160,8 @@ pub(crate) mod tests {
         if wanted.model == "broken" {
             return Err("torn".into());
         }
-        let fitted = fitted(&wanted.model, &[0]);
+        let mut fitted = fitted(&wanted.model, &[0]);
+        fitted.bought.clone_from(&wanted.bought);
         Ok(NewCar {
             fitted,
             sound: None,
@@ -1168,6 +1174,7 @@ pub(crate) mod tests {
             folder: model.into(),
             model: model.into(),
             kept: None,
+            bought: Bought::new(),
         }
     }
 

@@ -5,11 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::Result;
 use crate::nitrous::Nitrous;
-use crate::parts::{Buckets, Change, Engine, Induction, Item, Kind, Modification};
+use crate::parts::{Buckets, Change, Engine, Induction, Item, Kind, Modification, Stock};
 use crate::store::Store;
 use crate::vehicle::Handling;
+use crate::{Result, bail};
 
 /// Where a transmission's `Gears` has its first forward gear, after reverse and neutral:
 /// `GearEfficiency<n>` is read as its element `n`.
@@ -53,6 +53,10 @@ impl Changes {
     }
 }
 
+/// The parts bought for a car and on it, by their items' names; of every other kind it
+/// has its stock part.
+pub type Bought = BTreeMap<Kind, String>;
+
 /// The parts on a car, with the tunings they name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kit {
@@ -65,6 +69,38 @@ pub struct Kit {
 }
 
 impl Kit {
+    /// The car `car` in its model's `folder` with the parts `bought` for it, the rest
+    /// stock. One that can't be read or no longer fits leaves the stock part on, and is
+    /// listed in the second value.
+    pub fn of(
+        store: &Store,
+        folder: &str,
+        car: &str,
+        bought: &Bought,
+    ) -> Result<(Self, Vec<String>)> {
+        let mut left_out = Vec::new();
+        let mut stock = Stock::read(store, folder, car, None)?;
+        for (kind, name) in bought {
+            // An engine first (as `Bought` has them): the others are its.
+            let put = Item::read(store, name).and_then(|item| {
+                if item.kind != *kind || !stock.takes(&item) {
+                    bail!("{name} doesn't fit {car}");
+                }
+                if *kind == Kind::Engine {
+                    stock = Stock::read(store, folder, car, Some(name))?;
+                } else {
+                    stock.parts.retain(|i| i.kind != *kind);
+                    stock.parts.push(item);
+                }
+                Ok(())
+            });
+            if let Err(e) = put {
+                left_out.push(e.to_string());
+            }
+        }
+        Ok((Self::read(store, folder, car, stock.parts)?, left_out))
+    }
+
     /// `parts` (one of each kind) on the car `car` in its model's `folder`.
     pub fn read(store: &Store, folder: &str, car: &str, parts: Vec<Item>) -> Result<Self> {
         let part = |kind| parts.iter().find(|i| i.kind == kind);
@@ -159,7 +195,7 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parts::{Stock, catalog};
+    use crate::parts::catalog;
     use crate::powertrain::Powertrain;
     use crate::suspension::Suspension;
 
@@ -356,7 +392,7 @@ mod tests {
             ("car_bmw_m3e46_2003", 333.0),
         ] {
             let bare = crate::vehicle::read(&store, car).unwrap().handling;
-            let stock = Stock::read(&store, car, car).unwrap();
+            let stock = Stock::read(&store, car, car, None).unwrap();
             let kit = Kit::read(&store, car, car, stock.parts.clone()).unwrap();
             let fitted = kit.fit(&bare);
             let got = power(&fitted.powertrain);
@@ -370,7 +406,7 @@ mod tests {
         // Seven gears for the GT-R's six: its tuning lists a seventh.
         let car = "car_nissan_gtr_2017";
         let bare = crate::vehicle::read(&store, car).unwrap().handling;
-        let mut parts = Stock::read(&store, car, car).unwrap().parts;
+        let mut parts = Stock::read(&store, car, car, None).unwrap().parts;
         let (items, _) = catalog(&store).unwrap();
         let seven = (items.iter()).find(|i| i.name.ends_with("/transmission7gear"));
         parts.retain(|i| i.kind != Kind::Gearbox);
@@ -378,6 +414,40 @@ mod tests {
         let kit = Kit::read(&store, car, car, parts).unwrap();
         let p = kit.fit(&bare).powertrain;
         assert_eq!((p.forward, p.gear(7).ratio), (7, 0.65));
+
+        // A model whose item has another name has its own parts, not its folder's first.
+        let (folder, car) = ("car_porsche_carreras_2014", "car_porsche_991turbos_2018");
+        let bare = (crate::vehicle::read_in(&store, folder, car).unwrap()).handling;
+        let (kit, left) = Kit::of(&store, folder, car, &Bought::new()).unwrap();
+        assert_eq!(left, Vec::<String>::new());
+        let fitted = kit.fit(&bare).powertrain;
+        assert_eq!(fitted.torque, bare.powertrain.torque);
+        assert!(power(&fitted) >= power(&bare.powertrain));
+        let cop = crate::vehicle::COP_CAR;
+        assert!(crate::vehicle::item_name(&store, cop, cop).ends_with("_cop"));
+
+        // Another engine brings its own parts; what doesn't fit is left out.
+        let car = "car_nissan_gtr_2017";
+        let stock = Stock::read(&store, car, car, None).unwrap();
+        let own = stock.engine.clone().unwrap();
+        let other = (items.iter())
+            .find(|i| i.kind == Kind::Engine && i.name != own && stock.takes(i))
+            .unwrap();
+        let brakes = "items/performanceitems/brakes/brakes_3".to_string();
+        let bought = Bought::from([
+            (Kind::Engine, other.name.clone()),
+            (Kind::Brakes, brakes.clone()),
+            (Kind::Tyres, brakes.clone()),
+        ]);
+        let (kit, left) = Kit::of(&store, car, car, &bought).unwrap();
+        assert_eq!(left, [format!("{brakes} doesn't fit {car}")]);
+        assert_eq!(kit.parts.len(), 13);
+        let on = |kind| kit.parts.iter().find(|i| i.kind == kind).unwrap();
+        assert_eq!(
+            (&on(Kind::Engine).name, &on(Kind::Brakes).name),
+            (&other.name, &brakes)
+        );
+        assert_eq!(kit.engine, Some(Engine::read(&store, &other.name).unwrap()));
 
         // `nos_0_none` is no tank.
         assert_eq!(crate::parts::tank(&store, 31).unwrap(), None);

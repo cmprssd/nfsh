@@ -6,6 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.220.0] - 2026-12-26
+
+### Added
+
+- Performance parts: `nfsh career STORE fit PART` buys one for the career's car by Heat's
+  price, level lock and fit, and puts it on; the career keeps each car's. A menu for them
+  in the garage comes next.
+
+### Changed
+
+- The car driven and its rivals have their stock parts on, as Heat's data lists them: a
+  turbocharged car has its boost (the GT-R 562 hp, not 481), and each car its own tank.
+
+### Fixed
+
+- Cars whose dealership entry has another name (the 911 Turbo S, the Aventador SVJ, the
+  458 Spider and others) wear their own stock parts and paint, not their base model's.
+
 ## [0.219.0] - 2026-12-26
 
 ### Added
