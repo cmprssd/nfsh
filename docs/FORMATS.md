@@ -3229,6 +3229,68 @@ with a route have an entry, the others are `dx_sprintrace_01_a2`, `_b2` and `_c2
 - Of the open world's own, 78 are races against rivals: 40 by day, 38 by night. None of the
   154 has a rep level, a heat level or a lock of its own.
 
+## Drift trials
+
+Worked out 2026-12-26 from the logic prefabs' ebx; no reader yet. Prefabs are graphs: entities
+joined by `PropertyConnections`, `LinkConnections` and `EventConnections` whose field ids are
+hashes (`h = h*33 ^ c` from 5381) of names. Names in *italics* below are ones whose hash
+matched a guess, or a reading of what an entity does.
+
+**The target** is the `GameplayInfoIntData` keyed by `gameplay/gameplayinfo/targetscoreint`. The
+collection has 36 `DRIFTTRIAL` entries with one, from 40,000 to 250,000: twice as many as the 18
+events with a route, most names twice (`sortindex` 1 and 2, the second's target usually higher).
+`gameplay/gamemodes/driftscoretargetscorescaling` scales it by the event's difficulty:
+(target + `gameplay/scoretargetoffsetevent`, 0) times `scoretargetoffseteasy` 0.5, `…medium` 1 or
+`…hard` 2, made an int (how it rounds isn't read).
+
+**What counts as a drift** (`gameplay/scoring/driftscorestateevaluation`, fed by
+`gameplay/datacollectors/vehicledatacollectorplb`), looked at every 0.1 s, all of:
+
+- speed above 5 (m/s: the scoring function's input is named `Velocity(m/s)`);
+- *side slip angle* above 0.16 rad (9.2°) either way;
+- an int of the car's query above 0 (name not found; likely its wheels on the ground);
+- not *airborne*.
+
+It ends once one of them has failed for 0.5 s (the `DelayEntityData`'s value; an outer
+interface can set another, and none was seen to).
+
+**When a drift scores** (`driftscorerouteenforcinglogicprefab`, 0.1 s apart): only while the car is
+nearer the finish than it has been so far, given 0.5 s of grace (`filterquickfalse`), and not in a
+donut (`RaceVehicleDonutQueryEntityData`: 5 to 35 m/s, scale from 0.5). Going back is shown
+as the wrong way.
+
+**The score** (`shared_driftscorelogic`): every 0.1 s it calls the expression
+`gameplay/scoring/driftscoring` with the speed, the angle, the time the drift has lasted, the
+nearest car's distance and the *multiplier's progression*, 0 to 1, and gets back the base score,
+the multiplied score, the multiplier and the new progression. Its curves
+(`FloatCurve`, points of X, Y and tangents) are in its ebx. What each is for is read from its
+range; how they combine is in its compiled graph (`Resource`, res `817b950d2849a2c5`), not read:
+
+| instance | X | points (X: Y) | read as |
+|---|---|---|---|
+| 1 | 0 to 40 | 0: 0, 5: 0, 30: 1 (spline) | speed, m/s |
+| 3 | -2.5 to 2.5 | ±2.5: 0, ±1.57: 0.5, ±0.785: 1 (0.996 on the left), 0: 0 | angle, rad: best at 45° |
+| 5 | 0 to 1 | 0: 1, 0.25: 2, 0.5: 3, 0.75: 4 (steps) | progression to multiplier, x1 to x4 |
+| 2 | 0 to 11 | 1.5 up to 6, then 1 | another car's distance, m: a bonus within 6 |
+| 4 | 0 to 5 | 0: 1, 1: 1, 2: 1.5 | drift duration, or `TougePositionMultiplier` |
+| 6 | 0 to 1 | 0: 1, 1: 0.193 | by progression: how fast it grows, slower as it does |
+| 7 | 0 to 1 | 0.003: 0.059, 0.745: 0.156, 1: 0.193 | by progression: how fast it is lost |
+
+**Banking** (`driftscoreaccumulation`): each tick's multiplied score goes to the drift's own sum;
+at the first tick after the drift ends, or at the event's end, that sum is added to the banked
+score and starts again from 0. So nothing scored is lost.
+
+**A collision** (`driftscorecollisionslogicprefab`: the world, unless it breaks, or a car, past a
+45° angle filter, at most once a second) sets the progression, so the multiplier, back to its
+start. The banked score and the drift's own stay.
+
+**The result**: drivers are ranked by score, highest first (`drifttrialscorelogic`), and the
+event is a success with a score *above* the target (`drifttrialeventresultanalysislogic`), not at
+it. `gameplay/tweakables/cash_drifttrialmultiplier` and `rep_drifttrialmultiplier` are both 1.0:
+a trial pays what a race does. `gameplay/simulation/simulationdrifttrialresultbuilderlogic`
+makes results for the others; not read. `gameplay/chainedscoringplb` and its thresholds are the
+activities' (drift zones, speed traps), not the trials'.
+
 ## Safehouses
 
 Worked out 2026-12-11; `frostbite::safehouses` reads them. Palm City has 13, each an entry of the
