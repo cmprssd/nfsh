@@ -13,6 +13,7 @@ pub mod damage;
 pub mod daynight;
 pub mod dbobject;
 pub mod decals;
+pub mod drift;
 pub mod dxbc;
 pub mod ealayer3;
 pub mod ebx;

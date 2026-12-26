@@ -376,6 +376,7 @@ pub(crate) mod tests {
             origin: frostbite::events::Origin::World,
             night,
             start: [0.0, 0.0, z],
+            target: None,
         }
     }
 

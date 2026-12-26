@@ -3231,7 +3231,8 @@ with a route have an entry, the others are `dx_sprintrace_01_a2`, `_b2` and `_c2
 
 ## Drift trials
 
-Worked out 2026-12-26 from the logic prefabs' ebx; no reader yet. Prefabs are graphs: entities
+Worked out 2026-12-26 from the logic prefabs' ebx; `frostbite::drift` reads the scoring and
+`frostbite::events` the targets. Prefabs are graphs: entities
 joined by `PropertyConnections`, `LinkConnections` and `EventConnections` whose field ids are
 hashes (`h = h*33 ^ c` from 5381) of names. Names in *italics* below are ones whose hash
 matched a guess, or a reading of what an entity does.
@@ -3263,18 +3264,35 @@ as the wrong way.
 `gameplay/scoring/driftscoring` with the speed, the angle, the time the drift has lasted, the
 nearest car's distance and the *multiplier's progression*, 0 to 1, and gets back the base score,
 the multiplied score, the multiplier and the new progression. Its curves
-(`FloatCurve`, points of X, Y and tangents) are in its ebx. What each is for is read from its
-range; how they combine is in its compiled graph (`Resource`, res `817b950d2849a2c5`), not read:
+(`FloatCurve`, points of X, Y and tangents) are in its ebx; its compiled graph (`Resource`, res
+`817b950d2849a2c5`) names each by its register, in the ebx's `ConstantReferencePatches`, and the
+program's inputs and outputs by their names' hashes, all of which match its parameters:
 
-| instance | X | points (X: Y) | read as |
-|---|---|---|---|
-| 1 | 0 to 40 | 0: 0, 5: 0, 30: 1 (spline) | speed, m/s |
-| 3 | -2.5 to 2.5 | ±2.5: 0, ±1.57: 0.5, ±0.785: 1 (0.996 on the left), 0: 0 | angle, rad: best at 45° |
-| 5 | 0 to 1 | 0: 1, 0.25: 2, 0.5: 3, 0.75: 4 (steps) | progression to multiplier, x1 to x4 |
-| 2 | 0 to 11 | 1.5 up to 6, then 1 | another car's distance, m: a bonus within 6 |
-| 4 | 0 to 5 | 0: 1, 1: 1, 2: 1.5 | drift duration, or `TougePositionMultiplier` |
-| 6 | 0 to 1 | 0: 1, 1: 0.193 | by progression: how fast it grows, slower as it does |
-| 7 | 0 to 1 | 0.003: 0.059, 0.745: 0.156, 1: 0.193 | by progression: how fast it is lost |
+| instance | register | X | points (X: Y) | by |
+|---|---|---|---|---|
+| 1 | 0 | 0 to 40 | 0: 0, 5: 0, 30: 1 (spline) | `Velocity(m/s)` |
+| 3 | 8 | -2.5 to 2.5 | ±2.5: 0, ±1.57: 0.5, ±0.785: 1 (0.996 on the left), 0: 0 | `DriftAngle(rad)`: best at 45° |
+| 2 | 16 | 0 to 11 | 1.5 up to 6, then 1 | `ProximityDistance`: another car within 6 m |
+| 4 | 24 | 0 to 5 | 0: 1, 1: 1, 2: 1.5 | `DriftDuration`, seconds |
+| 6 | 32 | 0 to 1 | 0: 1, 1: 0.193 | progression: how fast it grows |
+| 7 | 40 | 0 to 1 | 0.003: 0.059, 0.745: 0.156, 1: 0.193 | progression: how fast it is lost |
+| 5 | 48 | 0 to 1 | 0: 1, 0.25: 2, 0.5: 3, 0.75: 4 (steps: straight, 0.001 wide) | new progression to `Multiplier` |
+
+A point's `CurveType` is taken as that of the segment after it (`Linear` or `Spline`, the tangents
+used only by the latter). Each tick, in the program's order:
+
+- `BaseScore` = speed curve x angle curve, or 0 when not `AllowDrifting`;
+- `BaseScore+Bonus` = `BaseScore` x proximity curve x duration curve;
+- `MultiplierProgressionNew` = last + growth curve(last) x `BaseScore` x 0.075 - loss curve(last) x
+  0.05, kept from 0 to 1. So the multiplier falls outside a drift, and in a poor one;
+- `Multiplier` = its curve at the new progression;
+- `MultipliedScore` = `Multiplier` x `BaseScore+Bonus` x `TougePositionMultiplier` x 200.
+
+The three numbers are in the resource, before the program: the u32 at 28 is where the program
+starts, the one at 32 the constants' size before it, and they are at 0x3c (growth), 0x40 (loss)
+and 0x48 (scale) into those. The program calls functions by hash; which one multiplies, adds,
+subtracts or clamps is read from what fits its operands, not from the functions themselves.
+`TougePositionMultiplier` comes from outside a trial's scoring and is taken as 1.
 
 **Banking** (`driftscoreaccumulation`): each tick's multiplied score goes to the drift's own sum;
 at the first tick after the drift ends, or at the event's end, that sum is added to the banked
