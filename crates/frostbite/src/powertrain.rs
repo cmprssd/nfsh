@@ -383,6 +383,14 @@ impl Powertrain {
         (self.torque.at(rpm) + self.added) * (1.0 + self.induction.boost(rpm / self.max_rpm))
     }
 
+    /// The most power it pulls with up to its rev limit, hp.
+    pub fn power(&self) -> f32 {
+        (1..=200)
+            .map(|i| self.max_rpm * i as f32 / 200.0)
+            .map(|rpm| self.pull(rpm) * rpm / 5252.0)
+            .fold(0.0, f32::max)
+    }
+
     /// The forward gear `n` (1 is first), or reverse for 0 and below; the top gear
     /// past it.
     pub fn gear(&self, n: i8) -> Gear {

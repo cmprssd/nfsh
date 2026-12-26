@@ -56,6 +56,7 @@ mod traffic;
 mod udf;
 mod verify;
 mod view;
+mod workshop;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -231,7 +232,8 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   --garage lists the career's cars owned, then the dealership's (open ones cheapest
   first, the locked tagged with the level they unlock at) over the zone: Up and Down
   (or a gamepad's d-pad) pick a row, Enter makes an owned car the one --drive takes
-  next or buys an offer, saved at once. With --shot, the list with its first row
+  next or buys an offer, saved at once. P (or RB) opens an owned car's performance
+  parts: a slot, then a part to buy and fit, Backspace or B back. With --shot, the list with its first row
   picked. Not with --drive or --path.
 usage: nfsh career STORE [start CAR | buy CAR | sell CAR | fit PART | bank]
   The career kept in ~/.nfsh/career.txt (or $NFSH_SAVE): bank, rep, level, the cars

@@ -60,6 +60,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
   `chosen_car` picks the car driven.
 - `garage.rs`: `view --garage`: the owned cars and offers as one list (`rows`, `Garage`: `select`,
   `enter` drives or buys, an owned car's exhaust `next_setting`, `adjust`, `labels`); keys and d-pad in `view.rs` (`garage_pick`, `Pads::menu`).
+- `workshop.rs`: the garage's parts menu for an owned car (`Workshop`: `open`, `select`, `enter`, `back`, `buy`, also `nfsh career fit`'s; what fits a slot, `offers`; `Figures`: power, 0-60 and 60-0 mph run by `Car::step`), held by `Garage::workshop`, opened by `Garage::parts`.
 - `pursuit.rs`: `view --drive --cop`: the pursuit controller (`chase`: steer toward the
   target, close to `FOLLOW` behind; `toward` a point at a speed, the rivals' too, slowed at full lock to `turns_within` the circle to it) and the pursuit's clock, bust and escape (`Pursuit`,
   `Phase`), the heat it builds (`Pursuit::score`, `level`, `escape_rep`, a cop hit `hit`, a cop wrecked `takedown`), its lines on stderr; `view --heat` its least heat, `Pursuit::least`, at a heat's top, `top_of`. Car-to-car collisions are `drive::collide_cars`.

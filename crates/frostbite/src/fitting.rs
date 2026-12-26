@@ -379,12 +379,7 @@ mod tests {
             return;
         };
         let store = Store::open(std::path::Path::new(&dir)).unwrap();
-        let power = |p: &Powertrain| {
-            (1..=200)
-                .map(|i| p.max_rpm * i as f32 / 200.0)
-                .map(|rpm| p.pull(rpm) * rpm / 5252.0)
-                .fold(0.0, f32::max)
-        };
+        let power = Powertrain::power;
         // Their makers' figures: 565, 903 and 333 hp.
         for (car, hp) in [
             ("car_nissan_gtr_2017", 565.0),

@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.221.0] - 2026-12-26
+
+### Added
+
+- The garage's parts menu: P, or a gamepad's right shoulder, on an owned car lists its 13
+  slots and what is in each, then every part Heat sells that fits, with its price or the
+  level it unlocks at. Enter buys it and puts it on. The car's power, 0-60 mph and 60-0 mph
+  show as they are and as they would be with the part selected.
+
+### Fixed
+
+- A car whose dealership entry has another name (the 911 Turbo S and others) keeps its
+  exhaust customisation when a drive starts, not only when it is picked in a safehouse.
+
 ## [0.220.0] - 2026-12-26
 
 ### Added
