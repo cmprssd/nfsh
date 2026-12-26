@@ -16,6 +16,7 @@ use frostbite::damage::{self, Blow, Graph};
 use frostbite::heat::Escalation;
 use frostbite::level::{Meets, Streamer, Transform};
 use frostbite::mesh::Meshes;
+use frostbite::nitrous::{self, Nitrous};
 use frostbite::powertrain::{LB_FT, MPH};
 use frostbite::roads::Roads;
 use frostbite::store::Store;
@@ -96,6 +97,8 @@ pub struct Input {
     pub throttle: f32,
     pub brake: f32,
     pub steer: f32,
+    /// Whether the nitrous is held.
+    pub nitrous: bool,
 }
 
 impl Input {
@@ -106,6 +109,7 @@ impl Input {
             throttle: f(throttle),
             brake: f(brake),
             steer: f(right) - f(left),
+            nitrous: false,
         }
     }
 
@@ -118,6 +122,7 @@ impl Input {
             throttle: pedal(self.throttle, other.throttle),
             brake: pedal(self.brake, other.brake),
             steer: clamp(self.steer + other.steer, -1.0, 1.0),
+            nitrous: self.nitrous || other.nitrous,
         }
     }
 }
@@ -144,6 +149,7 @@ pub fn pad(stick_x: f32, right_trigger: f32, left_trigger: f32) -> Input {
         throttle: live(right_trigger).max(0.0),
         brake: live(left_trigger).max(0.0),
         steer: live(stick_x),
+        nitrous: false,
     }
 }
 
@@ -1025,6 +1031,10 @@ impl Driving {
             .inspect_err(|e| eprintln!("  no camera shake on a burst ({e})"))
             .ok()
             .map(crate::shake::Shake::new);
+        // Until the garage sells tanks (F8), the player's car carries the first.
+        d.handling.nitrous = Nitrous::read(store, nitrous::FIRST)
+            .inspect_err(|e| eprintln!("  no nitrous ({e})"))
+            .ok();
         Ok(d)
     }
 
@@ -1447,7 +1457,10 @@ impl Driving {
             self.swap.hidden = before.iter().map(|p| (p.instance, p.local)).collect();
         }
         self.name = car.name;
-        self.handling = car.handling;
+        self.handling = Handling {
+            nitrous: self.handling.nitrous,
+            ..car.handling
+        };
         self.parts = car.parts;
         self.spin = vec![0.0; car.wheels.len()];
         self.wheels = car.wheels;
@@ -1764,6 +1777,7 @@ impl Cops {
                     brake: if v >= STOPPED { 1.0 } else { 0.0 },
                     throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
                     steer: 0.0,
+                    nitrous: false,
                 }
             } else {
                 pursuit::chase(&d.car, &d.handling, target)
@@ -2273,6 +2287,46 @@ pub struct Car {
     /// along a wall, since this was last taken ([`Driving::take_blow`]): what a blow
     /// and a scrape sound by.
     pub blow: Blows,
+    /// Its nitrous.
+    pub tank: Tank,
+}
+
+/// A car's nitrous as it is driven ([`Car::step`]), its tuning in [`Handling::nitrous`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Tank {
+    /// How much of all the tanks hold is gone: 0 full.
+    pub used: f32,
+    /// While it burns, seconds since it was fired and how much this shot has left.
+    pub burning: Option<[f32; 2]>,
+    /// Whether it was held at the last step: a new press fires it.
+    held: bool,
+}
+
+impl Tank {
+    /// A step of `dt` seconds at `mph` of the tank `n`, `held` or not and `ready` to be
+    /// fired or not: what it pushes, N, and the share it adds to the engine's torque. A
+    /// press fires it: a one-shot only with a whole tank, which it burns out; any other
+    /// with whatever is left, for as long as it is held. Not burning, it refills.
+    fn step(&mut self, n: &Nitrous, held: bool, ready: bool, mph: f32, dt: f32) -> (f32, f32) {
+        let pressed = held && !self.held;
+        self.held = held;
+        let left = n.full() - self.used;
+        let shot = if n.one_shot { n.capacity } else { left };
+        if self.burning.is_none() && pressed && ready && left > 0.0 && left >= shot {
+            self.burning = Some([0.0, shot]);
+        }
+        if !n.one_shot && !held {
+            self.burning = None;
+        }
+        let Some([since, shot]) = self.burning else {
+            self.used = (self.used - n.recharge.at(mph).max(0.0) * dt).max(0.0);
+            return (0.0, 0.0);
+        };
+        let burnt = (n.flow.at(since).max(0.0) * dt).min(shot);
+        self.used = (self.used + burnt).min(n.full());
+        self.burning = (shot > burnt).then_some([since + dt, shot - burnt]);
+        (n.force.at(mph).max(0.0), n.torque)
+    }
 }
 
 /// The fastest blows against a wall and against a car, closing speeds in m/s, and the
@@ -2331,6 +2385,7 @@ impl Car {
             burst: [0.0; 4],
             flat: [0.0; 4],
             blow: Blows::default(),
+            tank: Tank::default(),
         }
     }
 
@@ -2395,7 +2450,8 @@ impl Car {
     /// ground's slope ([`Car::slope`]): added
     /// to its velocity before the tyres and brakes act, so they can hold it there.
     /// Stopped, the brake held selects reverse, where it drives and the
-    /// throttle brakes.
+    /// throttle brakes. Its nitrous, fired in a forward gear ([`Tank`]), pushes it along
+    /// its heading and adds to the engine's torque.
     pub fn step(&mut self, h: &Handling, input: Input, dt: f32) {
         let p = &h.powertrain;
         let input = Input::default().with(input);
@@ -2439,13 +2495,18 @@ impl Car {
             }
         }
 
+        let (thrust, boost) = h.nitrous.as_ref().map_or((0.0, 0.0), |n| {
+            (self.tank).step(n, input.nitrous, !reverse, u.abs() / MPH, dt)
+        });
+
         // The engine at the driven wheels, N·m: driving towards the gear's way, or
         // off the throttle its friction, against the way the car rolls.
         let way = if reverse { -1.0 } else { 1.0 };
         let (mut engine, mut friction) = (0.0, 0.0);
         if self.shifting == 0.0 {
             if drive > 0.0 && rpm < p.max_rpm {
-                engine = way * drive * p.torque.at(rpm) * LB_FT * ratio * gear.efficiency;
+                let torque = p.torque.at(rpm) * (1.0 + boost);
+                engine = way * drive * torque * LB_FT * ratio * gear.efficiency;
             } else if drive == 0.0 && u != 0.0 {
                 let gear_number = f32::from(self.gear.max(0));
                 let f = p.friction.at(rpm).min(0.0) * p.engine_braking.at(gear_number);
@@ -2531,6 +2592,7 @@ impl Car {
         let drag = AIR / 2.0 * p.drag_area * v2;
         force[0] -= drag * u;
         force[1] -= drag * self.slide;
+        force[0] += thrust;
         self.accel = force.map(|f| f / m);
 
         let [w, _, l] = p.inertia_box;
@@ -3862,6 +3924,7 @@ pub(crate) mod tests {
             half_track: 0.79,
             powertrain: frostbite::powertrain::Powertrain::gtr(),
             suspension: frostbite::suspension::Suspension::gtr(),
+            nitrous: None,
         }
     }
 
@@ -3930,6 +3993,87 @@ pub(crate) mod tests {
         assert!(top > 320.0 && top < 340.0 && car.speed < limiter, "{top}");
         run(&mut car, held(true, false, false, false), 10.0);
         assert!((car.speed * 3.6 - top).abs() < 0.1);
+    }
+
+    #[test]
+    fn nitrous_gives_its_tunings_extra_speed_on_the_same_straight() {
+        let n = Nitrous::first();
+        let with = Handling {
+            nitrous: Some(n),
+            ..gtr()
+        };
+        let gas = held(true, false, false, false);
+        let fired = Input {
+            nitrous: true,
+            ..gas
+        };
+        // The same straight from 40 m/s in fourth: as long as the tank burns, which its
+        // flow says is 2.02 s.
+        let mut plain = Car::new([0.0; 3], 0.0);
+        (plain.speed, plain.gear) = (40.0, 4);
+        let mut car = plain;
+        let mut seconds = 0.0;
+        loop {
+            plain.step(&with, gas, TICK);
+            car.step(&with, fired, TICK);
+            seconds += TICK;
+            if car.tank.burning.is_none() {
+                break;
+            }
+        }
+        assert!((seconds - 2.02).abs() < 0.03, "{seconds}");
+        assert_eq!(plain.tank, Tank::default());
+        // The push alone is 20,000 N on 1,740 kg; the engine's fifth more adds under 1 g
+        // times that fifth, and the drag of the higher speed takes some back.
+        let push = 20_000.0 / with.mass * seconds;
+        let gained = car.speed - plain.speed;
+        assert!(
+            gained > 0.9 * push && gained < push + 0.2 * G * seconds,
+            "{gained} {push}"
+        );
+        assert!(car.position[2] > plain.position[2] + 0.4 * push * seconds);
+
+        // Held on, it doesn't fire again, and refills at 0.14 a second: 25 s.
+        assert!((car.tank.used - n.full()).abs() < 1e-3);
+        let hold = |car: &mut Car, input: Input, seconds: f32| {
+            for _ in 0..(seconds / TICK).round() as usize {
+                car.step(&with, input, TICK);
+            }
+        };
+        hold(&mut car, fired, 12.5);
+        assert!(
+            (car.tank.used - n.full() / 2.0).abs() < 0.01,
+            "{:?}",
+            car.tank
+        );
+        // Half full, a one-shot doesn't fire; full, a new press does.
+        hold(&mut car, gas, TICK);
+        hold(&mut car, fired, TICK);
+        assert!(car.tank.burning.is_none());
+        hold(&mut car, gas, 13.0);
+        assert_eq!(car.tank.used, 0.0);
+        hold(&mut car, fired, TICK);
+        assert!(car.tank.burning.is_some());
+        // Let go, it burns out all the same.
+        hold(&mut car, gas, 1.0);
+        assert!(car.tank.burning.is_some());
+
+        // One that isn't a one-shot burns only while held, and fires on what is left.
+        let hose = Nitrous {
+            one_shot: false,
+            ..n
+        };
+        let mut tank = Tank::default();
+        assert_eq!(tank.step(&hose, true, true, 60.0, TICK), (20_000.0, 0.2));
+        assert_eq!(tank.step(&hose, false, true, 60.0, TICK), (0.0, 0.0));
+        assert!(tank.used > 0.0);
+        assert!(tank.step(&hose, true, true, 60.0, TICK).0 > 0.0);
+        // Nothing fires in reverse, nor without a tank.
+        assert_eq!(Tank::default().step(&n, true, false, 0.0, TICK).0, 0.0);
+        let (mut none, mut same) = (Car::new([0.0; 3], 0.0), Car::new([0.0; 3], 0.0));
+        run(&mut none, fired, 1.0);
+        run(&mut same, gas, 1.0);
+        assert_eq!(none, same);
     }
 
     #[test]
@@ -4277,6 +4421,7 @@ pub(crate) mod tests {
                 throttle: 1.0,
                 brake: 1.0,
                 steer: 0.0,
+                nitrous: false,
             },
             1.0,
         );

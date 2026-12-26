@@ -19,6 +19,8 @@ pub struct Keys {
     pub up: bool,
     pub down: bool,
     pub fast: bool,
+    /// Fires a driven car's nitrous; nothing in flight.
+    pub nitrous: bool,
 }
 
 /// Moves the camera for `dt` seconds of held keys.

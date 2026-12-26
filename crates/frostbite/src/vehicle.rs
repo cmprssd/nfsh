@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Mesh, Transform, class_ref, elements, field, float, transform, vec3};
 use crate::lights::Light;
+use crate::nitrous::Nitrous;
 use crate::powertrain::{MPH, Powertrain, Tuning};
 use crate::store::Store;
 use crate::suspension::Suspension;
@@ -80,6 +81,8 @@ pub struct Handling {
     pub powertrain: Powertrain,
     /// Its springs, dampers and anti-roll bars.
     pub suspension: Suspension,
+    /// The nitrous tank fitted; none on a car as sold.
+    pub nitrous: Option<Nitrous>,
 }
 
 /// A drivable car: its name (`car_nissan_gtr_2017`), body mesh, handling, and the
@@ -199,6 +202,7 @@ impl Handling {
             half_track: HALF_TRACK,
             powertrain,
             suspension,
+            nitrous: None,
         })
     }
 }
@@ -1206,6 +1210,7 @@ mod tests {
                 half_track: HALF_TRACK,
                 powertrain: Powertrain::gtr(),
                 suspension: Suspension::gtr(),
+                nitrous: None,
             },
             parts: Vec::new(),
             wheels: vec![wheel(0.19, 0.34), wheel(0.21, 0.34)],

@@ -98,6 +98,7 @@ mod tests {
         throttle: 1.0,
         brake: 0.0,
         steer: 0.0,
+        nitrous: false,
     };
 
     /// A drive at the origin, a safehouse's door 10 m ahead facing +x, with a night's rep

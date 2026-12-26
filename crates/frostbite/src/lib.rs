@@ -32,6 +32,7 @@ pub mod level;
 pub mod lighting;
 pub mod lights;
 pub mod mesh;
+pub mod nitrous;
 pub mod oodle;
 pub mod pacing;
 pub mod parked;

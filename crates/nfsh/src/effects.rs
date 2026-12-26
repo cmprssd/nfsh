@@ -723,6 +723,7 @@ mod tests {
                 throttle: 1.0,
                 brake: 0.0,
                 steer,
+                nitrous: false,
             };
             for _ in 0..120 {
                 car.step(&h, input, crate::drive::TICK);

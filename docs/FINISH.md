@@ -14,7 +14,7 @@ gap that stops Heat's open world being played, never one more detail of the look
 - [x] **F4 Police:** pursuits by heat, roadblocks, spike strips, the helicopter, busts and escapes (0.82.0 to 0.153.0).
 - [x] **F5 Day, night and weather:** the clock, rep banked at a safehouse, rain and wet roads (0.83.0, 0.172.0, 0.176.0).
 - [x] **F6 Menus and map:** main and pause menus, minimap, map with a routed waypoint (0.174.0 to 0.181.0).
-- [ ] **F7 Nitrous:** fired by key and button, with Heat's values for the push, the tank and its refill. *Check:* a test drives the same straight with and without it and gets the data's extra speed; the HUD shows the tank.
+- [x] **F7 Nitrous:** fired by key and button, with Heat's values for the push, the tank and its refill (0.219.0).
 - [ ] **F8 Performance parts:** bought and fitted in the garage, by Heat's prices and level locks, each changing the car as its data says. *Check:* a test buys a part, and the car's figures and its measured acceleration change; a kept career keeps it.
 - [ ] **F9 Drift trials:** the open world's own offered at their starts, scored by Heat's rules and paid. *Check:* a test enters one from a free drive, scores, is paid and drives on.
 - [ ] **F10 Music:** Heat's own plays in the menus, a drive, a race and a pursuit, and is skipped cleanly in an install without that tier. *Check:* tests that each state picks a track and moves to the next, and that a store without music plays on.
@@ -41,5 +41,5 @@ and no more; a new gap goes under "After the finish line".
 
 Not worked on until every box above is ticked, and then only if the owner asks: the story
 and its missions, visual customisation, time trials and the car packs' events, importing
-Heat's saves, multiplayer, mods, upscaling, further savings on the store, and every other
-detail of the look.
+Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and
+flames and what drifts and near misses add to its tank, and every other detail of the look.

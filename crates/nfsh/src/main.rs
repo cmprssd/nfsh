@@ -177,7 +177,8 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   writes every second one to the folder DIR as PNGs (00000.png onwards, 30 a second).
   --drive sets a car (the Nissan GT-R) on the road where the camera starts, facing
   its yaw: W A S D or the arrows drive it (throttle, brake and reverse, steer), the
-  camera following it; with --shot, the shot is from behind it. --orbit swings the
+  camera following it, and left Ctrl (or a gamepad's A) fires its nitrous when the tank
+  is full; with --shot, the shot is from behind it. --orbit swings the
   camera DEG degrees round the car (90: at its left side, 180: in front). Heat's parked
   cars stand where the level parks them within 400 m (the nearest 32), shoved when hit
   (a drive in a window parks up to 24 or as many as at its start, as it goes), and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
