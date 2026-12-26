@@ -78,6 +78,7 @@ pub fn toward(car: &Car, h: &Handling, point: [f32; 3], wanted: f32) -> Input {
         throttle: (error / PEDAL).clamp(0.0, 1.0),
         brake,
         steer,
+        nitrous: false,
     };
     if input.steer.is_finite() && input.throttle.is_finite() && input.brake.is_finite() {
         input
@@ -368,6 +369,7 @@ pub(crate) mod tests {
             half_track: 0.79,
             powertrain: Powertrain::gtr(),
             suspension: Suspension::gtr(),
+            nitrous: None,
         }
     }
 

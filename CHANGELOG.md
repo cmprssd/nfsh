@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.219.0] - 2026-12-26
+
+### Added
+
+- Nitrous: left Ctrl, or a gamepad's A away from a race's start or a safehouse, fires it.
+  Its push, its boost to the engine, how long it burns and its refill are Heat's own for the
+  first tank it sells, which every car carries until the garage sells them. A bar under the
+  speed shows what is left.
+
 ## [0.218.0] - 2026-12-23
 
 ### Added

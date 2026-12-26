@@ -1012,8 +1012,9 @@ fn overlay(
     let Some(d) = on_road else {
         return (Vec::new(), hud(driving, garage, extent));
     };
-    let (shapes, mut labels) = d.map_overlay(w, h);
+    let (mut shapes, mut labels) = d.map_overlay(w, h);
     if !d.map_open() {
+        shapes.extend(nitrous_hud(d, w, h));
         labels.extend(hud(driving, garage, extent));
     }
     (shapes, labels)
@@ -1076,6 +1077,42 @@ fn hud(
         },
     ]);
     labels
+}
+
+/// The nitrous tanks under the speed, a bar each, filled by what is left from the left;
+/// lighter while it burns or a shot is ready. None without a tank.
+fn nitrous_hud(d: &Driving, w: f32, h: f32) -> Vec<Shape> {
+    let Some(n) = &d.handling.nitrous else {
+        return Vec::new();
+    };
+    let (right, top, bottom) = (w - h * 0.05, h * 0.947, h * 0.96);
+    let (left, gap) = (right - h * 0.24, h * 0.006);
+    let each = (right - left + gap) / n.tanks;
+    let bar = |from: f32, to: f32, colour| Shape {
+        from: [from, top],
+        to: [to, bottom],
+        width: 0.0,
+        colour,
+        clip: None,
+    };
+    let held = n.tanks - d.car.tank.used / n.capacity;
+    let mut out = Vec::new();
+    for k in 0..n.tanks as usize {
+        let from = left + k as f32 * each;
+        let wide = each - gap;
+        out.push(bar(from, from + wide, [0.0, 0.0, 0.0, 0.5]));
+        let fill = (held - k as f32).clamp(0.0, 1.0);
+        if fill > 0.0 {
+            let bright = fill >= 1.0 || d.car.tank.burning.is_some();
+            let colour = if bright {
+                [0.1, 0.6, 1.0, 0.95]
+            } else {
+                [0.05, 0.2, 0.4, 0.9]
+            };
+            out.push(bar(from, from + wide * fill, colour));
+        }
+    }
+    out
 }
 
 /// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
@@ -2731,6 +2768,16 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
 struct Pads {
     gilrs: gilrs::Gilrs,
     active: Option<gilrs::GamepadId>,
+    /// Whether South is held to fire the nitrous: pressed on the road with nothing
+    /// offered there ([`south`]).
+    fires: bool,
+}
+
+/// What South (A, cross) pressed on the road does: enters what is `offered` there, else
+/// fires the nitrous (`fires`) until it is let go.
+fn south(offered: bool, fires: &mut bool) -> Option<Act> {
+    *fires = !offered;
+    offered.then_some(Act::Enter)
 }
 
 impl Pads {
@@ -2738,6 +2785,7 @@ impl Pads {
     /// (A, cross) for Enter, West (X, square) for the next exhaust setting and, in a
     /// safehouse's, North (Y, triangle) for day or night and East (B, circle) to drive on.
     fn menu(&mut self) -> Vec<Pick> {
+        self.fires = false;
         let mut picks = Vec::new();
         while let Some(event) = self.gilrs.next_event() {
             self.active = Some(event.id);
@@ -2764,6 +2812,7 @@ impl Pads {
     /// and the d-pad point (east, north).
     fn map(&mut self) -> (Vec<crate::map::Do>, [f32; 2]) {
         use crate::map::Do;
+        self.fires = false;
         let mut acts = Vec::new();
         while let Some(event) = self.gilrs.next_event() {
             self.active = Some(event.id);
@@ -2806,6 +2855,7 @@ impl Pads {
                 Some(Pads {
                     gilrs,
                     active: None,
+                    fires: false,
                 })
             }
             Err(e) => {
@@ -2816,16 +2866,21 @@ impl Pads {
     }
 
     /// What the active gamepad holds now, after taking its events, and what was pressed
-    /// to enter a race (South: A, cross), leave it (Select), pause (Start) or open the map
-    /// (North: Y, triangle); nothing held when none is connected.
-    fn input(&mut self) -> (Input, Option<Act>) {
+    /// to enter what is `offered` (South: A, cross; else it fires the nitrous), leave a race
+    /// (Select), pause (Start) or open the map (North: Y, triangle); nothing held when none
+    /// is connected.
+    fn input(&mut self, offered: bool) -> (Input, Option<Act>) {
         let mut act = None;
         while let Some(event) = self.gilrs.next_event() {
             if let gilrs::EventType::Connected = event.event {
                 eprintln!("  gamepad: {}", self.gilrs.gamepad(event.id).name());
             }
             match event.event {
-                gilrs::EventType::ButtonPressed(gilrs::Button::South, _) => act = Some(Act::Enter),
+                gilrs::EventType::ButtonPressed(gilrs::Button::South, _) => {
+                    act = south(offered, &mut self.fires).or(act);
+                }
+                gilrs::EventType::ButtonReleased(gilrs::Button::South, _)
+                | gilrs::EventType::Disconnected => self.fires = false,
                 gilrs::EventType::ButtonPressed(gilrs::Button::Select, _) => act = Some(Act::Leave),
                 gilrs::EventType::ButtonPressed(gilrs::Button::Start, _) => act = Some(Act::Pause),
                 gilrs::EventType::ButtonPressed(gilrs::Button::North, _) => act = Some(Act::Map),
@@ -2841,11 +2896,12 @@ impl Pads {
             return (Input::default(), act);
         };
         let trigger = |b| pad.button_data(b).map_or(0.0, |d| d.value());
-        let held = drive::pad(
+        let mut held = drive::pad(
             pad.value(gilrs::Axis::LeftStickX),
             trigger(gilrs::Button::RightTrigger2),
             trigger(gilrs::Button::LeftTrigger2),
         );
+        held.nitrous = self.fires;
         (held, act)
     }
 }
@@ -3055,6 +3111,7 @@ impl View {
                 Some(d) => {
                     let k = self.keys;
                     let mut input = Input::keys(k.forward, k.back, k.left, k.right);
+                    input.nitrous = k.nitrous;
                     // In a garage or a menu they pick there, taken before the frame.
                     let picking = d.garage.is_some() || d.menu.is_some();
                     if d.map_open() {
@@ -3075,7 +3132,8 @@ impl View {
                     }
                     let picking = picking || d.map_open();
                     if let Some(pads) = self.pads.as_mut().filter(|_| !picking) {
-                        let (held, act) = pads.input();
+                        let (held, act) =
+                            pads.input(d.offered().is_some() || d.safehouse().is_some());
                         input = input.with(held);
                         if let Some(act) = act {
                             act.on(d);
@@ -3340,7 +3398,8 @@ impl ApplicationHandler for App<'_> {
                     KeyCode::KeyA | KeyCode::ArrowLeft => k.left = down,
                     KeyCode::KeyD | KeyCode::ArrowRight => k.right = down,
                     KeyCode::Space => k.up = down,
-                    KeyCode::KeyC | KeyCode::ControlLeft => k.down = down,
+                    KeyCode::KeyC => k.down = down,
+                    KeyCode::ControlLeft => (k.down, k.nitrous) = (down, down),
                     KeyCode::ShiftLeft | KeyCode::ShiftRight => k.fast = down,
                     _ => {}
                 }
@@ -4409,6 +4468,41 @@ mod tests {
     /// the store `NFSH_STORE` points at: at its start, 2 km from any zone in, its name shows;
     /// entered, the car is held till its grid is in, races three rivals to the finish, is paid,
     /// and drives on, the rivals taken away. Prints what they add to the load.
+    #[test]
+    fn south_enters_what_is_offered_and_fires_the_nitrous_elsewhere() {
+        let mut fires = false;
+        assert_eq!((south(false, &mut fires), fires), (None, true));
+        assert_eq!((south(true, &mut fires), fires), (Some(Act::Enter), false));
+    }
+
+    #[test]
+    fn the_hud_shows_the_nitrous_tank() {
+        let mut d = crate::drive::tests::still();
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        let bars = |d: &Driving| overlay(Some(d), None, extent).0;
+        assert!(bars(&d).is_empty(), "no tank, no map");
+        let n = frostbite::nitrous::Nitrous::first();
+        d.handling.nitrous = Some(n);
+        let wide = |s: &Shape| s.to[0] - s.from[0];
+        let full = bars(&d);
+        assert_eq!(full.len(), 2);
+        assert!((wide(&full[0]) - wide(&full[1])).abs() < 1e-3);
+        d.car.tank.used = n.capacity / 2.0;
+        let half = bars(&d);
+        assert!((wide(&half[1]) - wide(&half[0]) / 2.0).abs() < 1e-3);
+        assert_ne!(half[1].colour, full[1].colour);
+        d.car.tank.used = n.capacity;
+        assert_eq!(bars(&d).len(), 1);
+        // A tank each, the last one emptied first.
+        d.handling.nitrous = Some(frostbite::nitrous::Nitrous { tanks: 3.0, ..n });
+        let three = bars(&d);
+        assert_eq!(three.len(), 5);
+        assert!(three.iter().all(|s| s.to[0] <= 1280.0 && s.to[1] <= 720.0));
+    }
+
     #[test]
     fn a_race_is_entered_from_a_free_drive_and_driven_on_from() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {

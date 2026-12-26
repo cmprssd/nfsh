@@ -245,6 +245,7 @@ impl Unstick {
                 throttle: 0.0,
                 brake: if car.speed > -BACK_SPEED { 1.0 } else { 0.0 },
                 steer: -raw.steer.signum(),
+                nitrous: false,
             };
         }
         if raw.throttle > 0.5 && car.speed.abs() < CRAWL {
@@ -404,6 +405,7 @@ impl Follower {
                 brake: if v >= STOPPED { 1.0 } else { 0.0 },
                 throttle: if v <= -STOPPED { 1.0 } else { 0.0 },
                 steer: 0.0,
+                nitrous: false,
             };
         }
         // A circuit's path goes round again: its end may come before the line (the
@@ -624,6 +626,7 @@ impl Run {
             Input {
                 throttle: 0.0,
                 brake: 0.0,
+                nitrous: false,
                 ..input
             }
         }
@@ -725,6 +728,7 @@ pub(crate) mod tests {
             half_track: 0.79,
             powertrain: frostbite::powertrain::Powertrain::gtr(),
             suspension: frostbite::suspension::Suspension::gtr(),
+            nitrous: None,
         }
     }
 

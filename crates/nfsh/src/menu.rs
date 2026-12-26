@@ -170,6 +170,7 @@ mod tests {
         throttle: 1.0,
         brake: 0.0,
         steer: 0.0,
+        nitrous: false,
     };
 
     #[test]
