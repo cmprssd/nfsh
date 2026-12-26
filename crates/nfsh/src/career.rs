@@ -16,11 +16,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use frostbite::fitting::Bought;
 use frostbite::heat::Heat;
 use frostbite::parts::{Item, Kind, Stock};
 use frostbite::progression::{Offer, Payout, Progression};
+use frostbite::store::Store;
 
 /// What a career holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,11 +115,8 @@ impl Save {
         if !self.owns(car) {
             return Err(format!("{car}: not owned"));
         }
-        let mut parts = self.bought(car);
-        let own = match item.kind {
-            Kind::Engine => stock.engine.as_ref() == Some(&item.name),
-            kind => stock.part(kind).is_some_and(|i| i.name == item.name),
-        };
+        let parts = self.bought(car);
+        let own = is_own(stock, item);
         if on.iter().any(|i| i.name == item.name) {
             return Err(format!("{name}: on the car already"));
         }
@@ -132,10 +131,8 @@ impl Save {
                 ));
             }
         }
-        let goes =
-            |kind: Kind| kind == item.kind || (item.kind == Kind::Engine && kind.in_engine());
         let back: i64 = (on.iter())
-            .filter(|i| goes(i.kind) && parts.get(&i.kind) == Some(&i.name))
+            .filter(|i| replaces(item, i.kind) && parts.get(&i.kind) == Some(&i.name))
             .map(|i| i.sell.max(0))
             .sum();
         let cost = if own { 0 } else { item.buy.max(0) } - back;
@@ -145,10 +142,7 @@ impl Save {
                 self.bank
             ));
         }
-        parts.retain(|kind, _| !goes(*kind));
-        if !own {
-            parts.insert(item.kind, item.name.clone());
-        }
+        let parts = with_part(&parts, stock, item);
         self.bank -= cost;
         if parts.is_empty() {
             self.parts.remove(car);
@@ -350,6 +344,29 @@ impl Save {
     }
 }
 
+/// Whether `item` is the part a car that takes `stock` came with.
+pub fn is_own(stock: &Stock, item: &Item) -> bool {
+    match item.kind {
+        Kind::Engine => stock.engine.as_ref() == Some(&item.name),
+        kind => stock.part(kind).is_some_and(|i| i.name == item.name),
+    }
+}
+
+/// Whether putting `item` on takes off the part of `kind`.
+fn replaces(item: &Item, kind: Kind) -> bool {
+    kind == item.kind || (item.kind == Kind::Engine && kind.in_engine())
+}
+
+/// The parts `bought` for a car that takes `stock`, with `item` put on.
+pub fn with_part(bought: &Bought, stock: &Stock, item: &Item) -> Bought {
+    let mut parts = bought.clone();
+    parts.retain(|kind, _| !replaces(item, *kind));
+    if !is_own(stock, item) {
+        parts.insert(item.kind, item.name.clone());
+    }
+    parts
+}
+
 /// An `exhaust` line's value: a car and its four settings' steps, each at most
 /// [`Exhaust::STEPS`].
 fn parse_exhaust(value: &str) -> Option<(&str, Exhaust)> {
@@ -479,9 +496,24 @@ pub struct Career {
     pub path: Option<PathBuf>,
     pub progression: Progression,
     pub heat: Option<Heat>,
+    /// What the garage reads the cars' parts from; without it, it has no parts menu.
+    pub store: Option<Arc<Store>>,
 }
 
 impl Career {
+    /// The exhaust customisation kept for the car of `model`, the one driven's first: two
+    /// cars can share a model.
+    pub fn exhaust_of_model(&self, model: &str) -> Option<Exhaust> {
+        let is = |car: &str| self.progression.car(car).map_or(car, |o| &o.model) == model;
+        let driven = self.save.car();
+        if is(driven) {
+            return self.save.exhausts.get(driven).copied();
+        }
+        (self.save.exhausts.iter())
+            .find(|(car, _)| is(car))
+            .map(|(_, e)| *e)
+    }
+
     /// The level the rep has reached.
     pub fn level(&self) -> u32 {
         self.progression.level(self.save.rep)
@@ -619,7 +651,7 @@ impl Career {
 /// starting a new one with a starter car, buying or selling a car, or banking the
 /// night at a safehouse, first, saved.
 pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
-    let store = frostbite::store::Store::open(store).map_err(|e| e.to_string())?;
+    let store = Arc::new(Store::open(store).map_err(|e| e.to_string())?);
     let progression = Progression::read(&store).map_err(|e| e.to_string())?;
     let heat = Heat::read(&store)
         .inspect_err(|e| eprintln!("career: no heat values, banked with no bonus ({e})"))
@@ -634,6 +666,7 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
         path: Some(path),
         progression,
         heat,
+        store: Some(store.clone()),
     };
     let mut out = String::new();
     if let Some((what, car)) = action {
@@ -672,31 +705,10 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
 
 /// Buys the part `name` (its item's, or the end of it: `brakes_3`) for `car` and puts it
 /// on ([`Save::buy_part`]).
-fn buy_named(
-    store: &frostbite::store::Store,
-    c: &mut Career,
-    car: &str,
-    name: &str,
-) -> Result<String, String> {
-    let text = |e: frostbite::Error| e.to_string();
-    let (folder, model) =
-        (c.progression.car(car)).map_or((car, car), |o| (o.folder.as_str(), o.model.as_str()));
-    let (items, _) = frostbite::parts::catalog(store).map_err(text)?;
-    let end = format!("/{name}");
-    let item = (items.iter())
-        .find(|i| i.name == name || i.name.ends_with(&end))
-        .ok_or_else(|| format!("{name}: no such part"))?;
-    let bought = c.save.bought(car);
-    let engine = bought.get(&Kind::Engine).map(String::as_str);
-    let stock = Stock::read(store, folder, model, engine).map_err(text)?;
-    let (kit, _) = frostbite::fitting::Kit::of(store, folder, model, &bought).map_err(text)?;
-    let cost = (c.save).buy_part(
-        c.progression.level(c.save.rep),
-        car,
-        &stock,
-        &kit.parts,
-        item,
-    )?;
+fn buy_named(store: &Arc<Store>, c: &mut Career, car: &str, name: &str) -> Result<String, String> {
+    let mut parts = crate::workshop::Workshop::open(store, c, car)?;
+    let item = (parts.item(name).cloned()).ok_or_else(|| format!("{name}: no such part"))?;
+    let cost = parts.buy(c, &item)?;
     Ok(format!("fitted {name} to {car} for ${cost}"))
 }
 
@@ -804,6 +816,7 @@ mod tests {
             path,
             progression,
             heat: Some(crate::pursuit::tests::rules()),
+            store: None,
         }
     }
 
@@ -1117,6 +1130,24 @@ mod tests {
         ] {
             assert!(Save::parse(&format!("{base}{bad}\n")).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_cars_exhaust_is_found_by_its_model() {
+        let mut c = career(None);
+        let (gtr, porsche) = ("car_nissan_gtr_2017", "car_porsche_991turbos_2018_icon");
+        c.progression.cars[2].model = "car_porsche_991turbos_2018".into();
+        c.save.cars.push(porsche.into());
+        let e = Exhaust {
+            steps: [3, 0, 0, 0],
+        };
+        c.save.set_exhaust(porsche, e).unwrap();
+        assert_eq!(c.exhaust_of_model("car_porsche_991turbos_2018"), Some(e));
+        assert_eq!(c.exhaust_of_model(gtr), None);
+        // The one driven first, of two cars of one model.
+        c.progression.cars[0].model = "car_porsche_991turbos_2018".into();
+        c.save.driven = Some(gtr.into());
+        assert_eq!(c.exhaust_of_model("car_porsche_991turbos_2018"), None);
     }
 
     #[test]

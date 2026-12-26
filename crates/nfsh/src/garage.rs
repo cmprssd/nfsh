@@ -2,7 +2,8 @@
 //! the frame (`nfsh view STORE ZONE --garage`), a row selected. Enter on an owned car
 //! makes it the one driven next (`--drive` takes it); on an offer it buys it. An owned
 //! car's exhaust customisation is set under the list: Tab picks the setting, Left and
-//! Right step it ([`crate::career::Exhaust`]). Each is saved at once.
+//! Right step it ([`crate::career::Exhaust`]); P, or a gamepad's right shoulder, opens its
+//! performance parts ([`crate::workshop`]). Each is saved at once.
 //!
 //! A safehouse driven into opens it too ([`crate::safehouse`]).
 //!
@@ -14,6 +15,7 @@ use std::ops::Range;
 use nfsh_render::{Align, Label};
 
 use crate::career::{Career, Exhaust, grouped};
+use crate::workshop::Workshop;
 
 /// One line of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub struct Garage {
     /// Whether it is a safehouse's, driven into ([`crate::safehouse`]): it is left by day
     /// or by night.
     pub safehouse: bool,
+    /// The parts menu of an owned car, over the list while it is open.
+    pub workshop: Option<Workshop>,
 }
 
 impl Garage {
@@ -64,18 +68,61 @@ impl Garage {
             setting: 0,
             said: String::new(),
             safehouse: false,
+            workshop: None,
         }
     }
 
     /// Moves the selection `by` rows, stopping at either end.
     pub fn select(&mut self, by: i32) {
+        if let Some(w) = &mut self.workshop {
+            return w.select(&self.career, by);
+        }
         let last = self.rows.len().saturating_sub(1) as i64;
         self.selected = (self.selected as i64 + i64::from(by)).clamp(0, last) as usize;
     }
 
-    /// Enter on the selected row: drive an owned car next, or buy an offer; saved.
+    /// Opens the parts of the selected owned car; nothing on an offer. Returns why it
+    /// can't, also kept in `said`.
+    pub fn parts(&mut self) -> String {
+        let Some(Row::Owned { car, .. }) = self.rows.get(self.selected) else {
+            return String::new();
+        };
+        if self.workshop.is_some() {
+            return String::new();
+        }
+        let opened = (self.career.store.as_ref())
+            .ok_or_else(|| "no parts to read".to_string())
+            .and_then(|store| Workshop::open(store, &self.career, car));
+        self.said = match opened {
+            Ok(w) => {
+                self.workshop = Some(w);
+                String::new()
+            }
+            Err(why) => why.to_ascii_uppercase(),
+        };
+        self.said.clone()
+    }
+
+    /// Back a step in the parts menu, out of it from its slots; false when it isn't open.
+    pub fn back(&mut self) -> bool {
+        let Some(w) = &mut self.workshop else {
+            return false;
+        };
+        if !w.back() {
+            self.workshop = None;
+        }
+        self.said.clear();
+        true
+    }
+
+    /// Enter on the selected row: drive an owned car next, or buy an offer; saved. In the
+    /// parts menu, its own ([`Workshop::enter`]).
     /// Returns what happened, also kept in `said`.
     pub fn enter(&mut self) -> String {
+        if let Some(w) = &mut self.workshop {
+            self.said = w.enter(&mut self.career).to_ascii_uppercase();
+            return self.said.clone();
+        }
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return String::new();
         };
@@ -112,12 +159,18 @@ impl Garage {
 
     /// The next exhaust setting, round to the first after the last.
     pub fn next_setting(&mut self) {
+        if self.workshop.is_some() {
+            return;
+        }
         self.setting = (self.setting + 1) % Exhaust::NAMES.len();
     }
 
     /// Steps the selected owned car's exhaust setting `by`; saved. Returns what
     /// happened, also kept in `said`; nothing on an offer or at either end.
     pub fn adjust(&mut self, by: i32) -> String {
+        if self.workshop.is_some() {
+            return String::new();
+        }
         let Some(Row::Owned { car, .. }) = self.rows.get(self.selected).cloned() else {
             return String::new();
         };
@@ -147,23 +200,15 @@ impl Garage {
         said
     }
 
-    /// The rows in view: [`SHOWN`] of them, the selected one kept inside.
-    pub fn in_view(&self) -> Range<usize> {
-        let n = self.rows.len();
-        let start = self
-            .selected
-            .saturating_sub(SHOWN / 2)
-            .min(n.saturating_sub(SHOWN));
-        start..(start + SHOWN).min(n)
-    }
-
     /// The list over a frame `w` by `h`: a title at the top left, the rows in view
     /// under it (the selected one marked `>`), each with what it is at the right of
     /// the column (`DRIVEN`, `OWNED`, a price, or the level it unlocks at), and under
     /// them what Enter does and what it last did.
     pub fn labels(&self, w: f32, h: f32) -> Vec<Label> {
+        if let Some(parts) = &self.workshop {
+            return parts.labels(&self.career, &self.said, w, h);
+        }
         let (left, size) = (h * 0.06, h * 0.032);
-        let right = left + (w * 0.6).min(h * 1.1);
         let line = size * 1.35;
         let label = |text: String, x: f32, y: f32, size: f32, align| Label {
             text,
@@ -172,28 +217,10 @@ impl Garage {
             align,
         };
         let level = self.career.level();
-        let mut out = vec![label("GARAGE".into(), left, h * 0.1, h * 0.05, Align::Left)];
-        let range = self.in_view();
-        let top = h * 0.17;
-        for (k, i) in range.clone().enumerate() {
-            let row = &self.rows[i];
-            let y = top + k as f32 * line;
-            let mark = if i == self.selected { "> " } else { "  " };
-            out.push(label(
-                format!("{mark}{}", title(row.car())),
-                left,
-                y,
-                size,
-                Align::Left,
-            ));
-            out.push(label(tag(row, level), right, y, size, Align::Right));
-        }
-        let mut y = top + range.len() as f32 * line + line * 0.5;
-        if range.start > 0 || range.end < self.rows.len() {
-            let text = format!("{}-{} OF {}", range.start + 1, range.end, self.rows.len());
-            out.push(label(text, right, y, size * 0.8, Align::Right));
-            y += line;
-        }
+        let rows: Vec<_> = (self.rows.iter())
+            .map(|row| (title(row.car()), tag(row, level)))
+            .collect();
+        let (mut out, mut y) = listed("GARAGE".into(), &rows, self.selected, w, h);
         if let Some(Row::Owned { car, .. }) = self.rows.get(self.selected) {
             let e = self.career.save.exhaust(car);
             let settings: Vec<String> = (Exhaust::NAMES.iter().enumerate())
@@ -207,7 +234,9 @@ impl Garage {
             y += line;
         }
         let what = match self.rows.get(self.selected) {
-            Some(Row::Owned { .. }) => "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST",
+            Some(Row::Owned { .. }) => {
+                "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST  P OR (RB): PARTS"
+            }
             Some(Row::Offer { unlocks_at, .. }) if *unlocks_at > level => "UP/DOWN  LOCKED",
             Some(Row::Offer { .. }) => "UP/DOWN  ENTER: BUY",
             None => "",
@@ -229,6 +258,52 @@ impl Garage {
         }
         out
     }
+}
+
+/// The rows in view of `n`: [`SHOWN`] of them, the `selected` one kept inside.
+fn in_view(selected: usize, n: usize) -> Range<usize> {
+    let start = selected
+        .saturating_sub(SHOWN / 2)
+        .min(n.saturating_sub(SHOWN));
+    start..(start + SHOWN).min(n)
+}
+
+/// A list over a frame `w` by `h`: its `name` at the top left, the `rows` in view under it
+/// (the `selected` one marked `>`), each with its tag at the right of the column, and which
+/// they are when there are more; with the height the next line goes at.
+pub fn listed(
+    name: String,
+    rows: &[(String, String)],
+    selected: usize,
+    w: f32,
+    h: f32,
+) -> (Vec<Label>, f32) {
+    let (left, size) = (h * 0.06, h * 0.032);
+    let right = left + (w * 0.6).min(h * 1.1);
+    let line = size * 1.35;
+    let label = |text: String, x: f32, y: f32, size: f32, align| Label {
+        text,
+        at: [x, y],
+        size,
+        align,
+    };
+    let mut out = vec![label(name, left, h * 0.1, h * 0.05, Align::Left)];
+    let range = in_view(selected, rows.len());
+    let mut y = h * 0.17;
+    for i in range.clone() {
+        let (row, tag) = &rows[i];
+        let mark = if i == selected { "> " } else { "  " };
+        out.push(label(format!("{mark}{row}"), left, y, size, Align::Left));
+        out.push(label(tag.clone(), right, y, size, Align::Right));
+        y += line;
+    }
+    y += line * 0.5;
+    if range.len() < rows.len() {
+        let text = format!("{}-{} OF {}", range.start + 1, range.end, rows.len());
+        out.push(label(text, right, y, size * 0.8, Align::Right));
+        y += line;
+    }
+    (out, y)
 }
 
 /// The career's rows: the cars owned in the order bought, then the offers not owned,
@@ -323,6 +398,7 @@ pub(crate) mod tests {
             path,
             progression,
             heat: None,
+            store: None,
         })
     }
 
@@ -361,7 +437,7 @@ pub(crate) mod tests {
             "  FORD MUSTANG 1965",
             "LV 2  $23,500",
             "EXHAUST  >OVERRUN 0  TIMBRE 0  TONE 0  RESONANCE 0",
-            "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST",
+            "UP/DOWN  ENTER: DRIVE NEXT  TAB, LEFT/RIGHT: EXHAUST  P OR (RB): PARTS",
         ];
         assert_eq!(texts, want);
         // Everything is on the frame and in ASCII, which the font has.
@@ -389,7 +465,7 @@ pub(crate) mod tests {
         assert_eq!(g.selected, 0);
         g.select(10);
         assert_eq!(g.selected, 3);
-        assert_eq!(g.in_view(), 0..4);
+        assert_eq!(in_view(g.selected, g.rows.len()), 0..4);
         // A long list keeps the selected row in view.
         let car = |i| format!("car_{i:02}");
         g.rows = (0..40)
@@ -400,7 +476,7 @@ pub(crate) mod tests {
             .collect();
         for at in [0, 5, 20, 39] {
             g.selected = at;
-            let r = g.in_view();
+            let r = in_view(g.selected, g.rows.len());
             assert!(r.contains(&at) && r.len() == SHOWN, "{at}: {r:?}");
         }
         let texts: Vec<String> = g

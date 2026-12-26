@@ -358,7 +358,7 @@ fn start_camera(
 
 /// The career kept in its save (the second value: read from the file, not new); none,
 /// saying why, when Heat's progression values can't be read.
-fn career(store: &Store) -> Option<(crate::career::Career, bool)> {
+fn career(store: &Arc<Store>) -> Option<(crate::career::Career, bool)> {
     use crate::career::{Career, Save, default_path, load};
     let progression = match frostbite::progression::Progression::read(store) {
         Ok(p) => p,
@@ -388,6 +388,7 @@ fn career(store: &Store) -> Option<(crate::career::Career, bool)> {
         path,
         progression,
         heat,
+        store: Some(store.clone()),
     };
     eprintln!(
         "career: ${} bank, {} rep (level {}), {} car(s)",
@@ -2653,7 +2654,7 @@ struct View {
 /// The driven car's exhaust customisation, 0 to 1 each in `Exhaust::NAMES`' order: the
 /// career's for it, or Heat's stock where it keeps none (or there is no career).
 fn exhaust(store: &Store, d: &Driving) -> [f32; 4] {
-    let kept = (d.career.as_ref()).and_then(|c| c.save.exhausts.get(&d.name).copied());
+    let kept = (d.career.as_ref()).and_then(|c| c.exhaust_of_model(&d.name));
     exhaust_of(store, kept)
 }
 
@@ -2786,7 +2787,8 @@ fn south(offered: bool, fires: &mut bool) -> Option<Act> {
 
 impl Pads {
     /// The garage's moves pressed on any gamepad since the last call: the d-pad, South
-    /// (A, cross) for Enter, West (X, square) for the next exhaust setting and, in a
+    /// (A, cross) for Enter, West (X, square) for the next exhaust setting, the right shoulder
+    /// (RB, R1) for the car's parts and, in a
     /// safehouse's, North (Y, triangle) for day or night and East (B, circle) to drive on.
     fn menu(&mut self) -> Vec<Pick> {
         self.fires = false;
@@ -2804,6 +2806,7 @@ impl Pads {
                     gilrs::Button::North => Some(Pick::Time),
                     gilrs::Button::East => Some(Pick::Leave),
                     gilrs::Button::Start => Some(Pick::Pause),
+                    gilrs::Button::RightTrigger => Some(Pick::Parts),
                     _ => None,
                 });
             }
@@ -2946,7 +2949,9 @@ enum Pick {
     Setting,
     Less,
     More,
-    /// A safehouse's: from day to night or back, and out of it.
+    /// The car's parts.
+    Parts,
+    /// A safehouse's: from day to night or back, and out of it; out of the parts first.
     Time,
     Leave,
     /// A gamepad's Start: in a menu, back.
@@ -2959,10 +2964,15 @@ fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
         Pick::Up => return g.select(-1),
         Pick::Down => return g.select(1),
         Pick::Setting => return g.next_setting(),
+        Pick::Parts => g.parts(),
+        Pick::Leave => {
+            g.back();
+            return;
+        }
         Pick::Enter => g.enter(),
         Pick::Less => g.adjust(-1),
         Pick::More => g.adjust(1),
-        Pick::Time | Pick::Leave | Pick::Pause => return,
+        Pick::Time | Pick::Pause => return,
     };
     if !said.is_empty() {
         eprintln!("garage: {}", said.to_lowercase());
@@ -2973,7 +2983,11 @@ fn garage_pick(g: &mut crate::garage::Garage, pick: Pick) {
 fn safehouse_pick(d: &mut Driving, clock: &mut Clock, pick: Pick) {
     let Some(g) = &mut d.garage else { return };
     match pick {
-        Pick::Leave => d.leave_safehouse(),
+        Pick::Leave => {
+            if !g.back() {
+                d.leave_safehouse();
+            }
+        }
         Pick::Time => {
             *clock = other_time(*clock);
             g.said = if is_night(*clock) { "NIGHT" } else { "DAY" }.into();
@@ -2995,7 +3009,7 @@ fn menu_pick(d: &mut Driving, pick: Pick) -> bool {
             Some(c) => c,
             None => return false,
         },
-        Pick::Setting | Pick::Less | Pick::More | Pick::Time => return false,
+        Pick::Setting | Pick::Parts | Pick::Less | Pick::More | Pick::Time => return false,
     };
     d.choose(choice)
 }
@@ -3341,6 +3355,7 @@ impl ApplicationHandler for App<'_> {
                     KeyCode::Tab => Some(Pick::Setting),
                     KeyCode::Enter | KeyCode::NumpadEnter => Some(Pick::Enter),
                     KeyCode::KeyN => Some(Pick::Time),
+                    KeyCode::KeyP => Some(Pick::Parts),
                     KeyCode::Backspace | KeyCode::Escape => Some(Pick::Leave),
                     _ => None,
                 };
@@ -3376,7 +3391,9 @@ impl ApplicationHandler for App<'_> {
                         return d.map_act(what, size.width as f32, size.height as f32);
                     }
                 }
-                let pick = pick.filter(|p| !matches!(p, Pick::Time | Pick::Leave));
+                // Escape ends a garage shown alone, but from its parts goes back.
+                let parts = (self.garage.as_ref()).is_some_and(|g| g.workshop.is_some());
+                let pick = pick.filter(|p| *p != Pick::Time && (parts || *p != Pick::Leave));
                 if let (Some(g), Some(pick), true) = (&mut self.garage, pick, down) {
                     return garage_pick(g, pick);
                 }
@@ -4318,6 +4335,7 @@ mod tests {
             path: None,
             progression,
             heat: None,
+            store: None,
         };
         let models = rival_models(Some(&career), car);
         let before = (scene.positions.len(), scene.indices.len());
@@ -5016,6 +5034,7 @@ mod tests {
             path: None,
             progression,
             heat: None,
+            store: None,
         };
         let labels = career_hud(&c, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
@@ -5059,6 +5078,7 @@ mod tests {
             path: None,
             progression,
             heat: None,
+            store: None,
         };
         let gtr = frostbite::vehicle::DEFAULT_CAR;
         let own = |s: &str| (s.to_string(), s.to_string(), s.to_string());
