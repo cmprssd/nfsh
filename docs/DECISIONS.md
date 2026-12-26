@@ -7250,9 +7250,9 @@ it is read from the shader programs, their defaults and the day's schematic.
 - **The executable's code can't be read statically**: its code sections are encrypted on disk
   (entropy 8.0, no plain instructions), and decrypting them would bypass its protection, which
   the public repo rule excludes. Behaviour comes from the ebx, not from disassembly.
-- **Until F8 sells tanks, every car the player drives carries `nos_1_balanced`**, the first
-  sold: Heat's stock cars have none, so nitrous would never fire. F8 must take it away again
-  and start careers with none.
+- **Until F8 reads each car's parts, every car the player drives carries `nos_1_balanced`**:
+  131 of Heat's 144 engine items come with it. The starter cars' come with none, so F8 gives
+  each car its own engine item's tank: none for a starter, not none for every car.
 - **A fires it, except where something is offered**: Heat's nitrous button is also nfsh's
   button to enter a race or a safehouse, so there it enters and never fires, even held on
   into the race; left Ctrl always fires.
