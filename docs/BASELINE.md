@@ -1119,6 +1119,24 @@ against 035b243 (v0.198.0), alternating, two runs of three each after one to war
   1% low (v0.198.0 23.16 and 28.89 in the same job).
 - **The load doesn't change** (3.75 s against 3.70 s, within the runs' spread).
 
+## The roads' water on the speedway path (0.218.0, 2026-12-26)
+
+0.217.0 against the water as first written, `bench/paths/speedway.path` headless with
+`--rings 0`, 2,400 frames, two runs each, taken in turns:
+
+| Weather | 0.217.0, mean | With the water, mean | 1% low, 0.217.0 | 1% low, with the water |
+|---------|---------------|----------------------|-----------------|------------------------|
+| Dry | 28.07, 28.05 ms | 27.64, 29.81 ms | 35.81, 35.85 ms | 34.56, 36.91 ms |
+| Downpour | 31.17, 31.38 ms | 35.33, 33.82 ms | 38.82, 38.80 ms | 44.73, 43.78 ms |
+
+- **3.3 ms more in a downpour** (31.3 to 34.6 ms); dry, no difference beyond the runs' own
+  spread.
+- **Then made cheaper before the release:** each wet pixel tested the sun's shadow and
+  summed the local light's eight points twice, once for what it scatters and once for what
+  it reflects, and read the puddles' noise even on ground that holds none. Now once, and
+  only where water could stand. Four shots (dry, rain, after it, a downpour) are the same
+  but for 3 pixels in two of them, by one level. What it saves isn't timed yet.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)

@@ -84,7 +84,7 @@ const BURST_SETTLE: f64 = 2.0;
 const DAY_NIGHT: (f32, f32) = (13.0, 2.0);
 
 /// The hours, from and to, the cops' night table is read in a pursuit that starts
-/// then, else the day's (decided by Claude, pending review: Heat's own switch is its
+/// then, else the day's (decided by Claude: Heat's own switch is its
 /// clock's day and night, not yet read).
 const NIGHT_FROM_TO: (f32, f32) = (20.0, 6.0);
 
@@ -430,7 +430,7 @@ fn chosen_car(
 }
 
 /// How many models the rivals drive at most: each one read costs memory and load
-/// time (decided by Claude, pending review).
+/// time (decided by Claude).
 const RIVAL_MODELS: usize = 3;
 
 /// The cars the rivals drive (folder and model): the dealership's [`RIVAL_MODELS`]

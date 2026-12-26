@@ -903,7 +903,7 @@ pub fn car_look(shader: &str, section: &str, m: &Material) -> Option<CarLook> {
 /// bulbs, which is not drawn: a light glass its material tints blue
 /// (`HeadLightColor`, grey by its shader's default; the Crown Vic's bar), which its
 /// shader draws nine tenths see-through (`GlassOpacitySmooth` 0.1), so the bulbs under
-/// it show (decided by Claude, pending review).
+/// it show (decided by Claude).
 pub fn car_light_bar_glass(shader: &str, m: &Material) -> bool {
     let shader = shader.to_lowercase();
     let Some(name) = shader.strip_prefix("vehicles/shaders/") else {
@@ -2082,8 +2082,7 @@ pub fn decode(
 /// blades (`RotorSlowmotionBlur_*`), which nfsh doesn't draw: by its name it is for
 /// slow motion, which nfsh has none of. Its blurred discs (`RotorBlurred_*`,
 /// `TailRotorBlurred_*`) are drawn see-through ([`Shading::Blend`]) and its blades
-/// modelled in its parts are drawn, both turning (`heli.rs`; decided by Claude,
-/// pending review).
+/// modelled in its parts are drawn, both turning (`heli.rs`; decided by Claude).
 pub fn rotor_slow_motion_blur(section: &str) -> bool {
     section
         .to_ascii_lowercase()

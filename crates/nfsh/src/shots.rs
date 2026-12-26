@@ -12,10 +12,9 @@ use frostbite::engine_shots::{Kind, Shots};
 use crate::engine::at;
 
 /// Seconds between two updates of the graph: one event of each kind can pass each
-/// (decided by Claude, pending review: 1,024 samples at 48 kHz, an audio frame).
+/// (decided by Claude: 1,024 samples at 48 kHz, an audio frame).
 pub(crate) const UPDATE: f32 = 1024.0 / 48_000.0;
-/// Seconds between two of the limiter's cuts while it holds (decided by Claude,
-/// pending review: Heat's game code sends them).
+/// Seconds between two of the limiter's cuts while it holds (decided by Claude: Heat's game code sends them).
 pub(crate) const CUT: f32 = 0.08;
 /// How fast the limiter's flag rises and falls through the graph's filter, a second:
 /// overrun stays off for about half a second after the limiter lets go.

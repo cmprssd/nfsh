@@ -3,7 +3,7 @@
 //! last, the second half of heat 5, by Heat's tables) and flies above and behind the
 //! player, drawn with its own mesh (`vehicles/player/ai_helicopter`). Heat's data gives
 //! no flight values for it (its `HelicopterComponentData` and `HelicopterTrait` hold
-//! none), so it flies by the simple rules below (decided by Claude, pending review).
+//! none), so it flies by the simple rules below (decided by Claude).
 
 use frostbite::carshaders;
 use frostbite::level::Transform;
@@ -24,7 +24,7 @@ pub const BEHIND: f32 = 30.0;
 /// How much further behind than its place it joins, metres: it flies in.
 pub const ARRIVES_FROM: f32 = 150.0;
 /// Within this many metres of its place it has arrived over the player, and says so on
-/// the radio (decided by Claude, pending review: a fifth of the way it flies in).
+/// the radio (decided by Claude: a fifth of the way it flies in).
 pub const ARRIVED_WITHIN: f32 = 30.0;
 /// How quickly it closes on its place, per second: a gap of so many metres closes at
 /// that many metres a second, on top of the player's own speed.
@@ -48,7 +48,7 @@ pub const TAIL_BLUR: [u16; 1] = [5];
 /// can't be read: the timeline's own value ([`vehicle::rotor_spin`]).
 pub const MAIN_SPIN: f32 = 560.0;
 /// How many times as fast as the main rotor the tail rotor turns: Heat's data gives
-/// it no rate of its own (decided by Claude, pending review).
+/// it no rate of its own (decided by Claude).
 pub const TAIL_SPIN: f32 = 5.0;
 
 /// A rotor: where its part is placed on the helicopter, its hub and the axis it turns
@@ -359,8 +359,7 @@ impl Helicopter {
 
     /// `light` (in its own space) where it is now, its beam on `target`; dark when
     /// parked or with nothing to aim at. Heat's `SearchLightComponentData` holds no
-    /// aim; the beam simply follows the player's car (decided by Claude, pending
-    /// review).
+    /// aim; the beam simply follows the player's car (decided by Claude).
     fn searchlight_at(&self, light: Light, target: Option<[f32; 3]>) -> Light {
         let mut l = light.then(&self.transform());
         let to = target.map(|t| [0, 1, 2].map(|k| t[k] - l.position[k]));

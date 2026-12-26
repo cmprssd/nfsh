@@ -157,7 +157,7 @@ pub fn selected_grid(p: &Partition) -> Result<[u8; 16]> {
 
 /// How much of the sun's light the ground sends back up to what it lights, as
 /// [`bounce`] reckons it: an 18% grey ground (the grey card the exposure meters),
-/// decided by Claude, pending review: the default probe is open sky, while Heat
+/// decided by Claude: the default probe is open sky, while Heat
 /// bounces the sun off the city in its Enlighten lightmaps, which aren't read, and
 /// the cells' probes, of which only the average is ([`crate::giprobes`]); this stands
 /// in for the rest.

@@ -18,7 +18,7 @@ pub const CHARGER_HEALTH: &str = "vehicles/tuning/defaulttuning/copdodgechargerh
 pub const CORVETTE_HEALTH: &str = "vehicles/tuning/defaulttuning/copcorvettegshealthprofile";
 
 /// The closing speed a graph's x scale is in: km/h (read so: its scales, 110 to 240,
-/// are a car's speeds in km/h; decided by Claude, pending review).
+/// are a car's speeds in km/h; decided by Claude).
 pub const KMH_PER_MS: f32 = 3.6;
 
 /// The kind of blow a car takes, each with its own curve.

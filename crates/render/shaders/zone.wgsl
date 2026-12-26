@@ -296,10 +296,11 @@ fn shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>, alpha: f32) -> ve
 fn wet_shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>) -> vec4<f32> {
     let n = seen_normal(world, mesh);
     let w = max(1.0 - abs(water_cycle() - 1.0), 0.0) * saturate(n.y + 0.25);
+    let reach = reach_of(world, n);
     if w > 0.0 {
-        emission += w * reflected(world, n, 0.3 * w, 0.04);
+        emission += w * reflected(world, n, 0.3 * w, 0.04, reach);
     }
-    return lit(world, n, albedo, 1.0);
+    return lit_by(world, n, albedo, 1.0, reach);
 }
 
 // Lit under Heat's water (FORMATS "Water on the roads"), as its road, pavement and
@@ -316,9 +317,13 @@ fn water_shade(world: vec3<f32>, mesh: vec4<f32>, base: vec3<f32>, albedo: vec3<
     }
     let film = saturate(min(2.3752968 * p, 3.4 - 2.4 * p));
     let level = clamp(min(2.2 - 1.2 * p, 1.0 + (p - 1.0) * 1.6949152), 0.0, top);
-    let patches = smoothstep(0.0, 0.6, textureSampleLevel(water_noise, filtered, world.xz * 0.03, 0, 0.0).g);
-    let stands = saturate(height + 5.0 * (1.0 - base.y) + 0.4 * patches) * 0.98 + 0.01;
-    let depth = max(level - stands, 0.0);
+    // The noise only raises what stands: not read where that is over the water already.
+    let own = height + 5.0 * (1.0 - base.y);
+    var depth = 0.0;
+    if saturate(own) * 0.98 + 0.01 < level {
+        let patches = smoothstep(0.0, 0.6, textureSampleLevel(water_noise, filtered, world.xz * 0.03, 0, 0.0).g);
+        depth = max(level - (saturate(own + 0.4 * patches) * 0.98 + 0.01), 0.0);
+    }
     let shallow = smoothstep(0.0, 0.5, depth);
     let deep = smoothstep(0.0, 0.1, depth);
     let wet = min(shallow + 0.8 * film, 1.0);
@@ -327,22 +332,23 @@ fn water_shade(world: vec3<f32>, mesh: vec4<f32>, base: vec3<f32>, albedo: vec3<
     let n = seen_normal(world, vec4(mix(bumpy, base, deep), 1.0));
     let smoothed = clamp(smoothness + 0.37 * film + shallow, 0.1, 0.9);
     let reflectance = mix(0.5, 0.3, shallow);
-    emission += wet * reflected(world, n, smoothed, 0.16 * reflectance * reflectance);
-    return lit(world, n, colour, 1.0);
+    let reach = reach_of(world, n);
+    emission += wet * reflected(world, n, smoothed, 0.16 * reflectance * reflectance, reach);
+    return lit_by(world, n, colour, 1.0, reach);
 }
 
 // The sky and the sun reflected at `world` off the unit normal `n` by a surface of
 // Frostbite's `smoothness` that gives back `f0` face on: the sky's light from the
 // mirrored direction by Karis's fit of the split sum, the sun by GGX, its lobe no
-// tighter than 0.03 so its glint isn't a lone pixel (decided by Claude, pending review).
-fn reflected(world: vec3<f32>, n: vec3<f32>, smoothness: f32, f0: f32) -> vec3<f32> {
+// tighter than 0.03 so its glint isn't a lone pixel. Our choice, not read from Heat.
+fn reflected(world: vec3<f32>, n: vec3<f32>, smoothness: f32, f0: f32, reach: Reach) -> vec3<f32> {
     let v = normalize(push.eye.xyz - world);
     let nv = saturate(dot(n, v));
     let rough = 1.0 - smoothness;
     let r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
     let ab = vec2(-1.04, 1.04) * a004 + r.zw;
-    let sky = max(f0 * ab.x + ab.y, 0.0) * ambient_of(world, reflect(-v, n));
+    let sky = max(f0 * ab.x + ab.y, 0.0) * ambient_by(reach, reflect(-v, n));
     let nl = saturate(dot(n, push.sun.xyz));
     if nl <= 0.0 {
         return sky;
@@ -356,7 +362,7 @@ fn reflected(world: vec3<f32>, n: vec3<f32>, smoothness: f32, f0: f32) -> vec3<f
     let shadowing = 4.0 * (nl * (1.0 - k) + k) * (nv * (1.0 - k) + k);
     let f = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(v, h)), 5.0);
     // The sun's light is a white surface's, pi already divided out.
-    return sky + push.sun_light.rgb * nl * f * a2 / (d * d * shadowing) * sun_shadow(world, n);
+    return sky + push.sun_light.rgb * nl * f * a2 / (d * d * shadowing) * reach.sun;
 }
 
 // The unit normal at `world` on the side seen: the mesh's `mesh` where its w is 1,
@@ -381,11 +387,31 @@ fn seen_normal(world: vec3<f32>, mesh: vec4<f32>) -> vec3<f32> {
 
 // Lit by the unit normal `n` as it stands.
 fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f32> {
-    var sun = max(dot(n, push.sun.xyz), 0.0);
-    if sun > 0.0 {
-        sun *= sun_shadow(world, n);
+    return lit_by(world, n, albedo, alpha, reach_of(world, n));
+}
+
+// What of the sun's and the sky's light reaches a point, found once for what it
+// scatters and what it reflects.
+struct Reach {
+    // The sun's share, `sun_shadow`; 0 facing away from it.
+    sun: f32,
+    // The clock's two times' local light, `local_of`; the second only while it counts.
+    first: vec3<f32>,
+    second: vec3<f32>,
+}
+
+fn reach_of(world: vec3<f32>, n: vec3<f32>) -> Reach {
+    var reach = local_reach(world);
+    if dot(n, push.sun.xyz) > 0.0 {
+        reach.sun = sun_shadow(world, n);
     }
-    let ambient = ambient_of(world, n);
+    return reach;
+}
+
+// `lit`, by the light found to reach `world`.
+fn lit_by(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32, reach: Reach) -> vec4<f32> {
+    let sun = max(dot(n, push.sun.xyz), 0.0) * reach.sun;
+    let ambient = ambient_by(reach, n);
     let light = albedo * (ambient + push.sun_light.rgb * sun + lamplight(world, n)) + emission;
     return vec4(light, alpha);
 }
@@ -679,10 +705,10 @@ fn vs_shore(
 // tint × 1.2 across the strip, foam white; the strip fades out over its last tenth
 // towards the sea, the foam less so where the scene lies a metre or more under it.
 // What of it lies under the sea's plane is hidden by the sea, as if the sea were drawn
-// first with its depth (decided by Claude, pending review: Heat's order isn't read).
+// first with its depth (decided by Claude: Heat's order isn't read).
 // The frame and its phase are the vertex shader's in Heat, whose program isn't read:
 // here the frames run at SHORE_FPS from the vertex colour's red as the phase, two
-// frames blended (decided by Claude, pending review).
+// frames blended (decided by Claude).
 @fragment
 fn fs_shore(in: Out) -> @location(0) vec4<f32> {
     let flags = select(0u, sea[7], arrayLength(&sea) >= 8u);
@@ -733,7 +759,7 @@ fn fs_shore(in: Out) -> @location(0) vec4<f32> {
     // to the sea's tint × 1.2, the colour of Heat's water there; here to the light of
     // what is drawn behind, the sea where there is one (its shallows show more of the
     // floor than Heat's tint), else the ground where the strip's sea edge lies on land
-    // (decided by Claude, pending review).
+    // (decided by Claude).
     emission = vec3(0.0);
     let n = seen_normal(in.world, bent(in.normal, in.tangent, frame.rg));
     let sand = lit(in.world, n, SHORE_SAND, 1.0).rgb;
@@ -821,16 +847,39 @@ fn cubic(c: vec4<f32>, t: f32) -> f32 {
 // probes have it there, the ground's only darkened; a time without one takes the sky's colour from above and the ground's
 // from below.
 fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return ambient_by(local_reach(world), n);
+}
+
+// The local light at `world`, the sun's share left 0.
+fn local_reach(world: vec3<f32>) -> Reach {
+    var reach = Reach(0.0, local_at(u32(times() % 4.0), world), vec3(1.0));
+    if push.sun.w > 0.0 {
+        reach.second = local_at(u32(floor(times() / 4.0)), world);
+    }
+    return reach;
+}
+
+// `ambient_of`, by the local light found there.
+fn ambient_by(reach: Reach, n: vec3<f32>) -> vec3<f32> {
     let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
     let e = exposure();
-    var a = probe_light(u32(times() % 4.0), world, n, e, flat);
+    var a = probe_light(u32(times() % 4.0), reach.first, n, e, flat);
     if push.sun.w > 0.0 {
-        a = mix(a, probe_light(u32(floor(times() / 4.0)), world, n, e, flat), push.sun.w);
+        a = mix(a, probe_light(u32(floor(times() / 4.0)), reach.second, n, e, flat), push.sun.w);
     }
     return a;
 }
 
-fn probe_light(time: u32, world: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
+// `local_of` the time `time`; 1 for one without a sky probe, which doesn't use it.
+fn local_at(time: u32, world: vec3<f32>) -> vec3<f32> {
+    let f = fogs[min(time, arrayLength(&fogs) - 1u)];
+    if f.probe[0].w <= 0.5 {
+        return vec3(1.0);
+    }
+    return local_of(f, world);
+}
+
+fn probe_light(time: u32, local: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
     let f = fogs[min(time, arrayLength(&fogs) - 1u)];
     let p = f.probe;
     if p[0].w <= 0.5 {
@@ -841,7 +890,6 @@ fn probe_light(time: u32, world: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32
     // Where the bake is brighter than the open sky, it is other light (by night the lamps'
     // bounce, up to 14 times the default), not more of the sun's: the local light darkens
     // the sun's bounce in shade but never brightens it.
-    let local = local_of(f, world);
     return max(l, vec3(0.0)) * e * local + ground * min(local, vec3(1.0));
 }
 
@@ -1057,7 +1105,7 @@ fn retro_reflect() -> f32 {
 
 // The most a glow's colour is multiplied by once exposed: a bulb at night is
 // thousands of times white, which the tonemap, channel by channel, would turn white;
-// at four times its colour a red stays red (decided by Claude, pending review: how
+// at four times its colour a red stays red (decided by Claude: how
 // Heat keeps the hue, its bloom and tonemap, isn't read).
 const GLOW_MAX: f32 = 4.0;
 
@@ -1190,7 +1238,7 @@ fn framed(mesh: vec4<f32>, tangent: vec4<f32>, xy: vec2<f32>) -> vec4<f32> {
 // height there to `reach` metres over that (the normal map's blue), smoothly, where the
 // vertex colour's red `red` is 1; all of it where red is 0, or where the map has no
 // height. The programs raise the reach to a power the vertex shader passes, which
-// isn't read: taken as 1 (decided by Claude, pending review).
+// isn't read: taken as 1 (decided by Claude).
 fn verge_shows(world: vec3<f32>, reach: f32, red: f32) -> f32 {
     let under = ground_height_under(world.xz);
     if under.y < 0.5 {
@@ -1227,8 +1275,7 @@ fn ground_height_under(xz: vec2<f32>) -> vec2<f32> {
 // "Car materials"): the base colour is 0.6 c; a metal diffuses none of it and
 // reflects it, the rest diffuses it and reflects 4%, rising to the smoothness edge on
 // (Schlick's term). What it reflects is the sky's light from the mirrored direction;
-// the sun's highlight is left out, as on the glass (decided by Claude, pending
-// review).
+// the sun's highlight is left out, as on the glass (decided by Claude).
 fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
     return sheen(world, n, 0.6 * c, saturate(m.r), saturate(m.g), 0.04);
 }
@@ -1245,7 +1292,7 @@ fn swatch(world: vec3<f32>, n: vec3<f32>, c: vec3<f32>, m: vec2<f32>) -> vec4<f3
 // (its smoothness 1), by the mesh's normal. What the
 // flakes and the coat reflect is the sky's light from the mirrored direction; the
 // sun's highlight is left out, as on the glass. How Heat's lighting pass lights the
-// paint's layers isn't read (decided by Claude, pending review).
+// paint's layers isn't read (decided by Claude).
 fn car_paint(world: vec3<f32>, n: vec3<f32>, flake: vec3<f32>, c: vec4<f32>, v: vec4<f32>, up: f32, reflectance: f32) -> vec4<f32> {
     let colour = albedo(c, v);
     let metal = mix(paint_metal(paint_row(v.r)), 0.0, c.a);
@@ -1302,7 +1349,7 @@ fn tyre(world: vec3<f32>, n: vec3<f32>, m: vec2<f32>) -> vec4<f32> {
 // `f0` face on: a metal diffuses none of its base colour and reflects it, the rest
 // diffuses it and reflects f0, rising to the smoothness edge on (Schlick's term). What
 // it reflects is the sky's light from the mirrored direction; the sun's highlight is
-// left out, as on the glass (decided by Claude, pending review).
+// left out, as on the glass (decided by Claude).
 fn sheen(world: vec3<f32>, n: vec3<f32>, base: vec3<f32>, metal: f32, smoothness: f32, f0: f32) -> vec4<f32> {
     let v = normalize(push.eye.xyz - world);
     let face = mix(vec3(f0), base, metal);
@@ -1460,7 +1507,7 @@ fn cat_eye(in: Out) -> vec4<f32> {
 // car's tint (look.opacity.y), F = (1 - n·v)^5, as the alpha's complement; and
 // gives back the sky it reflects (its light from the mirrored direction) at glass's
 // reflectance, 0.04 face on rising as F. The sun's highlight is left out (decided
-// by Claude, pending review: the program's lobe isn't read, and a sharp one over a
+// by Claude: the program's lobe isn't read, and a sharp one over a
 // flat window turns all of it white).
 @fragment
 fn fs_glass(in: Out) -> @location(0) vec4<f32> {

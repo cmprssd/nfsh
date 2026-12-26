@@ -30,7 +30,7 @@ const LOAD_SPEED: f32 = 60.0;
 const LOAD_BY_SPEED: f32 = 0.5;
 
 /// The engine load the patch is given, -1 to 1, before it is slewed: the throttle when
-/// it is open, overrun (-1) when it is shut (decided by Claude, pending review: Heat's
+/// it is open, overrun (-1) when it is shut (decided by Claude: Heat's
 /// game code sets it), plus half of the car's speed `speed` (m/s, either way) over 60,
 /// held at 1, to the fourth power, as the patch adds it, so the overrun is softer at
 /// speed.

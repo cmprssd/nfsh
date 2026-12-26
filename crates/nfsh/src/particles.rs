@@ -17,7 +17,7 @@ use crate::effects::Skid;
 use crate::props::Struck;
 
 /// The most particles alive at once: a new one past this replaces the oldest
-/// (decided by Claude, pending review: what the HD 630 draws at full screen within a
+/// (decided by Claude: what the HD 630 draws at full screen within a
 /// millisecond, smoke being large and soft).
 pub const POOL: usize = 768;
 /// The most raindrops drawn: the heaviest rain.
@@ -57,7 +57,7 @@ pub struct Thrown {
 }
 
 /// What a solid particle's colour is multiplied by for its texture, which the store
-/// doesn't hold (decided by Claude, pending review: an 18% grey card; Heat's crash debris
+/// doesn't hold (decided by Claude: an 18% grey card; Heat's crash debris
 /// colours, up to 2.5, multiply dark debris atlases). Soft ones, whose opacity changes over
 /// their life (dust and smoke), keep their own colour.
 const SOLID_TEXTURE: f32 = 0.18;
@@ -184,7 +184,7 @@ impl Pool {
             {
                 p.at[1] = floor;
                 p.v[1] = if -p.v[1] * b < REST { 0.0 } else { -p.v[1] * b };
-                // It slides to a stop on the ground (decided by Claude, pending review:
+                // It slides to a stop on the ground (decided by Claude:
                 // Heat's friction for them isn't read).
                 if p.v[1] == 0.0 {
                     p.v[0] *= 0.8;
@@ -210,7 +210,7 @@ impl Pool {
             if s.is_nan() || s <= 0.05 {
                 continue;
             }
-            // Up to 60 a second a tyre at full slip (decided by Claude, pending review).
+            // Up to 60 a second a tyre at full slip (decided by Claude).
             let n = self.owe(0, 60.0 * s * dt);
             for _ in 0..n {
                 let grey = 0.55 * around.light.clamp(0.05, 1.0);
@@ -242,8 +242,7 @@ impl Pool {
     /// `speed` m/s, thrown out along `out` (level, unit) and back along the car's way
     /// `v` (m/s on the level).
     pub fn sparks(&mut self, at: [f32; 3], speed: f32, v: [f32; 2]) {
-        // From 3 m/s a blow throws sparks, 40 at 20 m/s and over (decided by Claude,
-        // pending review).
+        // From 3 m/s a blow throws sparks, 40 at 20 m/s and over (decided by Claude).
         if speed.is_nan() || speed <= 3.0 {
             return;
         }
@@ -273,7 +272,7 @@ impl Pool {
         if speed.is_nan() || speed <= 2.0 {
             return;
         }
-        // 6 a second for each m/s it slides (decided by Claude, pending review).
+        // 6 a second for each m/s it slides (decided by Claude).
         let n = self.owe(1, 6.0 * speed * dt);
         for _ in 0..n {
             let p = Live {
@@ -302,8 +301,7 @@ impl Pool {
         }
         let (forward, right) = car.axes();
         let v = [0, 2].map(|k| forward[k] * car.speed + right[k] * car.slide);
-        // Up to 50 a second a tyre at 30 m/s on a soaked road (decided by Claude,
-        // pending review).
+        // Up to 50 a second a tyre at 30 m/s on a soaked road (decided by Claude).
         let rate = 50.0 * around.wet * (speed / 30.0).min(1.0);
         for at in &tyres[2..] {
             let n = self.owe(2, rate * dt);
@@ -464,7 +462,7 @@ pub fn rain(
     roof: impl Fn(f32, f32) -> Option<f32>,
 ) {
     // The box: 24 m across, 14 m tall, its top 8 m over the camera (decided by
-    // Claude, pending review).
+    // Claude).
     const ACROSS: f32 = 24.0;
     const TALL: f32 = 14.0;
     const FALL: f32 = 9.0;
@@ -585,8 +583,7 @@ impl World {
             skid[2] = 1.0;
             skid[3] = 1.0;
         }
-        // On a wet road the tyres throw water, not smoke (decided by Claude, pending
-        // review: Heat's drift effects have a wet controller, not read).
+        // On a wet road the tyres throw water, not smoke (decided by Claude: Heat's drift effects have a wet controller, not read).
         let dry = 1.0 - around.wet;
         self.pool
             .smoke(car, tyres, skid.map(|s| s * dry), dt, around);

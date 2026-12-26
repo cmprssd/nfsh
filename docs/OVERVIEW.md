@@ -116,7 +116,7 @@ Rules that shape it:
 
 - **Two-option questions.** Before building, Claude asks the owner only what changes the
   result, with a recommendation. Choices that come up mid-build are made by Claude,
-  marked *decided by Claude, pending review* in DECISIONS.md, and listed in the PR.
+  marked *decided by Claude* in DECISIONS.md, and listed in the PR.
   <!-- progress:process -->
   So far: 237 decision entries, 11 chosen by the owner, 164 made by Claude for review.
   <!-- /progress -->

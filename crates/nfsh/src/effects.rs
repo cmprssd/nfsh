@@ -33,7 +33,7 @@ const BLOW_GAP: f32 = 0.12;
 /// a burst one); a new one replaces the oldest.
 const MOST_BLOWS: usize = 8;
 /// From this closing speed, m/s, a blow against a wall plays the guardrail's fast
-/// impacts, below it the slow ones (decided by Claude, pending review: Heat's own
+/// impacts, below it the slow ones (decided by Claude: Heat's own
 /// switch is in its sound graph, not read).
 const WALL_FAST_FROM: f32 = 6.0;
 /// How loud a skid, a blow's impact and its thump are at full voice, a recording at
@@ -49,21 +49,20 @@ const MPH: f32 = 2.23694;
 /// The patch's wind loop: silent to the first mph, at full voice from the second, by
 /// the square between; its pitch from the first factor at the first mph to the second
 /// at the second. The patch also shakes both with an LFO that grows with speed, not
-/// read (decided by Claude, pending review: its output range is unknown).
+/// read (decided by Claude: its output range is unknown).
 const WIND_MPH: [f32; 2] = [10.0, 150.0];
 const WIND_PITCH: [f32; 2] = [0.9, 1.1];
 const WIND_PITCH_MPH: [f32; 2] = [10.0, 200.0];
 /// A scrape, sliding along a wall at this many m/s, starts to be heard, and is at
 /// full voice at the second; it goes on this many seconds after the car last touched
-/// the wall, so the frames between touches don't break it (decided by Claude, pending
-/// review: Heat's scrape graph not read).
+/// the wall, so the frames between touches don't break it (decided by Claude: Heat's scrape graph not read).
 const SCRAPE: [f32; 2] = [0.5, 12.0];
 const SCRAPE_HOLD: f32 = 0.1;
-/// How loud the wind and a scrape are at full voice (decided by Claude, pending review).
+/// How loud the wind and a scrape are at full voice (decided by Claude).
 const WIND_LEVEL: f32 = 0.4;
 const SCRAPE_LEVEL: f32 = 0.5;
 /// How loud a burst's deflate and a reinflate are at the patch's 0 dB: a blow's impact
-/// at full voice (decided by Claude, pending review: the patch's loudness is relative).
+/// at full voice (decided by Claude: the patch's loudness is relative).
 const BURST_LEVEL: f32 = BLOW_LEVEL;
 /// At most this many tyres' bursts or reinflates are started in one buffer.
 const MOST_AT_ONCE: u32 = 4;

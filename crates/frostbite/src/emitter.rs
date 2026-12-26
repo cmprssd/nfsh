@@ -13,7 +13,7 @@ use crate::level::{class_ref, elements, field, float, vec3};
 /// not something that was read right.
 const MAX_EMITTERS: usize = 16;
 const MAX_CHAIN: usize = 64;
-/// The most particles one emitter throws at a hit (decided by Claude, pending review:
+/// The most particles one emitter throws at a hit (decided by Claude:
 /// Heat's crash emitters throw 15 at most).
 pub const MAX_COUNT: u32 = 64;
 
@@ -24,8 +24,7 @@ pub enum Curve {
     Const(f32),
     Random(f32, f32),
     /// `Coefficients` (x, y, z, w: x·t³ + y·t² + z·t + w at t = `ScaleValueX`·x), clamped
-    /// to `MinClamp`..`MaxClamp` after scaling by `ScaleValue` (decided by Claude, pending
-    /// review: the order isn't written anywhere; clamped first, the crash smoke would grow
+    /// to `MinClamp`..`MaxClamp` after scaling by `ScaleValue` (decided by Claude: the order isn't written anywhere; clamped first, the crash smoke would grow
     /// to 30 m).
     Poly {
         c: [f32; 4],

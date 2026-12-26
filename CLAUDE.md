@@ -13,8 +13,10 @@ were deleted on 2026-12-11).
 Where each format, decoder, system and tool lives is `docs/MAP.md`: read it before
 searching the tree, and update it in any PR that adds, moves or renames a module.
 How it all works is `docs/OVERVIEW.md`. The spec is `docs/BRIEF.md`; decisions are in
-`docs/DECISIONS.md` (dated `##` entries, newest last; mid-build ones marked "decided by
-Claude, pending review").
+`docs/DECISIONS.md`: 500 KB of dated `##` entries, so list its headings with
+`grep -n '^## '` and read the ones you need, never the whole file. New entries follow
+github-development-workflow §1: only what a later session might wrongly undo. How a system
+works goes in the docs or beside the code, what changed in the changelog.
 
 ## Autopilot
 
@@ -25,23 +27,23 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - **Finish line:** Heat's open world playable in nfsh: driving with cars, physics,
   keyboard/mouse and gamepad, audio, races, police, progression and day and night, looking
   like the original; measured smaller and faster than Heat; the disc and installer built;
-  no known crash. When it is reached, the last session writes the final report as a
-  `docs/DECISIONS.md` entry and a GitHub issue titled "nfsh: finish line reached", saves no
+  no known crash. `docs/FINISH.md` is that line as a checklist; when every box is ticked,
+  the last session writes the final report as a GitHub issue titled "nfsh: finish line reached", saves no
   handoff and leaves the later file empty.
 - **Never block, never wait for the owner.** No `Blocked:` line, no `[needs …]` tag.
   Every question, OK, review or design choice the owner would get, Claude decides: the
-  safest choice that keeps the project small, fast and reliable, written in DECISIONS as
-  "decided by Claude, pending review", and work goes on. The only exceptions are the public
-  repo rule and the "Not doing" list below, which no decision overrides.
+  safest choice that keeps the project small, fast and reliable. It is settled, not pending
+  a review. The only exceptions are the public repo rule and the "Not doing" list below,
+  which no decision overrides.
 - **No original running.** Heat isn't run. Where a task wanted screenshots or traces of the
   original, compare against what the game's own data says (bakes, shader programs and
   their defaults, ebx values, the executable's code read for behaviour) and say so in the
   entry; a task that truly can't be settled that way is closed with a DECISIONS entry
   saying why, not parked.
-- **The later file is the road to the finish line.** Each handoff takes the task that
-  moves the finish line most, not only the next polish item: when what's left is mostly
-  look, start the next system (input and driving, physics, audio, gameplay). When the later
-  file runs low, add the next steps toward the finish line to it.
+- **Only the checklist is worked on.** A handoff's Goal starts with its item ("F7: ..."),
+  and the later file holds only steps of open items, in the checklist's order, "Play"
+  first. The PR that meets an item's check ticks its box in `docs/FINISH.md`. A gap or an
+  idea found on the way gets a line under "After the finish line", not a task.
 - **Stuck:** a task that fails twice the same way is split smaller or put aside with a
   DECISIONS note, and the next task is taken.
 - **The devbox is the build and test machine:** builds, tests and renders are Linux-native,

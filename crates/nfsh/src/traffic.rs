@@ -37,7 +37,7 @@ pub(crate) const UNNOTICED: [f32; 2] = [300.0, 380.0];
 /// view, and past the second even in it.
 const LEAVES: [f32; 2] = [250.0, 420.0];
 /// The lane, metres, each car has to itself where Heat's density is 1 (decided by
-/// Claude, pending review: Heat's data give the roads' shares, not a count).
+/// Claude: Heat's data give the roads' shares, not a count).
 const LANE_EACH: f32 = 80.0;
 /// The nearest to another car, metres, one joins.
 const SPACING: f32 = 25.0;
@@ -53,7 +53,7 @@ const LOOK_EVERY: f32 = 10.0;
 /// How far round the player the places to join at are kept, in metres, once the ground
 /// streams: past [`UNNOTICED`], so they last a while.
 const KEPT: f32 = 800.0;
-/// How hard it pulls away and brakes, m/s² (decided by Claude, pending review: an
+/// How hard it pulls away and brakes, m/s² (decided by Claude: an
 /// unhurried road car's; Heat's traffic speeds aren't in its data).
 const PULL: f32 = 2.0;
 const BRAKE: f32 = 5.0;
@@ -74,8 +74,7 @@ const STUCK: f32 = 15.0;
 /// 1506's, 147° within 0.2 m), which no car could follow.
 const TIGHTEST: f32 = 4.0;
 /// How hard it slows, m/s², for what it sees coming: a bend, a slower road, its turn at an
-/// intersection; and how hard it lets a bend push it sideways (both decided by Claude,
-/// pending review: an unhurried driver's).
+/// intersection; and how hard it lets a bend push it sideways (both decided by Claude: an unhurried driver's).
 const EASE: f32 = 3.0;
 const SIDEWAYS: f32 = 3.0;
 /// Seconds at its speed, past the way it needs to stop in, from which a car counts as
@@ -92,7 +91,7 @@ const DRAWN_IN: f32 = 5.0;
 /// The most lane ends passed in one step: more means the lanes go nowhere.
 const MOST_ENDS: usize = 16;
 
-/// How fast traffic drives an edge, m/s (decided by Claude, pending review: 25, 40 and
+/// How fast traffic drives an edge, m/s (decided by Claude: 25, 40 and
 /// 60 mph; Heat's edges say only slow, medium or fast).
 pub fn cruise(speed: Speed) -> f32 {
     match speed {
