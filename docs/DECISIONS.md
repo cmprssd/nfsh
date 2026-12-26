@@ -7253,3 +7253,6 @@ it is read from the shader programs, their defaults and the day's schematic.
 - **Until F8 sells tanks, every car the player drives carries `nos_1_balanced`**, the first
   sold: Heat's stock cars have none, so nitrous would never fire. F8 must take it away again
   and start careers with none.
+- **A fires it, except where something is offered**: Heat's nitrous button is also nfsh's
+  button to enter a race or a safehouse, so there it enters and never fires, even held on
+  into the race; left Ctrl always fires.
