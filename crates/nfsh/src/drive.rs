@@ -2505,7 +2505,7 @@ impl Car {
         let (mut engine, mut friction) = (0.0, 0.0);
         if self.shifting == 0.0 {
             if drive > 0.0 && rpm < p.max_rpm {
-                let torque = p.torque.at(rpm) * (1.0 + boost);
+                let torque = p.pull(rpm) * (1.0 + boost);
                 engine = way * drive * torque * LB_FT * ratio * gear.efficiency;
             } else if drive == 0.0 && u != 0.0 {
                 let gear_number = f32::from(self.gear.max(0));

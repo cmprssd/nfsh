@@ -9,6 +9,7 @@
 
 use crate::ebx::{Partition, Value};
 use crate::level::{elements, field, float, vec3};
+use crate::parts::Induction;
 use crate::tyre::Tyre;
 use crate::{Result, bail};
 
@@ -70,6 +71,12 @@ impl Curve {
             0.0
         };
         self.y[0] + spline(&self.points[..self.len], u) * (self.y[1] - self.y[0])
+    }
+
+    /// It with every value `k` times as high.
+    pub fn scaled(mut self, k: f32) -> Self {
+        self.y = self.y.map(|y| y * k);
+        self
     }
 
     /// Its highest value over its points (not between them).
@@ -138,6 +145,10 @@ pub struct Tuning<'a> {
 pub struct Powertrain {
     /// `Torque`: the engine's full-throttle torque, lb-ft, by rpm.
     pub torque: Curve,
+    /// What its parts add to that at any rpm, lb-ft: none in its own tuning.
+    pub added: f32,
+    /// Its forced induction's boost over both: none in its own tuning.
+    pub induction: Induction,
     /// `EngineFrictionTorque`: its drag off the throttle, lb-ft (negative), by rpm.
     pub friction: Curve,
     /// `EngineBrakingVsGear`: how much of that drag reaches the wheels, by gear.
@@ -146,9 +157,11 @@ pub struct Powertrain {
     pub idle: f32,
     /// `MaxRpm`: the rev limiter, which cuts the torque.
     pub max_rpm: f32,
-    /// The forward gears, first first, `forward` of them (`TopGear`).
+    /// The forward gears, first first, `forward` of them used (`TopGear`) of the
+    /// `listed` its tuning gives: a gearbox part can use the spare ones.
     pub gears: [Gear; MAX_GEARS],
     pub forward: usize,
+    pub listed: usize,
     pub reverse: Gear,
     /// `FinalGear`: the final drive ratio.
     pub final_drive: f32,
@@ -239,8 +252,8 @@ pub(crate) fn inner(p: &Partition, name: &str, inner: &str) -> Result<f32> {
 const MAX_EFFICIENCY: f32 = 2.0;
 
 /// The gears of a transmission partition: `Gears`' reverse, neutral, then forward
-/// gears, `TopGear` of them used.
-fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], usize)> {
+/// gears, `TopGear` of them used, and how many are listed.
+fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], [usize; 2])> {
     let all = elements(p, first(p)?, "Gears")?
         .into_iter()
         .map(|v| {
@@ -262,7 +275,9 @@ fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], usize)> {
         bail!("{}: {forward} forward gears", p.name);
     }
     let mut gears = [Gear::default(); MAX_GEARS];
-    gears[..forward].copy_from_slice(&all[2..2 + forward]);
+    for (gear, read) in gears.iter_mut().zip(&all[2..]) {
+        *gear = *read;
+    }
     // Heat writes some gears' efficiency above 1 (1.03 for the Nissan 370Z's first): a
     // torque scale per gear as tuned, not a loss, so it is taken as written up to a
     // sane bound.
@@ -270,12 +285,14 @@ fn gears(p: &Partition) -> Result<(Gear, [Gear; MAX_GEARS], usize)> {
     if !ok(&all[0]) || !gears[..forward].iter().all(ok) {
         bail!("{}: a gear without a ratio or efficiency", p.name);
     }
-    Ok((all[0], gears, forward))
+    // Spare gears count up to the first that couldn't be driven in.
+    let listed = gears.iter().take_while(|g| ok(g)).count();
+    Ok((all[0], gears, [forward, listed]))
 }
 
 impl Powertrain {
     pub fn parse(t: &Tuning) -> Result<Self> {
-        let (reverse, gears, forward) = gears(t.transmission)?;
+        let (reverse, gears, [forward, listed]) = gears(t.transmission)?;
         let front_drive = value(t.transmission, "TorqueSplit")?.clamp(0.0, 1.0);
         let front_wheel = front_drive >= 1.0;
         let (driven, diameter) = if front_wheel {
@@ -326,12 +343,15 @@ impl Powertrain {
         let drag_area = positive(t.aero, "DragCoefficient")? * width * height;
         let p = Self {
             torque: curve(t.engine, "Torque")?,
+            added: 0.0,
+            induction: Induction::default(),
             friction: curve(t.engine, "EngineFrictionTorque")?,
             engine_braking: curve(t.engine, "EngineBrakingVsGear")?,
             idle: positive(t.engine, "Idle")?,
             max_rpm: positive(t.engine, "MaxRpm")?,
             gears,
             forward,
+            listed,
             reverse,
             final_drive: positive(t.transmission, "FinalGear")?,
             change_time: value(t.transmission, "GearChangeTime")?.max(0.0),
@@ -355,6 +375,12 @@ impl Powertrain {
             bail!("{}: no torque, rev range or drag", t.engine.name);
         }
         Ok(p)
+    }
+
+    /// The engine's full-throttle torque at `rpm`, lb-ft, its parts' and its boost in
+    /// it, the induction wound up.
+    pub fn pull(&self, rpm: f32) -> f32 {
+        (self.torque.at(rpm) + self.added) * (1.0 + self.induction.boost(rpm / self.max_rpm))
     }
 
     /// The forward gear `n` (1 is first), or reverse for 0 and below; the top gear
@@ -415,6 +441,8 @@ impl Powertrain {
                     [1.0, 0.723_333_36, 117.638_89],
                 ],
             ),
+            added: 0.0,
+            induction: Induction::default(),
             friction: curve(
                 [1000.0, -180.0],
                 [7100.0, 0.0],
@@ -434,6 +462,7 @@ impl Powertrain {
             max_rpm: 7350.0,
             gears,
             forward: 6,
+            listed: 6,
             reverse: gear(3.31, 1.0, 0.0),
             final_drive: 3.7,
             change_time: 0.1,

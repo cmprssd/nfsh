@@ -20,6 +20,7 @@ pub mod emitter;
 pub mod engine_patch;
 pub mod engine_shots;
 pub mod events;
+pub mod fitting;
 pub mod font;
 pub mod frames;
 pub mod gigrid;

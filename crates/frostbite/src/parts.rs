@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::ebx::{Partition, Value};
 use crate::level::{class_ref, elements, field, float};
+use crate::nitrous::Nitrous;
 use crate::powertrain::{Curve, curve, first, positive, value};
 use crate::progression::int;
 use crate::store::Store;
@@ -13,7 +14,8 @@ use crate::vehicle::{ebx, ebx_by_guid, imported, item_name, linked, player};
 use crate::{Result, bail};
 
 const ITEMS: &str = "items/performanceitems/";
-/// What an engine item's and an induction item's index is into.
+/// What a nitrous, an engine and an induction item's index is into.
+const TANKS: &str = "vehicles/tuning/defaulttuning/nosupgradesdatalist";
 const ENGINES: &str = "vehicles/tuning/performanceupgrades/genericlists/engine_upgradelist";
 const INDUCTIONS: &str =
     "vehicles/tuning/performanceupgrades/genericlists/forcedinduction_upgradelist";
@@ -358,6 +360,17 @@ fn listed(store: &Store, list: &str, field: &str, index: usize) -> Result<Vec<u8
     Ok(ebx_by_guid(store, &guid)?.1)
 }
 
+/// The nitrous tank at `index` of Heat's list ([`Item::tuning`]); `None` for the one
+/// that holds nothing.
+pub fn tank(store: &Store, index: usize) -> Result<Option<Nitrous>> {
+    let data = listed(store, TANKS, "NOSUpgrades", index)?;
+    let p = Partition::parse(&data)?;
+    if value(&p, "Capacity")? <= 0.0 {
+        return Ok(None);
+    }
+    Nitrous::parse(&p).map(Some)
+}
+
 /// What an engine item runs as.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Engine {
@@ -367,6 +380,11 @@ pub struct Engine {
     /// That config's torque, lb-ft by rpm, and its rev limit.
     pub torque: Curve,
     pub max_rpm: f32,
+    /// That config's friction, how much of it brakes by gear, and its idle, as
+    /// [`crate::powertrain::Powertrain`] has them.
+    pub friction: Curve,
+    pub braking: Curve,
+    pub idle: f32,
     /// `EngineTorque`'s addition with every part at its best, lb-ft.
     pub added: f32,
     /// The upgrade's other changes.
@@ -409,6 +427,9 @@ impl Engine {
             config: config.name.to_ascii_lowercase(),
             torque: curve(&config, "Torque")?,
             max_rpm: positive(&config, "MaxRpm")?,
+            friction: curve(&config, "EngineFrictionTorque")?,
+            braking: curve(&config, "EngineBrakingVsGear")?,
+            idle: positive(&config, "Idle")?,
             added,
             changes,
             levels: [
@@ -502,6 +523,9 @@ mod tests {
             config: String::new(),
             torque: Curve::new(&flat).unwrap(),
             max_rpm: 5252.0,
+            friction: Curve::new(&flat).unwrap(),
+            braking: Curve::new(&flat).unwrap(),
+            idle: 1000.0,
             added: 100.0,
             changes: Vec::new(),
             levels,
