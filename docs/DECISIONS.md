@@ -7244,3 +7244,12 @@ it is read from the shader programs, their defaults and the day's schematic.
 - **Checked** by unit tests (the water over a rain, its drying and the next rain), a
   store test (`WaterCycle` in the programs' colour and smoothness; `Smoothness_` in none)
   and a lavapipe test (film, puddle, drying, noise).
+
+## Nitrous
+
+- **The executable's code can't be read statically**: its code sections are encrypted on disk
+  (entropy 8.0, no plain instructions), and decrypting them would bypass its protection, which
+  the public repo rule excludes. Behaviour comes from the ebx, not from disassembly.
+- **Until F8 sells tanks, every car the player drives carries `nos_1_balanced`**, the first
+  sold: Heat's stock cars have none, so nitrous would never fire. F8 must take it away again
+  and start careers with none.

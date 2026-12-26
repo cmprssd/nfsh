@@ -2344,6 +2344,44 @@ The body mesh (`vehicles/player/<car>/<car>_mesh`) reaches 0.04 m below the car'
 origin, and the wheel centres are 0.19 m above it: with the tyre's radius (0.34 m on
 the GT-R, its inside sized to the rim), the origin stands 0.15 m above the ground.
 
+### Nitrous
+
+Worked out 2026-12-26 from the ebx alone: the executable's code sections are encrypted on
+disk, so nothing here is read from its code. What is a reading, not a written fact, says so.
+
+- **The tanks**: `vehicles/tuning/performanceupgrades/nos/nos_<1-6>_<kind>_config`
+  (`balanced`, `power`, `duration`, `oneshot`, `adjustable`), each a
+  `RaceVehicleNOSConfigData`; `nos_time_cop_cheat_config` is the cops' endless one.
+  `defaulttuning/nosupgradesdatalist` lists all 32, the last (31) `nonosconfig`, whose
+  `Capacity` is 0.
+- **What is sold**: `items/performanceitems/nositems/nos_<1-6>_<kind>` (`NosTuningItemData`:
+  `BuyPrice`, `SellPrice`, `UnlocksAtRepLevel`, `NOSUpgradeIndex` into that list,
+  `NOSBuildupConfig`). `nos_0_none` has index 31. The first, `nos_1_balanced`, costs 5,000
+  and sells for 2,000, from rep level 1.
+- **A stock car has none**: no item under `items/car_*` or `items/templateitems/` (the
+  starters) names a nitrous item, and a car's `RaceVehicleConfig` has no nitrous field.
+- **`Capacity`** (3.5 for most), **`NumberOfTanks`** (1 to 5), **`MaxUpgradedCapacity`**,
+  `CapacityInterpolationSpeed` 0.5, `GripIncrease` 0 throughout.
+- **`RechargeRate`**: capacity a second by speed (0 to 250, read as mph like the other
+  tuning), flat in every tank sold: 0.14 for level 1, so 25 s for a 3.5 tank.
+- **`FlowRate`**: capacity a second, read as by seconds since it was fired:
+  `nos_1_balanced` goes from 1.31 to 2.0 over 0 to 2, and burning 3.5 along that curve
+  takes 2.02 s, the curve's own length (power 1.40 s, duration 2.60 s).
+- **`ForceVsSpeed`**: the push, flat in every tank sold: 20,000 for level 1 up to 40,000 or
+  47,500 for level 6; read as newtons. `ForceVsSpeedModifier` is null.
+- **`TorqueBoost`**: 0.2 for `nos_1_balanced`; read as a share added to the engine's torque.
+- **`OneShotNOS`**: true for most; read as a shot that burns its tank out once fired.
+- **`RaceVehicleNOSBuildupConfigData`**: what driving adds to the tank.
+  `time_nosbuildupconfig` (named by `nos_1_balanced`): `DriftBoost` 0.25,
+  `NearMissBoost` and `DraftBoost` 0.45, `WrongLaneBoost` 0.15, `AirborneBoost` and
+  `SlamCopBoost` 1, `PerfectShiftBoost` 2.4. Whether each is a rate or an amount isn't
+  written.
+- **Fired by** `ConceptSprint` (`ID_INPUT_ACTION_NITRO` in
+  `race/configurations/input/vehicleinputgraph_inputactionmapsdata`): the pad's lower face
+  button (A, cross) and the left Ctrl key.
+- **On the HUD**: `ui/hud/instruments/hud_instruments_nos` (a bar) and
+  `hud_instruments_nostank_widget` (a tank each).
+
 ### Police cars
 
 Worked out 2026-12-04. Heat's cops drive player cars in a police build, three of them

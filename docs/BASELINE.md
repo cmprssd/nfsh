@@ -1135,7 +1135,11 @@ against 035b243 (v0.198.0), alternating, two runs of three each after one to war
   summed the local light's eight points twice, once for what it scatters and once for what
   it reflects, and read the puddles' noise even on ground that holds none. Now once, and
   only where water could stand. Four shots (dry, rain, after it, a downpour) are the same
-  but for 3 pixels in two of them, by one level. What it saves isn't timed yet.
+  but for 3 pixels in two of them, by one level.
+- **What that saves isn't settled:** in a downpour, two runs each in turns, as first written
+  30.92 and 33.83 ms, as released 31.69 and 29.47 (means 32.4 and 30.6). A build's own runs
+  are 2 to 3 ms apart, as much as the difference. The 1% low is lower in both pairs (40.66 and
+  43.71 ms to 38.78 and 36.46).
 
 ## The original's half
 
