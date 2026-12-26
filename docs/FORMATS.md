@@ -2358,8 +2358,10 @@ disk, so nothing here is read from its code. What is a reading, not a written fa
   `BuyPrice`, `SellPrice`, `UnlocksAtRepLevel`, `NOSUpgradeIndex` into that list,
   `NOSBuildupConfig`). `nos_0_none` has index 31. The first, `nos_1_balanced`, costs 5,000
   and sells for 2,000, from rep level 1.
-- **A stock car has none**: no item under `items/car_*` or `items/templateitems/` (the
-  starters) names a nitrous item, and a car's `RaceVehicleConfig` has no nitrous field.
+- **Most stock cars have one**: the car's engine item (`items/performanceitems/engines/`,
+  see "Performance parts") names a nitrous item among its sub-items: `nos_1_balanced` in 131
+  of the 144, a level 3 or 4 tank in 5, `nos_cop_cheat` in 5 and `nos_0_none` in 3, the
+  BMW M3 E30's starter engine among them.
 - **`Capacity`** (3.5 for most), **`NumberOfTanks`** (1 to 5), **`MaxUpgradedCapacity`**,
   `CapacityInterpolationSpeed` 0.5, `GripIncrease` 0 throughout.
 - **`RechargeRate`**: capacity a second by speed (0 to 250, read as mph like the other
@@ -2381,6 +2383,74 @@ disk, so nothing here is read from its code. What is a reading, not a written fa
   button (A, cross) and the left Ctrl key.
 - **On the HUD**: `ui/hud/instruments/hud_instruments_nos` (a bar) and
   `hud_instruments_nostank_widget` (a tank each).
+
+### Performance parts
+
+Worked out 2026-12-26 from the ebx alone. What is a reading, not a written fact, says so.
+
+- **A stock car's parts** are its item's (`items/<car>/<car>`) sub-items, three of which hold
+  the rest as their own `SubItems`, under `items/performanceitems/`:
+  `engines/<car>_enginestructure` (a nitrous, cooling, crankshaft, ECU and exhaust manifold
+  item and a forced induction), `frames/<car>_frame` (suspension, brakes, tyres) and
+  `drivetrains/<car>_drivetrain` (gearbox, clutch, differential). Their `SortedScope` holds
+  item IDs, read as the parts that fit (the M3 E46's drivetrain lists the clutches' and
+  differentials').
+- **Every item** has `Id` (an `ItemDataId`), `BuyPrice`, `SellPrice`, `UnlocksAtRepLevel`,
+  `Grade`, `Purchasable`, `Sellable` (both false for the stock parts), `ItemBrand`,
+  `LoadImpact`, `PerformanceModifier` (a reference, null in many) and
+  `PerformanceModifierIndex` (into `genericlists/racevehicleperformancemodifiers_upgradelist`).
+  Rep locks of 100, 1000 and 66666 are above any level a career reaches; read as parts not
+  sold by level.
+- **What is sold** (price; rep level):
+
+  | Kind | Type | Items | Sold by level |
+  |---|---|---|---|
+  | Cooling, crankshaft, ECU, manifold | `CoolingItemData`, `CrankshaftItemData`, `EcuItemData`, `ExhaustManifoldItemData` | `engineparts/`, `generateditems/` `<kind>1` to `20` | 1 (10,000; 1), 3 (13,500; 4 to 9 by kind), 4 (16,000; 11), 5 (18,500; 19), 6 (21,000; 23), 7 (23,500; 31), 8 (26,000; 43) |
+  | Forced induction | `ForcedInductionItemData` | `fi_items/upgrades/induction_<1-6>_<kind>` | 20,000; 7, 30,500; 15, 41,000; 27, 51,500; 39 |
+  | Brakes | `BrakesItemData` | `brakes/brakes_<1-6>` | 2,500; 3, 5,000; 11, 7,500; 19, 10,000; 39 |
+  | Tyres | `TirePerformanceItemData` | `tires/tires_<1-6>[_<style><1-2>]`, `dragtires_<1-6>_rwd` | 2,500; 2, 5,000; 11, 7,500; 19, 10,000; 35 (plain and drag; the styled ones' not compared) |
+  | Suspension, differential | `SuspensionPerformanceItemData`, `DifferentialItemData` | `suspension/`, `differential/` `<style><1-2>` | 2,500; 4 (differential 3), 5,000; 10 (9), 7,500; 19 |
+  | Clutch | `ClutchItemData` | `clutchitems/clutchitem_<005-035>` | 3,000; 6 (0.35 s) up to 15,000; 39 (0.05 s) |
+  | Gearbox | `TransmissionItemData` | `transmissionitems/transmission<1-8>gear` | 2,500 to 7,500; 10 |
+  | Engine | `EngineStructureItemData` | `engines/` (144) | its own price and level |
+
+- **A modifier** (`RaceVehiclePerformanceModifierData`) is a list `PerformanceModifications`
+  of `AttributeToModify` (`ATM_…`), `ModificationType` (`Addition`, `Scalar`, `Override`)
+  and `Value`:
+  - brakes 1 to 6: `FrontBrakeTorqueVsSpeed` and `RearBrakeTorqueVsSpeed` × 1.025, 1.05,
+    1.1, 1.15, 1.2, 1.25; `ExtraBrakeStrength` + 1 to 6;
+  - tyres 1 to 6: `LongitudinalFrictionScaleFront`/`Rear` × 1.05 to 1.3 by 0.05,
+    `LateralFrictionScaleFront`/`Rear` × 1.03 to 1.18 by 0.03;
+  - clutch: `GearChangeTime` overridden, 0.05 to 0.5 s; gearbox: `TopGear` overridden.
+- **Styles**: suspension, differentials and styled tyres carry no change of their own in the
+  first two kinds, only `GripUpgradePercent`, `DriftUpgradePercent`, `OnroadUpgradePercent`,
+  `OffroadUpgradePercent` or `DragUpgradePercent` (0.2 to 1). Read as shares, added over the
+  parts, of `performanceupgrades/handlingbuckets/<style>/`'s modifiers, by drive
+  (`generic_rwd_gripbucket`) or ride height (`onroadbucket_20mm`), some cars with their own.
+  A car's are the ones its `RaceVehicleConfig` names: `GripUpgrades`, `DriftUpgrades`,
+  `OnroadUpgrades`, `OffroadUpgrades` and `DragUpgrades`, one each.
+- **An engine** (`EngineStructureItemData`): `EngineUpgradeIndex` into
+  `genericlists/engine_upgradelist`, each a `vehicles/tuning/enginedata/<car>_enginedata`
+  (`RaceVehicleEngineData`): `EngineConfig`, the torque curve it runs on, and
+  `EngineUpgrades`, whose modifier adds to `EngineTorque` (lb-ft; 183 for the M3 E46) and
+  scales `RevLimiterTime`, `MinTireTractionToShiftUp` and `…FirstGear`. A swap is another
+  engine item, so another config.
+- **How the engine's parts count** is a reading: `MinLevelOfSubItems` to
+  `MaxLevelOfSubItems` (10 for 136 engines, 20 for 8) are the levels between which that torque
+  is added, none at the least, since 92 engines' stock parts are all of that least level. At
+  the top all of it is: the config's torque plus the whole addition, with a level 5 dual
+  turbo's boost (0.21 growing to 0.375), peaks up to `MaxRpm` within 1% of `MaxPotentialHP`
+  for some 95 of 135 engines and within 2% of the median for 120. Between, nfsh takes the mean
+  over the cooling, crankshaft, ECU and manifold of how far each `Grade` is along those levels:
+  that the four count alike isn't written, nor is what `PerformanceUpgradePercent` (the ECUs'
+  and manifolds' only, 0.014 to 0.14) is for.
+- **Forced induction**: `ForcedInductionUpgradeIndex` into
+  `genericlists/forcedinduction_upgradelist`, a `RaceVehicleForcedInductionConfigData`:
+  `LowBoost` and `HighBoost` (shares of torque: a turbo's 0.0 and 0.1 at level 1, 0.125 and
+  0.6 at 6), `BoostStartRpm` (a share of the rev range), `LagTime`, `SpinDownTime`,
+  `PeakPSI`, `InductionType`. Read as the boost growing from low to high over the revs.
+- **Brand sets** (`commonbonussetinfoassetdata`): 3 or 6 parts of an `ItemBrand` add 0.15 or
+  0.4 to two of nitrous, speed, brakes, acceleration and aero.
 
 ### Police cars
 

@@ -149,6 +149,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   a traffic car's wheels among its mesh's parts (`wheel_of_part`; taken out by `drive.rs`'s `baked_wheels`);
   `read_in` for a variant in its model's folder; the helicopter's part placements and rotor rate (`parts`, `placed_parts`, `rotor_spin`); the voice-over label the radio names it by (`voice_label`).
 - `nitrous.rs`: a nitrous tank's tuning (`Nitrous`: capacity, flow, refill, push, torque; `FIRST`, the one every driven car carries).
+- `parts.rs`: performance parts (`catalog`: every part `Item`, its price, level lock, grade and
+  `Modification`s; `Stock`: a car's own parts and what fits it; `Buckets`: what its handling styles
+  do; `Engine`: torque, the parts' `share` of the added, `power`; `Induction`: boost by revs).
 - `powertrain.rs`: a car's tuning curves (`Curve`, cubic splines), engine, gears, brakes, grip,
   drag, tyres and inertia box (`Powertrain`); the units (lb-ft, mph).
 - `suspension.rs`: a car's springs, dampers, anti-roll bars and travel (`Suspension`), in newtons.
