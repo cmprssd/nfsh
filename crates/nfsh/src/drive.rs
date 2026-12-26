@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use frostbite::carshaders;
 use frostbite::cop_radio;
 use frostbite::damage::{self, Blow, Graph};
+use frostbite::fitting::{Bought, Kit};
 use frostbite::heat::Escalation;
 use frostbite::level::{Meets, Streamer, Transform};
 use frostbite::mesh::Meshes;
-use frostbite::nitrous::{self, Nitrous};
+use frostbite::nitrous::Nitrous;
 use frostbite::powertrain::{LB_FT, MPH};
 use frostbite::roads::Roads;
 use frostbite::store::Store;
@@ -210,6 +211,8 @@ pub struct Driving {
     pub name: String,
     pub car: Car,
     pub handling: Handling,
+    /// The parts bought for it, in its handling.
+    pub bought: Bought,
     /// Shared with the cop, which drives on the same ground.
     pub surface: Arc<Surface>,
     /// What brings the zones ahead into `surface` and drops those behind
@@ -922,7 +925,10 @@ impl Driving {
             if !read.iter().any(|(i, _)| *i == m) {
                 let (folder, model) = &models[m];
                 match vehicle::read_in(store, folder, model) {
-                    Ok(car) => read.push((m, car)),
+                    Ok(mut car) => {
+                        fit_parts(store, folder, &mut car, &Bought::new());
+                        read.push((m, car));
+                    }
                     Err(e) => {
                         eprintln!("  race: rival {model} unread, left out ({e})");
                         unread.push(m);
@@ -1025,17 +1031,22 @@ impl Driving {
         start: [f32; 3],
         heading: f32,
     ) -> Result<Self, String> {
-        let car = vehicle::read_in(store, folder, model).map_err(|e| e.to_string())?;
+        let mut car = vehicle::read_in(store, folder, model).map_err(|e| e.to_string())?;
+        fit_parts(store, folder, &mut car, &Bought::new());
         let mut d = Self::placed(store, scene, &car, surface, start, heading)?;
         d.shake = (frostbite::camera_shake::BurstShake::read(store))
             .inspect_err(|e| eprintln!("  no camera shake on a burst ({e})"))
             .ok()
             .map(crate::shake::Shake::new);
-        // Until the garage sells tanks (F8), the player's car carries the first.
-        d.handling.nitrous = Nitrous::read(store, nitrous::FIRST)
-            .inspect_err(|e| eprintln!("  no nitrous ({e})"))
-            .ok();
         Ok(d)
+    }
+
+    /// Puts the parts `bought` on the car, of the model's `folder`, stock till then.
+    pub fn refit(&mut self, store: &Store, folder: &str, bought: Bought) -> Result<(), String> {
+        let mut car = vehicle::read_in(store, folder, &self.name).map_err(|e| e.to_string())?;
+        fit_parts(store, folder, &mut car, &bought);
+        (self.handling, self.bought) = (car.handling, bought);
+        Ok(())
     }
 
     /// Places `car` as [`Driving::of`] does.
@@ -1119,6 +1130,7 @@ impl Driving {
             ride,
             body,
             pieces,
+            bought,
         } = fitted;
         let mut state = Car::new(grounded(&surface, start), heading);
         state.flat = flats(&car.wheels);
@@ -1126,6 +1138,7 @@ impl Driving {
             name: car.name,
             car: state,
             handling: car.handling,
+            bought,
             surface,
             streaming: None,
             parts: car.parts,
@@ -1451,16 +1464,14 @@ impl Driving {
             ride,
             body,
             pieces,
+            bought,
         } = fitted;
         let before = std::mem::replace(&mut self.pieces, pieces);
         if self.swap.drawn_as.replace(drawn_as).is_none() {
             self.swap.hidden = before.iter().map(|p| (p.instance, p.local)).collect();
         }
         self.name = car.name;
-        self.handling = Handling {
-            nitrous: self.handling.nitrous,
-            ..car.handling
-        };
+        (self.handling, self.bought) = (car.handling, bought);
         self.parts = car.parts;
         self.spin = vec![0.0; car.wheels.len()];
         self.wheels = car.wheels;
@@ -1481,6 +1492,21 @@ impl Driving {
             .and_then(|h| h.searchlight(&self.car))
             .into_iter()
             .collect()
+    }
+}
+
+/// Puts on `car`, read from its model's `folder`, its stock parts and those `bought`
+/// for it. What can't be is said, and the car drives by its own tuning. The cops' cars
+/// go without: theirs change nothing but the tank, which they never fire.
+pub(crate) fn fit_parts(store: &Store, folder: &str, car: &mut vehicle::Car, bought: &Bought) {
+    match Kit::of(store, folder, &car.name, bought) {
+        Ok((kit, left_out)) => {
+            for why in left_out {
+                eprintln!("  part left out: {why}");
+            }
+            car.handling = kit.fit(&car.handling);
+        }
+        Err(e) => eprintln!("  {}: no performance parts ({e})", car.name),
     }
 }
 
@@ -1988,6 +2014,8 @@ pub(crate) struct Fitted {
     ride: f32,
     body: Body,
     pieces: Vec<Piece>,
+    /// The parts bought for it, in its handling already ([`fit_parts`]).
+    pub(crate) bought: Bought,
 }
 
 impl Fitted {
@@ -2096,6 +2124,7 @@ impl Fitted {
             body: Body::of(reach, ride),
             car,
             pieces,
+            bought: Bought::new(),
         })
     }
 
@@ -4619,6 +4648,7 @@ pub(crate) mod tests {
             name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
+            bought: Bought::new(),
             surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
             parts: Vec::new(),
             wheels: Vec::new(),
@@ -4680,6 +4710,7 @@ pub(crate) mod tests {
             ride: 0.3,
             body: body(),
             pieces: instances.iter().map(piece).collect(),
+            bought: Bought::new(),
         }
     }
 
@@ -5586,6 +5617,7 @@ pub(crate) mod tests {
             name: "car_test".into(),
             car: Car::new([0.0; 3], 0.0),
             handling: gtr(),
+            bought: Bought::new(),
             surface: Surface::new(&Scene::default(), [0.0; 2], 10.0).into(),
             parts: vec![part(0, true)],
             wheels: WHEELS.to_vec(),

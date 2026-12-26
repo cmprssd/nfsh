@@ -233,7 +233,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   (or a gamepad's d-pad) pick a row, Enter makes an owned car the one --drive takes
   next or buys an offer, saved at once. With --shot, the list with its first row
   picked. Not with --drive or --path.
-usage: nfsh career STORE [start CAR | buy CAR | sell CAR | bank]
+usage: nfsh career STORE [start CAR | buy CAR | sell CAR | fit PART | bank]
   The career kept in ~/.nfsh/career.txt (or $NFSH_SAVE): bank, rep, level, the cars
   owned, and the dealership's cars unlocked at its level with their prices, from
   Heat's values in the store in the folder STORE. start begins a new career owning
@@ -241,6 +241,9 @@ usage: nfsh career STORE [start CAR | buy CAR | sell CAR | bank]
   car_ford_mustang_1965, car_nissan_180sxtypex_1996), if none is kept; one made by
   a race or pursuit starts with the first. buy pays for CAR from the bank, if it is
   unlocked and affordable; sell gives its sell price back (not the last car).
+  fit buys the performance part PART (brakes_3) for the career's car and puts it on, if
+  it fits and is unlocked; the bought part it replaces is sold, and naming a stock part
+  puts that back.
   Races finished and pursuits ended with --drive earn into it. By night a pursuit
   escaped leaves its rep unbanked and its heat carried into the next; bank (at a
   safehouse), or the clock passing into day, banks it times the heat's multiplier
@@ -305,7 +308,7 @@ fn main() -> ExitCode {
     if let Some(("career", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         let (store, action) = match rest {
             [store] => (store, None),
-            [store, what, car] if ["start", "buy", "sell"].contains(&what.as_str()) => {
+            [store, what, car] if ["start", "buy", "sell", "fit"].contains(&what.as_str()) => {
                 (store, Some((what.as_str(), car.as_str())))
             }
             [store, what] if what == "bank" => (store, Some(("bank", ""))),

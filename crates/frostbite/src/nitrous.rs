@@ -8,10 +8,6 @@ use crate::powertrain::{Curve, curve, first, positive, value};
 use crate::store::Store;
 use crate::{Result, bail};
 
-/// The first tank sold, which every car the player drives carries until the garage sells
-/// them (DECISIONS "Nitrous").
-pub const FIRST: &str = "vehicles/tuning/performanceupgrades/nos/nos_1_balanced_config";
-
 /// The most tanks a car carries; Heat's go to 5.
 const MAX_TANKS: i64 = 16;
 
@@ -103,6 +99,9 @@ impl Nitrous {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first tank sold.
+    const FIRST: &str = "vehicles/tuning/performanceupgrades/nos/nos_1_balanced_config";
 
     /// The first tank as the store `NFSH_STORE` points at holds it, and every other sold.
     #[test]

@@ -2394,7 +2394,8 @@ Worked out 2026-12-26 from the ebx alone. What is a reading, not a written fact,
   item and a forced induction), `frames/<car>_frame` (suspension, brakes, tyres) and
   `drivetrains/<car>_drivetrain` (gearbox, clutch, differential). Their `SortedScope` holds
   item IDs, read as the parts that fit (the M3 E46's drivetrain lists the clutches' and
-  differentials').
+  differentials'). The car item's own lists, with its body parts, the engines that
+  can be swapped in (5 to 11 for most cars).
 - **Every item** has `Id` (an `ItemDataId`), `BuyPrice`, `SellPrice`, `UnlocksAtRepLevel`,
   `Grade`, `Purchasable`, `Sellable` (both false for the stock parts), `ItemBrand`,
   `LoadImpact`, `PerformanceModifier` (a reference, null in many) and

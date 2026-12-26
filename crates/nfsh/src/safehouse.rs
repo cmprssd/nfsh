@@ -62,7 +62,7 @@ impl Driving {
         }
     }
 
-    /// Asks for `career`'s car, when it isn't the one driven: held until it has come, when
+    /// Asks for `career`'s car, when it isn't the one driven or its parts aren't those on it: held until it has come, when
     /// the world streams; else driven from the next start.
     pub fn drive_career_car(&mut self, career: &crate::career::Career) {
         let next = career.save.car();
@@ -70,14 +70,16 @@ impl Driving {
             Some(o) => (o.folder.clone(), o.model.clone()),
             None => (next.to_string(), next.to_string()),
         };
-        if wanted.1 != self.name {
+        let bought = career.save.bought(next);
+        if wanted.1 != self.name || bought != self.bought {
             match &mut self.streaming {
                 Some(s) => {
                     eprintln!("  {next} on its way");
                     s.car(Wanted {
-                        kept: career.save.exhausts.get(&wanted.1).copied(),
+                        kept: career.save.exhausts.get(next).copied(),
                         folder: wanted.0,
                         model: wanted.1.clone(),
+                        bought,
                     });
                     self.swap.coming = Some(wanted.1);
                 }
@@ -92,7 +94,9 @@ mod tests {
     use super::*;
     use crate::drive::Input;
     use crate::events::tests::free;
+    use frostbite::fitting::Bought;
     use frostbite::level::Transform;
+    use frostbite::parts::Kind;
 
     const GAS: Input = Input {
         throttle: 1.0,
@@ -180,6 +184,19 @@ mod tests {
             d.step(GAS, 1.0 / 60.0);
         }
         assert!(d.car.position[0] > 1.0, "{:?}", d.car.position);
+        // The same car with a part bought comes again, with it on.
+        d.put([0.0, 0.0, 10.0], 90.0);
+        d.enter_safehouse();
+        let bought = Bought::from([(Kind::Brakes, "items/performanceitems/brakes/b".into())]);
+        let save = &mut d.garage.as_mut().unwrap().career.save;
+        save.parts.insert("car_bmw_m3_2018".into(), bought.clone());
+        d.leave_safehouse();
+        assert!(d.swap.coming.is_some());
+        while d.swap.coming.is_some() {
+            d.step(GAS, 1.0 / 60.0);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(d.bought, bought);
         d.put([0.0, 0.0, 10.0], 90.0);
         picked(&mut d, "broken");
         while d.swap.coming.is_some() {

@@ -9,14 +9,17 @@
 //! The file is text, one `key value` a line (`bank 11000`, `rep 1000`, `car
 //! car_nissan_gtr_2017`, `driven car_nissan_gtr_2017`, and by night `heat 3400` and
 //! `unbanked 1200`, and a car's exhaust customisation when it isn't stock, `exhaust
-//! car_nissan_gtr_2017 10 0 3 0`, [`Exhaust`]); written whole to a temporary file and renamed over the old
+//! car_nissan_gtr_2017 10 0 3 0`, [`Exhaust`], and each part bought for a car, `part
+//! car_nissan_gtr_2017 brakes items/performanceitems/brakes/brakes_3`); written whole to a temporary file and renamed over the old
 //! one, so a crash mid-write leaves the last save. A file that can't be read starts a
 //! new career, saying so, and is kept beside as `.bad` rather than overwritten.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use frostbite::fitting::Bought;
 use frostbite::heat::Heat;
+use frostbite::parts::{Item, Kind, Stock};
 use frostbite::progression::{Offer, Payout, Progression};
 
 /// What a career holds.
@@ -34,6 +37,8 @@ pub struct Save {
     pub unbanked: i64,
     /// Each owned car's exhaust customisation, those not stock.
     pub exhausts: BTreeMap<String, Exhaust>,
+    /// The parts bought for each owned car and on it, for those that aren't all stock.
+    pub parts: BTreeMap<String, Bought>,
 }
 
 /// A car's exhaust customisation: Heat's four settings (its `ExhaustCustom_…`
@@ -69,8 +74,8 @@ impl Exhaust {
     }
 }
 
-/// The longest save file read: a few hundred cars at most.
-const MAX_BYTES: u64 = 64 * 1024;
+/// The longest save file read: a few hundred cars with all their parts at most.
+const MAX_BYTES: u64 = 1024 * 1024;
 
 impl Save {
     /// A new career: Heat's opening bank, no rep, and `car`.
@@ -83,7 +88,74 @@ impl Save {
             heat: 0,
             unbanked: 0,
             exhausts: BTreeMap::new(),
+            parts: BTreeMap::new(),
         }
+    }
+
+    /// The parts bought for `car` and on it.
+    pub fn bought(&self, car: &str) -> Bought {
+        self.parts.get(car).cloned().unwrap_or_default()
+    }
+
+    /// Buys `item` at `level` for `car`, which has the parts `on` and takes what `stock`
+    /// says, and puts it on. Bought parts it replaces are sold for their sell price, an
+    /// engine's own with it (decided by Claude); a stock part is put back for nothing.
+    /// Returns what it cost, less what was sold.
+    pub fn buy_part(
+        &mut self,
+        level: u32,
+        car: &str,
+        stock: &Stock,
+        on: &[Item],
+        item: &Item,
+    ) -> Result<i64, String> {
+        let name = item.name.rsplit('/').next().unwrap_or(&item.name);
+        if !self.owns(car) {
+            return Err(format!("{car}: not owned"));
+        }
+        let mut parts = self.bought(car);
+        let own = match item.kind {
+            Kind::Engine => stock.engine.as_ref() == Some(&item.name),
+            kind => stock.part(kind).is_some_and(|i| i.name == item.name),
+        };
+        if on.iter().any(|i| i.name == item.name) {
+            return Err(format!("{name}: on the car already"));
+        }
+        if !own {
+            if !item.sold || !stock.takes(item) {
+                return Err(format!("{name}: not sold for {car}"));
+            }
+            if i64::from(level) < item.unlocks_at {
+                return Err(format!(
+                    "{name}: unlocks at level {}, the career is at {level}",
+                    item.unlocks_at
+                ));
+            }
+        }
+        let goes =
+            |kind: Kind| kind == item.kind || (item.kind == Kind::Engine && kind.in_engine());
+        let back: i64 = (on.iter())
+            .filter(|i| goes(i.kind) && parts.get(&i.kind) == Some(&i.name))
+            .map(|i| i.sell.max(0))
+            .sum();
+        let cost = if own { 0 } else { item.buy.max(0) } - back;
+        if cost > self.bank {
+            return Err(format!(
+                "{name}: costs ${cost}, the bank holds ${}",
+                self.bank
+            ));
+        }
+        parts.retain(|kind, _| !goes(*kind));
+        if !own {
+            parts.insert(item.kind, item.name.clone());
+        }
+        self.bank -= cost;
+        if parts.is_empty() {
+            self.parts.remove(car);
+        } else {
+            self.parts.insert(car.to_string(), parts);
+        }
+        Ok(cost)
     }
 
     /// `car`'s exhaust customisation; stock when none is kept.
@@ -181,6 +253,7 @@ impl Save {
             self.driven = None;
         }
         self.exhausts.remove(&sold);
+        self.parts.remove(&sold);
         self.bank = self.bank.saturating_add(o.sell.max(0));
         Ok(o)
     }
@@ -200,6 +273,11 @@ impl Save {
             let [a, b, c, d] = e.steps;
             s += &format!("exhaust {car} {a} {b} {c} {d}\n");
         }
+        for (car, parts) in &self.parts {
+            for (kind, item) in parts {
+                s += &format!("part {car} {} {item}\n", kind.key());
+            }
+        }
         s
     }
 
@@ -210,6 +288,7 @@ impl Save {
         let (mut bank, mut rep, mut cars, mut driven) = (None, None, Vec::new(), None);
         let (mut heat, mut unbanked) = (0, 0);
         let mut exhausts = BTreeMap::new();
+        let mut parts: BTreeMap<String, Bought> = BTreeMap::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -243,6 +322,10 @@ impl Save {
                     let (car, e) = parse_exhaust(value).ok_or_else(bad)?;
                     exhausts.insert(car.to_string(), e);
                 }
+                "part" => {
+                    let (car, kind, item) = parse_part(value).ok_or_else(bad)?;
+                    (parts.entry(car.to_string()).or_default()).insert(kind, item.to_string());
+                }
                 _ => return Err(bad()),
             }
         }
@@ -250,6 +333,7 @@ impl Save {
             (Some(bank), Some(rep)) if !cars.is_empty() => {
                 // A car no longer owned forgets its exhaust; stock needs no line.
                 exhausts.retain(|car, e: &mut Exhaust| cars.contains(car) && !e.is_stock());
+                parts.retain(|car, _| cars.contains(car));
                 Ok(Self {
                     bank,
                     rep,
@@ -258,6 +342,7 @@ impl Save {
                     heat,
                     unbanked,
                     exhausts,
+                    parts,
                 })
             }
             _ => Err("bank, rep or a car missing".into()),
@@ -279,6 +364,21 @@ fn parse_exhaust(value: &str) -> Option<(&str, Exhaust)> {
             .filter(|&v| v <= Exhaust::STEPS)?;
     }
     words.next().is_none().then_some((car, Exhaust { steps }))
+}
+
+/// A `part` line's value: a car, a part's kind ([`Kind::key`]) and its item's name.
+fn parse_part(value: &str) -> Option<(&str, Kind, &str)> {
+    let mut words = value.split_whitespace();
+    let car = words.next().filter(|c| is_name(c))?;
+    let key = words.next()?;
+    let kind = Kind::ALL.into_iter().find(|k| k.key() == key)?;
+    let item = words.next().filter(|i| {
+        i.starts_with("items/performanceitems/")
+            && i.len() <= 256
+            && i.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_/-.".contains(&b))
+    })?;
+    words.next().is_none().then_some((car, kind, item))
 }
 
 /// A car's name as Heat writes it: `car_` then letters, digits and underscores.
@@ -513,7 +613,7 @@ impl Career {
     }
 }
 
-/// `nfsh career STORE [start CAR | buy CAR | sell CAR | bank]`: the career kept in
+/// `nfsh career STORE [start CAR | buy CAR | sell CAR | fit PART | bank]`: the career kept in
 /// [`default_path`], with Heat's values from the store: its bank, rep, level and cars,
 /// the night's heat and unbanked rep, and what the dealership sells at its level;
 /// starting a new one with a starter car, buying or selling a car, or banking the
@@ -552,10 +652,14 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
                 .save
                 .sell(&c.progression, &car)
                 .map(|o| format!("sold {} for ${}", o.car, o.sell)),
+            "fit" => {
+                let on = c.save.car().to_string();
+                buy_named(&store, &mut c, &on, &car)
+            }
             "bank" => Ok(c
                 .bank("at the safehouse")
                 .unwrap_or_else(|| "nothing to bank".into())),
-            _ => Err(format!("{what}: not start, buy, sell or bank")),
+            _ => Err(format!("{what}: not start, buy, sell, fit or bank")),
         }?;
         if let Some(e) = c.keep() {
             return Err(e);
@@ -564,6 +668,36 @@ pub fn run(store: &Path, action: Option<(&str, &str)>) -> Result<String, String>
     }
     out += &listing(&c);
     Ok(out)
+}
+
+/// Buys the part `name` (its item's, or the end of it: `brakes_3`) for `car` and puts it
+/// on ([`Save::buy_part`]).
+fn buy_named(
+    store: &frostbite::store::Store,
+    c: &mut Career,
+    car: &str,
+    name: &str,
+) -> Result<String, String> {
+    let text = |e: frostbite::Error| e.to_string();
+    let (folder, model) =
+        (c.progression.car(car)).map_or((car, car), |o| (o.folder.as_str(), o.model.as_str()));
+    let (items, _) = frostbite::parts::catalog(store).map_err(text)?;
+    let end = format!("/{name}");
+    let item = (items.iter())
+        .find(|i| i.name == name || i.name.ends_with(&end))
+        .ok_or_else(|| format!("{name}: no such part"))?;
+    let bought = c.save.bought(car);
+    let engine = bought.get(&Kind::Engine).map(String::as_str);
+    let stock = Stock::read(store, folder, model, engine).map_err(text)?;
+    let (kit, _) = frostbite::fitting::Kit::of(store, folder, model, &bought).map_err(text)?;
+    let cost = (c.save).buy_part(
+        c.progression.level(c.save.rep),
+        car,
+        &stock,
+        &kit.parts,
+        item,
+    )?;
+    Ok(format!("fitted {name} to {car} for ${cost}"))
 }
 
 /// The career as text: bank, rep, level, the cars owned (the one driven marked), then
@@ -587,6 +721,9 @@ pub fn listing(c: &Career) -> String {
             .map(|o| format!(", sells for ${}", o.sell))
             .unwrap_or_default();
         s += &format!("  {car}{sell}{mark}\n");
+        for item in c.save.bought(car).values() {
+            s += &format!("    with {}\n", item.rsplit('/').next().unwrap_or(item));
+        }
     }
     let mut open: Vec<&Offer> = (c.progression.cars.iter())
         .filter(|o| o.unlocks_at <= level && !c.save.owns(&o.car))
@@ -912,6 +1049,74 @@ mod tests {
         assert_eq!(sold.car(), "car_nissan_gtr_2017");
         assert!(Save::parse("bank 0\nrep 0\ncar car_a\ndriven ../x\n").is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// F8: a part bought in a kept career, on the car after a reload, makes it faster.
+    #[test]
+    fn a_part_bought_is_kept_and_quickens_the_car() {
+        use frostbite::fitting::Kit;
+        use frostbite::vehicle::read_in;
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = frostbite::store::Store::open(Path::new(&dir)).unwrap();
+        let car = "car_nissan_gtr_2017";
+        let bare = read_in(&store, car, car).unwrap().handling;
+        let base = format!("bank 60000\nrep 0\ncar {car}\n");
+        let mut s = Save::parse(&base).unwrap();
+        assert_eq!(s.bought(car), Bought::new());
+        let stock = Stock::read(&store, car, car, None).unwrap();
+        // The seconds from rest to 45 m/s with what the save has on the car.
+        let sprint = |s: &Save| {
+            let (kit, left) = Kit::of(&store, car, car, &s.bought(car)).unwrap();
+            assert!(left.is_empty(), "{left:?}");
+            let h = kit.fit(&bare);
+            let mut c = crate::drive::Car::new([0.0; 3], 0.0);
+            let input = crate::drive::Input {
+                throttle: 1.0,
+                ..Default::default()
+            };
+            let ticks = (1..6000).find(|_| {
+                c.step(&h, input, crate::drive::TICK);
+                c.speed >= 45.0
+            });
+            (ticks.unwrap(), kit.parts)
+        };
+        let (before, on) = sprint(&s);
+        let (items, _) = frostbite::parts::catalog(&store).unwrap();
+        let turbo = (items.into_iter())
+            .filter(|i| i.kind == Kind::Induction && i.sold && i.unlocks_at <= 50)
+            .filter(|i| stock.takes(i) && i.name.ends_with("turbocharger"))
+            .max_by_key(|i| i.buy)
+            .unwrap();
+        let late = s.buy_part(1, car, &stock, &on, &turbo).unwrap_err();
+        assert!(late.contains("unlocks at level"), "{late}");
+        assert!(
+            s.buy_part(50, "car_bmw_m3_2018", &stock, &on, &turbo)
+                .is_err()
+        );
+        let cost = s.buy_part(50, car, &stock, &on, &turbo).unwrap();
+        assert_eq!((cost, s.bank), (turbo.buy, 60000 - turbo.buy));
+        let kept = Save::parse(&s.to_text()).unwrap();
+        assert_eq!(kept, s);
+        let (after, on) = sprint(&kept);
+        assert!(after < before, "{after} ticks, {before} stock");
+        assert!(
+            s.buy_part(50, car, &stock, &on, &turbo).is_err(),
+            "on already"
+        );
+        // Its own part again: the bought one sold.
+        let own = stock.part(Kind::Induction).unwrap();
+        assert_eq!(s.buy_part(1, car, &stock, &on, own), Ok(-turbo.sell));
+        assert!(s.parts.is_empty());
+        for bad in [
+            "part car_a brakes",
+            "part car_a wings items/performanceitems/x",
+            "part car_a brakes ../x",
+        ] {
+            assert!(Save::parse(&format!("{base}{bad}\n")).is_err(), "{bad}");
+        }
     }
 
     #[test]

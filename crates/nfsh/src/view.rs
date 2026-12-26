@@ -1366,6 +1366,10 @@ pub fn run(o: &Options) -> Result<String, String> {
             }
             None => Driving::new(&store, &mut scene, car_model, start, heading)?,
         };
+        let bought = (career.as_ref()).map_or_else(Default::default, |(c, _)| c.save.bought(&car));
+        if !bought.is_empty() {
+            d.refit(&store, &folder, bought)?;
+        }
         d.orbit = o.orbit;
         let mut fleet = Fleet::read(&store)
             .inspect_err(|e| eprintln!("  street cars: none ({e})"))

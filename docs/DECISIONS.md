@@ -7250,9 +7250,14 @@ it is read from the shader programs, their defaults and the day's schematic.
 - **The executable's code can't be read statically**: its code sections are encrypted on disk
   (entropy 8.0, no plain instructions), and decrypting them would bypass its protection, which
   the public repo rule excludes. Behaviour comes from the ebx, not from disassembly.
-- **Until F8 reads each car's parts, every car the player drives carries `nos_1_balanced`**:
-  131 of Heat's 144 engine items come with it. The starter cars' come with none, so F8 gives
-  each car its own engine item's tank: none for a starter, not none for every car.
 - **A fires it, except where something is offered**: Heat's nitrous button is also nfsh's
   button to enter a race or a safehouse, so there it enters and never fires, even held on
   into the race; left Ctrl always fires.
+
+## Performance parts
+
+- **Every raced car has its stock parts on, the rivals' too**: a car's tuning alone lacks its
+  turbo's boost (the GT-R 481 hp, 562 with it; its maker says 565), and only the player
+  having it would be 17% of extra power. The cops go without: theirs add only a tank.
+- **A bought part replaced is sold at its sell price**, and another engine takes the old
+  one's bought parts with it: one part a slot, with no inventory to keep.

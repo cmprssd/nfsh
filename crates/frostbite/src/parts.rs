@@ -41,6 +41,46 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Self; 13] = [
+        Self::Engine,
+        Self::Cooling,
+        Self::Crankshaft,
+        Self::Ecu,
+        Self::Manifold,
+        Self::Induction,
+        Self::Nitrous,
+        Self::Suspension,
+        Self::Brakes,
+        Self::Tyres,
+        Self::Gearbox,
+        Self::Clutch,
+        Self::Differential,
+    ];
+
+    /// Its name in nfsh's save.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Engine => "engine",
+            Self::Cooling => "cooling",
+            Self::Crankshaft => "crankshaft",
+            Self::Ecu => "ecu",
+            Self::Manifold => "manifold",
+            Self::Induction => "induction",
+            Self::Nitrous => "nitrous",
+            Self::Suspension => "suspension",
+            Self::Brakes => "brakes",
+            Self::Tyres => "tyres",
+            Self::Gearbox => "gearbox",
+            Self::Clutch => "clutch",
+            Self::Differential => "differential",
+        }
+    }
+
+    /// Whether it is part of an engine: another engine comes with its own.
+    pub fn in_engine(self) -> bool {
+        self.tunes_engine() || matches!(self, Self::Induction | Self::Nitrous)
+    }
+
     /// The kind of an item of the ebx type `name`; `None` for one that is no part (a
     /// frame or drivetrain, which only hold others).
     fn of_type(name: &str) -> Option<Self> {
@@ -124,6 +164,14 @@ pub struct Item {
 }
 
 impl Item {
+    /// The part named `name`.
+    pub fn read(store: &Store, name: &str) -> Result<Self> {
+        match Self::parse(store, &Partition::parse(&ebx(store, name)?)?)? {
+            Some(i) => Ok(i),
+            None => bail!("{name}: no performance part"),
+        }
+    }
+
     /// The part in `p`; `None` if it holds something else.
     pub fn parse(store: &Store, p: &Partition) -> Result<Option<Self>> {
         let Some(i) = p.instances.first() else {
@@ -265,20 +313,34 @@ pub fn catalog(store: &Store) -> Result<(Vec<Item>, Vec<String>)> {
 pub struct Stock {
     /// One of each [`Kind`] its item names.
     pub parts: Vec<Item>,
-    /// The IDs of the parts its engine, frame and drivetrain take, in order.
+    /// The name of the engine it left the factory with, whichever it has.
+    pub engine: Option<String>,
+    /// The IDs of the parts its engine, frame and drivetrain take and of the engines
+    /// its item does, in order.
     pub fits: Vec<i64>,
 }
 
 impl Stock {
     /// Those of the car `car` in its model's `folder`: its item's engine, frame and
-    /// drivetrain, and the parts each of them holds.
-    pub fn read(store: &Store, folder: &str, car: &str) -> Result<Self> {
+    /// drivetrain, and the parts each of them holds. With another `engine` in it (an
+    /// engine item's name), that one's parts and what fits it.
+    pub fn read(store: &Store, folder: &str, car: &str, engine: Option<&str>) -> Result<Self> {
         let mut stock = Self {
             parts: Vec::new(),
+            engine: None,
             fits: Vec::new(),
         };
         let item = ebx(store, &item_name(store, folder, car))?;
-        for data in subs(store, &Partition::parse(&item)?)? {
+        let item = Partition::parse(&item)?;
+        stock.fits.extend(scope(&item)?);
+        for mut data in subs(store, &item)? {
+            let own = Item::parse(store, &Partition::parse(&data)?)?;
+            if let Some(own) = own.filter(|i| i.kind == Kind::Engine) {
+                stock.engine = Some(own.name);
+                if let Some(other) = engine {
+                    data = ebx(store, other)?;
+                }
+            }
             let holder = Partition::parse(&data)?;
             stock.fits.extend(scope(&holder)?);
             stock.parts.extend(Item::parse(store, &holder)?);
@@ -328,8 +390,11 @@ fn subs(store: &Store, p: &Partition) -> Result<Vec<Vec<u8>>> {
 pub struct Buckets(pub [Vec<Modification>; 5]);
 
 impl Buckets {
+    /// None for a car without that config (the Polestar 1).
     pub fn read(store: &Store, folder: &str, car: &str) -> Result<Self> {
-        let config = player(store, folder, car, "_racevehicleconfig")?;
+        let Ok(config) = player(store, folder, car, "_racevehicleconfig") else {
+            return Ok(Self(Default::default()));
+        };
         let config = Partition::parse(&config)?;
         let mut out: [Vec<Modification>; 5] = Default::default();
         for (bucket, (_, name)) in out.iter_mut().zip(STYLES) {
@@ -615,7 +680,7 @@ mod tests {
 
         // The M3 E46: its stock parts, what fits it and its buckets.
         let car = "car_bmw_m3e46_2003";
-        let stock = Stock::read(&store, car, car).unwrap();
+        let stock = Stock::read(&store, car, car, None).unwrap();
         assert_eq!(stock.parts.len(), 13, "{:?}", stock.parts);
         for part in stock.parts.iter().filter(|i| i.kind.tunes_engine()) {
             assert_eq!(part.grade, 4, "{}", part.name);

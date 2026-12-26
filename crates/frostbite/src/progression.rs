@@ -312,7 +312,7 @@ pub fn starter_car<'a>(imports: impl Iterator<Item = &'a str>) -> Option<String>
 
 /// The model a car item drives as: the `<model>` of the
 /// `vehicles/player/<folder>/<model>_reference` it imports.
-fn model_of(store: &Store, item: &Partition, folder: &str) -> Option<String> {
+pub(crate) fn model_of(store: &Store, item: &Partition, folder: &str) -> Option<String> {
     let prefix = format!("vehicles/player/{folder}/");
     item.imports.iter().find_map(|i| {
         let name = store.partition_name(&i.partition)?.to_ascii_lowercase();
