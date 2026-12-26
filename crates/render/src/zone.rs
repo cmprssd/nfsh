@@ -126,6 +126,7 @@ impl Pass {
             | Shading::Tyre { .. }
             | Shading::Parallax(Parallax { cover: None, .. })
             | Shading::TerrainBlend
+            | Shading::Paved { .. }
             | Shading::Trunk(_)
             | Shading::TwoLayer(_)
             | Shading::CopLight(_) => Self::Opaque,
@@ -194,7 +195,7 @@ struct Look {
     detail: [[f32; 4]; 5],
     /// …and its edge ([`crate::scene::Edge`]): the shoulder's tiling, with 1 in `z`
     /// where the road gives way to the ground (1 in `w`: a verge giving way to it,
-    /// [`Shading::TerrainBlend`]), or its dirt's ([`crate::scene::Dirt`]), with 2 in `z`…
+    /// [`Shading::TerrainBlend`]; 2 and 3: a [`Shading::Paved`], 3 `far`), or its dirt's ([`crate::scene::Dirt`]), with 2 in `z`…
     edge: [f32; 4],
     /// …the dirt's offset, contrast and paint boost (the edge's or the dirt's)…
     dirt: [f32; 4],
@@ -249,6 +250,7 @@ impl Look {
             | Shading::FarGround
             | Shading::Shore => {}
             Shading::TerrainBlend => look.edge[3] = 1.0,
+            Shading::Paved { far } => look.edge[3] = if far { 3.0 } else { 2.0 },
             Shading::Grey { tint } => look.tint = rgb(tint, 1.0),
             Shading::Solid { colour } | Shading::Tint { colour } => look.tint = rgb(colour, 2.0),
             Shading::Swatch => look.tint = [1.0, 1.0, 1.0, 4.0],
@@ -383,8 +385,8 @@ pub struct Light {
     /// The colour grading: the two times of day whose LUTs ([`Scene::grades`]) are
     /// blended, and how much of the second (0: the first alone).
     pub grade: (u32, u32, f32),
-    /// How wet the ground is, 0 dry to 1 soaked (Heat's wetness): what faces up is
-    /// darker and reflects as water does (zone.wgsl, `wet_shade`).
+    /// The water on the world, Heat's `WaterCycle` x ([`frostbite::weather::Weather::water`]):
+    /// 0 dry, 1 in rain, 1.2 once it has stopped, under 2 (zone.wgsl, `water_shade`).
     pub wet: f32,
     /// Whether the sun casts shadows ([`ZoneRenderer::shadows`]): it is up and brighter
     /// than [`SHADOW_LUX`]; the moon casts none.
@@ -646,6 +648,8 @@ struct TimesOfDay {
     gradients_made: Vec<bool>,
     grades: Image,
     gradients: Image,
+    /// The puddles' noise ([`crate::scene::WATER_NOISE`]), one layer.
+    water_noise: Image,
     /// The sun's shadows: what the shaders read of them ([`crate::shadow::Shadows`]),
     /// and their map, drawn each frame ([`ZoneRenderer::shadows`]).
     shadows: Buffer,
@@ -1006,6 +1010,7 @@ impl Layouts {
             image(2),
             image(4),
             image(7),
+            image(9),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(8)
                 .descriptor_type(vk::DescriptorType::SAMPLER)
@@ -1235,6 +1240,13 @@ impl ZoneRenderer {
                 fog.sky[2] = 0.0;
             }
         }
+        // The puddles' noise, made as a gradient is: one layer, its top mip, black for none.
+        let noise = scene.water_noise.and_then(|guid| {
+            load(&guid)
+                .map_err(|e| r.maker.missing.push(("water noise".into(), e.0)))
+                .ok()
+        });
+        let (water_noise, _) = crate::fog::gradients(gpu, &[noise], &mut r.maker.missing)?;
         // The times' local light grids, one unlit point where there are none.
         let local: &[[f32; 4]] = if scene.local_light.is_empty() {
             &[[0.0; 4]]
@@ -1257,6 +1269,7 @@ impl ZoneRenderer {
             gradients_made: made,
             grades: crate::grade::image(gpu, &scene.grades)?,
             gradients,
+            water_noise,
             shadows,
             shadow_map: Image::new(
                 gpu,
@@ -1468,7 +1481,7 @@ impl Lamps {
             descriptor_count: count,
         };
         let sizes = [
-            size(vk::DescriptorType::SAMPLED_IMAGE, 3),
+            size(vk::DescriptorType::SAMPLED_IMAGE, 4),
             size(vk::DescriptorType::STORAGE_BUFFER, 5),
             size(vk::DescriptorType::SAMPLER, 1),
         ];
@@ -1492,6 +1505,7 @@ impl Lamps {
         let images = [
             (2, &times.grades, read),
             (4, &times.gradients, read),
+            (9, &times.water_noise, read),
             (7, &times.shadow_map, depth),
         ];
         for (binding, image, layout) in images {
@@ -2993,13 +3007,13 @@ fn chosen(part: &Part, frustum: &Frustum, camera: &Camera) -> Vec<Option<u8>> {
 fn push(view_proj: [[f32; 4]; 4], camera: &Camera, light: &Light) -> Push {
     let [s, l, k] = [light.sun, light.sun_light, light.sky];
     let (first, second, share) = light.grade;
-    // The wetness rides in the times' fraction, halved so it never rounds up into them.
+    // The water rides in the times' fraction, halved so it never rounds up into them.
     let wet = if light.wet.is_finite() {
-        light.wet.clamp(0.0, 1.0)
+        light.wet.clamp(0.0, 1.99)
     } else {
         0.0
     };
-    let times = (first.min(3) + 4 * second.min(3)) as f32 + wet * 0.499;
+    let times = (first.min(3) + 4 * second.min(3)) as f32 + wet * 0.5;
     let share = if share.is_finite() {
         share.clamp(0.0, 1.0)
     } else {

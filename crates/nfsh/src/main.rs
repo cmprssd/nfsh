@@ -152,7 +152,7 @@ usage: nfsh sizes-trial STORE
 usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-                 [--weather dry|drizzle|rain|downpour]
+                 [--weather dry|drizzle|rain|downpour|postrain]
                  [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
@@ -202,7 +202,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   first). With --drive only.
   The weather runs as Heat's does in a window: dry at first, then rain coming and going
   (drizzle, rain or a downpour), the roads wetting and drying; a shot or a headless path is
-  dry. --weather holds it at one of them, the roads as wet as it leaves them. A driven car's
+  dry. --weather holds it at one of them, the roads as wet as it leaves them (postrain: dry, after rain). A driven car's
   tyres smoke as they slip on a dry road and throw spray on a wet one, and its blows and
   scrapes throw sparks; --smoke makes its rear tyres smoke as at full slip (to look at it,
   with --drive only).

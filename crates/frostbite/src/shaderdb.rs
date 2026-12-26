@@ -1484,6 +1484,57 @@ pub(crate) mod tests {
         assert_eq!(drawing, 15);
     }
 
+    /// Heat's water ([`crate::weather::Weather::water`]; `docs/FORMATS.md`, "Water on
+    /// the roads"): no program of the level is given the `Smoothness_` its wetness
+    /// looks set; the road, pavement and ground programs make their colour and
+    /// smoothness (o1, o0's z) of `WaterCycle`, and `generic`'s its smoothness alone.
+    #[test]
+    fn the_water_is_the_water_cycles_and_nothing_reads_the_looks_smoothness() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let named = |name: &str| db.constants.iter().flatten().any(|c| c.name == name);
+        assert!(!named("Smoothness_") && named("WaterCycle"));
+        let mut entries = store.entries().unwrap();
+        for (name, coloured) in [
+            ("shaders/world/roads/rd_drv_blendwithterrain", true),
+            ("shaders/world/roads/rd_drv_basesurface_wetness", true),
+            ("shaders/world/roads/rd_drv_basesurface_lod1", true),
+            ("shaders/vista/drivablesurfaces_vistashader", true),
+            ("shaders/world/plots/plot_drv_sidewalk_dirt_tint", true),
+            ("shaders/world/generic/generic", false),
+        ] {
+            let programs: BTreeMap<u32, u32> = db
+                .permutations_of(name_hash(name))
+                .map(|p| (p.program, p.block))
+                .collect();
+            let mut read = 0;
+            for (program, block) in programs {
+                let asset = store
+                    .res(&program_name(&db.programs[program as usize]))
+                    .unwrap();
+                let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+                // The G-buffer ones, which write the colour.
+                if !dxbc::outputs(&code).contains(&1) {
+                    continue;
+                }
+                let water = db.constants[block as usize]
+                    .iter()
+                    .find(|c| c.name == "WaterCycle")
+                    .map(|c| (1, c.register))
+                    .unwrap();
+                let of = |o, c| dxbc::output_constants(&code, o, c).contains(&water);
+                assert_eq!(of(1, 0), coloured, "{name} {program}: colour");
+                assert!(of(0, 2), "{name} {program}: smoothness");
+                read += 1;
+            }
+            assert!(read > 0, "{name}");
+        }
+    }
+
     /// The cat's eyes' glint program (the only one of the shader writing o0 alone,
     /// its alpha 0: added over the lit scene): its colour from the eye's distance
     /// (cb2[37], the eye), the time's `RetroRefIntensity_VE` (its `w`),

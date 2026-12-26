@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.218.0] - 2026-12-23
+
+### Added
+
+- Puddles, and roads that stay wet after the rain: water stands on asphalt and pavements
+  where Heat's shaders say they are low, over a film that half dries once the rain stops.
+  `--weather postrain` shows the roads as rain leaves them.
+
+### Fixed
+
+- Wet roads and ground are darkened as Heat's shaders darken them, not by half, and
+  walls and props keep their colour in rain, only a little shinier.
+
 ## [0.217.0] - 2026-12-20
 
 ### Fixed

@@ -161,10 +161,12 @@ pub struct Options {
     pub burst: bool,
     /// Seconds the drive runs, no pedal held, before its shot.
     pub after: f64,
-    /// The weather held (`--weather dry|drizzle|rain|downpour`), the roads as wet as
+    /// The weather held (`--weather dry|drizzle|rain|downpour|postrain`), the roads as wet as
     /// it leaves them; none: a window's runs as Heat's controller does, starting dry,
     /// and a shot or headless path is dry.
     pub weather: Option<frostbite::weather::Rain>,
+    /// That weather is dry after rain (`postrain`), the roads still wet.
+    pub after_rain: bool,
     /// The driven car's rear tyres smoke as at full slip, to look at the smoke.
     pub smoke: bool,
     /// Minutes of unattended headless driving ([`crate::soak`]), instead of a window.
@@ -186,7 +188,7 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// Parses `STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
-/// [--weather dry|drizzle|rain|downpour]
+/// [--weather dry|drizzle|rain|downpour|postrain]
 /// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
 /// [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map] [--waypoint X,Z] [--soak MINUTES [--seed N]]]
 /// [--garage]`: a
@@ -201,7 +203,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut drive, mut orbit, mut race, mut cop) = (false, None, None, false);
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
     let (mut after, mut menu, mut map, mut waypoint) = (None, false, false, None);
-    let (mut weather, mut smoke) = (None, false);
+    let (mut weather, mut after_rain, mut smoke) = (None, false, false);
     let (mut soak, mut seed) = (None, None);
     let mut heat = None;
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
@@ -247,7 +249,15 @@ pub fn options(args: &[String]) -> Option<Options> {
             }
             "--burst" => burst = true,
             "--smoke" => smoke = true,
-            "--weather" => weather = Some(frostbite::weather::Rain::parse(it.next()?)?),
+            "--weather" => {
+                let name = it.next()?;
+                after_rain = name == "postrain";
+                weather = Some(if after_rain {
+                    frostbite::weather::Rain::None
+                } else {
+                    frostbite::weather::Rain::parse(name)?
+                });
+            }
             "--after" => {
                 let seconds = it.next()?.parse::<f64>().ok();
                 after = Some(seconds.filter(|s| (0.0..=600.0).contains(s))?);
@@ -318,6 +328,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         burst,
         after: after.unwrap_or(0.0),
         weather,
+        after_rain,
         smoke,
         soak,
         seed: seed.unwrap_or(1),
@@ -1452,6 +1463,8 @@ pub fn run(o: &Options) -> Result<String, String> {
     let times = Times::read(&store, &name, o.heat_day);
     scene.grades = times.grades.concat();
     (scene.fogs, scene.fog_gradients, scene.local_light) = times.fog(held_look(o));
+    scene.water_noise =
+        nfsh_render::scene::texture_partition(&store, nfsh_render::scene::WATER_NOISE);
     scene.sea = times.sea.clone();
     // A race's shot shows its countdown's first step: the car held on the grid till then;
     // a burst car's, the car settled on its rims; `--after`, as long again as it says.
@@ -1550,7 +1563,7 @@ fn headless(
         renderer.zone.set_clock(at as f32);
         let light = particle_light(&now.light);
         weather.tick(HEADLESS_STEP as f32, None, drive::Blows::default(), light);
-        now.light.wet = weather.wet();
+        now.light.wet = weather.weather.water;
         let particles = weather.draw(camera.origin, light, None);
         let pixels = renderer
             .render(
@@ -1632,7 +1645,7 @@ fn soak(
             e.night = is_night(clock);
         }
         let mut now = times.at(clock, day_seconds);
-        now.light.wet = world.wet();
+        now.light.wet = world.weather.water;
         let light = particle_light(&now.light);
         let input = pilot.drive(&mut d, places, dt);
         let ((), step) = timed(|| d.step(input, dt));
@@ -1725,6 +1738,7 @@ fn world(o: &Options, store: &Store, running: bool) -> World {
         Rules::HEAT
     });
     let weather = match o.weather {
+        Some(_) if o.after_rain => Weather::held_after(rules),
         Some(rain) => Weather::held(rules, rain),
         None if running => {
             let seed = o.heat_day.or(o.soak.map(|_| o.seed)).unwrap_or_else(|| {
@@ -2445,7 +2459,7 @@ fn shot(
     for _ in 0..120 {
         weather.tick(1.0 / 60.0, driving, drive::Blows::default(), light);
     }
-    now.light.wet = weather.wet();
+    now.light.wet = weather.weather.water;
     // With no car, the solid round the camera is gathered for the shot alone, so its
     // rain stops on the roofs there too.
     let own = (driving.is_none() && weather.weather.amount > 0.0).then(|| {
@@ -3333,7 +3347,7 @@ impl ApplicationHandler for App<'_> {
             }
             WindowEvent::RedrawRequested => {
                 let mut at = self.times.at(self.clock, self.day_seconds);
-                at.light.wet = view.world.wet();
+                at.light.wet = view.world.weather.water;
                 let title = format!("{} | {}", self.title, at.label);
                 let now = Instant::now();
                 let path = self
@@ -5226,6 +5240,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!((o.weather, o.smoke), (Some(Rain::Drizzle), true));
+        assert!(!o.after_rain);
+        let o = options(&args("store 495 --weather postrain --shot z.png")).unwrap();
+        assert_eq!((o.weather, o.after_rain), (Some(Rain::None), true));
         assert!(options(&args("store 495 --weather snow")).is_none());
         assert!(options(&args("store 495 --smoke --shot z.png")).is_none());
         // Only a driven shot waits, and not for ever.
