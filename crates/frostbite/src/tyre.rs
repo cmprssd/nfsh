@@ -226,6 +226,19 @@ impl Tyre {
         })
     }
 
+    /// It with `long` times the grip along itself and `lateral` times the grip across.
+    pub fn scaled(mut self, long: f32, lateral: f32) -> Self {
+        self.lateral.peak *= lateral;
+        for u in [&mut self.traction, &mut self.braking] {
+            u.lateral.peak *= lateral;
+            for c in &mut u.long {
+                c.peak *= long;
+                c.last *= long;
+            }
+        }
+        self
+    }
+
     fn used(&self, braking: bool) -> &Use {
         if braking {
             &self.braking

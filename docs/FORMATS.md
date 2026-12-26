@@ -2449,6 +2449,16 @@ Worked out 2026-12-26 from the ebx alone. What is a reading, not a written fact,
   `LowBoost` and `HighBoost` (shares of torque: a turbo's 0.0 and 0.1 at level 1, 0.125 and
   0.6 at 6), `BoostStartRpm` (a share of the rev range), `LagTime`, `SpinDownTime`,
   `PeakPSI`, `InductionType`. Read as the boost growing from low to high over the revs.
+- **A stock car is its tuning with its own parts on**: the engine configs' torque leaves the
+  boost out. With the stock parts' boost the GT-R has 562 hp (its maker says 565; 481
+  without), the McLaren P1 911 (903; 698 without) and the M3 E46, with none, 342 (333).
+- **`TopGear`** past the gears the tuning lists: read as all it lists (the GT-R's 7 with an
+  8-speed). `GearEfficiency4` to `9` are read as `Gears`' elements, reverse the first, so
+  third gear to eighth. A swapped engine's gears change at the same share of its rev limit.
+- **Changes nfsh's cars have nothing for** are left alone: the drift aids (`DriftScale…`,
+  `DriftYawTorque`, `SideForce…` and the like), `SteerRate` and its kin, `Downforce…`,
+  `Wheelie…`, `ExtraBrakeStrength`, and `XCar…` (the drawn body's ride height, dive and
+  squat, which is all the on-road style changes).
 - **Brand sets** (`commonbonussetinfoassetdata`): 3 or 6 parts of an `ItemBrand` add 0.15 or
   0.4 to two of nitrous, speed, brakes, acceleration and aero.
 
