@@ -36,6 +36,7 @@ pub mod nitrous;
 pub mod oodle;
 pub mod pacing;
 pub mod parked;
+pub mod parts;
 pub mod places;
 pub mod plan;
 pub mod powertrain;

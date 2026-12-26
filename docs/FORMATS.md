@@ -2427,7 +2427,8 @@ Worked out 2026-12-26 from the ebx alone. What is a reading, not a written fact,
   `OffroadUpgradePercent` or `DragUpgradePercent` (0.2 to 1). Read as shares, added over the
   parts, of `performanceupgrades/handlingbuckets/<style>/`'s modifiers, by drive
   (`generic_rwd_gripbucket`) or ride height (`onroadbucket_20mm`), some cars with their own.
-  Which bucket a car takes isn't read yet.
+  A car's are the ones its `RaceVehicleConfig` names: `GripUpgrades`, `DriftUpgrades`,
+  `OnroadUpgrades`, `OffroadUpgrades` and `DragUpgrades`, one each.
 - **An engine** (`EngineStructureItemData`): `EngineUpgradeIndex` into
   `genericlists/engine_upgradelist`, each a `vehicles/tuning/enginedata/<car>_enginedata`
   (`RaceVehicleEngineData`): `EngineConfig`, the torque curve it runs on, and
@@ -2435,12 +2436,14 @@ Worked out 2026-12-26 from the ebx alone. What is a reading, not a written fact,
   scales `RevLimiterTime`, `MinTireTractionToShiftUp` and `…FirstGear`. A swap is another
   engine item, so another config.
 - **How the engine's parts count** is a reading: `MinLevelOfSubItems` to
-  `MaxLevelOfSubItems` (10 for 136 engines, 20 for 8) are the levels between which that torque is added,
-  none at the least, since 92 engines' stock parts are all of that least level. At the top
-  all of it is: the peak power of the config's torque plus the whole addition, times 1.36 to
-  1.38, is `MaxPotentialHP` for nearly every engine; that factor is about a level 5
-  induction's boost. How the parts between share it, and what
-  `PerformanceUpgradePercent` (the ECUs' and manifolds' only, 0.014 to 0.14) is for, isn't written.
+  `MaxLevelOfSubItems` (10 for 136 engines, 20 for 8) are the levels between which that torque
+  is added, none at the least, since 92 engines' stock parts are all of that least level. At
+  the top all of it is: the config's torque plus the whole addition, with a level 5 dual
+  turbo's boost (0.21 growing to 0.375), peaks up to `MaxRpm` within 1% of `MaxPotentialHP`
+  for some 95 of 135 engines and within 2% of the median for 120. Between, nfsh takes the mean
+  over the cooling, crankshaft, ECU and manifold of how far each `Grade` is along those levels:
+  that the four count alike isn't written, nor is what `PerformanceUpgradePercent` (the ECUs'
+  and manifolds' only, 0.014 to 0.14) is for.
 - **Forced induction**: `ForcedInductionUpgradeIndex` into
   `genericlists/forcedinduction_upgradelist`, a `RaceVehicleForcedInductionConfigData`:
   `LowBoost` and `HighBoost` (shares of torque: a turbo's 0.0 and 0.1 at level 1, 0.125 and

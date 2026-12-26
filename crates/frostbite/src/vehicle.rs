@@ -208,7 +208,7 @@ impl Handling {
 }
 
 /// The ebx `name` of `store`, decompressed.
-fn ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
     let Some(asset) = store.ebx(name) else {
         bail!("no ebx named {name} in the store");
     };
@@ -235,7 +235,7 @@ fn mesh_of(p: &Partition) -> Result<Mesh> {
 }
 
 /// The partition `guid` of `store`, decompressed, and its name.
-fn ebx_by_guid(store: &Store, guid: &[u8; 16]) -> Result<(String, Vec<u8>)> {
+pub(crate) fn ebx_by_guid(store: &Store, guid: &[u8; 16]) -> Result<(String, Vec<u8>)> {
     let Some(at) = store.partitions(guid)?.next() else {
         bail!("no partition {guid:02x?} in the store");
     };
@@ -247,7 +247,7 @@ fn ebx_by_guid(store: &Store, guid: &[u8; 16]) -> Result<(String, Vec<u8>)> {
 }
 
 /// The partition GUID of import `r` of `p`, if `r` is an import.
-fn imported(p: &Partition, r: Ref) -> Option<[u8; 16]> {
+pub(crate) fn imported(p: &Partition, r: Ref) -> Option<[u8; 16]> {
     match r {
         Ref::Import(i) => p.imports.get(i).map(|i| i.partition),
         _ => None,
@@ -543,7 +543,7 @@ fn blueprint_mesh(store: &Store, name: &str, guid: &[u8; 16]) -> Result<Mesh> {
 /// `car_porsche_carreras_2014`) keeps its own mesh, blueprint and config in its model's
 /// folder where it has them. A traffic car ([`TRAFFIC_CARS`]) is under
 /// `vehicles/traffic/` instead.
-fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8>> {
+pub(crate) fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8>> {
     if TRAFFIC_CARS.contains(&car) {
         return ebx(store, &format!("vehicles/traffic/{car}/{car}{suffix}"));
     }
@@ -559,7 +559,7 @@ fn player(store: &Store, folder: &str, car: &str, suffix: &str) -> Result<Vec<u8
 /// car's folder holds one item as a cop and one as a player car instead
 /// (`items/car_ford_crownvictoriapoliceinterceptor_2008/car_ford_crownvictoria_2008_cop`),
 /// and the cop one is taken, else the first the folder holds.
-fn item_name(store: &Store, folder: &str, car: &str) -> String {
+pub(crate) fn item_name(store: &Store, folder: &str, car: &str) -> String {
     if TRAFFIC_CARS.contains(&car) {
         return format!("items/trafficcars/traffic{car}");
     }
@@ -736,7 +736,7 @@ const SYSTEMS: [(&str, &str); 8] = [
 ];
 
 /// The partition the first instance of `p` points at through its field `name`.
-fn linked(store: &Store, p: &Partition, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn linked(store: &Store, p: &Partition, name: &str) -> Result<Vec<u8>> {
     let Some(i) = p.instances.first() else {
         bail!("{}: no instances", p.name);
     };

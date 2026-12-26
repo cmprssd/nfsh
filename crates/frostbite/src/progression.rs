@@ -157,7 +157,7 @@ pub(crate) fn ebx(store: &Store, name: &str) -> Result<Vec<u8>> {
 }
 
 /// The whole-number field `name` of instance `index` of `p`.
-fn int(p: &Partition, index: usize, name: &str) -> Result<i64> {
+pub(crate) fn int(p: &Partition, index: usize, name: &str) -> Result<i64> {
     match field(p, instance_object(p, index)?, name)? {
         Some(Value::Int(v)) => Ok(v),
         Some(Value::UInt(v)) => {
