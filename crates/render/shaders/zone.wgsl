@@ -1134,6 +1134,9 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let nm = textureSample(normal_map, filtered, uv);
     let n = bent(in.normal, in.tangent, nm.rg);
     let c = textureSample(colour, filtered, uv);
+    if look.tint.w > 7.5 {
+        return lettered(in);
+    }
     if look.tint.w > 6.5 {
         return two_layer(in, c);
     }
@@ -1227,6 +1230,31 @@ fn two_layer(in: Out, c: vec4<f32>) -> vec4<f32> {
     let albedo = mix(back, c.rgb * look.tint.rgb, c.a * look.tint_bg.w);
     let rg = textureSample(normal_map, filtered, uv).rg;
     return wet_shade(in.world, framed(in.normal, in.tangent, rg * 2.0 - 1.0), albedo);
+}
+
+// A freeway sign's panel and its lettering (scene.rs, Shading::Lettered), as
+// sgn_emissive_2uv_retroreflective's program draws them (FORMATS "Lettered signs"): the
+// panel tinted by look.tint, by the SMD's blue where look.tint_bg.z; over it the atlas
+// at the mesh's second coordinates, by three times its alpha, its studs where that is
+// near 1. The colour so made glows, added to its light: the studs at look.tint_bg.x
+// cd/m², all the letters at look.tint_bg.y from 10 to 600 m away, faded out between
+// the distances look.tiling.zw, exposed and held to GLOW_MAX as a bulb's glow is.
+fn lettered(in: Out) -> vec4<f32> {
+    let uv = in.uv * look.tiling.xy;
+    let panel = textureSample(colour, filtered, uv).rgb;
+    let mask = select(1.0, textureSample(damaged_normal, filtered, uv).b, look.tint_bg.z > 0.5);
+    let letters = textureSample(damaged_diffuse, filtered, in.uv2);
+    let cover = saturate(3.0 * letters.a);
+    let studs = saturate(3.0 * letters.a - 2.0);
+    let albedo = mix(panel * mix(vec3(1.0), look.tint.rgb, mask), letters.rgb, cover);
+    let d = distance(in.world, push.eye.xyz);
+    let fade = look.tiling.zw * look.tiling.zw;
+    let shown = smoothstep(10.0, 30.0, d) * (1.0 - smoothstep(30.0, 600.0, d))
+        * saturate(1.0 - (d * d - fade.x) / max(fade.y - fade.x, 1.0));
+    let glow = studs * look.tint_bg.x + cover * look.tint_bg.y * shown;
+    emission = albedo * min(glow * exposure(), GLOW_MAX);
+    let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
+    return wet_shade(in.world, n, albedo);
 }
 
 // The mesh's normal `mesh` bent by a normal `xy` along its tangent and bitangent, as

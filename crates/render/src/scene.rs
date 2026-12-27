@@ -182,6 +182,11 @@ pub enum Shading {
     /// `switch` (cd/m², `retroReflectiveSwitch`) times the time's
     /// [`frostbite::lighting::Lighting::retro_reflect`] (0 by day). Never solid.
     CatEye { switch: f32 },
+    /// A freeway sign's panel ([`LETTERED`]) with its words, arrows and shields over it,
+    /// from an atlas (its `EmissiveColor`, the first of [`Draw::layers`]) at the mesh's
+    /// second coordinates; the second layer the `SMD` where [`Lettered::masked`] (see
+    /// `docs/FORMATS.md`, "Lettered signs").
+    Lettered(Lettered),
 }
 
 /// [`Shading::CopLight`]'s colours and levels.
@@ -444,6 +449,46 @@ impl TwoLayer {
     }
 }
 
+/// The shader of the freeway signs' lettered panels ([`Shading::Lettered`]).
+pub const LETTERED: &str = "shaders/world/signs/sgn_emissive_2uv_retroreflective";
+
+/// How [`LETTERED`]'s program draws a panel and its lettering (see `docs/FORMATS.md`,
+/// "Lettered signs"). Each value is its material's, or else its shader's default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lettered {
+    /// What the panel's colour is multiplied by (`colorTint`)…
+    pub tint: [f32; 3],
+    /// …as much as the `SMD`'s blue says (`useMask`), else all of it.
+    pub masked: bool,
+    /// The panel's coordinates, times this (`UV0Tiling`).
+    pub tiling: [f32; 2],
+    /// What the letters' studs give off, in cd/m² (`EmissiveIntensity`).
+    pub studs: f32,
+    /// What the letters give off from afar, in cd/m² (`retroRefIntensity_2` times
+    /// `retroReflectiveSwitch`)…
+    pub far: f32,
+    /// …fading out by the square of the distance between these, in metres
+    /// (`startFade`, `endFade`).
+    pub fade: [f32; 2],
+}
+
+impl Lettered {
+    /// The panel of material `m`, with the shader's defaults for what it doesn't set.
+    pub fn of(m: &Material) -> Self {
+        let x = |name: &str, default: f32| m.vector(name).map_or(default, |v| v[0]);
+        Self {
+            tint: m
+                .vector("colorTint")
+                .map_or([1.0; 3], |v| [v[0], v[1], v[2]]),
+            masked: m.bool("useMask"),
+            tiling: m.vector("UV0Tiling").map_or([1.0; 2], |v| [v[0], v[1]]),
+            studs: x("EmissiveIntensity", 150.0),
+            far: x("retroRefIntensity_2", 1000.0) * x("retroReflectiveSwitch", 1.0),
+            fade: [x("startFade", 30.0), x("endFade", 370.0)],
+        }
+    }
+}
+
 /// The shader of world surfaces coloured by their material alone ([`Shading::Tint`]).
 pub const TINT_ONLY: &str = "shaders/world/generic/generic_tintonly";
 
@@ -663,7 +708,7 @@ pub fn tangent(f: &frostbite::mesh::Frame) -> [i8; 4] {
 /// `Tarmac_Tint_FG`, and gives way to the ground at its edges only with the shader
 /// that blends it (`…blendwithterrain`); far vegetation naming `_CA` and `_NT` is
 /// [`Shading::Vista`]; [`VISTA_STRUCTURES`]' `_CA` with `_NS` [`Shading::Structure`]; [`TWO_LAYER`]'s `foregroundBasecolor`
-/// [`Shading::TwoLayer`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
+/// [`Shading::TwoLayer`]; [`LETTERED`]'s `Diffuse` [`Shading::Lettered`]; the verges of [`TERRAIN_BLEND`] [`Shading::TerrainBlend`] by
 /// their `Diffuse`; anything else takes the first colour texture it names,
 /// moved by [`Parallax`] under `rd_dcl_base_parallax…` when its `ParallaxNH` is its
 /// `Normal`.
@@ -724,6 +769,9 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
     }
     if shader == TRUNK {
         return Some((m.texture("Diffuse")?, Shading::Trunk(Trunk::of(m))));
+    }
+    if shader == LETTERED {
+        return Some((m.texture("Diffuse")?, Shading::Lettered(Lettered::of(m))));
     }
     if shader == TWO_LAYER {
         let t = m.texture("foregroundBasecolor")?;
@@ -1550,6 +1598,22 @@ fn add_model(
                     Shading::Colour
                 }
             }
+            // The lettering needs its atlas and its coordinates; the mask its SMD,
+            // without which nothing is tinted.
+            Shading::Lettered(mut l) => {
+                if g.uvs2.is_some() && s.layers[0].is_some() {
+                    layers[0] = s.layers[0].map(&mut index);
+                    if l.masked {
+                        layers[1] = s.layers[1].map(&mut index);
+                        if layers[1].is_none() {
+                            (l.masked, l.tint) = (false, [1.0; 3]);
+                        }
+                    }
+                    Shading::Lettered(l)
+                } else {
+                    Shading::Colour
+                }
+            }
             // The Normal's alpha covers.
             Shading::CatEye { .. } => {
                 layers[0] = s.layers[0].map(&mut index);
@@ -2270,6 +2334,15 @@ fn section_maps(
             layers[0] = m.texture("backgroundBasecolor");
             (layers, m.texture("backgroundNormal"))
         }
+        // The lettering, and the SMD whose blue masks the panel's tint.
+        (Some(Shading::Lettered(l)), Some(m)) => {
+            let mut layers = [None; 6];
+            layers[0] = m.texture("EmissiveColor");
+            if l.masked {
+                layers[1] = m.texture("SMD");
+            }
+            (layers, m.texture("Normal"))
+        }
         // The tiling layer's colour and normal map, then the break surface's.
         (Some(Shading::Trunk(t)), Some(m)) => {
             let mut layers = [None; 6];
@@ -2425,9 +2498,82 @@ mod tests {
         );
     }
 
-    /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
-    /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
-    /// out, other light glass not.
+    /// A lettered panel keeps its material's values, else its shader's defaults, and
+    /// takes its atlas, and its SMD only where that masks the tint; without its atlas or
+    /// the second coordinates it is its panel alone.
+    #[test]
+    fn a_lettered_sign_takes_its_atlas_and_its_mask() {
+        let texture = |name: &str, k: u8| TextureParameter {
+            name: name.into(),
+            texture: Some([k; 16]),
+        };
+        let sign = Material {
+            textures: vec![
+                texture("Diffuse", 1),
+                texture("Normal", 2),
+                texture("SMD", 3),
+                texture("EmissiveColor", 4),
+            ],
+            ..Material::default()
+        };
+        let plain = Lettered {
+            tint: [1.0; 3],
+            masked: false,
+            tiling: [1.0; 2],
+            studs: 150.0,
+            far: 1000.0,
+            fade: [30.0, 370.0],
+        };
+        let look = look(LETTERED, &sign).unwrap();
+        assert_eq!(look, ([1; 16], Shading::Lettered(plain)));
+        let maps = |s, m| section_maps(Some(s), Some(m), ShaderTextures::default());
+        let (layers, normal) = maps(look.1, &sign);
+        assert_eq!(layers[..2], [Some([4; 16]), None]);
+        assert_eq!(normal, Some([2; 16]));
+        let entrance = Material {
+            vectors: vec![
+                ("EmissiveIntensity".into(), [50.0, 0.0, 0.0, 0.0]),
+                ("colorTint".into(), [0.0, 0.5, 0.25, 1.0]),
+            ],
+            bools: vec![("useMask".into(), true)],
+            ..sign.clone()
+        };
+        let look = super::look(LETTERED, &entrance).unwrap();
+        let masked = Lettered {
+            tint: [0.0, 0.5, 0.25],
+            masked: true,
+            studs: 50.0,
+            ..plain
+        };
+        assert_eq!(look.1, Shading::Lettered(masked));
+        let (layers, _) = maps(look.1, &entrance);
+        assert_eq!(layers[..2], [Some([4; 16]), Some([3; 16])]);
+
+        let built = |layers: [Option<[u8; 16]>; 6], second: bool| {
+            let mut section = textured(1, Shading::Lettered(masked));
+            section.geometry.uvs2 = second.then(|| section.geometry.uvs.clone().unwrap());
+            section.layers = layers;
+            let zone = Zone {
+                meshes: vec![mesh("sign")],
+                placements: vec![at(0, 0.0)],
+                ..Zone::default()
+            };
+            build(&zone, |_| Ok(Model::whole(vec![section.clone()]))).draws[0].shading
+        };
+        assert_eq!(built(layers, true), Shading::Lettered(masked));
+        assert_eq!(built(layers, false), Shading::Colour);
+        assert_eq!(built([None; 6], true), Shading::Colour);
+        let mut unmasked = layers;
+        unmasked[1] = None;
+        assert_eq!(
+            built(unmasked, true),
+            Shading::Lettered(Lettered {
+                studs: 50.0,
+                ..plain
+            })
+        );
+    }
+
     /// Cat's eyes are their SMD as the colour, their Normal beside it (its alpha
     /// covers) and as the normal map, at the shader's `retroReflectiveSwitch` unless
     /// the material sets one; without their SMD they have no look.
@@ -2464,6 +2610,9 @@ mod tests {
         assert_eq!(super::look(shader, &bare), None);
     }
 
+    /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
+    /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
+    /// out, other light glass not.
     #[test]
     fn a_cops_bulbs_glow_by_channel_and_its_bar_glass_is_left_out() {
         let red = [0.79, 0.014, 0.013, 0.0];
@@ -4055,7 +4204,8 @@ mod tests {
         // The vista structures' far LODs, their `_CA` and `_NS`, 4 (2026-12-19).
         // The jump's metal blocks' background, its colour and normal map, 2
         // (2026-12-19), drawn as two layers: the mesh has the second coordinates.
-        assert_eq!(scene.textures.len(), 348);
+        // The freeway signs' two lettering atlases and their panel's SMD, 3 (2026-12-27).
+        assert_eq!(scene.textures.len(), 351);
         let layered = (scene.draws.iter())
             .filter(|d| matches!(d.shading, Shading::TwoLayer(_)))
             .count();
@@ -4134,6 +4284,7 @@ mod tests {
                 | Shading::Paved { .. }
                 | Shading::Trunk(_)
                 | Shading::TwoLayer(_)
+                | Shading::Lettered(_)
                 | Shading::CopLight(_)
                 | Shading::Swatch
                 | Shading::Tyre { .. } => 0,
@@ -4210,8 +4361,9 @@ mod tests {
         // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19); the wet
         // road's dirt colour and normal map 2 (2026-12-19); the SMDs whose blue the
         // manholes cover by 2 (2026-12-20); the cat's eyes' SMD and Normal, back, 2
-        // (2026-12-20).
-        assert_eq!(scene.textures.len(), 455);
+        // (2026-12-20); the freeway signs' two lettering atlases and their panel's SMD 3
+        // (2026-12-27).
+        assert_eq!(scene.textures.len(), 458);
         // Counted 2026-12-20: the manholes and planters' grass at their first LOD,
         // blended (of those, covering by their SMD's blue) and opaque (`…_noopacity`).
         let parallax = |f: fn(&Parallax) -> bool| {

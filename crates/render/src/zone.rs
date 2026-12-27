@@ -129,6 +129,7 @@ impl Pass {
             | Shading::Paved { .. }
             | Shading::Trunk(_)
             | Shading::TwoLayer(_)
+            | Shading::Lettered(_)
             | Shading::CopLight(_) => Self::Opaque,
             Shading::Asphalt(_) => Self::Asphalt,
             Shading::Ground | Shading::FarGround => Self::Ground,
@@ -152,7 +153,8 @@ struct Look {
     /// the texture is a car's trim swatches ([`Shading::Swatch`]), 5 when it is a
     /// tyre's metal map and this its base colour ([`Shading::Tyre`]), 6 when it is a
     /// trunk's overlay ([`Shading::Trunk`]), 7 when it is a two-layer surface's
-    /// foreground tint ([`Shading::TwoLayer`]).
+    /// foreground tint ([`Shading::TwoLayer`]), 8 when it is a lettered sign's panel's
+    /// tint ([`Shading::Lettered`]).
     tint: [f32; 4],
     /// A decal's opacity: the texture's blue and alpha weighted by this's `x` and `y`
     /// (a [`Shading::Parallax`] blended, 1 in `z`: its alpha and its SMD's blue; 2 in
@@ -189,7 +191,9 @@ struct Look {
     // break surface's tiling). A two-layer surface's ([`Shading::TwoLayer`]) are
     // in `tint_bg` (its background's tint where its alpha is 1, and in `w` the
     // foreground's opacity), `detail[0]` (that tint where its alpha is 0) and
-    // `tiling.x` (the background's tiling).
+    // `tiling.x` (the background's tiling). A lettered sign's ([`Shading::Lettered`])
+    // are in `tint_bg` (its studs' and its letters' luminances, and 1 in `z` where its
+    // mask weighs the tint) and `tiling` (the panel's tiling, then the fades).
     /// …the wheel paths' tint, with the bias both blends add in `w`…
     tyre_tint: [f32; 4],
     /// …the detail colours…
@@ -286,6 +290,11 @@ impl Look {
                 look.tint_bg = rgb(t.background[0], t.opacity);
                 look.detail[0] = rgb(t.background[1], 0.0);
                 look.tiling[0] = t.tiling;
+            }
+            Shading::Lettered(l) => {
+                look.tint = rgb(l.tint, 8.0);
+                look.tint_bg = [l.studs, l.far, f32::from(u8::from(l.masked)), 0.0];
+                look.tiling = [l.tiling[0], l.tiling[1], l.fade[0], l.fade[1]];
             }
             Shading::Parallax(p) => {
                 look.parallax = [p.height, p.steps[0], p.steps[1], p.neutral];
