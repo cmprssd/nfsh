@@ -2498,9 +2498,6 @@ mod tests {
         );
     }
 
-    /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
-    /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
-    /// out, other light glass not.
     /// A lettered panel keeps its material's values, else its shader's defaults, and
     /// takes its atlas, and its SMD only where that masks the tint; without its atlas or
     /// the second coordinates it is its panel alone.
@@ -2613,6 +2610,9 @@ mod tests {
         assert_eq!(super::look(shader, &bare), None);
     }
 
+    /// A cop's bulbs glow each vertex colour channel's colour (r, g red; b, a blue)
+    /// at the shader's strength, dark until lit; its bar's blue-tinted glass is left
+    /// out, other light glass not.
     #[test]
     fn a_cops_bulbs_glow_by_channel_and_its_bar_glass_is_left_out() {
         let red = [0.79, 0.014, 0.013, 0.0];
@@ -4204,7 +4204,8 @@ mod tests {
         // The vista structures' far LODs, their `_CA` and `_NS`, 4 (2026-12-19).
         // The jump's metal blocks' background, its colour and normal map, 2
         // (2026-12-19), drawn as two layers: the mesh has the second coordinates.
-        assert_eq!(scene.textures.len(), 348);
+        // The freeway signs' two lettering atlases and their panel's SMD, 3 (2026-12-27).
+        assert_eq!(scene.textures.len(), 351);
         let layered = (scene.draws.iter())
             .filter(|d| matches!(d.shading, Shading::TwoLayer(_)))
             .count();
@@ -4360,8 +4361,9 @@ mod tests {
         // (2026-12-19); the jump's metal blocks' background 2 (2026-12-19); the wet
         // road's dirt colour and normal map 2 (2026-12-19); the SMDs whose blue the
         // manholes cover by 2 (2026-12-20); the cat's eyes' SMD and Normal, back, 2
-        // (2026-12-20).
-        assert_eq!(scene.textures.len(), 455);
+        // (2026-12-20); the freeway signs' two lettering atlases and their panel's SMD 3
+        // (2026-12-27).
+        assert_eq!(scene.textures.len(), 458);
         // Counted 2026-12-20: the manholes and planters' grass at their first LOD,
         // blended (of those, covering by their SMD's blue) and opaque (`…_noopacity`).
         let parallax = |f: fn(&Parallax) -> bool| {
