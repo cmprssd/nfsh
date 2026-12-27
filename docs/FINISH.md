@@ -42,4 +42,4 @@ and no more; a new gap goes under "After the finish line".
 Not worked on until every box above is ticked, and then only if the owner asks: the story
 and its missions, visual customisation, time trials and the car packs' events, importing
 Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and
-flames and what drifts and near misses add to its tank, a turbo's lag and spin-down, and every other detail of the look.
+flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, and every other detail of the look.

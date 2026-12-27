@@ -65,12 +65,18 @@ const LAYER3: u32 = 6;
 /// stream starts: the scrapes' run 752 bytes.
 const MOST_PREFIX: usize = 4096;
 
-/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3,
-/// mixed down to one channel (EA-XAS's frames come a channel at a time, PCM's samples
-/// interleaved): a header block (`0x48`) giving the codec, channels, rate and sample count,
-/// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
-/// starts with a prefix (a first byte `0x01`), skipped to the first header block.
-pub fn decode_sps(data: &[u8]) -> Result<Wave> {
+/// An SPS stream's header block.
+struct Header {
+    codec: u32,
+    channels: usize,
+    rate: u32,
+    /// Samples a channel.
+    total: usize,
+}
+
+/// Reads an SPS stream's header, past a seekable wave's prefix; the reader is left at its
+/// first data block.
+fn header(data: &[u8]) -> Result<(Header, Reader<'_>)> {
     let data = if data.first() == Some(&0x01) {
         let head = (0..data.len().min(MOST_PREFIX))
             .step_by(4)
@@ -97,12 +103,32 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
     if ![XAS, PCM16BE, LAYER3].contains(&codec) {
         bail!("SPS stream: codec {codec}; only EA-XAS v1 (4), EA layer 3 (6) and PCM (2) are read");
     }
-    let channels = channels as usize;
     if rate == 0 {
         bail!("SPS stream: rate 0");
     }
     r.bytes(size - 12)?;
-    let total = (count & 0x1FFF_FFFF) as usize;
+    let head = Header {
+        codec,
+        channels: channels as usize,
+        rate,
+        total: (count & 0x1FFF_FFFF) as usize,
+    };
+    Ok((head, r))
+}
+
+/// Decodes an SPS stream (a wave asset's chunk) in EA-XAS v1, 16-bit PCM or EA's layer 3,
+/// mixed down to one channel (EA-XAS's frames come a channel at a time, PCM's samples
+/// interleaved): a header block (`0x48`) giving the codec, channels, rate and sample count,
+/// data blocks (`0x44`) of frames, and an end block (`0x45`). A seekable wave's chunk
+/// starts with a prefix (a first byte `0x01`), skipped to the first header block.
+pub fn decode_sps(data: &[u8]) -> Result<Wave> {
+    let (head, mut r) = header(data)?;
+    let Header {
+        codec,
+        channels,
+        rate,
+        total,
+    } = head;
     let mut samples = Vec::with_capacity(total.min(data.len() * 2));
     let mut layer3 = Vec::new();
     loop {
@@ -179,6 +205,104 @@ pub fn decode_sps(data: &[u8]) -> Result<Wave> {
         );
     }
     Ok(Wave { rate, samples })
+}
+
+/// How much of a channel beside or behind goes to the front pair, and of the centre to
+/// both: 3 dB down.
+const FOLD: f32 = std::f32::consts::FRAC_1_SQRT_2;
+/// What each channel of a recording of eight gives to the left and right: front left,
+/// centre, front right, side left, side right, back left, back right, and the bass
+/// channel, left out as a stereo fold does (`docs/FORMATS.md`, "Music").
+const SURROUND: [[f32; 2]; 8] = [
+    [1.0, 0.0],
+    [FOLD, FOLD],
+    [0.0, 1.0],
+    [FOLD, 0.0],
+    [0.0, FOLD],
+    [FOLD, 0.0],
+    [0.0, FOLD],
+    [0.0, 0.0],
+];
+const STEREO: [[f32; 2]; 2] = [[1.0, 0.0], [0.0, 1.0]];
+
+/// A song: an SPS stream in EA's layer 3, of two channels or eight, kept as stored and
+/// decoded in stereo a piece at a time (whole, Heat's longest is 80 MB).
+pub struct Song {
+    pieces: crate::ealayer3::Pieces,
+    /// What each channel gives to the left and right.
+    fold: &'static [[f32; 2]],
+    pub rate: u32,
+    /// Samples a channel.
+    pub total: usize,
+}
+
+impl Song {
+    pub fn open(data: &[u8]) -> Result<Self> {
+        let (head, mut r) = header(data)?;
+        let fold: &[[f32; 2]] = match head.channels {
+            2 => &STEREO,
+            8 => &SURROUND,
+            n => bail!("a song of {n} channels; only 2 and 8 are read"),
+        };
+        if head.codec != LAYER3 {
+            bail!(
+                "a song in codec {}; only EA layer 3 (6) is read",
+                head.codec
+            );
+        }
+        let mut layer3 = Vec::with_capacity(data.len());
+        loop {
+            let (kind, size) = block(&mut r)?;
+            let body = r.bytes(size - 4)?;
+            match kind {
+                0x44 => layer3.extend_from_slice(body.get(4..).unwrap_or(&[])),
+                0x45 => break,
+                _ => bail!("SPS stream: unknown block {kind:#04x}"),
+            }
+        }
+        let pieces = crate::ealayer3::Pieces::new(layer3, head.channels)?;
+        let held = pieces.granules() * crate::ealayer3::GRANULE;
+        if pieces.rate() != head.rate || held < head.total || head.total == 0 {
+            bail!(
+                "a song of {} samples at {} Hz holds {held} at {}",
+                head.total,
+                head.rate,
+                pieces.rate()
+            );
+        }
+        Ok(Self {
+            pieces,
+            fold,
+            rate: head.rate,
+            total: head.total,
+        })
+    }
+
+    /// At least one sample, left and right (1 is full scale, which a fold may pass), of
+    /// the piece `at` is in, and which sample the first is, `at` or one before.
+    pub fn piece(&self, at: usize) -> Result<(usize, Vec<[f32; 2]>)> {
+        /// Granules a piece: about a quarter of a second.
+        const PIECE: usize = 20;
+        let samples = PIECE * crate::ealayer3::GRANULE;
+        if at >= self.total {
+            bail!("a song of {} samples has none at {at}", self.total);
+        }
+        let first = at / samples;
+        let from = first * samples;
+        let mut out = vec![[0.0; 2]; samples.min(self.total - from)];
+        let mut fold = self.fold;
+        for (stream, width) in self.pieces.decode(first * PIECE, PIECE)? {
+            let (these, rest) = fold.split_at(width);
+            for (o, frame) in out.iter_mut().zip(stream.chunks_exact(width)) {
+                for (s, [l, r]) in frame.iter().zip(these) {
+                    let s = f32::from(*s) / 32_768.0;
+                    *o = [o[0] + s * l, o[1] + s * r];
+                }
+            }
+            fold = rest;
+        }
+        Ok((from, out))
+    }
 }
 
 /// Streams of interleaved channels, each with its channel count (`channels` in all),
