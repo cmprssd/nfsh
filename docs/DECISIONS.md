@@ -1870,9 +1870,9 @@ next.
 - **The install and the store are copied to `~/nfsh-data`** from the owner's USB drive.
   Why: the internal SSD reads faster than the USB drive, and a session never finds the
   data gone when the drive is unplugged.
-- **`local-ci` runs Linux only**: clippy and tests with the retail-data tests on the
-  devbox's copies. Why: there is no Windows on the devbox; the Windows build stays in the
-  code (`ash` and `winit` are portable) but isn't checked until a Windows machine is back.
+- **`local-ci` runs its tests on Linux only**, with the retail-data tests on the devbox's
+  copies. Why: there is no Windows on the devbox. The Windows build is type-checked and
+  linked there (`-gnu` through zig: `-msvc` needs Microsoft's libraries), never run.
   The two install tests that need the install's Oodle library (`oo2core_6_win64.dll`)
   skip off Windows, so importing an install isn't checked on the devbox either (the store
   on it is already imported; "Oodle on Linux" stays in the later tasks).

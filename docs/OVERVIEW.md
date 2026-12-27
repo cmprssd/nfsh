@@ -104,7 +104,7 @@ flowchart TD
     branch --> build["Implement + unit tests<br/>(literal expected values)"]
     build --> verify["Check against the<br/>owner's whole install"]
     verify --> docs["FORMATS.md: formats<br/>DECISIONS.md: choices<br/>INVENTORY.md: numbers"]
-    docs --> push["local-ci push:<br/>fmt, overview numbers, committed tree builds,<br/>Linux + Windows clippy and tests"]
+    docs --> push["local-ci push:<br/>fmt, overview numbers, committed tree builds,<br/>Linux clippy and tests,<br/>Windows clippy and build"]
     push --> ok{"local-ci green<br/>on the head commit?"}
     ok -- no --> build
     ok -- yes --> merge["Self-merge (squash)"]
@@ -122,7 +122,7 @@ Rules that shape it:
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
-  clippy and tests on Linux/WSL and on Windows/MSVC in parallel) and posts a `local-ci`
+  clippy and tests on Linux, clippy and a build for Windows) and posts a `local-ci`
   status to the PR. A PR merges only when that status is green on its head commit.
 - **No game data in the repository.** A whitelist `.gitignore` admits only the kinds of
   files the project writes, so a `.toc` or `.cas` cannot be committed by accident.

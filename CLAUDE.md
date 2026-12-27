@@ -47,7 +47,8 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - **Stuck:** a task that fails twice the same way is split smaller or put aside with a
   DECISIONS note, and the next task is taken.
 - **The devbox is the build and test machine:** builds, tests and renders are Linux-native,
-  on its HD 630, the integrated-GPU target itself. `scripts/cargo-msvc.sh` belongs to the
+  on its HD 630, the integrated-GPU target itself; `scripts/cargo-windows.sh` cross-compiles for
+  Windows, and nothing runs it here. `scripts/cargo-msvc.sh` belongs to the
   old WSL setup.
 
 ## Not doing

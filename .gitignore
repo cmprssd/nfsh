@@ -4,6 +4,7 @@
 *
 !*/
 /target/
+/target-windows/
 
 !.gitignore
 !.local-ci

@@ -1141,6 +1141,21 @@ against 035b243 (v0.198.0), alternating, two runs of three each after one to war
   are 2 to 3 ms apart, as much as the difference. The 1% low is lower in both pairs (40.66 and
   43.71 ms to 38.78 and 36.46).
 
+## Heat's baked light by the normal, on the speedway path (0.226.0, 2026-12-27)
+
+0.225.0 against 0.226.0, which reads each point's local light as four terms of the normal
+instead of one tint. `bench/paths/speedway.path` headless at midday with `--rings 0`, 2,400
+frames, two runs each, taken in turns:
+
+| Release | Median | Mean | 1% low |
+|---------|--------|------|--------|
+| 0.225.0 | 25.30, 25.31 ms | 24.91, 24.92 ms | 32.32, 32.29 ms |
+| 0.226.0 | 32.65, 32.58 ms | 32.41, 32.40 ms | 47.77, 47.77 ms |
+
+- **7.3 ms more a frame (29%), and 15.5 ms on the 1% low.** A build's own runs are within
+  0.1 ms, so all of it is the change. Not split by cause; the shader now unpacks and sums
+  four colours at each of the eight grid points a pixel reads, where it summed one.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
