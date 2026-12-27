@@ -7229,8 +7229,8 @@ it is read from the shader programs, their defaults and the day's schematic.
   The pavement's, verge's and ground's own smoothness (their SMD maps) are constants here.
 - **The occlusion is not drawn**: the 28 materials that turn it on darken 0.05% of
   their texels, by 15% at most (measured on their normal maps).
-- **Not done**: decals under water (`WaterColor`), the rain rings, the other terrain-blend
-  verges and `rd_dcl_…` shaders.
+- **Not done**: the rain rings and the other terrain-blend verges. (The road's decals and
+  manholes are under the water since 0.224.0.)
 - `--weather postrain` holds the roads as rain leaves them, for shots.
 - **Measured** headless on the devbox, 0.217.0's build against this one, rings 1 (a pixel
   changed when a channel moves more than 8), the speedway (4204,81.6,2798,70,-3): dry, no

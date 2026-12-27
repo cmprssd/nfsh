@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.224.0] - 2026-12-27
+
+### Changed
+
+- In rain and after it, the road's lines, cracks, tyre marks and manholes are wet with the
+  road: darkened by the film, and hidden under the water's colour where a puddle stands.
+- The brightest asphalt is a little darker, held where Heat's own shader holds it.
+
 ### Added
 
 - `bench/window.sh` plays nfsh in a window by itself, with injected keys and a gamepad and
