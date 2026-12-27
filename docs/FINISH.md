@@ -27,7 +27,7 @@ and no more; a new gap goes under "After the finish line".
 
 - [x] **F12 The wet road** (0.224.0)**:** the asphalt's occlusion (28 materials, too faint to draw), the post-rain look and puddles. *Check:* drawn as the programs and ebx say, seen at the speedway view.
 - [x] **F13 The freeway signs' lettering** (0.225.0)**.** *Check:* read in a shot of `sgn_brk_fw_i34_west_ahead`.
-- [ ] **F14 Light and exposure:** the road close up and the sky's light on surfaces settled from the game's data. *Check:* one entry with the values and shots of the gallery's views.
+- [x] **F14 Light and exposure** (0.226.0)**:** the road close up and the sky's light on surfaces settled from the game's data. *Check:* one entry with the values and shots of the gallery's views.
 
 ## Small, fast, solid
 

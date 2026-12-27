@@ -2767,6 +2767,12 @@ fn the_shore_is_drawn_over_the_sea_after_it_and_hidden_under_its_plane() {
 /// off the ground (the sun straight overhead, the default probe dark) and the local
 /// light grid, `local` at every point.
 fn wall_under(local: Option<frostbite::gigrid::Probe>) -> [u8; 4] {
+    wall_between([(local, 1.0); 2], 0.0)
+}
+
+/// [`wall_under`], `t` of the way between two times, each its local light and its
+/// exposure.
+fn wall_between(times: [(Option<frostbite::gigrid::Probe>, f32); 2], t: f32) -> [u8; 4] {
     use frostbite::gigrid::Probe;
     use nfsh_render::fog::Fog;
     let gpu = Gpu::new_headless().unwrap();
@@ -2775,13 +2781,16 @@ fn wall_under(local: Option<frostbite::gigrid::Probe>) -> [u8; 4] {
         Ok(Model::whole(vec![grey_facing([0.0, 0.0, -1.0])(&square)]))
     });
     let dark = Probe { sh: [[0.0; 3]; 4] };
-    scene.fogs = vec![
-        Fog::NONE
-            .with_exposure(1.0)
-            .with_probe(&dark, 1.0)
-            .with_local([-4.0, -4.0, 0.0], 4.0, [3, 3, 3], 0),
-    ];
-    scene.local_light = vec![frostbite::giprobes::pack(local.as_ref()); 27];
+    for (i, (local, exposure)) in times.iter().enumerate() {
+        scene.fogs.push(
+            Fog::NONE
+                .with_exposure(*exposure)
+                .with_probe(&dark, 1.0)
+                .with_local([-4.0, -4.0, 0.0], 4.0, [3, 3, 3], 27 * i),
+        );
+        let points = [frostbite::giprobes::pack(local.as_ref()); 27];
+        scene.local_light.extend(points);
+    }
     let renderer = ZoneRenderer::new(
         &gpu,
         &scene,
@@ -2798,6 +2807,7 @@ fn wall_under(local: Option<frostbite::gigrid::Probe>) -> [u8; 4] {
     let light = Light {
         sun: [0.0, 1.0, 0.0],
         sun_light: [0.5; 3],
+        grade: (0, 1, t),
         ..LIGHT
     };
     let rgba = target
@@ -2808,6 +2818,23 @@ fn wall_under(local: Option<frostbite::gigrid::Probe>) -> [u8; 4] {
         )
         .unwrap();
     pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn between_two_times_each_ones_baked_light_is_at_its_own_exposure() {
+    let of = |c: f32| {
+        let o = [0.0; 3];
+        Some(frostbite::gigrid::Probe {
+            sh: [[c; 3], o, o, o],
+        })
+    };
+    // Dusk's 0.25 and midday's 256, a thousand times brighter and exposed as much
+    // less, are the same light; at a blended exposure midday's would be white.
+    let times = [(of(0.25), 1.0), (of(256.0), 1.0 / 1024.0)];
+    let [dusk, half, midday] = [0.0, 0.5, 1.0].map(|t| wall_between(times, t));
+    assert!((20..200).contains(&dusk[0]), "{dusk:?}");
+    assert!(half[0].abs_diff(dusk[0]) <= 2, "{half:?} {dusk:?}");
+    assert!(midday[0].abs_diff(dusk[0]) <= 2, "{midday:?} {dusk:?}");
 }
 
 #[test]

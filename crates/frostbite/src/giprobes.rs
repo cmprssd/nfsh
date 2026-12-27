@@ -7,8 +7,10 @@
 //! holds up to 27 probes on the lattice of its children's near corners, so a level's
 //! probes, over all its nodes, lie on one regular lattice a third as fine as the last
 //! (170.7, 56.9, 19 and 6.3 m). A probe holds the light by the normal, as the default
-//! probe does ([`Probe`]), with the ground's bounce in it; one inside a wall is left dark by the bake and taken as missing. The light at a
-//! point is the finest level whose probes around it are mostly there, trilinear.
+//! probe does ([`Probe`]), with the ground's bounce in it; one inside a wall is left dark
+//! by the bake, or holds leftovers ([`drop_leftovers`]), and is taken as missing. The
+//! light at a point is the finest level whose probes around it are mostly there,
+//! trilinear.
 
 use std::collections::HashMap;
 
@@ -242,6 +244,14 @@ impl Cell {
         }
     }
 
+    /// Probe `i`'s 16 bytes; none where its page isn't here.
+    fn bytes(&self, i: usize) -> Option<&[u8; 16]> {
+        let &(page, slot) = self.addresses.get(i)?;
+        let page = self.pages.get(&(u32::from(page) + 1))?;
+        let at = 16 * usize::from(slot);
+        page.get(at..at + 16)?.try_into().ok()
+    }
+
     /// How many probes the tree places.
     pub fn probe_count(&self) -> usize {
         self.addresses.len()
@@ -254,10 +264,7 @@ impl Cell {
     /// all: 0, or what reads as a slot in the page (another probe's, x + 8y + 64z),
     /// and the rest small numbers, not light.
     pub fn light(&self, i: usize) -> Option<Probe> {
-        let &(page, slot) = self.addresses.get(i)?;
-        let page = self.pages.get(&(u32::from(page) + 1))?;
-        let at = 16 * usize::from(slot);
-        let b: &[u8; 16] = page.get(at..at + 16)?.try_into().ok()?;
+        let b = self.bytes(i)?;
         let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let c = r11g11b10(v);
         let term = |t: usize| {
@@ -320,6 +327,53 @@ pub fn read(store: &Store, zone: &str, variant: &str) -> Result<Vec<Cell>> {
         bail!("{group}: its packed probes {id:016x} aren't in the store");
     };
     parse(&store.entries()?.read(at)?)
+}
+
+/// Whether a probe's bytes at each time of day are leftovers: the bake writes nothing
+/// for a probe inside a wall, so its slot keeps what the reused buffer last held,
+/// often another place's or time's light. The tree and what is walled in are the same
+/// at every time, so a probe is one if it is dark at any, if its direction (the signed
+/// bytes, from the geometry) isn't the same at all, or if two times' bytes are equal.
+fn is_leftover(times: &[&[u8; 16]]) -> bool {
+    let dark = |b: &[u8; 16]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) < 0x800;
+    let facing = |b: &[u8; 16]| [b[4], b[8], b[12]];
+    times
+        .iter()
+        .enumerate()
+        .any(|(i, a)| dark(a) || (times[..i].iter()).any(|b| a == b || facing(a) != facing(b)))
+}
+
+/// Darkens the leftover probes ([`is_leftover`]) of a zone's cells, `times` each time
+/// of day's; a cell is told by its corner, as its index differs by time.
+pub fn drop_leftovers(times: &mut [Vec<Cell>]) {
+    let mut drops = Vec::new();
+    for (t, cells) in times.iter().enumerate() {
+        for (c, cell) in cells.iter().enumerate() {
+            let same: Vec<&Cell> = (times.iter().flatten())
+                .filter(|o| {
+                    o.corner == cell.corner
+                        && o.nodes == cell.nodes
+                        && o.addresses == cell.addresses
+                })
+                .collect();
+            for i in 0..cell.probe_count() {
+                let bytes: Vec<_> = same.iter().filter_map(|o| o.bytes(i)).collect();
+                if is_leftover(&bytes) {
+                    drops.push((t, c, i));
+                }
+            }
+        }
+    }
+    for (t, c, i) in drops {
+        let cell = &mut times[t][c];
+        let (page, slot) = cell.addresses[i];
+        let at = 16 * usize::from(slot);
+        if let Some(b) =
+            (cell.pages.get_mut(&(u32::from(page) + 1))).and_then(|p| p.get_mut(at..at + 16))
+        {
+            b.fill(0);
+        }
+    }
 }
 
 /// Probes on their levels' lattices, for the light at a point ([`Probes::at`]).
@@ -597,6 +651,64 @@ mod tests {
         let [c, x, _, z] = pack(Some(&odd));
         assert_eq!(r11g11b10(c), [0.0, 65024.0, 0.0]);
         assert_eq!((x, z), (0xff80_8080, 0x0080_0080));
+    }
+
+    #[test]
+    fn a_walled_in_probes_leftovers_are_dropped_at_every_time() {
+        // Page 1's slots 0, 1, 2 and 8 are the root's probes 0 to 3: constant, then
+        // each term's word, its first byte the direction's.
+        let at = |slot: usize| 0x800 + 0x50 + 0x60 + 16 * slot;
+        let time = |e: u32, dark: bool, facing: u32, copy: u32| {
+            let mut d = sample();
+            for (slot, c, x) in [
+                (0, rgb([e; 3]), 5),
+                (1, if dark { 0 } else { rgb([e; 3]) }, 5),
+                (2, rgb([e; 3]), facing),
+                (8, rgb([copy; 3]), 5),
+            ] {
+                put(&mut d, at(slot), c);
+                put(&mut d, at(slot) + 4, x);
+            }
+            parse(&d).unwrap()
+        };
+        let mut times = [time(16, false, 5, 18), time(17, true, 9, 18)];
+        // The rest of the sample is the same at both times, so leftovers too.
+        drop_leftovers(&mut times);
+        for (cells, own) in times.iter().zip([2.0, 4.0]) {
+            let light: Vec<_> = (0..4).map(|i| constant(cells[0].light(i))).collect();
+            // Kept; dark at one time; facing elsewhere at one; the same bytes at both.
+            assert_eq!(light, [Some([own; 3]), None, None, None]);
+        }
+        // One time alone has nothing to tell by.
+        let mut alone = [time(16, false, 5, 18)];
+        let before = alone.clone();
+        drop_leftovers(&mut alone);
+        assert_eq!(alone[0][0].light(3), before[0][0].light(3));
+    }
+
+    /// Zone 358's overcast cell 261 at (768, 46, 4,864): a fifth of its lit probes read
+    /// 400 to 17,000 cd/m², midday's sizes, before its leftovers are dropped.
+    #[test]
+    fn zone_358_overcast_has_no_midday_leftovers() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut times = crate::gigrid::VARIANTS
+            .map(|v| read(&store, "levels/mainlevel/worldart_zs_358", v).unwrap());
+        let count = |cells: &[Cell]| {
+            let c = cells.iter().find(|c| c.index == 261).unwrap();
+            let g: Vec<f32> = (c.probes().iter())
+                .filter_map(|p| p.2.as_ref().map(|l| l.sh[0][1]))
+                .collect();
+            (g.len(), g.iter().filter(|&&g| g > 400.0).count())
+        };
+        assert_eq!(count(&times[3]), (2560, 528));
+        drop_leftovers(&mut times);
+        let (lit, bright) = count(&times[3]);
+        assert_eq!(bright, 0);
+        assert!((1692..1800).contains(&lit), "{lit}");
     }
 
     #[test]

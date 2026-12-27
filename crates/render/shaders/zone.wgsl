@@ -853,12 +853,12 @@ fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 
 // The light but the sun's at `world`, the sun's share left 0: each of the clock's two
-// times' baked light there, blended, at the blended exposure.
+// times' baked light there, exposed for its own time as its sky is, then blended: at the
+// blended exposure, midday's would wash out the hours beside it.
 fn local_reach(world: vec3<f32>) -> Reach {
-    let e = exposure();
-    var light = light_at(u32(times() % 4.0), world, e);
+    var light = light_at(u32(times() % 4.0), world);
     if push.sun.w > 0.0 {
-        let second = light_at(u32(floor(times() / 4.0)), world, e);
+        let second = light_at(u32(floor(times() / 4.0)), world);
         for (var i = 0; i < 4; i++) {
             light[i] = mix(light[i], second[i], push.sun.w);
         }
@@ -872,13 +872,14 @@ fn ambient_by(reach: Reach, n: vec3<f32>) -> vec3<f32> {
     return max(l[0] + l[1] * n.x + l[2] * n.y + l[3] * n.z, vec3(0.0));
 }
 
-// Time `time`'s baked light at `world`, exposed by `e`: its local probes', which hold
+// Time `time`'s baked light at `world`, at its exposure: its local probes', which hold
 // the ground's bounce; where none reaches, its default probe's, the open sky alone, with
 // the sun's light sent back up by the ground, half on a wall and none on a roof; for a
 // time without one, the sky's colour from above and the ground's from below.
-fn light_at(time: u32, world: vec3<f32>, e: f32) -> array<vec3<f32>, 4> {
+fn light_at(time: u32, world: vec3<f32>) -> array<vec3<f32>, 4> {
     let f = fogs[min(time, arrayLength(&fogs) - 1u)];
     let p = f.probe;
+    let e = f.sky.w;
     if p[0].w <= 0.5 {
         let ground = vec3(push.sun_light.w);
         let half = 0.5 * (push.sky.rgb - ground);

@@ -475,16 +475,11 @@ const N: usize = lighting::TIMES.len();
 /// The most points a time's local light grid takes (16 bytes each).
 const LOCAL_POINTS: usize = 1 << 19;
 
-/// Zone `zone`'s `variant` GI grid cells' probes as a grid ([`frostbite::giprobes`]):
-/// a point every 19 m (the third level's lattice), or every 57 m where that would
-/// pass [`LOCAL_POINTS`].
-fn local_grid(
-    store: &Store,
-    zone: &str,
-    variant: &str,
-) -> frostbite::Result<frostbite::giprobes::Grid> {
-    let cells = frostbite::giprobes::read(store, zone, variant)?;
-    let probes = frostbite::giprobes::Probes::new(&cells);
+/// A time's GI grid cells' probes as a grid ([`frostbite::giprobes`]): a point every
+/// 19 m (the third level's lattice), or every 57 m where that would pass
+/// [`LOCAL_POINTS`].
+fn local_grid(cells: &[frostbite::giprobes::Cell]) -> frostbite::Result<frostbite::giprobes::Grid> {
+    let probes = frostbite::giprobes::Probes::new(cells);
     let size = cells.first().map_or(512.0, |c| c.size);
     [27.0, 9.0]
         .into_iter()
@@ -723,11 +718,27 @@ impl Times {
             })
         });
         let start = std::time::Instant::now();
-        let locals: [Option<frostbite::giprobes::Grid>; N] = std::array::from_fn(|i| {
-            local_grid(store, zone, frostbite::gigrid::VARIANTS[i])
-                .map_err(|e| eprintln!("  {}'s local light: {e}; the default probe's", names[i]))
-                .ok()
+        let failed = |i: usize, e: frostbite::Error| {
+            eprintln!("  {}'s local light: {e}; the default probe's", names[i]);
+        };
+        let mut read_ok = [true; N];
+        let mut cells: [Vec<frostbite::giprobes::Cell>; N] = std::array::from_fn(|i| {
+            frostbite::giprobes::read(store, zone, frostbite::gigrid::VARIANTS[i]).unwrap_or_else(
+                |e| {
+                    failed(i, e);
+                    read_ok[i] = false;
+                    Vec::new()
+                },
+            )
         });
+        frostbite::giprobes::drop_leftovers(&mut cells);
+        let locals: [Option<frostbite::giprobes::Grid>; N] = std::array::from_fn(|i| {
+            if !read_ok[i] {
+                return None;
+            }
+            local_grid(&cells[i]).map_err(|e| failed(i, e)).ok()
+        });
+        drop(cells);
         for (i, g) in locals.iter().enumerate() {
             if let (Some(g), Some(p)) = (g, &probes[i]) {
                 let mut over: Vec<f32> = (g.light.iter().flatten())

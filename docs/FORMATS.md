@@ -2108,7 +2108,7 @@ block (pages of probes). Offsets in a block count from its magic plus 8 (`base`)
   11,520 (the default 5,681, 9,433, 12,020), the one below it on the ground 1,296,
   1,984, 2,560. A probe inside a wall has a first u32 below 512 (0, or a slot of the
   page, perhaps the probe standing in for it) and small numbers after it. The other 12
-  bytes of a lit probe are the x, y and z terms (worked out 2026-12-27; not drawn yet), a
+  bytes of a lit probe are the x, y and z terms (worked out 2026-12-27, drawn since 0.226.0), a
   u32 each: a signed byte, then **blue, green, red** as unsigned bytes, each the term over
   twice the constant one (term = 2 × constant × (byte / 127.5 - 1), as no light can pass
   twice). The signed bytes of the three together are a unit vector over 127, mostly
@@ -2119,6 +2119,12 @@ block (pages of probes). Offsets in a block count from its magic plus 8 (`base`)
   (x predicted 146, 146, 145: 147, 148, 149; z 98, 95, 94: 93, 91, 87). So the cells
   hold the ground's bounce, with its direction, and nfsh's own (`gigrid::bounce`) counts
   it twice where they reach; that probe's is a ground of albedo about 0.10, 0.09, 0.03.
+- **Leftovers**: many probes inside walls aren't dark but hold what the bake's reused
+  buffer last held, another place's or time's light: in zone 358's overcast, 528 of cell
+  261's 2,560 lit probes read 400 to 17,000 cd/m², midday's sizes. The tree is the same at
+  every time, and so are the signed bytes' direction and which probes are walled in. So a
+  probe that is dark at any time, faces another way at another, or has the same 16 bytes at
+  two is a leftover, and is dropped at all four (`drop_leftovers`): none of the 528 is left.
 
 The light at a point is the finest level whose eight probes around it are lit for
 more than a third of their trilinear weight, those weighted (nfsh's rule: Heat's own

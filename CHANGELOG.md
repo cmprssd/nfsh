@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.226.0] - 2026-12-27
+
+### Changed
+
+- Shade is lit as Heat's own bake lights it: the sky's light is about three times brighter
+  than before, and walls and undersides take the light Heat baked for the way they face, the
+  ground's and the floodlights' glow included.
+- Between two times of day, each one's baked light is shown at its own exposure, so mornings
+  and evenings keep their shadows.
+
 ## [0.225.0] - 2026-12-27
 
 ### Added
