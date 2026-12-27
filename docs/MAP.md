@@ -178,6 +178,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `cop_radio.rs`: the cops' radio lines (`Radio::read`: an event's sentences from `cops_<l>`, their waves' `Bank`s: lines split from the chunk, selected by the res's keys and levels, a key through a table by its `Key::index`, `lines`, `say`; the keys' `values_at`, the player's `Place` and car, `VEHICLE_BITS`).
 - `places.rs`: the districts and locations the radio names (`Places::read`: each voice-over tag and its outline, linked by `world_spatialdistricts`; `district_at`, `location_at`), the heading as a compass point (`direction`).
 - `rain_sound.rs`: the rain's two patches (`RainSound::read`: the bed's light and medium recordings and crossfade by `Rain`; the hits' recordings by crossfader group, `weights`, their decibels by `RainIntensity` and speed, `hit_gains`; each graph's loudness).
+- `music.rs`: Heat's songs by state (`Music::read`: the garage's for the menus, a drive's, a race's intros and songs, a pursuit's variants; by day and night), read whether or not the music tier is there.
 - `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and
