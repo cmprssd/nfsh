@@ -3008,6 +3008,48 @@ Each stream decodes on its own as above. nfsh averages the channels to one, leav
 any silent throughout (the sirens' fourth is: a plain average would lose half the
 level).
 
+### Music
+
+Worked out 2026-12-27 from the ebx (Heat isn't run); `frostbite::music` reads it. The
+recordings are the `NewWaveAsset`s under `audio/music/` (stereo, one chunk each), the
+`music` install tier. What plays them is in ebx, which stays when the tier is cut.
+
+**A `MusicAsset`** answers events. Each `MusicSelector` has an `Event` (named in an interface
+partition, `audio/music/roboto/interfaces/`) and a `MusicSelectorTarget`: the playable to go
+to, and a transition's fade. A playable is a `MusicPhraseData` (child `Playables`, a
+`SelectionType`) or a `MusicSegmentData` (a `Wave`, and `MusicMetadata`: the artist's and
+title's text ids). Both have `Gain` in decibels, which add down the tree (taken from the
+names and values, not observed), `PlayCount` (0 is for ever) and `NextPlayable`.
+`HandleSkipEvents` marks the phrases whose song the player can skip.
+
+**Which asset plays:** `music_control`'s `MusicModeratorEntityData` gives each mode a
+priority: pursuit 7, mission 6, credits 5, race 4, garage 3, dealership 2, free drive 1. The
+highest active one is taken to win.
+
+| State | Asset (`audio/music/`) | Event | Songs |
+|---|---|---|---|
+| Garage | `roboto/roboto_licensedmusic_garage` | `Garage_Play` | 12, shuffled, for ever |
+| Free drive | `roboto/roboto_music_freedrive` | `PlayDowntownMorning`, `PlayDowntownNight` | 10 by day, 15 by night, shuffled, for ever |
+| Race | `roboto/roboto_licensedmusic_raceday`, `…night` | `Race_PlayIntro`, then `Race_Play` | one intro of 10 by day, 11 by night; then as many songs, shuffled, for ever |
+| Pursuit | `pursuit/roboto_music_pursuit_day`, `…night` | `Pursuit_<level>`, `Pursuit_Escaped_<level>` | one loop chased, one recording searched, -4 dB |
+
+- **The menus:** the front end's own playlist (`roboto_music_loadingscreen`,
+  `FrontEndPlaylist`) is seven one-second silences; before it, loading plays
+  `roboto_bootflow_leadin_underground`, then its loop, at -6 dB. nfsh's menus take the
+  garage's songs.
+- **Shuffle** (`SelectionGroupShuffle`): every weight is 0 and no `SelectionParameter` is
+  set, so nothing prefers one song. How soon one may repeat is in the executable, unread.
+- **A race's intro** is one song cut in six: four panes, the countdown, and the race's part
+  from GO. `NextPlayable` is the race's playlist, and `EquivalentPlayableForSelection` the
+  whole song there, so that it doesn't play again next. Three of those links point at the
+  intro itself; the title finds the song on all 21.
+- **A pursuit's level isn't its heat:** `music_pursuitprefab` rolls it with a
+  `RandomIntEntityData` of 3 (`HeatLow`, `HeatMedium`, `HeatHigh`) when its music starts, and
+  keeps it while the cops search. The `Pursuit_Escaped_*` events are sent as the search
+  begins (`music_searchactive`); the music stops 7 s after the search ends. Wrecks, rhinos,
+  reinforcements and a bust have one-shot overlays, not read.
+- **Back to a free drive**, its songs wait 15 s (`music_freedriveprefab`'s delay).
+
 ### The siren
 
 Worked out 2026-12-06 from the patch's own data (Heat isn't run); `frostbite::siren`
