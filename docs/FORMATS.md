@@ -3011,8 +3011,8 @@ level).
 ### Music
 
 Worked out 2026-12-27 from the ebx (Heat isn't run); `frostbite::music` reads it. The
-recordings are the `NewWaveAsset`s under `audio/music/` (stereo, one chunk each), the
-`music` install tier. What plays them is in ebx, which stays when the tier is cut.
+recordings are the `NewWaveAsset`s under `audio/music/` (one chunk each, EA layer 3 at
+48,000 Hz), the `music` install tier. What plays them is in ebx, which stays when the tier is cut.
 
 **A `MusicAsset`** answers events. Each `MusicSelector` has an `Event` (named in an interface
 partition, `audio/music/roboto/interfaces/`) and a `MusicSelectorTarget`: the playable to go
@@ -3048,6 +3048,14 @@ highest active one is taken to win.
   keeps it while the cops search. The `Pursuit_Escaped_*` events are sent as the search
   begins (`music_searchactive`); the music stops 7 s after the search ends. Wrecks, rhinos,
   reinforcements and a bust have one-shot overlays, not read.
+- **A pursuit's recordings are 7.1**, eight channels in four stereo streams; every other
+  song is stereo. Their order is taken from how loud each is (RMS over
+  `nfs20_pursuit_day_active_low`: 3681, 772, 3262, 488, 482, 2194, 2157, 408): front left,
+  centre, front right, side left, side right, back left, back right, bass. The escape's have
+  the front pair only. `audio::Song` folds them to stereo, the centre, sides and backs 3 dB
+  down and the bass left out.
+- **An intro's lengths:** the panes 1.2 to 4.2 s each, the countdown 4.2 to 6.9 s, where
+  Heat counts down 4.5 s: a longer one is cut off at GO.
 - **Back to a free drive**, its songs wait 15 s (`music_freedriveprefab`'s delay).
 
 ### The siren

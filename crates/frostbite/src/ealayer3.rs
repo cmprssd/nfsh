@@ -323,7 +323,8 @@ fn silent(header: Header) -> Granule {
 /// carrying PCM samples (the stream's first two) gives them in place of its decoded
 /// output.
 pub fn decode(data: &[u8]) -> Result<(Vec<i16>, u32, usize)> {
-    decode_granules(data, granules(data)?)
+    let all = granules(data)?;
+    decode_granules(data, &all, 0)
 }
 
 /// Every EA frame in `data`, each with where it starts.
@@ -347,6 +348,19 @@ pub type Stream = (Vec<i16>, usize);
 /// each stream's samples, its channels interleaved, with its channels; and the rate.
 /// One stream is [`decode`]'s.
 pub fn decode_streams(data: &[u8], channels: usize) -> Result<(Vec<Stream>, u32)> {
+    let mut rate = 0;
+    let mut out = Vec::new();
+    for gs in split(data, channels)? {
+        let (samples, r, width) = decode_granules(data, &gs, 0)?;
+        rate = r;
+        out.push((samples, width));
+    }
+    Ok((out, rate))
+}
+
+/// The EA frames in `data` by stream, as [`decode_streams`] holds them: at least one
+/// stream, none empty.
+fn split(data: &[u8], channels: usize) -> Result<Vec<Vec<Granule>>> {
     let all = granules(data)?;
     // The streams: the first frames, until their channels make up the whole.
     let mut widths = Vec::new();
@@ -371,18 +385,63 @@ pub fn decode_streams(data: &[u8], channels: usize) -> Result<(Vec<Stream>, u32)
         }
         split[k % n].push(g);
     }
-    let mut rate = 0;
-    let mut out = Vec::with_capacity(n);
-    for gs in split {
-        let (samples, r, width) = decode_granules(data, gs)?;
-        rate = r;
-        out.push((samples, width));
-    }
-    Ok((out, rate))
+    Ok(split)
 }
 
-/// Decodes `granules`, EA frames in `data` of one stream.
-fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32, usize)> {
+/// Granules decoded and thrown away before the ones asked for: a granule's samples come
+/// from its own data, the one's before (the filter bank's overlap) and the end of that
+/// one's (its history), so two would do; whole MPEG-1 frames, with one to spare.
+const LEAD: usize = 4;
+
+/// A long recording decoded a piece at a time, from anywhere in it, each piece the same
+/// samples the whole gives.
+pub struct Pieces {
+    data: Vec<u8>,
+    streams: Vec<Vec<Granule>>,
+}
+
+impl Pieces {
+    /// The EA frames in `data`, of `channels` channels as [`decode_streams`] takes them.
+    pub fn new(data: Vec<u8>, channels: usize) -> Result<Self> {
+        let streams = split(&data, channels)?;
+        Ok(Self { data, streams })
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.streams[0][0].header.rate()
+    }
+
+    /// Granules in each stream; the last may lack one in a file cut short.
+    pub fn granules(&self) -> usize {
+        self.streams.iter().map(Vec::len).min().unwrap_or(0)
+    }
+
+    /// Each stream's samples of `count` granules from the `first`, an even one, fewer at
+    /// the end.
+    pub fn decode(&self, first: usize, count: usize) -> Result<Vec<Stream>> {
+        let end = first.saturating_add(count).min(self.granules());
+        if !first.is_multiple_of(2) || first >= end {
+            bail!("EA layer 3: no piece from granule {first} to {end}");
+        }
+        let lead = first.min(LEAD);
+        (self.streams.iter())
+            .map(|gs| {
+                let (samples, _, width) =
+                    decode_granules(&self.data, &gs[first - lead..end], lead)?;
+                Ok((samples, width))
+            })
+            .collect()
+    }
+}
+
+/// Decodes `granules`, EA frames in `data` of one stream, but for the samples of the first
+/// `lead`: a piece from the middle of a recording. Empty frames go before a piece, so its
+/// first granules have the bit reservoir the ones before it gave them.
+fn decode_granules(
+    data: &[u8],
+    granules: &[Granule],
+    lead: usize,
+) -> Result<(Vec<i16>, u32, usize)> {
     let Some(first) = granules.first().map(|g| g.header) else {
         bail!("EA layer 3: no frames");
     };
@@ -396,8 +455,9 @@ fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32
     let per_frame = if first.mpeg1() { 2 } else { 1 };
     let mut frames = Frames::default();
     let tail = silent(first);
-    let mut groups: Vec<Vec<&Granule>> = Vec::new();
-    for g in &granules {
+    let empty = if lead > 0 { 2 } else { 0 };
+    let mut groups: Vec<Vec<&Granule>> = vec![vec![&tail; per_frame]; empty];
+    for g in granules {
         if g.index == 0 {
             groups.push(vec![g]);
         } else {
@@ -423,6 +483,7 @@ fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32
         .map_err(|e| crate::Error(format!("EA layer 3: {e}")))?;
     let mut out = Vec::with_capacity(granules.len() * GRANULE * channels);
     let mut decoded: Vec<i16> = Vec::new();
+    let mut unheard = empty * per_frame + lead;
     for (frame, group) in frames.finish().into_iter().zip(&groups) {
         let packet = Packet::new(
             0,
@@ -439,6 +500,10 @@ fn decode_granules(data: &[u8], granules: Vec<Granule>) -> Result<(Vec<i16>, u32
             bail!("EA layer 3: a frame decoded to {} samples", decoded.len());
         }
         for (g, samples) in group.iter().zip(decoded.chunks(GRANULE * channels)) {
+            if unheard > 0 {
+                unheard -= 1;
+                continue;
+            }
             let n = g.pcm.len().min(samples.len());
             out.extend_from_slice(&g.pcm[..n]);
             out.extend_from_slice(&samples[n..]);

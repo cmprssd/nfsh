@@ -163,7 +163,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   where a tyre settles under a torque (`Tyre::along`).
 - `ealayer3.rs`: EA's layer 3 (SPS codec 6): EA granules rebuilt as MPEG frames and decoded
   (`decode`; more channels as streams taking turns, `decode_streams`), the PCM prefetch in place of the first granules.
-- `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`, any channels mixed down), Octane engine assets and their grains,
+- `audio.rs`: EA-XAS groups, SPS streams (`decode_sps`, any channels mixed down; `Song`, stereo decoded a piece at a time by `ealayer3.rs`'s `Pieces`), Octane engine assets and their grains,
   a car's engine sound (`EngineSound::read`: its `_engineexhaust` patch's recordings, the noise
   tiers it plays; `read_octane`),
   its tyre loops, blow sounds, wind and scrape (`CarEffects::read`); a crash's recordings by GUID (`crash_waves`).
@@ -178,7 +178,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `cop_radio.rs`: the cops' radio lines (`Radio::read`: an event's sentences from `cops_<l>`, their waves' `Bank`s: lines split from the chunk, selected by the res's keys and levels, a key through a table by its `Key::index`, `lines`, `say`; the keys' `values_at`, the player's `Place` and car, `VEHICLE_BITS`).
 - `places.rs`: the districts and locations the radio names (`Places::read`: each voice-over tag and its outline, linked by `world_spatialdistricts`; `district_at`, `location_at`), the heading as a compass point (`direction`).
 - `rain_sound.rs`: the rain's two patches (`RainSound::read`: the bed's light and medium recordings and crossfade by `Rain`; the hits' recordings by crossfader group, `weights`, their decibels by `RainIntensity` and speed, `hit_gains`; each graph's loudness).
-- `music.rs`: Heat's songs by state (`Music::read`: the garage's for the menus, a drive's, a race's intros and songs, a pursuit's variants; by day and night), read whether or not the music tier is there.
+- `music.rs`: Heat's songs by state (`Music::read`: the garage's for the menus, a drive's, a race's intros and songs, a pursuit's variants; by day and night), read whether or not the music tier is there; `recording`, a song as stored, an error where the tier is cut.
 - `heli_sound.rs`: the helicopter's sound patch (`HeliPatch::read`: each layer's recording, trims,
   distance and facing rule, pulse and pitch; fades, settle, cutoff, attenuation; `HeliSound` decoded).
 - `engine_shots.rs`: the engine patch's one-shots (`Shots`: each `Kind`'s chance, decibels and

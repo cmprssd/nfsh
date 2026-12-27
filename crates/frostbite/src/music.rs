@@ -3,11 +3,13 @@
 //! phrases and segments, whose leaves name a wave under `audio/music/`. Those waves are an
 //! install tier: the lists read without them, and a song's wave may be missing.
 
+use std::collections::HashMap;
+
 use crate::ebx::{Object, Partition, Ref, Value};
 use crate::level::{class_ref, elements, field, float, instance_object};
 use crate::progression::{ebx, int};
-use crate::store::Store;
-use crate::{Result, bail};
+use crate::store::{Entries, Store};
+use crate::{Location, Result, bail};
 
 const GARAGE: &str = "audio/music/roboto/roboto_licensedmusic_garage";
 const DRIVE: &str = "audio/music/roboto/roboto_music_freedrive";
@@ -120,6 +122,18 @@ impl Music {
             pursuit: [pursuit(PURSUIT[0])?, pursuit(PURSUIT[1])?],
         })
     }
+}
+
+/// `segment`'s recording as stored, an SPS stream; an error where its install tier was cut.
+/// `chunks` is [`Store::whole_chunks`], read once for them all.
+pub fn recording(
+    store: &Store,
+    entries: &mut Entries,
+    chunks: &HashMap<[u8; 16], Location>,
+    segment: &Segment,
+) -> Result<Vec<u8>> {
+    let mut all = crate::audio::variations(store, entries, chunks, &segment.wave, 1)?;
+    Ok(all.swap_remove(0))
 }
 
 /// Which of `songs` has the title `intro` announces. The intros' own links to them
@@ -311,13 +325,35 @@ mod tests {
             &m.pursuit[1][2].searched[0],
         ];
         for s in kinds {
-            let data = crate::audio::variations(&store, &mut entries, &chunks, &s.wave, 1).unwrap();
-            let wave = crate::audio::decode_sps(&data[0]).unwrap();
-            assert!(
-                wave.samples.iter().any(|&x| x != wave.samples[0]),
-                "{}",
-                s.wave
-            );
+            let data = recording(&store, &mut entries, &chunks, s).unwrap();
+            let song = crate::audio::Song::open(&data).unwrap();
+            // The pieces one after another are the whole recording decoded at once.
+            let mut pieces = Vec::new();
+            while pieces.len() < song.total {
+                let (from, piece) = song.piece(pieces.len()).unwrap();
+                assert_eq!(from, pieces.len());
+                pieces.extend(piece);
+            }
+            assert_eq!(pieces.len(), song.total);
+            let whole = crate::audio::decode_sps(&data).unwrap();
+            assert!(whole.samples.iter().any(|&x| x != 0), "{}", s.wave);
+            if s.wave.to_lowercase().contains("pursuit") {
+                // Folded from eight channels, both sides heard.
+                let loud = |k: usize| pieces.iter().any(|p| p[k].abs() > 0.1);
+                assert!(loud(0) && loud(1), "{}", s.wave);
+                continue;
+            }
+            for (k, (p, &w)) in pieces.iter().zip(&whole.samples).enumerate() {
+                let mean = (p[0] + p[1]) * 0.5 * 32_768.0;
+                assert!(
+                    (mean - f32::from(w)).abs() < 1.0,
+                    "{} at {k}: {mean}, {w}",
+                    s.wave
+                );
+            }
         }
+        // An install without the music tier: the lists read, no recording does.
+        let cut = HashMap::new();
+        assert!(recording(&store, &mut entries, &cut, kinds[0]).is_err());
     }
 }
