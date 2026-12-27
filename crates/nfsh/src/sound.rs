@@ -1,10 +1,12 @@
 //! The sound device, through cpal: plays the driven car's [`Engine`], and its skids,
 //! blows, wind and scrape ([`Effects`]), what breaks ([`Crashes`]), the rain ([`Rain`]), the chasing cops' sirens ([`Sirens`]) and the
-//! police helicopter ([`Rotor`]) and the cops' radio ([`crate::radio`]) where they could be read, on the system's default output. The frame loop only sets atomics
+//! police helicopter ([`Rotor`]), the cops' radio ([`crate::radio`]) and Heat's songs
+//! ([`crate::music`]) where they could be read, on the system's default output. The frame loop only sets atomics
 //! (rpm, throttle, the skid, the speed, the rain, the strongest blow and scrape since the last
 //! buffer) and the sirens' and helicopter's latest cues, which the sound thread takes without waiting;
-//! the device's own thread renders. With no device the car drives in silence.
+//! the device's own thread renders, all but the songs in mono. With no device the car drives in silence.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
@@ -15,6 +17,7 @@ use crate::crash::{Crashes, Hit};
 use crate::drive::Blows;
 use crate::effects::{Effects, Skid};
 use crate::engine::Engine;
+use crate::music::{self, Cue};
 use crate::radio::{Call, Radio, Voice};
 use crate::rain::Rain;
 use crate::rotor::{Rotor, RotorCue};
@@ -57,7 +60,7 @@ fn load(a: &AtomicU32) -> f32 {
 }
 
 /// What the sound thread owns: the engine, rendered mono into a buffer kept between
-/// callbacks, then copied to each channel in the device's format.
+/// callbacks, then the music over it in stereo, copied to the channels in the device's format.
 struct Fill {
     engine: Engine,
     effects: Option<Effects>,
@@ -65,13 +68,15 @@ struct Fill {
     sirens: Option<Sirens>,
     rotor: Option<Rotor>,
     radio: Option<Voice>,
+    music: Option<music::Voice>,
     crashes: Crashes,
     controls: Arc<Controls>,
     mono: Vec<f32>,
+    stereo: Vec<[f32; 2]>,
 }
 
 impl Fill {
-    fn render(&mut self, frames: usize) -> &[f32] {
+    fn render(&mut self, frames: usize) -> &[[f32; 2]] {
         self.mono.resize(frames, 0.0);
         let c = &self.controls;
         if let Ok(mut next) = c.engine.try_lock()
@@ -127,15 +132,30 @@ impl Fill {
         if let Some(r) = &mut self.radio {
             r.render(&mut self.mono, Instant::now());
         }
-        for s in &mut self.mono {
-            *s = s.clamp(-1.0, 1.0);
+        self.stereo.clear();
+        self.stereo.extend(self.mono.iter().map(|&s| [s; 2]));
+        if let Some(m) = &mut self.music {
+            m.render(&mut self.stereo);
         }
-        &self.mono
+        for s in &mut self.stereo {
+            *s = s.map(|s| s.clamp(-1.0, 1.0));
+        }
+        &self.stereo
     }
 }
 
-/// What a speaker plays: the engine, and the effects, rain, sirens, helicopter and
-/// radio if read.
+/// What a device's channel `k` of `channels` plays of a stereo frame: the first two a side
+/// each, a lone one and any more the average.
+fn channel(k: usize, channels: usize, [l, r]: [f32; 2]) -> f32 {
+    match k {
+        0 if channels > 1 => l,
+        1 => r,
+        _ => (l + r) * 0.5,
+    }
+}
+
+/// What a speaker plays: the engine, and the effects, rain, sirens, helicopter,
+/// radio and music if read.
 pub type Voices = (
     Engine,
     Option<Effects>,
@@ -143,6 +163,7 @@ pub type Voices = (
     Option<Sirens>,
     Option<Rotor>,
     Option<Radio>,
+    Option<(mpsc::Sender<Cue>, music::Voice)>,
 );
 
 /// The engine playing on the default output. Dropping it stops the sound.
@@ -150,6 +171,9 @@ pub struct Speaker {
     controls: Arc<Controls>,
     /// Where the radio's calls go, when it has lines.
     calls: Option<mpsc::Sender<(Call, Instant)>>,
+    /// Where the music's cues go, and the last one sent.
+    music: Option<mpsc::Sender<Cue>>,
+    cue: Cell<Option<Cue>>,
     /// Samples a second.
     rate: u32,
     _stream: cpal::Stream,
@@ -164,8 +188,9 @@ impl Speaker {
         let config = supported.config();
         let channels = usize::from(config.channels.max(1));
         let rate = config.sample_rate;
-        let (engine, effects, rain, sirens, rotor, radio) = make(rate);
+        let (engine, effects, rain, sirens, rotor, radio, songs) = make(rate);
         let (calls, radio) = radio.map(Radio::split).unzip();
+        let (cues, songs) = songs.unzip();
         let controls = Arc::new(Controls::default());
         let mut fill = Fill {
             engine,
@@ -174,18 +199,22 @@ impl Speaker {
             sirens,
             rotor,
             radio,
+            music: songs,
             crashes: Crashes::new(rate),
             controls: Arc::clone(&controls),
             mono: Vec::new(),
+            stereo: Vec::new(),
         };
         let error = |e: cpal::Error| eprintln!("  sound: {e}");
         let stream = match supported.sample_format() {
             cpal::SampleFormat::F32 => device.build_output_stream(
                 config,
                 move |out: &mut [f32], _: &_| {
-                    let mono = fill.render(out.len() / channels);
-                    for (frame, &s) in out.chunks_mut(channels).zip(mono) {
-                        frame.fill(s);
+                    let stereo = fill.render(out.len() / channels);
+                    for (frame, &s) in out.chunks_mut(channels).zip(stereo) {
+                        for (k, o) in frame.iter_mut().enumerate() {
+                            *o = channel(k, channels, s);
+                        }
                     }
                 },
                 error,
@@ -194,9 +223,11 @@ impl Speaker {
             cpal::SampleFormat::I16 => device.build_output_stream(
                 config,
                 move |out: &mut [i16], _: &_| {
-                    let mono = fill.render(out.len() / channels);
-                    for (frame, &s) in out.chunks_mut(channels).zip(mono) {
-                        frame.fill((s * 32767.0) as i16);
+                    let stereo = fill.render(out.len() / channels);
+                    for (frame, &s) in out.chunks_mut(channels).zip(stereo) {
+                        for (k, o) in frame.iter_mut().enumerate() {
+                            *o = (channel(k, channels, s) * 32767.0) as i16;
+                        }
                     }
                 },
                 error,
@@ -209,6 +240,8 @@ impl Speaker {
         Ok(Self {
             controls,
             calls,
+            music: cues,
+            cue: Cell::new(None),
             rate,
             _stream: stream,
         })
@@ -242,6 +275,16 @@ impl Speaker {
         if let Some(c) = &self.calls {
             // The radio's thread gone (it can't be), the call is dropped.
             let _ = c.send((call, Instant::now()));
+        }
+    }
+
+    /// What the music goes by now; only a change is sent on.
+    pub fn music(&self, cue: Cue) {
+        if let Some(m) = &self.music
+            && self.cue.replace(Some(cue)) != Some(cue)
+        {
+            // The music's thread gone (nothing to play), the cue is dropped.
+            let _ = m.send(cue);
         }
     }
 
@@ -292,5 +335,18 @@ impl Speaker {
         }
         c.bursts.fetch_add(blows.bursts, Ordering::Relaxed);
         c.reinflated.fetch_add(blows.reinflated, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_goes_to_one_channel_two_or_six() {
+        let of = |n: usize| -> Vec<f32> { (0..n).map(|k| channel(k, n, [1.0, 0.0])).collect() };
+        assert_eq!(of(1), [0.5]);
+        assert_eq!(of(2), [1.0, 0.0]);
+        assert_eq!(of(6), [1.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
     }
 }

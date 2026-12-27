@@ -2592,7 +2592,7 @@ fn write_png(path: &Path, (width, height): (u32, u32), rgba: &[u8]) -> Result<()
 fn window(
     o: &Options,
     name: &str,
-    store: &Store,
+    store: &Arc<Store>,
     scene: Scene,
     driving: Option<Driving>,
     garage: Option<crate::garage::Garage>,
@@ -2646,7 +2646,7 @@ fn window(
 struct App<'a> {
     title: String,
     options: &'a Options,
-    store: &'a Store,
+    store: &'a Arc<Store>,
     /// The scene, its vertices and indices freed once uploaded ([`scene::shed_geometry`]).
     scene: Scene,
     /// The car to drive, until the window opens and its view takes it.
@@ -2736,7 +2736,7 @@ fn engine(
 
 /// The driven car's engine on the default sound output; none, and why said, where it
 /// can't be read or there is no output: the car still drives.
-fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
+fn speaker(store: &Arc<Store>, d: &Driving) -> Option<Speaker> {
     let reading = Instant::now();
     let [overrun, timbre, tone, resonance] = exhaust(store, d);
     // A car without its own engine sound plays the GT-R's.
@@ -2798,9 +2798,10 @@ fn speaker(store: &Store, d: &Driving) -> Option<Speaker> {
         let sirens = siren.map(|s| Sirens::new(s, rate));
         let rotor = heli.map(|h| Rotor::new(h, rate));
         let radio = lines.map(|l| crate::radio::Radio::new(l, rate));
+        let music = crate::music::start(Arc::clone(store), rate);
         let exhaust = [overrun, timbre, tone, resonance];
         let engine = engine(sound, (idle_rpm, max_rpm), exhaust, rate);
-        (engine, effects, rain, sirens, rotor, radio)
+        (engine, effects, rain, sirens, rotor, radio, Some(music))
     })
     .inspect_err(|e| eprintln!("  engine sound off: {e}"))
     .ok()?;
@@ -3497,6 +3498,10 @@ impl ApplicationHandler for App<'_> {
                 }
                 if let Some(e) = view.driving.as_mut().and_then(|d| d.events.as_mut()) {
                     e.night = is_night(self.clock);
+                }
+                if let (Some(d), Some(s)) = (&view.driving, &view.speaker) {
+                    let (state, night) = (crate::music::State::of(d), is_night(self.clock));
+                    s.music(crate::music::Cue { state, night });
                 }
                 view.renderer.zone.set_clock(self.day_seconds as f32);
                 let dt = match view.frame(&title, &at, path, self.garage.as_ref(), self.times) {

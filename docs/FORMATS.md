@@ -3057,6 +3057,10 @@ highest active one is taken to win.
 - **An intro's lengths:** the panes 1.2 to 4.2 s each, the countdown 4.2 to 6.9 s, where
   Heat counts down 4.5 s: a longer one is cut off at GO.
 - **Back to a free drive**, its songs wait 15 s (`music_freedriveprefab`'s delay).
+- **As nfsh plays them** (`crates/nfsh/src/music.rs`; decided, not read): no song again until
+  its whole list has played; an intro starts at its countdown, the panes before it left out;
+  a song cut off fades over 0.25 s under the next; a change of day and night waits for the
+  next song; and the 15 s wait isn't kept on the first drive after starting.
 
 ### The siren
 
