@@ -19,9 +19,9 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
 - `import.rs`: `nfsh import`, recompress the install's data into the store.
 - `install.rs`: `nfsh install`, copy a store or a complete install into an install of kept languages and tiers.
-- `setup.rs`: `nfsh setup`, the setup screen of a complete install: languages, Look (`LOOKS`), tiers, exact sizes, copy or play (`Setup`: `line`, `screen`, `interact`).
+- `setup.rs`: `nfsh setup`, the setup screen of a complete install: languages, Look (`LOOKS`), tiers, exact sizes, copy, or play in place without a folder (`Setup`: `line`, `screen`, `interact`).
 - `disc.rs`: `nfsh disc plan`/`image`, a store's or install's files in disc layout order (`order`, `load_order`), the smallest disc (`DISCS`).
-- `disc_check.rs`: `nfsh disc check`, a read trace played against the disc's drive model (`Drive`, `check`, `LOAD_BUDGET`).
+- `disc_check.rs`: `nfsh disc check`, a read trace played against the disc's drive model (`Drive`, `check`, `LOAD_BUDGET`, `LATE_BUDGET`).
 - `disc_root.rs`: the disc's root, read-me and start files (`files`, `stage`) and the burning steps (`BURNING`).
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).

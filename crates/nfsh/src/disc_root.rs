@@ -1,6 +1,6 @@
 //! The disc's root beside the install (`docs/DECISIONS.md`, "The disc's root"): a read-me
 //! and a start file for each system, which run `nfsh setup` on the disc to copy the game
-//! to the local drive or play it from the disc, then play the local copy from then on.
+//! to the local drive, then play the local copy from then on.
 //! `nfsh disc plan` and `image` add them, so the plan counts them and the image holds them.
 
 use std::path::Path;
@@ -47,13 +47,12 @@ This disc holds nfsh, a new engine for Need for Speed Heat, and the game's data
 converted from your own install of Heat. Neither EA's code nor any online service is
 used. It is for you, not for sharing.
 
-Two ways to play
+How to play
 
 - Copy the game to this computer, then play from the local drive: the setup screen
   shows each file with its exact size and the total, by language and Look (Original,
   Reduced, Minimum), and copies what you keep.
-- Play straight from the disc, with nothing copied. (Not yet checked for stutter at a
-  drive's speed: the setup screen marks it so.)
+- A disc is too slow to play from directly: the city would come later than you drive.
 
 Starting
 

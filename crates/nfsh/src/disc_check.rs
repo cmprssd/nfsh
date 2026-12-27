@@ -11,6 +11,10 @@
 //! frame loop would with no read-ahead. A read of bytes the trace already read costs
 //! nothing: the system's file cache keeps them (a load reads under 1 GiB; the
 //! target has 8).
+//!
+//! A drive's zones are read on a thread of their own, so a slow disc shows there as
+//! ground that comes too late, not as a long frame: the reads in play are also queued on
+//! the drive one after another, and the longest any waits is held to [`LATE_BUDGET`].
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -117,6 +121,10 @@ impl Head {
 /// The longest the load's reads may take on the disc, in seconds.
 pub const LOAD_BUDGET: f64 = 60.0;
 
+/// The longest a read in play may take to come from the disc, in seconds: the world is
+/// asked for where the car will be this long from now (`streaming.rs`'s `LOOK`).
+pub const LATE_BUDGET: f64 = 5.0;
+
 /// What the trace costs on the disc.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
@@ -136,13 +144,21 @@ pub struct Checked {
     /// The longest frame on the disc, in milliseconds.
     pub worst_ms: f64,
     pub budget_ms: f64,
+    /// The bytes read in play, and the longest a read there took to come, in seconds,
+    /// those asked for before it read first.
+    pub play_bytes: u64,
+    pub late: f64,
 }
 
 impl Checked {
     /// Playing from the disc doesn't stutter and loads within [`LOAD_BUDGET`]: no
-    /// frame over budget because of the disc.
+    /// frame over budget because of the disc, and no read in play later than
+    /// [`LATE_BUDGET`].
     pub fn passes(&self) -> bool {
-        self.frames > 0 && self.over_disc == 0 && self.load_disc <= LOAD_BUDGET
+        self.frames > 0
+            && self.over_disc == 0
+            && self.load_disc <= LOAD_BUDGET
+            && self.late <= LATE_BUDGET
     }
 }
 
@@ -176,7 +192,11 @@ pub fn check(
         over_disc: 0,
         worst_ms: 0.0,
         budget_ms,
+        play_bytes: 0,
+        late: 0.0,
     };
+    // When the drive is done with the reads in play so far, on the trace's clock.
+    let mut done = 0.0f64;
     let marks: Vec<f64> = lines
         .iter()
         .filter(|(_, r)| r.is_none())
@@ -210,6 +230,10 @@ pub fn check(
             Some(f) => {
                 reading[f] += seconds;
                 asked[f] = true;
+                let now = ms / 1000.0;
+                done = done.max(now) + seconds;
+                c.late = c.late.max(done - now);
+                c.play_bytes += u64::from(read.size);
             }
         }
     }
@@ -250,12 +274,21 @@ pub fn report(c: &Checked) -> String {
          from the disc; the longest {:.1} ms on the disc.",
         c.frames, c.frames_reading, c.budget_ms, c.over_traced, c.over_disc, c.worst_ms
     );
+    let _ = writeln!(
+        out,
+        "Streamed in play: {:.1} MiB, the latest {:.1} s after it was asked for (at most \
+         {LATE_BUDGET:.0} s).",
+        c.play_bytes as f64 / f64::from(1 << 20),
+        c.late
+    );
     let verdict = if c.frames == 0 {
         "No frames in the trace: record it with a path (`nfsh view … --path`)."
     } else if c.passes() {
         "Passed: playing from the disc loads in time and puts no frame over budget."
     } else if c.over_disc > 0 {
         "Failed: playing from the disc puts frames over budget."
+    } else if c.late > LATE_BUDGET {
+        "Failed: playing from the disc brings the world too late."
     } else {
         "Failed: playing from the disc loads too slowly."
     };
@@ -460,6 +493,21 @@ mod tests {
         let t = vec![(0.0, None), (10.0, None), (50.0, None), (60.0, None)];
         let c = check(&t, place, &[], drive(3), DISCS[3].1, BUDGET_MS).unwrap();
         assert_eq!((c.frames, c.over_traced, c.over_disc), (2, 1, 0));
+    }
+
+    #[test]
+    fn a_world_that_comes_too_late_fails_on_a_slow_gpu_too() {
+        // Frames of 50 ms, over budget as traced; the second asks for 30 reads, each a
+        // seek: 6 s, longer than the world is asked for ahead.
+        let mut t = vec![(0.0, None), (50.0, None)];
+        t.extend((0..30u64).map(|i| (60.0, Some(r(1, (30 - i) * 4 * MIB, 4096)))));
+        t.extend([(100.0, None), (150.0, None)]);
+        let c = check(&t, place, &[], drive(3), DISCS[3].1, BUDGET_MS).unwrap();
+        assert_eq!((c.over_traced, c.over_disc), (2, 0));
+        assert_eq!(c.play_bytes, 30 * 4096);
+        assert!(c.late > 6.0 && c.late < 6.1, "{}", c.late);
+        assert!(!c.passes());
+        assert!(report(&c).contains("too late"));
     }
 
     #[test]
