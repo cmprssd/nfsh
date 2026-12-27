@@ -18,7 +18,7 @@ gap that stops Heat's open world being played, never one more detail of the look
 - [x] **F8 Performance parts:** bought and fitted in the garage, by Heat's prices and level locks, each changing the car as its data says. *Check:* a test buys a part, and the car's figures and its measured acceleration change; a kept career keeps it.
 - [x] **F9 Drift trials:** the open world's own offered at their starts, scored by Heat's rules and paid (0.222.0). *Check:* a test enters one from a free drive, scores, is paid and drives on.
 - [x] **F10 Music:** Heat's own plays in the menus, a drive, a race and a pursuit, and is skipped cleanly in an install without that tier. *Check:* tests that each state picks a track and moves to the next, and that a store without music plays on.
-- [ ] **F11 In a window:** menu, free drive, race, pursuit, safehouse, pause and quit, by injected keys and gamepad, with sound to a null sink, in a nested or headless compositor (never on the owner's desktop). *Check:* a script does it all, exits 0 and keeps a screenshot of each.
+- [x] **F11 In a window** (`bench/window.sh`, on 0.223.0)**:** menu, free drive, race, pursuit, safehouse, pause and quit, by injected keys and gamepad, with sound to a null sink, in a nested or headless compositor (never on the owner's desktop). *Check:* a script does it all, exits 0 and keeps a screenshot of each.
 
 ## Look
 

@@ -26,3 +26,5 @@
 !bench/results.tsv
 # Camera paths for the baseline (bench/baseline.sh): our own numbers.
 !bench/paths/*.path
+# The gamepad bench/window.sh plays with: our own code, nothing of the game's.
+!bench/window_pad.c

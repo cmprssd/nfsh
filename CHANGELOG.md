@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `bench/window.sh` plays nfsh in a window by itself, with injected keys and a gamepad and
+  away from the desktop: the menu, a safehouse, a free drive, the pause menu, a race, a
+  pursuit and quitting, each step's picture and sound checked and a screenshot kept.
+
 ## [0.223.0] - 2026-12-27
 
 ### Added
