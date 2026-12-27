@@ -8,7 +8,7 @@ checked against the original game's files, and how the work itself is run.
 charts, are on the [progress page](#progress-page).
 
 <!-- progress:asof -->
-Numbers in the generated parts below are as of 2026-12-27 (286 merged PRs), counted by
+Numbers in the generated parts below are as of 2026-12-27 (287 merged PRs), counted by
 `scripts/progress.py`.
 <!-- /progress -->
 The hand-written parts give their own dates.
@@ -104,7 +104,7 @@ flowchart TD
     branch --> build["Implement + unit tests<br/>(literal expected values)"]
     build --> verify["Check against the<br/>owner's whole install"]
     verify --> docs["FORMATS.md: formats<br/>DECISIONS.md: choices<br/>INVENTORY.md: numbers"]
-    docs --> push["local-ci push:<br/>fmt, overview numbers, committed tree builds,<br/>Linux + Windows clippy and tests"]
+    docs --> push["local-ci push:<br/>fmt, overview numbers, committed tree builds,<br/>Linux clippy and tests,<br/>Windows clippy and build"]
     push --> ok{"local-ci green<br/>on the head commit?"}
     ok -- no --> build
     ok -- yes --> merge["Self-merge (squash)"]
@@ -122,7 +122,7 @@ Rules that shape it:
   <!-- /progress -->
 - **$0 development.** No GitHub Actions: `.local-ci` runs on this machine (format, shell
   and Python syntax, this overview's numbers, a build of exactly the committed tree, then
-  clippy and tests on Linux/WSL and on Windows/MSVC in parallel) and posts a `local-ci`
+  clippy and tests on Linux, clippy and a build for Windows) and posts a `local-ci`
   status to the PR. A PR merges only when that status is green on its head commit.
 - **No game data in the repository.** A whitelist `.gitignore` admits only the kinds of
   files the project writes, so a `.toc` or `.cas` cannot be committed by accident.
@@ -136,16 +136,16 @@ Rules that shape it:
 ### History
 
 <!-- progress:history -->
-287 commits, 286 merged PRs from 2026-10-30 to 2026-12-27, on 39 working days: 228 feat,
-24 docs, 20 fix, 9 perf, 2 ci, 2 chore, 1 The. About 143,691 lines added and 12,465
-removed; 188 tracked files.
+288 commits, 287 merged PRs from 2026-10-30 to 2026-12-27, on 39 working days: 229 feat,
+24 docs, 20 fix, 9 perf, 2 ci, 2 chore, 1 The. About 143,768 lines added and 12,473
+removed; 190 tracked files.
 
 ```mermaid
 xychart-beta
     title "PRs merged per working day"
     x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Dec 9", "Dec 10", "Dec 11", "Dec 12", "Dec 13", "Dec 14", "Dec 15", "Dec 16", "Dec 17", "Dec 19", "Dec 20", "Dec 23", "Dec 26", "Dec 27"]
     y-axis "PRs" 0 --> 26
-    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 9]
+    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 10]
 ```
 <!-- /progress -->
 

@@ -12,6 +12,10 @@ nothing renders yet. The goal is in [docs/BRIEF.md](docs/BRIEF.md).
 
 ## Use
 
+To build for Windows from Linux (needs zig and LLVM), run
+`scripts/cargo-windows.sh build --release`; it makes
+`target-windows/x86_64-pc-windows-gnu/release/nfsh.exe`.
+
 ```
 cargo run --release -- inventory "<path to Need for Speed Heat>"
 ```

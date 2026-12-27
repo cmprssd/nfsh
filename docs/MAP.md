@@ -259,7 +259,9 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 ## Scripts and bench
 
 - `.local-ci`: the checks every PR passes (fmt, syntax, results.tsv, overview numbers,
-  clippy and tests on Linux and Windows, `disk.sh prune`).
+  clippy and tests on Linux, clippy and a build for Windows, `disk.sh prune`).
+- `scripts/cargo-windows.sh`: cargo for Windows (`x86_64-pc-windows-gnu`) from Linux, into
+  `target-windows/`; `scripts/zig-windows-cc.sh` is its C compiler and linker, through `zig cc`.
 - `scripts/cargo-msvc.sh`: Windows-host cargo from WSL (the old setup; unused on the devbox).
 - `scripts/disk.sh`: build-folder disk use against budgets; prunes old releases' media.
 - `scripts/progress.py`: writes or `--check`s the generated blocks of `docs/OVERVIEW.md`.

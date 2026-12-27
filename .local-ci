@@ -52,5 +52,8 @@ export NFSH_STORE="${NFSH_STORE:-$HOME/nfsh-data/nfsh-store}"
 [ -f "$NFSH_INSTALL/Data/layout.toc" ] || { echo "WARNING: $NFSH_INSTALL not found; install tests skipped"; unset NFSH_INSTALL; }
 [ -f "$NFSH_STORE/index.nfsh" ] || { echo "WARNING: $NFSH_STORE not found; store tests skipped"; unset NFSH_STORE; }
 step "clippy"; cargo clippy --workspace --all-targets --locked -- -D warnings
+# Type-checked with its tests and linked, not run: running it is the owner's.
+step "Windows clippy"; scripts/cargo-windows.sh clippy --workspace --all-targets --locked -- -D warnings
+step "Windows build"; scripts/cargo-windows.sh build --workspace --locked
 step "tests"; cargo test --workspace --locked
 step "disk budget"; scripts/disk.sh prune

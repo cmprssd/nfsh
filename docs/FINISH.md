@@ -34,7 +34,7 @@ and no more; a new gap goes under "After the finish line".
 - [x] **F15 Smaller:** 22.50 GiB for everything, 18.89 GiB for one language, against Heat's 34.45 GiB (docs/SIZES.md).
 - [x] **F16 Faster:** 31.0 ms a frame and a 13.6 s load, against 114.0 ms and 88.8 s on the same PC (0.178.0, docs/BASELINE.md).
 - [x] **F17 The disc and its setup:** a complete install fits a BD-R 25, and play from the disc passes its check (0.123.0 to 0.130.0).
-- [ ] **F18 Windows builds:** the whole workspace, cross-compiled from the devbox. *Check:* `.local-ci` builds it for `x86_64-pc-windows-gnu` or `-msvc`; running it is the owner's.
+- [x] **F18 Windows builds** (`scripts/cargo-windows.sh`)**:** the whole workspace, cross-compiled from the devbox. *Check:* `.local-ci` builds it for `x86_64-pc-windows-gnu` or `-msvc`; running it is the owner's.
 - [ ] **F19 The last release, measured:** once F7 to F14 and F18 are ticked, `bench/game.sh`, `bench/soak.sh` (120 minutes, no crash, hang or memory growth) and `nfsh disc check` on that release. *Check:* F16's numbers still beat Heat's, the soak is clean, and the disc image is written. A failure is fixed and F19 run again.
 
 ## After the finish line
@@ -42,4 +42,4 @@ and no more; a new gap goes under "After the finish line".
 Not worked on until every box above is ticked, and then only if the owner asks: the story
 and its missions, visual customisation, time trials and the car packs' events, importing
 Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and
-flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, the rain's rings on standing water, the other signs' and posts' glint in headlights (`generic_retroreflective`), and every other detail of the look.
+flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, the rain's rings on standing water, the other signs' and posts' glint in headlights (`generic_retroreflective`), the baked light's frame cost (BASELINE.md, 0.226.0), and every other detail of the look.

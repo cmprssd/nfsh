@@ -24,6 +24,7 @@ work=$HOME/.nfsh  # the bench scripts' work folder
 # name|path|what it is
 places=(
 	"Linux build|$ROOT/target|cargo output"
+	"Windows build|$ROOT/target-windows|scripts/cargo-windows.sh's output"
 	"Bench build|$work/target-bench|bench/baseline.sh and media.sh's release build"
 	"Job build|$HOME/.cache/claude-worktrees/nfsh-target|autopilot jobs' release build"
 	"History build|$work/target-history|bench/history.sh's build, removed when it ends"
@@ -86,6 +87,7 @@ case "${1:-status}" in
 	status) status ;;
 	prune)
 		prune_target "Linux build" "$ROOT/target" cargo
+		CARGO_TARGET_DIR="$ROOT/target-windows" prune_target "Windows build" "$ROOT/target-windows" cargo
 		CARGO_TARGET_DIR="$work/target-bench" prune_target "Bench build" "$work/target-bench" cargo
 		jobs=$HOME/.cache/claude-worktrees/nfsh-target
 		CARGO_TARGET_DIR="$jobs" prune_target "Job build" "$jobs" cargo
@@ -93,7 +95,7 @@ case "${1:-status}" in
 		;;
 	clean-all)
 		(cd "$ROOT" && cargo clean)
-		rm -rf "$work/target-bench" "$work/target-history" "$HOME/.cache/claude-worktrees/nfsh-target"
+		rm -rf "$ROOT/target-windows" "$work/target-bench" "$work/target-history" "$HOME/.cache/claude-worktrees/nfsh-target"
 		rm -rf "$HOME/.cache/local-ci/cmprssd/nfsh"
 		status
 		;;
