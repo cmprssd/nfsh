@@ -1137,14 +1137,14 @@ mod tests {
         let length = s.length();
         assert!(length > 8000.0 && length < 8700.0, "{length}");
 
-        // Every race a free drive meets has its rivals' places (78 on 2026-12-12; five
+        // Every event a free drive meets has its rivals' places (78 races on 2026-12-12; five
         // had none by the locator alone), the player's start near its route's path: the
         // four whose grid is away from the locator 58 m to 209 m along it, and
         // d4_sprintrace_21's, which places none, on the fallback grid.
         let free: Vec<_> = (crate::events::read(&store, None).unwrap().into_iter())
             .filter(|e| e.in_free_drive())
             .collect();
-        assert!(free.len() >= 78, "{}", free.len());
+        assert!(free.len() >= 88, "{}", free.len());
         for e in &free {
             let r = Race::read(&store, &e.race).unwrap();
             let want = (r.racers as usize - 1).min(3);

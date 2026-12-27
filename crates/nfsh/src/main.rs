@@ -53,6 +53,7 @@ mod sound;
 mod streaming;
 mod texture;
 mod traffic;
+mod trial;
 mod udf;
 mod verify;
 mod view;

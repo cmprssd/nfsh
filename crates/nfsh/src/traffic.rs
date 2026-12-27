@@ -1048,12 +1048,18 @@ impl Traffic {
         }
     }
 
+    /// Where the cars on the road are.
+    pub fn positions(&self) -> impl Iterator<Item = [f32; 3]> {
+        (self.cars.iter())
+            .filter(|v| v.on.is_some())
+            .map(|v| v.d.car.position)
+    }
+
     /// How many of the cars on the road are within `reach` metres of `at`.
     #[cfg(test)]
     pub(crate) fn near(&self, at: [f32; 3], reach: f32) -> usize {
-        (self.cars.iter())
-            .filter(|v| v.on.is_some())
-            .filter(|v| crate::pursuit::distance(v.d.car.position, at) <= reach)
+        self.positions()
+            .filter(|p| crate::pursuit::distance(*p, at) <= reach)
             .count()
     }
 

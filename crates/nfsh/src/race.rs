@@ -360,6 +360,18 @@ impl Follower {
         Some(a[1] + t * (b[1] - a[1]))
     }
 
+    /// How far along the path `at` is, in metres, laps and all: [`Follower::travelled`]
+    /// and on along the road there.
+    pub fn progress(&self, at: [f32; 3], circuit: bool) -> f32 {
+        let Some(a) = self.path.get(self.along) else {
+            return 0.0;
+        };
+        let b = self.path[self.ahead(self.along, 1, circuit)];
+        let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+        let on = ((at[0] - a[0]) * dx + (at[2] - a[2]) * dz) / dx.hypot(dz);
+        self.travelled() + if on.is_finite() { on } else { 0.0 }
+    }
+
     /// How far along the path it has come, metres (laps and all).
     pub fn travelled(&self) -> f32 {
         (self.rounds as usize * self.path.len() + self.along) as f32 * frostbite::race::PATH_STEP
@@ -552,6 +564,8 @@ pub struct Run {
     pub finished: Option<f64>,
     /// Seconds from the first tick to GO; until then the car is held.
     pub countdown: f64,
+    /// Its score, if it is a drift trial.
+    pub trial: Option<crate::trial::Trial>,
     /// Where the car was at the last tick.
     last: Option<[f32; 3]>,
 }
@@ -565,7 +579,16 @@ impl Run {
             ticks: 0,
             finished: None,
             countdown: 0.0,
+            trial: None,
             last: None,
+        }
+    }
+
+    /// The same race and countdown, not begun.
+    pub fn again(&self) -> Self {
+        Self {
+            trial: self.trial.as_ref().map(|t| t.again(&self.race)),
+            ..Self::new(self.race.clone()).with_countdown(self.countdown)
         }
     }
 

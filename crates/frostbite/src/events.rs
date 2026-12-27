@@ -48,11 +48,6 @@ impl Kind {
             _ => return None,
         })
     }
-
-    /// Whether it is won by finishing ahead of rivals.
-    pub fn is_race(self) -> bool {
-        !matches!(self, Self::TimeTrial | Self::Drift)
-    }
 }
 
 /// Where an event comes from, by its tags.
@@ -85,9 +80,10 @@ pub struct Event {
 }
 
 impl Event {
-    /// Whether a free drive meets it: a race against rivals, of the open world's own.
+    /// Whether a free drive meets it: the open world's own, but for the time trials, built
+    /// round other players' times.
     pub fn in_free_drive(&self) -> bool {
-        self.kind.is_race() && self.origin == Origin::World
+        self.kind != Kind::TimeTrial && self.origin == Origin::World
     }
 }
 
@@ -243,6 +239,9 @@ mod tests {
         assert!(e.in_free_drive() && !e.night);
         infos.kinds.insert(7, Kind::Drift);
         let e = infos.event("d1_sprintrace_26".into(), 7, None).unwrap();
+        assert!(e.in_free_drive());
+        infos.kinds.insert(7, Kind::TimeTrial);
+        let e = infos.event("d1_sprintrace_26".into(), 7, None).unwrap();
         assert!(!e.in_free_drive());
     }
 
@@ -262,7 +261,7 @@ mod tests {
         assert_eq!(events.len(), 154);
         let met: Vec<_> = events.iter().filter(|e| e.in_free_drive()).collect();
         let night = met.iter().filter(|e| e.night).count();
-        assert_eq!((met.len() - night, night), (40, 38));
+        assert_eq!((met.len() - night, night), (46, 42));
         let unnamed = |e: &&&Event| e.title.eq_ignore_ascii_case(&e.race);
         assert_eq!(met.iter().filter(unnamed).count(), 0);
 
