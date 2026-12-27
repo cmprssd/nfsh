@@ -1889,8 +1889,8 @@ and shields are not in the panel's `Diffuse` but in an atlas, `EmissiveColor`
 (`sgn_fw_directions_01_i34_d`, `…_i18_d`), read at the mesh's second coordinates; the
 panel's textures are read at the first, times `UV0Tiling`.
 
-- Panel: the `Diffuse`, times `colorTint` (by the `SMD`'s blue where `useMask`, 0 by
-  default, is on). Smoothness is the `SMD`'s red; the normal is the `Normal`'s.
+- Panel: the `Diffuse`, times `colorTint`, all of it or, where `useMask` (0 by default;
+  on for the freeway entrances) is on, as much as the `SMD`'s blue. Smoothness is the `SMD`'s red; the normal is the `Normal`'s.
 - Lettering: with a the atlas's alpha, its colour covers the panel by saturate(3a). The
   alpha is about 0.4 over the letters, so they are opaque, and 1 on their studs, which
   are saturate(3a − 2).
@@ -1903,7 +1903,10 @@ panel's textures are read at the first, times `UV0Tiling`.
   `levels/mainlevel/lighting` sets these. The materials' `retroReflectiveFadeIn` and
   `retroReflectiveNearLimit` are constants the programs don't have.
 
-nfsh draws the panel alone so far (F13).
+nfsh draws them so ([`Shading::Lettered`](../crates/render/src/scene.rs), zone.wgsl
+`lettered`), the glow held to four times the colour as a bulb's is; the smoothness is not
+used, as on the other world surfaces. The sign near zone 358 (`…_i18_north_ahead`) that
+looks black at midday is this panel in its own shade: at 07:00 it is green.
 
 **Tint-only surfaces** (`shaders/world/generic/generic_tintonly`; worked out on
 2026-12-19 from its five G-buffer programs, 2834 the plainest, a store test in

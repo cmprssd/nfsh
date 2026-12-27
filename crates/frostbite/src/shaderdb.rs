@@ -1537,6 +1537,95 @@ pub(crate) mod tests {
         }
     }
 
+    /// The lettered signs' programs that write their glow (o3): the colour
+    /// (o1) is the panel's and the lettering's by the lettering's alpha, tinted by the
+    /// mask's blue; the glow is that, with the constants nfsh makes it from, the eye and
+    /// the exposure (cb2[37], cb2[40]); the defaults are the ones nfsh takes (render's
+    /// `Lettered::of`; `docs/FORMATS.md`, "Lettered signs").
+    #[test]
+    fn the_lettered_sign_programs_glow_as_nfsh_draws_them() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let db = ShaderDb::read(&store).unwrap();
+        let mut entries = store.entries().unwrap();
+        let name = "shaders/world/signs/sgn_emissive_2uv_retroreflective";
+        let programs: BTreeMap<u32, u32> = db
+            .permutations_of(name_hash(name))
+            .map(|p| (p.program, p.block))
+            .collect();
+        let mut drawing = 0;
+        for (program, block) in programs {
+            let asset = store
+                .res(&program_name(&db.programs[program as usize]))
+                .unwrap();
+            let code = dxbc::parse(&entries.read(asset.location).unwrap()).unwrap();
+            if !dxbc::outputs(&code).contains(&3) {
+                continue;
+            }
+            let constants = &db.constants[block as usize];
+            let constant = |name: &str| constants.iter().find(|c| c.name == name).unwrap();
+            let register = |name: &str| (1, constant(name).register);
+            // The panel's colour, its SMD, and last the lettering, in slots that follow
+            // what the engine binds of its own.
+            let slots: BTreeSet<u32> = dxbc::output_sources(&code, 1, 0)
+                .into_iter()
+                .filter_map(|s| match s {
+                    dxbc::Source::Texture { slot, .. } => Some(slot),
+                    dxbc::Source::Input { .. } => None,
+                })
+                .collect();
+            let [panel, mask, letters] = slots.iter().copied().collect::<Vec<_>>()[..] else {
+                panic!("{program}: textures {slots:?}");
+            };
+            let t = |slot, channel| dxbc::Source::Texture { slot, channel };
+            for c in 0..3 {
+                assert_eq!(
+                    dxbc::output_sources(&code, 1, c),
+                    BTreeSet::from([t(panel, c), t(mask, 2), t(letters, c), t(letters, 3)]),
+                    "{program}: o1.{c}"
+                );
+                assert_eq!(
+                    dxbc::output_constants(&code, 1, c),
+                    BTreeSet::from([register("colorTint"), register("useMask")]),
+                    "{program}: o1.{c}"
+                );
+                let glow = dxbc::output_constants(&code, 3, c);
+                for name in [
+                    "EmissiveIntensity",
+                    "retroRefIntensity_2",
+                    "retroReflectiveSwitch",
+                    "startFade",
+                    "endFade",
+                ] {
+                    assert!(glow.contains(&register(name)), "{program}: {name}");
+                }
+                assert!(glow.contains(&(2, 37)) && glow.contains(&(2, 40)));
+            }
+            // The panel is read at tiled coordinates, the lettering at its own.
+            let tiling = register("UV0Tiling");
+            assert!(dxbc::read_constants(&code, panel).contains(&tiling));
+            assert!(!dxbc::read_constants(&code, letters).contains(&tiling));
+            for (name, value) in [
+                ("EmissiveIntensity", 150.0),
+                ("retroRefIntensity_2", 1000.0),
+                ("retroReflectiveSwitch", 1.0),
+                ("startFade", 30.0),
+                ("endFade", 370.0),
+                ("useMask", 0.0),
+            ] {
+                assert_eq!(constant(name).default[0], value, "{name}");
+            }
+            assert_eq!(constant("colorTint").default[..3], [1.0; 3]);
+            assert_eq!(constant("UV0Tiling").default[..2], [1.0; 2]);
+            drawing += 1;
+        }
+        // Counted 2026-12-27.
+        assert_eq!(drawing, 10);
+    }
+
     /// The cat's eyes' glint program (the only one of the shader writing o0 alone,
     /// its alpha 0: added over the lit scene): its colour from the eye's distance
     /// (cb2[37], the eye), the time's `RetroRefIntensity_VE` (its `w`),

@@ -5,7 +5,9 @@ use frostbite::level::{Mesh, Placement, Transform, Zone};
 use frostbite::mesh::{Frame, Geometry, Switches};
 use frostbite::texture::{Kind, Texture};
 use nfsh_render::cull;
-use nfsh_render::scene::{self, Asphalt, Dirt, Edge, Model, Section, Shading, Trunk, TwoLayer};
+use nfsh_render::scene::{
+    self, Asphalt, Dirt, Edge, Lettered, Model, Section, Shading, Trunk, TwoLayer,
+};
 use nfsh_render::zone::{DetailTextures, Loaded};
 use nfsh_render::{Camera, Gpu, Light, Target, ZoneRenderer};
 
@@ -2947,6 +2949,114 @@ fn cat_eyes_show_past_their_distance_and_glint_at_night() {
     );
     // …but not past 150 m.
     assert_eq!(cat_eye_at(200.0, 0, 0.01), cat_eye_at(200.0, 0, 0.0));
+}
+
+/// A 4×4 texture of one colour (5:6:5) and `alpha`, sRGB (Heat's BC3, 0x3D).
+fn bc3(rgb: [u8; 8], alpha: u8) -> Loaded {
+    let mut block = [0; 16];
+    block[..2].fill(alpha);
+    block[8..].copy_from_slice(&rgb);
+    let (_, texture, _) = bc1(0x3D, rgb);
+    let texture = Texture {
+        mip_sizes: vec![16; 3],
+        ..texture
+    };
+    ("bc3".into(), texture, block.repeat(3).into())
+}
+
+/// The middle pixel of a lettered sign ([`Shading::Lettered`]) `z` metres ahead, as
+/// large on screen as a 2 m square at 5 m: a green panel under an atlas all red at
+/// `alpha`, its mask's blue `mask` (0 to 31), at an exposure of 1 / 1,000.
+fn sign_at(z: f32, alpha: u8, sign: Lettered, mask: u16) -> [u8; 4] {
+    use nfsh_render::fog::Fog;
+    let gpu = Gpu::new_headless().unwrap();
+    let (zone, square) = square_zone(&[z]);
+    let k = z / 5.0;
+    let geometry = Geometry {
+        positions: square.positions.iter().map(|p| p.map(|v| v * k)).collect(),
+        uvs2: square.uvs.clone(),
+        ..square
+    };
+    let mut layers = [None; 6];
+    layers[0] = Some([2; 16]);
+    layers[1] = Some([3; 16]);
+    let section = Section {
+        layers,
+        ..textured(1, Shading::Lettered(sign))(&geometry)
+    };
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    scene.fogs = vec![Fog {
+        sky: [0.0, 0.0, 0.0, 1.0 / 1000.0],
+        ..Fog::NONE
+    }];
+    let renderer = ZoneRenderer::new(
+        &gpu,
+        &scene,
+        Target::COLOR_FORMAT,
+        |id| {
+            Ok(match id[0] {
+                1 => bc1(0x37, solid(0, 40, 0)),
+                2 => bc3(solid(20, 0, 0), alpha),
+                _ => bc1(0x36, solid(0, 0, mask)),
+            })
+        },
+        &[],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(renderer.missing, []);
+    let mut target = Target::new(&gpu, W, H).unwrap();
+    let extent = target.color.extent;
+    let camera = Camera::new([0.0; 3], 0.0, 0.0, W, H);
+    let rgba = target
+        .render_layered(
+            |_| {},
+            |cmd| renderer.record(cmd, &camera, extent, &LIGHT),
+            |cmd, inputs| renderer.post(cmd, &camera, extent, &LIGHT, inputs),
+        )
+        .unwrap();
+    pixel(&rgba, W / 2, H / 2)
+}
+
+#[test]
+fn a_signs_letters_cover_its_panel_and_glow() {
+    let sign = Lettered {
+        tint: [1.0; 3],
+        masked: false,
+        tiling: [1.0; 2],
+        studs: 1000.0,
+        far: 1000.0,
+        fade: [30.0, 370.0],
+    };
+    // Where the atlas is clear, the panel; at a letter's alpha (0.4), the letter.
+    let panel = sign_at(5.0, 0, sign, 0);
+    assert!(panel[1] > 60 && panel[0] < 20, "{panel:?}");
+    let letter = sign_at(5.0, 102, sign, 0);
+    assert!(letter[0] > 60 && letter[1] < 20, "{letter:?}");
+    // Its studs glow near the eye, the letter itself only from afar, and past the
+    // fade's end neither does: the studs alone go on.
+    let stud = sign_at(5.0, 255, sign, 0);
+    assert!(stud[0] > letter[0] + 15, "{stud:?} {letter:?}");
+    let afar = sign_at(40.0, 102, sign, 0);
+    assert!(afar[0] > letter[0] + 15, "{afar:?} {letter:?}");
+    let past = sign_at(400.0, 102, sign, 0);
+    assert!(past[0].abs_diff(letter[0]) <= 2, "{past:?} {letter:?}");
+    // The panel never glows.
+    assert_eq!(sign_at(40.0, 0, sign, 0), panel);
+    // The tint darkens the panel whole, or only where the mask says.
+    let tint = Lettered {
+        tint: [0.2; 3],
+        ..sign
+    };
+    let tinted = sign_at(5.0, 0, tint, 0);
+    assert!(tinted[1] + 20 < panel[1], "{tinted:?} {panel:?}");
+    let masked = Lettered {
+        masked: true,
+        ..tint
+    };
+    assert_eq!(sign_at(5.0, 0, masked, 0), panel);
+    assert_eq!(sign_at(5.0, 0, masked, 31), tinted);
 }
 
 /// The centre pixel of a grey pavement ([`Shading::Paved`]) seen edge on, facing up at

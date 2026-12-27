@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.225.0] - 2026-12-27
+
+### Added
+
+- The freeway signs carry their words, arrows and route shields, which shine from afar at
+  night, and the freeway entrances' signs take their own colours.
+
 ## [0.224.0] - 2026-12-27
 
 ### Changed
