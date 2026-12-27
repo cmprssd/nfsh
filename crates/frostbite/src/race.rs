@@ -173,9 +173,10 @@ impl Race {
             .collect()
     }
 
-    /// The grid's heading in degrees, as the cars take it: 0 faces +z, 90 +x.
+    /// The player's heading on the grid in degrees, as the cars take it: 0 faces +z, 90 +x.
+    /// The slot's own: the locator of a few races faces across the road.
     pub fn heading(&self) -> f32 {
-        let f = self.grid.forward;
+        let f = self.start().forward;
         f[0].atan2(f[2]).to_degrees()
     }
 
@@ -1156,6 +1157,13 @@ mod tests {
                 .map(|p| dist(*p, at))
                 .fold(f32::MAX, f32::min);
             assert!(off < 50.0, "{}: the start {off:.0} m off its path", e.race);
+            // Facing along the path there, or as near it further on: some cross themselves.
+            let (sin, cos) = r.heading().to_radians().sin_cos();
+            let faces = r.path.windows(3).any(|w| {
+                let (dx, dz) = (w[2][0] - w[0][0], w[2][2] - w[0][2]);
+                dist(w[0], at) < off + 10.0 && dx * sin + dz * cos > 0.8 * dx.hypot(dz)
+            });
+            assert!(faces, "{}: starts facing {:.0}", e.race, r.heading());
         }
         let away = Race::read(&store, "d3_offroad_circuitrace_10").unwrap();
         let d = dist(away.grid.trans, away.start().trans);

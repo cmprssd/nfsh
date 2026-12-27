@@ -186,7 +186,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time
   (a drive in a window parks up to 24 or as many as at its start, as it goes), and up to 24 traffic cars drive Heat's roads around it, more where Heat has more.
   Not with --path.
   Near the start of one of Heat's races of the clock's time of day, its name shows: Enter (or
-  a gamepad's A) enters it in a window, on its grid among three rivals, and Backspace (or
+  a gamepad's A) enters it in a window, on its grid among three rivals (a drift trial alone), and Backspace (or
   Select) leaves it; 8 s after the finish the drive goes on. Not in a pursuit, nor with
   --race. Such a drive keeps its career, as it can earn.
   In a window the same keys go into a safehouse the car is at, unless it is chased:

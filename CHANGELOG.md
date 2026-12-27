@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.222.0] - 2026-12-27
+
+### Added
+
+- Drift trials: a free drive meets the open world's 10, 6 by day and 4 by night, beside its
+  78 races. The name, kind and target score show at the start; the trial is driven alone,
+  scored by Heat's rules (speed, angle, how long the drift lasts, other cars close by, a
+  multiplier up to X4 that a crash takes back to X1), and the score, multiplier and target
+  show under the clock. Finishing above the target pays what a race won does; below it,
+  nothing. `nfsh view STORE ZONE --drive --race d4_drifttrial_11` starts in one.
+
+### Fixed
+
+- The player's car faces along the road on the grid of four events whose grid marker faces
+  another way (three circuits and a drift trial), as the rivals' already did.
+
 ## [0.221.0] - 2026-12-26
 
 ### Added
