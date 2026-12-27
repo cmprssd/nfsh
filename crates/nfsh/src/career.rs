@@ -533,6 +533,13 @@ impl Career {
         self.earn(pay, &what)
     }
 
+    /// A drift trial finished above its target: it pays what a race won does
+    /// (`gameplay/tweakables/cash_drifttrialmultiplier` and `rep_…` are 1).
+    pub fn trial_won(&mut self) -> String {
+        let pay = self.progression.payout(self.level(), 1);
+        self.earn(pay, "drift trial won")
+    }
+
     /// A pursuit escaped at heat `heat` with its heat score at `score`, earning `rep`
     /// (the escape's and the heat built converted,
     /// [`crate::pursuit::Pursuit::escape_rep`]), no bank. By day it is banked now; by
@@ -754,7 +761,7 @@ pub fn listing(c: &Career) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -809,7 +816,7 @@ mod tests {
         dir.join("career.txt")
     }
 
-    fn career(path: Option<PathBuf>) -> Career {
+    pub(crate) fn career(path: Option<PathBuf>) -> Career {
         let progression = progression();
         Career {
             save: Save::new(&progression, "car_nissan_gtr_2017"),

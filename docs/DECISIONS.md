@@ -5514,7 +5514,7 @@ next.
   6.7 km, so the car will be put on the grid when the race is entered.
 - **Offered: the 78 races against rivals that are the open world's own**, 40 by day and 38 by
   night, each at its own time of day only.
-- **Not offered**: drift trials (nfsh doesn't score drifting), time trials (built round other
+- **Not offered**: time trials (built round other
   players' times, from EA's servers), the story's missions (no story yet) and the car packs'
   events (sold apart: whether the owner has the pack isn't in the data read).
 - **Names in English alone**: the HUD's font atlas holds ASCII only.
@@ -7261,3 +7261,12 @@ it is read from the shader programs, their defaults and the day's schematic.
   having it would be 17% of extra power. The cops go without: theirs add only a tank.
 - **A bought part replaced is sold at its sell price**, and another engine takes the old
   one's bought parts with it: one part a slot, with no inventory to keep.
+
+## Drift trials
+
+- **A trial is driven alone**: its game mode names no AI drivers in what was read, and the
+  grid's other places are for other players, whose scores the simulation makes up. A place
+  among made-up scores would say nothing, so beating the target is what counts: it pays as a
+  race won, and missing it pays nothing (what Heat pays then wasn't found).
+- **Donuts aren't told apart**: a car going round in one gets no further along the route, which
+  already stops the score.

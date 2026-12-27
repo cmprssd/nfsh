@@ -843,10 +843,11 @@ impl Driving {
         scene: &mut Scene,
         models: &[(String, String)],
     ) -> Result<(), String> {
-        let Some(run) = &self.race else {
+        // A drift trial is driven alone.
+        let Some(run) = self.race.as_ref().filter(|r| r.trial.is_none()) else {
             return Ok(());
         };
-        let fresh = crate::race::Run::new(run.race.clone()).with_countdown(run.countdown);
+        let fresh = run.again();
         let slots: Vec<_> = (run.race.rival_slots().iter())
             .map(|s| {
                 let f = s.forward;
@@ -882,7 +883,7 @@ impl Driving {
         if run.finished.is_none() {
             return false;
         }
-        let fresh = crate::race::Run::new(run.race.clone()).with_countdown(run.countdown);
+        let fresh = run.again();
         for (r, s) in self.rivals.iter_mut().zip(fresh.race.rival_slots()) {
             let f = s.forward;
             r.d.put(s.trans, f[0].atan2(f[2]).to_degrees());
@@ -1316,13 +1317,41 @@ impl Driving {
         }
         (self.car).suspend(&self.surface, &self.handling, self.ride, TICK);
         self.timed.player += lap(&mut clock);
+        let struck = std::mem::take(&mut self.car.struck);
+        if let Some(run) = &mut self.race
+            && run.started()
+            && run.finished.is_none()
+            && let Some(trial) = &mut run.trial
+        {
+            let (s, at) = (&self.handling.suspension, self.car.position);
+            let wheels = (0..4).any(|k| self.car.travel[k] > -s.reach(k / 2));
+            let nearest = || {
+                let cops = (self.cops.iter())
+                    .flat_map(|c| c.cars[..c.chasing].iter().map(|(_, d)| d.car.position));
+                let rivals = self.rivals.iter().map(|r| r.d.car.position);
+                let traffic = self.traffic.iter().flat_map(|t| t.positions());
+                (cops.chain(rivals).chain(traffic))
+                    .map(|p| pursuit::distance(p, at))
+                    .fold(f32::INFINITY, f32::min)
+            };
+            trial.tick(&self.car, wheels, struck, run.race.laps > 1, nearest);
+        }
         if let Some(run) = &mut self.race
             && let Some(passed) = run.tick(self.car.position)
         {
             eprintln!("{}", run.line(passed));
             // Placed behind the rivals already over the line (alone, a win); the
             // rivals tick after the player, so a tie goes to the player.
-            if let crate::race::Passed::Finish(_) = passed {
+            if let crate::race::Passed::Finish(_) = passed
+                && let Some(trial) = &mut run.trial
+            {
+                trial.bank();
+                let (score, target) = (trial.score(), trial.target);
+                eprintln!("  race: drifted {score}, the target {target}");
+                if let Some(c) = self.career.as_mut().filter(|_| trial.won()) {
+                    eprintln!("{}", c.trial_won());
+                }
+            } else if let crate::race::Passed::Finish(_) = passed {
                 let place = 1
                     + (self.rivals.iter())
                         .filter(|r| r.run.finished.is_some())
@@ -2316,6 +2345,8 @@ pub struct Car {
     /// along a wall, since this was last taken ([`Driving::take_blow`]): what a blow
     /// and a scrape sound by.
     pub blow: Blows,
+    /// Whether it hit a wall or a car since a drift trial last asked.
+    pub struck: bool,
     /// Its nitrous.
     pub tank: Tank,
 }
@@ -2414,6 +2445,7 @@ impl Car {
             burst: [0.0; 4],
             flat: [0.0; 4],
             blow: Blows::default(),
+            struck: false,
             tank: Tank::default(),
         }
     }
@@ -2757,6 +2789,7 @@ impl Car {
             self.blow.at = Some([self.position[0] + arm[0], self.position[2] + arm[1]]);
         }
         self.blow.wall = self.blow.wall.max(-into);
+        self.struck = true;
         let j = -(1.0 + RESTITUTION) * into / (1.0 / m + lever(n).powi(2) / inertia);
         push(n, j, &mut v, &mut omega);
         let t = [-n[1], n[0]];
@@ -3116,6 +3149,7 @@ pub fn collide_cars(a: Meeting, b: Meeting) -> Option<Contact> {
                 c.blow.at = Some(point);
             }
             c.blow.car = c.blow.car.max(-into);
+            c.struck = true;
         };
         blow(a.car);
         blow(b.car);

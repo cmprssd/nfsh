@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use frostbite::drift::Scoring;
 use frostbite::events::{Event, Kind};
 use frostbite::race::{Info, Race};
 use frostbite::safehouses::Safehouse;
@@ -17,6 +18,7 @@ use nfsh_render::scene::{Instance, Scene};
 use crate::drive::{Driving, PARKED_DEPTH};
 use crate::pursuit::distance;
 use crate::race::{Pacer, Run};
+use crate::trial::Trial;
 
 /// How near a race's start the car is offered it, in metres (decided by Claude: Heat's trigger there isn't read).
 pub const OFFERED_WITHIN: f32 = 25.0;
@@ -64,7 +66,7 @@ enum Stage {
     /// In none; the last one's rivals may still be about.
     Free,
     /// Its race is being read.
-    Reading(Receiver<Result<Race, String>>),
+    Reading(Receiver<Result<Run, String>>),
     /// Held, these seconds so far, until there is ground where the car was put; where it
     /// goes back to if none comes, with its heading (none once it is back there).
     Held(f32, Option<([f32; 3], f32)>),
@@ -120,6 +122,22 @@ pub fn kind(kind: Kind) -> &'static str {
         Kind::TimeTrial => "TIME TRIAL",
         Kind::Drift => "DRIFT TRIAL",
     }
+}
+
+/// The run of `event`'s race, with its score to be if it is a drift trial.
+fn read(store: &Store, info: &Info, event: &Event) -> Result<Run, String> {
+    let race = Race::read_with(store, &event.race, info).map_err(|e| e.to_string())?;
+    let trial = match (event.kind, event.target) {
+        (Kind::Drift, Some(target)) => {
+            let scoring = Scoring::read(store).map_err(|e| e.to_string())?;
+            Some(Trial::new(Arc::new(scoring), &race, target))
+        }
+        (Kind::Drift, None) => return Err(format!("{}: no target score", event.race)),
+        _ => None,
+    };
+    let mut run = Run::new(race);
+    run.trial = trial;
+    Ok(run)
 }
 
 impl Driving {
@@ -198,7 +216,7 @@ impl Driving {
 
     /// Enters the race offered, if one is: it is read on a thread, and begins once it is.
     pub fn start_race(&mut self) {
-        let Some(name) = self.offered().map(|e| e.race.clone()) else {
+        let Some(event) = self.offered().cloned() else {
             return;
         };
         let Some(events) = &mut self.events else {
@@ -209,9 +227,8 @@ impl Driving {
         };
         let (tell, told) = mpsc::channel();
         std::thread::spawn(move || {
-            let race = Race::read_with(&store, &name, &info).map_err(|e| e.to_string());
             // With the drive gone nobody listens.
-            let _ = tell.send(race);
+            let _ = tell.send(read(&store, &info, &event));
         });
         events.stage = Stage::Reading(told);
     }
@@ -241,7 +258,7 @@ impl Driving {
                 self.take_away(|r| distance(r, at) > LEFT);
             }
             Stage::Reading(told) => match told.try_recv() {
-                Ok(Ok(race)) => self.enter(race),
+                Ok(Ok(run)) => self.enter(run),
                 Ok(Err(e)) => {
                     eprintln!("  race: not entered ({e})");
                     events.stage = Stage::Free;
@@ -272,18 +289,23 @@ impl Driving {
         }
     }
 
-    /// Puts the car and the pool's on the grid of `race`, held until it has ground.
-    fn enter(&mut self, race: Race) {
+    /// Puts the car, and the pool's but in a drift trial, on the grid of `run`'s race, held
+    /// until it has ground.
+    fn enter(&mut self, run: Run) {
         self.take_away(|_| true);
-        self.stream_props(Some(&race));
+        let race = &run.race;
+        self.stream_props(Some(race));
         let back = (self.car.position, self.car.heading);
         let Some(events) = &mut self.events else {
             return;
         };
         events.stage = Stage::Held(0.0, Some(back));
-        let slots = race.rival_slots();
+        let slots = match run.trial {
+            Some(_) => Vec::new(),
+            None => race.rival_slots(),
+        };
         let (start, heading) = (race.start().trans, race.heading());
-        let run = Run::new(race).with_countdown(events.countdown);
+        let run = run.with_countdown(events.countdown);
         self.pacer = (events.pacing.clone()).map(|p| Pacer::new(p, &run.race));
         let racing = slots.len().min(events.pool.len());
         for (mut d, slot) in events.pool.drain(..racing).zip(&slots) {
@@ -405,6 +427,11 @@ pub(crate) mod tests {
 
     /// [`sprint`] as the reading thread hands it over, its rivals' slots beside the car's.
     fn read(d: &mut Driving) {
+        read_as(d, None);
+    }
+
+    /// [`read`], a drift trial with one.
+    fn read_as(d: &mut Driving, trial: Option<Trial>) {
         let mut race = sprint();
         let slot = |x: f32| {
             let mut t = race.grid;
@@ -414,7 +441,9 @@ pub(crate) mod tests {
         race.slots = vec![slot(0.0), slot(-5.0), slot(5.0)];
         (race.player, race.racers) = (0, 3);
         let (tell, told) = mpsc::channel();
-        tell.send(Ok(race)).unwrap();
+        let mut run = Run::new(race);
+        run.trial = trial;
+        tell.send(Ok(run)).unwrap();
         d.events.as_mut().unwrap().stage = Stage::Reading(told);
     }
 
@@ -467,6 +496,42 @@ pub(crate) mod tests {
         d.step(Input::default(), 1.0 / 60.0);
         assert_eq!((d.rivals.len(), pooled(&d)), (0, 2));
         assert!(d.offered().is_some());
+    }
+
+    #[test]
+    fn a_drift_trial_is_driven_alone_scored_paid_and_driven_on_from() {
+        use crate::career::tests::career;
+        for (target, pays) in [(50, true), (1_000_000, false)] {
+            let mut d = free(vec![event("near", 0.0, false)]);
+            d.career = Some(career(None));
+            let bank = d.career.as_ref().unwrap().save.bank;
+            read_as(&mut d, Some(crate::trial::tests::trial(target)));
+            d.step(Input::default(), 1.0 / 60.0);
+            assert_eq!((d.rivals.len(), pooled(&d)), (0, 2));
+            assert_eq!(d.place(), Some((1, 1)));
+            // Up the road to the finish, sliding from GO.
+            for _ in 0..40 * 60 {
+                let run = d.race.as_ref().unwrap();
+                if run.finished.is_some() {
+                    break;
+                }
+                if run.started() {
+                    (d.car.speed, d.car.slide, d.car.yaw_rate) = (20.0, 5.0, 0.0);
+                    (d.car.heading, d.car.position[0]) = (0.0, 0.0);
+                }
+                d.step(Input::default(), 1.0 / 60.0);
+            }
+            let run = d.race.as_ref().unwrap();
+            let trial = run.trial.as_ref().unwrap();
+            assert!(run.finished.is_some() && trial.score() > 1000, "{trial:?}");
+            assert_eq!(trial.won(), pays);
+            let paid = d.career.as_ref().unwrap().save.bank - bank;
+            assert_eq!(paid > 0, pays, "{paid}");
+            for _ in 0..9 * 60 {
+                d.step(Input::default(), 1.0 / 60.0);
+            }
+            assert!(d.race.is_none());
+        }
     }
 
     #[test]

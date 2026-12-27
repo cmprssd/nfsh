@@ -3292,7 +3292,8 @@ The three numbers are in the resource, before the program: the u32 at 28 is wher
 starts, the one at 32 the constants' size before it, and they are at 0x3c (growth), 0x40 (loss)
 and 0x48 (scale) into those. The program calls functions by hash; which one multiplies, adds,
 subtracts or clamps is read from what fits its operands, not from the functions themselves.
-`TougePositionMultiplier` comes from outside a trial's scoring and is taken as 1.
+`ProximityDistance` is by 22 rays from the car (`ProximityTrackerEntityData`); nfsh measures
+between the cars' middles, a little less generous. `TougePositionMultiplier` comes from outside a trial's scoring and is taken as 1.
 
 **Banking** (`driftscoreaccumulation`): each tick's multiplied score goes to the drift's own sum;
 at the first tick after the drift ends, or at the event's end, that sum is added to the banked

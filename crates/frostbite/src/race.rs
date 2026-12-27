@@ -173,9 +173,10 @@ impl Race {
             .collect()
     }
 
-    /// The grid's heading in degrees, as the cars take it: 0 faces +z, 90 +x.
+    /// The player's heading on the grid in degrees, as the cars take it: 0 faces +z, 90 +x.
+    /// The slot's own: the locator of a few races faces across the road.
     pub fn heading(&self) -> f32 {
-        let f = self.grid.forward;
+        let f = self.start().forward;
         f[0].atan2(f[2]).to_degrees()
     }
 
@@ -1137,14 +1138,14 @@ mod tests {
         let length = s.length();
         assert!(length > 8000.0 && length < 8700.0, "{length}");
 
-        // Every race a free drive meets has its rivals' places (78 on 2026-12-12; five
+        // Every event a free drive meets has its rivals' places (78 races on 2026-12-12; five
         // had none by the locator alone), the player's start near its route's path: the
         // four whose grid is away from the locator 58 m to 209 m along it, and
         // d4_sprintrace_21's, which places none, on the fallback grid.
         let free: Vec<_> = (crate::events::read(&store, None).unwrap().into_iter())
             .filter(|e| e.in_free_drive())
             .collect();
-        assert!(free.len() >= 78, "{}", free.len());
+        assert!(free.len() >= 88, "{}", free.len());
         for e in &free {
             let r = Race::read(&store, &e.race).unwrap();
             let want = (r.racers as usize - 1).min(3);
@@ -1156,6 +1157,13 @@ mod tests {
                 .map(|p| dist(*p, at))
                 .fold(f32::MAX, f32::min);
             assert!(off < 50.0, "{}: the start {off:.0} m off its path", e.race);
+            // Facing along the path there, or as near it further on: some cross themselves.
+            let (sin, cos) = r.heading().to_radians().sin_cos();
+            let faces = r.path.windows(3).any(|w| {
+                let (dx, dz) = (w[2][0] - w[0][0], w[2][2] - w[0][2]);
+                dist(w[0], at) < off + 10.0 && dx * sin + dz * cos > 0.8 * dx.hypot(dz)
+            });
+            assert!(faces, "{}: starts facing {:.0}", e.race, r.heading());
         }
         let away = Race::read(&store, "d3_offroad_circuitrace_10").unwrap();
         let d = dist(away.grid.trans, away.start().trans);

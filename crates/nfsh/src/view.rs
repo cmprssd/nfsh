@@ -1120,7 +1120,8 @@ fn nitrous_hud(d: &Driving, w: f32, h: f32) -> Vec<Shape> {
 /// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
 /// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. The countdown's step
 /// (`3`, `2`, `1`, `GO`) shows big under them while it counts. Against rivals, the
-/// player's `place` of how many race shows under the gates (`POS 2/4`).
+/// player's `place` of how many race shows under the gates (`POS 2/4`); in a drift trial,
+/// its score ([`trial_hud`]).
 fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f32) -> Vec<Label> {
     let gates = run.race.gates.len();
     let under = if run.finished.is_some() {
@@ -1156,6 +1157,7 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
         size: h * 0.03,
         align: Align::Center,
     }))
+    .chain((run.trial.iter()).flat_map(|t| trial_hud(t, run.finished.is_some(), w, h)))
     .chain(run.count().map(|c| Label {
         text: c.into(),
         at: [w / 2.0, h * 0.32],
@@ -1163,6 +1165,37 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
         align: Align::Center,
     }))
     .collect()
+}
+
+/// A drift trial's labels under its clock: the score banked and its target, then the
+/// multiplier and what the drift going on has scored; Heat's `TARGET SCORE HIT` once it
+/// is, `TARGET MISSED` if it `finished` without.
+fn trial_hud(t: &crate::trial::Trial, finished: bool, w: f32, h: f32) -> Vec<Label> {
+    let grouped = |n: u32| crate::career::grouped(n.into());
+    let label = |text: String, y: f32, size: f32| Label {
+        text,
+        at: [w / 2.0, h * y],
+        size: h * size,
+        align: Align::Center,
+    };
+    let mut out = vec![label(
+        format!("SCORE {} / {}", grouped(t.score()), grouped(t.target)),
+        0.19,
+        0.04,
+    )];
+    if !finished {
+        let sum = match t.sum as u32 {
+            0 => String::new(),
+            n => format!("  +{}", grouped(n)),
+        };
+        out.push(label(format!("X{:.0}{sum}", t.multiplier), 0.235, 0.035));
+    }
+    if t.won() {
+        out.push(label("TARGET SCORE HIT".into(), 0.275, 0.03));
+    } else if finished {
+        out.push(label("TARGET MISSED".into(), 0.275, 0.03));
+    }
+    out
 }
 
 /// The race offered where the car is, or the safehouse it is at, its name over what it is
@@ -1180,7 +1213,13 @@ fn offer_hud(d: &Driving, w: f32, h: f32) -> Vec<Label> {
     }
     let (title, what) = if let Some(e) = d.offered() {
         let kind = crate::events::kind(e.kind);
-        (&e.title, format!("{kind}  -  ENTER OR (A) TO START"))
+        let target = (e.target).map_or(String::new(), |t| {
+            format!("  -  TARGET {}", crate::career::grouped(t.into()))
+        });
+        (
+            &e.title,
+            format!("{kind}{target}  -  ENTER OR (A) TO START"),
+        )
     } else if let Some(s) = d.safehouse() {
         (&s.district, "SAFEHOUSE  -  ENTER OR (A) TO GO IN".into())
     } else {
@@ -1399,7 +1438,11 @@ pub fn run(o: &Options) -> Result<String, String> {
                     0.0
                 }
             };
-            d.race = Some(crate::race::Run::new(r).with_countdown(countdown));
+            let mut run = crate::race::Run::new(r).with_countdown(countdown);
+            run.trial = crate::trial::Trial::read(&store, &run.race)
+                .inspect_err(|e| eprintln!("  race: not scored ({e})"))
+                .unwrap_or_default();
+            d.race = Some(run);
             let models = rival_models(career.as_ref().map(|(c, _)| c), (&folder, &model));
             d.add_rivals(&store, &mut scene, &models)?;
         }
@@ -3575,6 +3618,24 @@ mod tests {
             .collect();
         assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "POS 2/4", "3"]);
         assert_eq!(race_hud(&run, Some((1, 1)), 1280.0, 720.0).len(), 3);
+    }
+
+    #[test]
+    fn a_drift_trial_shows_its_score_multiplier_and_target() {
+        let mut t = crate::trial::tests::trial(50_000);
+        let says = |t: &crate::trial::Trial, finished| -> Vec<String> {
+            let labels = trial_hud(t, finished, 1280.0, 720.0);
+            labels.into_iter().map(|l| l.text).collect()
+        };
+        assert_eq!(says(&t, false), ["SCORE 0 / 50,000", "X1"]);
+        assert_eq!(says(&t, true), ["SCORE 0 / 50,000", "TARGET MISSED"]);
+        (t.sum, t.multiplier) = (50_001.0, 3.0);
+        assert_eq!(says(&t, false), ["SCORE 0 / 50,000", "X3  +50,001"]);
+        t.bank();
+        assert_eq!(
+            says(&t, true),
+            ["SCORE 50,001 / 50,000", "TARGET SCORE HIT"]
+        );
     }
 
     /// d7_circuitrace_01's rivals on Palm City's own streets, from the store `NFSH_STORE`
