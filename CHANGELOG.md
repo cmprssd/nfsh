@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.223.0] - 2026-12-27
+
+### Added
+
+- Heat's songs, in stereo: the garage's playlist in the main menu and the garage, the day's
+  or the night's on a free drive, a race's intro from its countdown on and then its playlist,
+  and a pursuit's music, which changes while the cops search. Each list is shuffled and moves
+  on to the next song. The pause menu and the map leave the song playing. An install without
+  the music tier plays everything else as before.
+
 ## [0.222.0] - 2026-12-27
 
 ### Added
