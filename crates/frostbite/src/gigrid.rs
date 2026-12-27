@@ -24,30 +24,25 @@ pub const LEVEL: &str = "levels/mainlevel/mainlevel";
 /// `_tealnight`, `tod_day8` `_sunset`, `tod_day9` `_overcast`).
 pub const VARIANTS: [&str; 4] = ["midday", "tealnight", "sunset", "overcast"];
 
-/// First-order spherical harmonics of the light arriving at a point: the constant
-/// term, then the x, y and z terms (Frostbite's axes, y up), each red, green, blue, in
-/// cd/m², with the real orthonormal basis (Y00 = 0.282095, Y1 = 0.488603 times the
-/// direction).
+/// The light a surface at a point gets, by its normal: the constant term, then the x, y
+/// and z terms (Frostbite's axes, y up), each red, green, blue, in cd/m². They hold the
+/// irradiance over π as it stands, `c + x * n.x + y * n.y + z * n.z`: no basis factors
+/// nor cosine lobe are left to apply (the daytime constants are their panoramas' ∫L / 4π,
+/// the linear terms about ∫L n / 2π; `docs/FORMATS.md`, "GI grid").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Probe {
     pub sh: [[f32; 3]; 4],
 }
 
-/// Y00, the constant basis function.
-const Y0: f32 = 0.282_095;
-/// Y1's factor on each component of the direction.
-const Y1: f32 = 0.488_603;
-
 impl Probe {
-    /// The illuminance (lux) on a surface facing the unit normal `n`, per channel:
-    /// the light convolved with the cosine lobe (π for the constant term, 2π/3 for
-    /// the linear ones), at least 0.
+    /// The illuminance (lux) on a surface facing the unit normal `n`, per channel, at
+    /// least 0.
     pub fn irradiance(&self, n: [f32; 3]) -> [f32; 3] {
         let [c, x, y, z] = self.sh;
         let pi = std::f32::consts::PI;
         std::array::from_fn(|k| {
             let linear = x[k] * n[0] + y[k] * n[1] + z[k] * n[2];
-            (pi * Y0 * c[k] + 2.0 * pi / 3.0 * Y1 * linear).max(0.0)
+            (pi * (c[k] + linear)).max(0.0)
         })
     }
 
@@ -56,9 +51,7 @@ impl Probe {
     /// `t0 + t1 * n.x + t2 * n.y + t3 * n.z`, times `scale`.
     pub fn shader_terms(&self, exposure: f32, scale: f32) -> [[f32; 3]; 4] {
         let f = exposure * scale;
-        let [c, x, y, z] = self.sh;
-        let lin = |v: [f32; 3]| v.map(|v| v * 2.0 / 3.0 * Y1 * f);
-        [c.map(|v| v * Y0 * f), lin(x), lin(y), lin(z)]
+        self.sh.map(|t| t.map(|v| v * f))
     }
 
     /// The probe of a `DefaultProbe` array of `Vec`s (x, y, z the colour; w a term
@@ -214,18 +207,18 @@ mod tests {
 
     #[test]
     fn irradiance_is_the_cosine_lobe_of_the_light() {
-        // A uniform sky of 1 cd/m² everywhere: its constant term is 1 / Y00, and any
-        // surface gets π lux.
+        // A uniform sky of 1 cd/m² everywhere: any surface gets π lux.
         let uniform = Probe {
-            sh: [[1.0 / Y0; 3], [0.0; 3], [0.0; 3], [0.0; 3]],
+            sh: [[1.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]],
         };
         for n in [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]] {
             let e = uniform.irradiance(n);
             assert!((e[0] - std::f32::consts::PI).abs() < 1e-4, "{e:?}");
         }
-        // Midday lights a road (facing up) with about 15,000 lux of green sky.
+        // Midday lights a road (facing up) with about 50,000 lux of green sky; its
+        // panorama gives 45,500.
         let up = MIDDAY.irradiance([0.0, 1.0, 0.0])[1];
-        assert!((14_500.0..15_500.0).contains(&up), "{up}");
+        assert!((50_000.0..50_500.0).contains(&up), "{up}");
         // Never below 0, even facing away from the light.
         assert!(
             MIDDAY
@@ -279,9 +272,9 @@ mod tests {
         assert_eq!(midday.unwrap(), MIDDAY);
         let night = night.unwrap();
         assert_eq!(night.sh[0], [0.109_297_4, 0.244_783_82, 0.246_855_66]);
-        // The night is teal, a moonlit 0.3 lux from above; sunset warm from +x.
+        // The night is teal, 0.94 lux from above; sunset warm from +x.
         let e = night.irradiance([0.0, 1.0, 0.0]);
-        assert!(e[1] > e[0] * 2.0 && (0.2..0.4).contains(&e[1]), "{e:?}");
+        assert!(e[1] > e[0] * 2.0 && (0.9..1.0).contains(&e[1]), "{e:?}");
         let s = sunset.unwrap();
         assert!(s.sh[1][0] > s.sh[1][2] * 3.0, "{:?}", s.sh[1]);
         assert!((overcast.unwrap().sh[0][1] - 30.5).abs() < 0.1);
