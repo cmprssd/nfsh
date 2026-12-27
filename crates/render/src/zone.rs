@@ -158,7 +158,8 @@ struct Look {
     /// (a [`Shading::Parallax`] blended, 1 in `z`: its alpha and its SMD's blue; 2 in
     /// `z` for [`Shading::CatEye`], whose `switch` is `opacity[0]`)…
     select: [f32; 4],
-    /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`.
+    /// …times `opacity[0]`. A window's tint ([`Shading::Glass`]) in `opacity[1]`; a
+    /// decal's smoothness and its threshold ([`crate::scene::DecalWet`]) in `[1]` and `[2]`.
     opacity: [f32; 4],
     /// What a decal's texture's red is multiplied by: this when `w` is 1, else the
     /// vertex colour; `w` 2 for [`Shading::Blend`]: the texture's own colour, its
@@ -175,7 +176,7 @@ struct Look {
     /// …and which of its channels the colour takes (1 in that one).
     far_channel: [[f32; 4]; 8],
     /// Asphalt's ([`crate::scene::Asphalt`]; its clean layer's tint is `tint`): the damaged
-    /// layer's tint…
+    /// layer's tint (a decal's or manhole's standing water's colour, with 1 in `w`)…
     tint_bg: [f32; 4],
     /// …both layers' tiling (clean, damaged)…
     tiling: [f32; 4],
@@ -292,6 +293,7 @@ impl Look {
                 if let Some(c) = p.cover {
                     look.select = [c.select[0], c.select[1], 1.0, 0.0];
                     look.opacity[0] = c.opacity;
+                    look.tint_bg = rgb(c.pool, 1.0);
                 }
             }
             Shading::CopLight(c) => look.glow = c.glow(),
@@ -327,9 +329,13 @@ impl Look {
                 select,
                 opacity,
                 colour,
+                wet,
             } => {
                 look.select = [select[0], select[1], 0.0, 0.0];
-                look.opacity[0] = opacity;
+                look.opacity = [opacity, wet.smoothness, wet.threshold, 0.0];
+                if let Some(pool) = wet.pool {
+                    look.tint_bg = rgb(pool, 1.0);
+                }
                 if let Some(c) = colour {
                     look.colour = [c[0], c[1], c[2], 1.0];
                 }

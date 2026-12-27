@@ -126,6 +126,7 @@ pub enum Shading {
         select: [f32; 2],
         opacity: f32,
         colour: Option<[f32; 3]>,
+        wet: DecalWet,
     },
     /// The texture's colour, at coordinates moved as its normal map's blue, a
     /// height, says the surface stands out (manholes, the grass of planters and plots).
@@ -225,6 +226,38 @@ pub struct Parallax {
     pub cover: Option<Cover>,
 }
 
+/// The road decals' colour of standing water, their shaders' default (`WaterColor`).
+pub const WATER_COLOUR: [f32; 3] = [0.143, 0.134, 0.118];
+
+/// What a road decal ([`Shading::Decal`]) is under the road's water (see
+/// `docs/FORMATS.md`, "Water on the roads").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecalWet {
+    /// The colour a puddle hides it under (`WaterColor`); `None` for the shaders
+    /// without one, whose paint shows through.
+    pub pool: Option<[f32; 3]>,
+    /// What its texture's green is multiplied by for its own smoothness (`Smoothness`)…
+    pub smoothness: f32,
+    /// …where its normal map's blue is over this, 0 elsewhere (`SmoothTreshold`).
+    pub threshold: f32,
+}
+
+impl Default for DecalWet {
+    fn default() -> Self {
+        Self {
+            pool: None,
+            smoothness: 1.0,
+            threshold: 0.0,
+        }
+    }
+}
+
+/// `WaterColor` of material `m`, or its shader's default.
+fn water_colour(m: &Material) -> [f32; 3] {
+    m.vector("WaterColor")
+        .map_or(WATER_COLOUR, |v| [v[0], v[1], v[2]])
+}
+
 /// A [`Parallax`] surface's coverage, as `rd_dcl_base_parallax`'s programs blend it:
 /// the colour's alpha and its `SMD`'s blue weighed by `select` (`alphaSelector`'s x
 /// and y), times `opacity` (`Opacity`). With `select`'s y not 0, the `SMD` is the
@@ -233,6 +266,8 @@ pub struct Parallax {
 pub struct Cover {
     pub select: [f32; 2],
     pub opacity: f32,
+    /// The colour a puddle hides it under (`WaterColor`).
+    pub pool: [f32; 3],
 }
 
 impl Parallax {
@@ -246,6 +281,7 @@ impl Parallax {
             Cover {
                 select: [s[0], s[1]],
                 opacity: x("Opacity", 1.0),
+                pool: water_colour(m),
             }
         });
         Self {
@@ -650,6 +686,14 @@ pub fn look(shader: &str, m: &Material) -> Option<([u8; 16], Shading)> {
             select,
             opacity,
             colour: m.vector("lineColor").map(rgb),
+            wet: DecalWet {
+                // Of the three shaders only `…_lerp` names it.
+                pool: shader
+                    .ends_with("transparentdcl_lerp")
+                    .then(|| water_colour(m)),
+                smoothness: m.vector("Smoothness").map_or(1.0, |v| v[0]),
+                threshold: m.vector("SmoothTreshold").map_or(0.0, |v| v[0]),
+            },
         };
         return Some((m.texture("Diffuse")?, shading));
     }
@@ -3261,6 +3305,7 @@ mod tests {
             select: [1.0, 0.0],
             opacity: 0.5,
             colour: None,
+            wet: DecalWet::default(),
         };
         let scene = build(&zone, |m| {
             Ok(Model::whole(match m.name.as_str() {
@@ -3783,16 +3828,23 @@ mod tests {
     #[test]
     fn road_decals_blend_by_their_selected_channel() {
         let shader = "wstroads/rd_dcl_transparentdcl_lerp";
-        let decal = |select, opacity, colour| {
+        let wet_decal = |select, opacity, colour, wet| {
             Some((
                 [4; 16],
                 Shading::Decal {
                     select,
                     opacity,
                     colour,
+                    wet,
                 },
             ))
         };
+        let pooled = DecalWet {
+            pool: Some([0.143, 0.134, 0.118]),
+            smoothness: 1.0,
+            threshold: 0.0,
+        };
+        let decal = |select, opacity, colour| wet_decal(select, opacity, colour, pooled);
         let mut lines = material(
             &[
                 ("Diffuse", Some(4)),
@@ -3817,7 +3869,19 @@ mod tests {
         // The shader's default selector is the blue; its default opacity 1.
         lines.vectors.clear();
         assert_eq!(look(shader, &lines), decal([1.0, 0.0], 1.0, None));
-        // A line colour paints it.
+        // Its water's colour and its smoothness, where the material sets them.
+        lines.vectors = vec![
+            ("WaterColor".into(), [0.1, 0.2, 0.3, 0.0]),
+            ("Smoothness".into(), [0.6, 0.0, 0.0, 0.0]),
+            ("SmoothTreshold".into(), [0.4, 0.0, 0.0, 0.0]),
+        ];
+        let own = DecalWet {
+            pool: Some([0.1, 0.2, 0.3]),
+            smoothness: 0.6,
+            threshold: 0.4,
+        };
+        assert_eq!(look(shader, &lines), wet_decal([1.0, 0.0], 1.0, None, own));
+        // A line colour paints it; this shader has no water colour.
         let marks = material(
             &[("Diffuse", Some(4))],
             &[("lineColor", [0.003, 0.003, 0.003, 0.0])],
@@ -3827,7 +3891,15 @@ mod tests {
                 "shaders/world/roads/rd_dcl_transparentdcl_lerpnsmultiply",
                 &marks
             ),
-            decal([0.0, 1.0], 1.0, Some([0.003; 3]))
+            wet_decal(
+                [0.0, 1.0],
+                1.0,
+                Some([0.003; 3]),
+                DecalWet {
+                    pool: None,
+                    ..pooled
+                }
+            )
         );
         // A decal without a colour texture is not drawn with another one.
         let bare = material(&[("Normal", Some(5))], &[]);
@@ -3853,6 +3925,7 @@ mod tests {
         let cover = Some(Cover {
             select: [1.0, 0.0],
             opacity: 1.0,
+            pool: WATER_COLOUR,
         });
         let moved = |height, steps, neutral, cover| {
             Some((
@@ -3901,6 +3974,7 @@ mod tests {
         let half = Cover {
             select: [0.0, 1.0],
             opacity: 0.5,
+            pool: WATER_COLOUR,
         };
         assert_eq!(p.cover, Some(half));
         assert!(p.reads_smd());

@@ -25,7 +25,7 @@ gap that stops Heat's open world being played, never one more detail of the look
 The ranked gaps (DECISIONS "The look's gaps, ranked") are drawn. What is left is this list
 and no more; a new gap goes under "After the finish line".
 
-- [ ] **F12 The wet road:** the asphalt's occlusion, the post-rain look and puddles. *Check:* drawn as the programs and ebx say, seen at the speedway view.
+- [x] **F12 The wet road** (0.224.0)**:** the asphalt's occlusion (28 materials, too faint to draw), the post-rain look and puddles. *Check:* drawn as the programs and ebx say, seen at the speedway view.
 - [ ] **F13 The freeway signs' lettering.** *Check:* read in a shot of `sgn_brk_fw_i34_west_ahead`.
 - [ ] **F14 Light and exposure:** the road close up and the sky's light on surfaces settled from the game's data. *Check:* one entry with the values and shots of the gallery's views.
 
@@ -42,4 +42,4 @@ and no more; a new gap goes under "After the finish line".
 Not worked on until every box above is ticked, and then only if the owner asks: the story
 and its missions, visual customisation, time trials and the car packs' events, importing
 Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and
-flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, and every other detail of the look.
+flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, the rain's rings on standing water, and every other detail of the look.

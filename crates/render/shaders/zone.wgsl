@@ -311,6 +311,12 @@ fn wet_shade(world: vec3<f32>, mesh: vec4<f32>, albedo: vec3<f32>) -> vec4<f32> 
 // `smoothness` its own. The colour is darkened as the program darkens it. What it
 // reflects is only drawn as much as it is wet, since dry roads reflect nothing in nfsh.
 fn water_shade(world: vec3<f32>, mesh: vec4<f32>, base: vec3<f32>, albedo: vec3<f32>, smoothness: f32, height: f32, top: f32) -> vec4<f32> {
+    return pooled_shade(world, mesh, base, albedo, smoothness, height, top, vec4(0.0));
+}
+
+// As `water_shade`, its colour under a puddle mixed toward `pool` as much as its w,
+// as the road decals' programs do (their WaterColor): all of it 0.1 deep.
+fn pooled_shade(world: vec3<f32>, mesh: vec4<f32>, base: vec3<f32>, albedo: vec3<f32>, smoothness: f32, height: f32, top: f32, pool: vec4<f32>) -> vec4<f32> {
     let p = water_cycle();
     if p <= 0.0 {
         return shade(world, mesh, albedo, 1.0);
@@ -327,7 +333,8 @@ fn water_shade(world: vec3<f32>, mesh: vec4<f32>, base: vec3<f32>, albedo: vec3<
     let shallow = smoothstep(0.0, 0.5, depth);
     let deep = smoothstep(0.0, 0.1, depth);
     let wet = min(shallow + 0.8 * film, 1.0);
-    let colour = mix(albedo, pow(max(albedo, vec3(0.0)), vec3(0.5 * (shallow + 2.4))), wet);
+    let darkened = mix(albedo, pow(max(albedo, vec3(0.0)), vec3(0.5 * (shallow + 2.4))), wet);
+    let colour = mix(darkened, pool.rgb, deep * pool.w);
     let bumpy = select(base, mesh.xyz, mesh.w > 0.5);
     let n = seen_normal(world, vec4(mix(bumpy, base, deep), 1.0));
     let smoothed = clamp(smoothness + 0.37 * film + shallow, 0.1, 0.9);
@@ -1165,6 +1172,10 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
         let colour = mix(under.colour, albedo(c, in.vertex_colour), shows);
         return water_shade(in.world, vec4(normalize(blended), 1.0), up_side(in), colour, 0.3, 0.5, 0.62);
     }
+    if look.parallax.w > 0.0 {
+        // An opaque parallax surface (scene.rs, Shading::Parallax), its SMD not read.
+        return water_shade(in.world, n, up_side(in), albedo(c, in.vertex_colour), 0.3, nm.b, 0.62);
+    }
     return wet_shade(in.world, n, albedo(c, in.vertex_colour));
 }
 
@@ -1459,22 +1470,32 @@ fn fs_decal(in: Out) -> @location(0) vec4<f32> {
     let weight = select(in.vertex_colour.r, 1.0, own);
     let alpha = saturate(dot(c.ba, look.select.xy)) * look.opacity.x * weight;
     let line = c.r * select(in.vertex_colour.rgb, look.colour.rgb, look.colour.w > 0.5);
-    let paint = select(line, c.rgb, own);
-    return shade(in.world, mapped(in), paint, alpha);
+    if own {
+        return shade(in.world, mapped(in), c.rgb, alpha);
+    }
+    // Under the road's water, standing on its normal map's blue, its own smoothness
+    // the texture's green where that blue is over the threshold.
+    let nm = textureSample(normal_map, filtered, in.uv);
+    let smoothness = select(0.0, c.g * look.opacity.y, nm.b > look.opacity.z);
+    let n = bent(in.normal, in.tangent, nm.rg);
+    let shaded = pooled_shade(in.world, n, up_side(in), line, smoothness, nm.b, 0.62, look.tint_bg);
+    return vec4(shaded.rgb, alpha);
 }
 
 // A manhole blended over the road (scene.rs, Parallax's cover), as
 // rd_dcl_base_parallax's programs blend it (FORMATS "Parallax"): at its moved
-// coordinates, the colour times look.tint, lit and wet as fs_main has it, covering by
+// coordinates, the colour times look.tint, lit under the road's water as fs_decal's
+// paint is (its own smoothness, its SMD's red, not read), covering by
 // the colour's alpha and its SMD's blue (the first layer, damaged_diffuse) weighed by
 // look.select.xy, times look.opacity.x.
 fn parallax_decal(in: Out) -> vec4<f32> {
     let uv = parallaxed(in, dpdx(in.uv), dpdy(in.uv));
     let c = textureSample(colour, filtered, uv);
     let smd = textureSample(damaged_diffuse, filtered, uv);
-    let n = bent(in.normal, in.tangent, textureSample(normal_map, filtered, uv).rg);
+    let nm = textureSample(normal_map, filtered, uv);
+    let n = bent(in.normal, in.tangent, nm.rg);
     let alpha = saturate(dot(vec2(c.a, smd.b), look.select.xy)) * look.opacity.x;
-    let shaded = wet_shade(in.world, n, c.rgb * look.tint.rgb);
+    let shaded = pooled_shade(in.world, n, up_side(in), c.rgb * look.tint.rgb, 0.3, nm.b, 0.62, look.tint_bg);
     return vec4(shaded.rgb, alpha);
 }
 
@@ -1599,7 +1620,9 @@ fn fs_asphalt(in: Out) -> @location(0) vec4<f32> {
         top = mix(0.4, 0.62, road);
         own = mix(GROUND_SMOOTHNESS, own, road);
     }
-    return water_shade(in.world, normal, base.xyz, clamp(c, vec3(0.04), vec3(0.5)), own, water_height, top);
+    // The wet road's program keeps its colour under 0.4, the blending one under 0.5.
+    let most = select(0.4, 0.5, edged);
+    return water_shade(in.world, normal, base.xyz, clamp(c, vec3(0.04), vec3(most)), own, water_height, top);
 }
 
 // The road mask's alpha sharpened round a half, as the wet road's program does twice.

@@ -550,7 +550,20 @@ it, so that value draws nothing. The road, pavement, verge and ground programs s
 The asphalt's own smoothness is its layers' greens, mixed as the layers, times their normal
 maps' alphas and `Smoothness_NEW` (2), less the `detailSmoothMult…` and `RoadTire_Tint_Smooth`
 terms. Ordinary surfaces (`generic`, `bldn_simple`) keep their colour: only their
-smoothness gains 0.3 (1 − |p − 1|) sat(n_y + 0.25). Some permutations add rain rings
+smoothness gains 0.3 (1 − |p − 1|) sat(n_y + 0.25).
+
+**The road's decals** (read 2026-12-27) share the water: `rd_dcl_transparentdcl_lerp`,
+`…_lerpbasecolor` and `…_lerpnsmultiply`, `rd_dcl_base_parallax` and `…_noopacity`, with h
+their normal map's blue and top 0.62. `…_lerp` multiplies h by t7's green, which no block
+binds; nfsh takes 1, as the two sibling shaders have no such factor and t7's red has to be
+near 1 for the decal to show at all. `…_lerp` and `rd_dcl_base_parallax` then mix the
+darkened colour toward `WaterColor` by b; the others have none. A decal's own smoothness is
+its texture's green times `Smoothness`, 0 where the normal map's blue is not over
+`SmoothTreshold`; a manhole's is its `SMD`'s red times `Smoothness_Variation` under the same
+test (nfsh takes 0.3, as for pavements). `…_lerpbasecolor` writes no smoothness of its own;
+nfsh gives it the other decals'.
+
+Some permutations add rain rings
 (`water_rainrings`, `IsRaining`), not read.
 
 **Asphalt** (`rd_drv_blendwithterrain`, `rd_drv_basesurface_wetness`; worked out on
@@ -613,7 +626,7 @@ The vertices carry two colours: the first (0x1E) scales the layers' blue (green 
    shader's defaults: the tint and tiling 1, the offset, contrast and boost as
    `rd_drv_blendwithterrain`'s.
 6. Clamped to 0.04 to 0.5, the terrain's share too (`rd_drv_basesurface_wetness`
-   clamps to 0.04 to 0.4; nfsh clamps both to 0.5).
+   clamps to 0.04 to 0.4).
 
 Besides these, the shader darkens it when wet ("Water on the roads" below) and for
 occlusion, and adds the normal maps. The **occlusion** (read 2026-12-23) comes after the
@@ -1815,7 +1828,8 @@ blends over what is under it by a. `…_noopacity` writes them whole. Near zone 
 the raceway roads' `drv_plot_manholes_01` and the two `…_variation_2` manholes); the
 planters' and plots' grass is `…_noopacity`.
 nfsh draws the blended ones after everything opaque, as decals (`parallax_decal` in
-zone.wgsl, the `SMD` bound where its blue is read), lit and wet as before.
+zone.wgsl, the `SMD` bound where its blue is read), under the road's water ("Water on the
+roads").
 
 **Tree trunks** (`shaders/world/vegetation/veg_ss_trunk_ao_vertex`; worked out on
 2026-12-19 from its five G-buffer programs, 4761 the plainest, a store test in

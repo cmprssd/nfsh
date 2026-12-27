@@ -1451,8 +1451,9 @@ fn dirt_lies_over_asphalt_where_the_mask_and_its_height_say() {
     let low = dirt_over_asphalt(half, 0, 0);
     let high = dirt_over_asphalt(half, 31, 0);
     assert!(grey(low), "low {low:?}");
+    // Its blue is held to 0.4, as this shader's program holds its colour.
     assert!(
-        high[2] > low[2] + 5 && high[0] < low[0] - 20,
+        high[2] > high[0] + 20 && high[0] < low[0] - 20,
         "high {high:?}, low {low:?}"
     );
 }
@@ -1463,6 +1464,7 @@ fn decals_blend_over_what_is_under_them() {
         select: [0.0, 1.0],
         opacity,
         colour: Some([0.0, 0.0, 1.0]),
+        wet: scene::DecalWet::default(),
     };
     let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
     // Listed before the road it lies on, a decal is still drawn over it: half blue
@@ -1543,7 +1545,13 @@ fn a_manhole_blends_over_the_road_by_its_alpha_or_its_smds_blue() {
     let (plain, _) = middle_of(|g| vec![grey(g)], |_| unreachable!());
     let red = |k| bc1(0x37, if k == 1 { RED } else { CLEAR });
     let clear = |_| bc1(0x39, CLEAR);
-    let by = |select, opacity| Some(scene::Cover { select, opacity });
+    let by = |select, opacity| {
+        Some(scene::Cover {
+            select,
+            opacity,
+            pool: scene::WATER_COLOUR,
+        })
+    };
     // `…_noopacity`: opaque red, listed before the grey and still over it…
     let opaque = manhole_over_grey(1.0, None, red);
     assert!(opaque[0] > 100 && opaque[1] < 5, "{opaque:?}");
@@ -2945,6 +2953,11 @@ fn cat_eyes_show_past_their_distance_and_glint_at_night() {
 /// a sun overhead with no sky, under the water `wet`: its normal map flat, its height
 /// `blue` (0 to 31), the puddles' noise white where `noisy`, else none.
 fn pavement(wet: f32, blue: u16, noisy: bool) -> [u8; 4] {
+    facing_up(Shading::Paved { far: false }, wet, blue, noisy)
+}
+
+/// As [`pavement`], a surface of `shading`.
+fn facing_up(shading: Shading, wet: f32, blue: u16, noisy: bool) -> [u8; 4] {
     let gpu = Gpu::new_headless().unwrap();
     let (zone, square) = square_zone(&[5.0]);
     let up = Frame {
@@ -2959,10 +2972,15 @@ fn pavement(wet: f32, blue: u16, noisy: bool) -> [u8; 4] {
         },
         texture: Some([1; 16]),
         normal_map: Some([2; 16]),
-        shading: Shading::Paved { far: false },
+        shading,
         ..Default::default()
     };
-    let mut scene = scene::build(&zone, |_| Ok(Model::whole(vec![section.clone()])));
+    // A decal writes no depth: it needs a surface under it to be seen.
+    let mut sections = vec![section.clone()];
+    if matches!(shading, Shading::Decal { .. }) {
+        sections.insert(0, grey(&section.geometry));
+    }
+    let mut scene = scene::build(&zone, |_| Ok(Model::whole(sections.clone())));
     scene.water_noise = noisy.then_some([3; 16]);
     let load = move |guid: &[u8; 16]| {
         let texel = match guid[0] {
@@ -3026,4 +3044,36 @@ fn water_darkens_a_pavement_by_its_film_and_more_where_it_stands_low() {
     // The noise lifts a middling height clear of the water.
     let (low, lifted) = (pavement(1.0, 8, false)[1], pavement(1.0, 8, true)[1]);
     assert!(low < lifted, "low {low}, lifted {lifted}");
+}
+
+#[test]
+fn water_darkens_road_paint_and_hides_it_under_a_puddles_colour() {
+    let paint = |pool, wet, blue| {
+        let shading = Shading::Decal {
+            select: [0.0, 1.0],
+            opacity: 1.0,
+            colour: Some([1.0, 0.0, 0.0]),
+            wet: scene::DecalWet {
+                pool,
+                ..Default::default()
+            },
+        };
+        facing_up(shading, wet, blue, false)
+    };
+    let green = Some([0.0, 1.0, 0.0]);
+    let dry = paint(green, 0.0, 31);
+    assert_eq!(paint(green, 0.0, 0), dry, "dry, its height says nothing");
+    assert!(dry[0] > dry[1] + 40, "dry {dry:?}");
+    // High paint takes the film alone, the same whatever its water's colour.
+    let film = paint(green, 1.0, 31);
+    assert!(film[0] + 4 < dry[0] && film[0] > film[1], "film {film:?}");
+    assert_eq!(paint(None, 1.0, 31), film);
+    // Low paint is hidden under the water's colour, in rain and after it, or without
+    // one only darkened.
+    for wet in [1.0, 1.2] {
+        let hidden = paint(green, wet, 0);
+        assert!(hidden[1] > hidden[0] + 40, "{wet}: {hidden:?}");
+        let through = paint(None, wet, 0);
+        assert!(through[0] > through[1], "{wet}: {through:?}");
+    }
 }

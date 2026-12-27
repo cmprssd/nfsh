@@ -1505,6 +1505,8 @@ pub(crate) mod tests {
             ("shaders/world/roads/rd_drv_basesurface_lod1", true),
             ("shaders/vista/drivablesurfaces_vistashader", true),
             ("shaders/world/plots/plot_drv_sidewalk_dirt_tint", true),
+            ("shaders/world/roads/rd_dcl_base_parallax", true),
+            ("shaders/world/roads/rd_dcl_base_parallax_noopacity", true),
             ("shaders/world/generic/generic", false),
         ] {
             let programs: BTreeMap<u32, u32> = db
