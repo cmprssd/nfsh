@@ -3581,7 +3581,7 @@ ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`
 - **What is drawn**: each time of day's GI grid default probe, the open-sky light Heat
   baked, as first-order spherical harmonics, lights every surface by its normal
   (`frostbite::gigrid`, zone.wgsl's `ambient_of`), blended between the two looks shown
-  like the grading and fog, at the blended exposure. A time whose probe can't be read
+  like the grading and fog, each at its own exposure. A time whose probe can't be read
   keeps the old sky-colour ambient, and says so.
 - **The reading of the probe** (basis, axis order, units) is settled by the data: its
   lobes point at each time's sun and its light is sky-like in lux (FORMATS' table). The
@@ -3589,16 +3589,11 @@ ambient. Heat isn't run; everything here is read from its ebx (`docs/FORMATS.md`
   cells) and the Enlighten lightmaps are not decoded, so shade under a bridge or in a
   tunnel is not darker yet. That is the next task, split off here because the packed
   format is a sparse brick tree of its own.
-- **Bounce from the ground**: the open-sky probe leaves shade facing away from the
-  sun at about 1% of the sun (1,600 lux on a wall at midday), much darker than the
-  bounce Heat bakes into its lightmaps would leave it. Until those are read, the sun's
-  light on level ground comes back up at an 18% grey ground's albedo (the grey card
-  the exposure meters) times the time's own `BounceScale` (0.65 midday, 1 at night),
-  half on a wall, nothing on a roof. The albedo is a guess.
-- **What changes**: by day, shade is darker and bluer than the old flat ambient (which
-  gave about 58,000 lux from above at midday, against the bake's 15,000); at night the
-  sky light is the bake's dim teal, 0.3 lux, against the old 2 lux of grey, so the moon
-  and the lamps light the night.
+- **Bounce from the ground**: only where no local probe reaches, as those hold it ("Light
+  and exposure"): the sun's light on level ground comes back up at an 18% grey ground's
+  albedo times the time's own `BounceScale` (0.65 midday, 1 at night), half on a wall,
+  nothing on a roof. The albedo is a guess.
+- **The probe's units** were read wrong here, 3 times too dark: see "Light and exposure".
 - **Checked**: unit tests (the irradiance of a uniform sky is π, midday's 15,000 lux
   facing up, never below 0; midday's lobe within 3° of the sun's bearing; the shader's
   terms add up to the irradiance; bad probes refused; the fog entry's probe and
@@ -3622,12 +3617,8 @@ packed probes").
   probe within 10% of the default), and probes inside walls (first u32 below 512).
   The corner placing won over the centre one by how well parent and child probes at
   one place agree (6 to 9% against 20 to 23%).
-- **Not settled, so not drawn**: the 12 bytes after the constant term, which look like
-  the x, y and z terms (a signed byte and three near 128 each) but whose scale doesn't
-  give the sun's direction as the default probe's does. Only the constant term is
-  used: each time's default probe keeps its direction and colour, scaled per channel
-  by the local constant term over the default's (at most 16×). The sun's ground
-  bounce is scaled the same way, shade taking it down too.
+- **The 12 bytes after the constant term** are the x, y and z terms, drawn since 0.226.0
+  ("Light and exposure").
 - **Sampling** (nfsh's rule): the finest level whose eight probes round a point are
   lit for more than a third of their weight. The CPU puts that on a grid a point
   every 19 m (the third level's lattice; 57 m where a zone would need over 524,288
@@ -6552,18 +6543,14 @@ wrote each term of `lit()` raw (no tonemap or grading) at barrels-night (zone 49
   orange bounce, so where it is brighter than the open sky, that is lamp light, not more
   moonlight. "Heat's baked local light" scaled the bounce by the same ratio, so shade would
   darken it; above 1 it amplified the moon by the lamps' brightness instead.
-- **Fixed** (`zone.wgsl`, `probe_light`): the bounce is scaled by the local ratio at most 1,
-  per channel. Shade still darkens it; a lamp-lit bake no longer brightens it. The baked sky
-  light itself keeps the full ratio, so the floodlights' baked bounce still lights the
-  stands, in its own measure (the wall's light goes from 0.71 to about 0.26 of white).
+- **Fixed** by no longer scaling the bounce by the probes. Since 0.226.0 the local probes'
+  own light, which holds it, takes its place ("Light and exposure").
 - **The grass is right by the data**: 90% of its light is the moon, 6 lux of white straight
   overhead (`SunIntensity`, `SunColor`, `SunRotationY` 90), at the night's exposure, EV 2.25,
   the top of its `MinEV` to `MaxEV` (the metered 2.56 is clamped). Its olive is its own
   albedo. The lamps don't reach it and its bake is no bounce (it faces up), so nothing else
-  is to be taken off. One reading stays open: whether `ExposureCompensation` (-1.1 at night)
-  applies before the clamp, as nfsh has it, or after it; after would darken the night by 1.1
-  stops but brighten midday by as much. That is a later task: the tonemap's exposure
-  program, read for the order.
+  is to be taken off. `ExposureCompensation` stays before
+  the clamp ("Light and exposure").
 - **Checked**: a lavapipe test (tests/draw.rs,
   `the_local_light_darkens_the_suns_bounce_but_never_brightens_it`: a wall lit only by the
   bounce looks the same under a bake of 10× the open sky as of 1×, and darker under ¼×),
@@ -7270,3 +7257,28 @@ it is read from the shader programs, their defaults and the day's schematic.
   race won, and missing it pays nothing (what Heat pays then wasn't found).
 - **Donuts aren't told apart**: a car going round in one gets no further along the route, which
   already stops the score.
+
+## Light and exposure
+
+Settled from Heat's data (F14), as Heat isn't run. Shots: the gallery's twelve views at
+0.226.0 against 0.225.0, on the progress page.
+
+- **The baked probes hold irradiance over π as it stands**, not orthonormal coefficients:
+  their sizes match the sky panoramas' own light to within about 10% by day (FORMATS "GI
+  grid"). Midday's sky gives level ground 50,300 lux beside the sun's, not 15,000. Don't
+  put a basis factor back.
+- **The local probes replace the guessed ground bounce**, since they hold the real one with
+  its direction; the guess stays only where no probe reaches.
+- **The floodlit stands glow orange at night (barrels-night), and that is the data**: smooth
+  probes there hold 7 cd/m² from below. The 16x cap that hid it is gone.
+- **Walled-in probes' leftovers are told by comparing the four times**, not by a brightness
+  cap, which also cuts real lamp light. Undropped, they blow out zone 358's hills at 07:00.
+- **Between two times each one's baked light is at its own exposure**, as the skies are. At
+  the blended exposure midday's 9,433 cd/m² washed out 07:00, shadows and all.
+- **Exposure**: a grey card in the sun, less `ExposureCompensation`, then clamped to `MinEV`
+  to `MaxEV`. Midday meters EV 16.1, less 1.1 is 15.0, in 14.25 to 15; night 2.25, its
+  range's top. The compensation is before the clamp because after it midday would leave
+  Heat's own range by 1.1 stops; Heat's shaders only build the histogram, so no program
+  says it.
+- **The road close up** needs nothing of its own: its texture values as they stand
+  (2026-11-06) under this sun and sky.

@@ -147,10 +147,10 @@ struct Fog {
     retro: vec4<f32>,
 }
 @group(2) @binding(3) var<storage, read> fogs: array<Fog>;
-// The times' local light grids (Heat's GI grid cells' probes over the default one):
-// each point's light over the default's, red, green, blue, and 1 where a probe
-// reached it, else all 0 (scene.rs, Scene::local_light).
-@group(2) @binding(5) var<storage, read> local_light: array<vec4<f32>>;
+// The times' local light grids (Heat's GI grid cells' probes): each point's light by
+// the normal, packed as frostbite's giprobes.rs `pack` has it, all 0 where no probe
+// reached it (scene.rs, Scene::local_light).
+@group(2) @binding(5) var<storage, read> local_light: array<vec4<u32>>;
 // The fogs' sky gradients, a layer each (fog.rs, gradients), as sky.wgsl's.
 @group(2) @binding(4) var fog_gradients: texture_2d_array<f32>;
 
@@ -402,9 +402,9 @@ fn lit(world: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, alpha: f32) -> vec4<f3
 struct Reach {
     // The sun's share, `sun_shadow`; 0 facing away from it.
     sun: f32,
-    // The clock's two times' local light, `local_of`; the second only while it counts.
-    first: vec3<f32>,
-    second: vec3<f32>,
+    // All other light but the lamps', exposed: what its constant, x, y and z terms (of
+    // the normal) add to a white surface's luminance.
+    light: array<vec3<f32>, 4>,
 }
 
 fn reach_of(world: vec3<f32>, n: vec3<f32>) -> Reach {
@@ -847,84 +847,102 @@ fn cubic(c: vec4<f32>, t: f32) -> f32 {
     return saturate(((c.x * t + c.y) * t + c.z) * t + c.w);
 }
 
-// The sky's light on a white surface at `world` facing `n`, exposed: each of the
-// clock's two times' baked sky light (Heat's GI grid default probe, first-order
-// spherical harmonics) blended, at the blended exposure, with the sun's light off
-// the ground from below: the sky light darkened or lightened as the time's local
-// probes have it there, the ground's only darkened; a time without one takes the sky's colour from above and the ground's
-// from below.
+// The sky's light on a white surface at `world` facing `n`, exposed (`Reach`'s light).
 fn ambient_of(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return ambient_by(local_reach(world), n);
 }
 
-// The local light at `world`, the sun's share left 0.
+// The light but the sun's at `world`, the sun's share left 0: each of the clock's two
+// times' baked light there, exposed for its own time as its sky is, then blended: at the
+// blended exposure, midday's would wash out the hours beside it.
 fn local_reach(world: vec3<f32>) -> Reach {
-    var reach = Reach(0.0, local_at(u32(times() % 4.0), world), vec3(1.0));
+    var light = light_at(u32(times() % 4.0), world);
     if push.sun.w > 0.0 {
-        reach.second = local_at(u32(floor(times() / 4.0)), world);
+        let second = light_at(u32(floor(times() / 4.0)), world);
+        for (var i = 0; i < 4; i++) {
+            light[i] = mix(light[i], second[i], push.sun.w);
+        }
     }
-    return reach;
+    return Reach(0.0, light);
 }
 
-// `ambient_of`, by the local light found there.
+// `ambient_of`, by the light found there.
 fn ambient_by(reach: Reach, n: vec3<f32>) -> vec3<f32> {
-    let flat = mix(vec3(push.sun_light.w), push.sky.rgb, n.y * 0.5 + 0.5);
-    let e = exposure();
-    var a = probe_light(u32(times() % 4.0), reach.first, n, e, flat);
-    if push.sun.w > 0.0 {
-        a = mix(a, probe_light(u32(floor(times() / 4.0)), reach.second, n, e, flat), push.sun.w);
-    }
-    return a;
+    let l = reach.light;
+    return max(l[0] + l[1] * n.x + l[2] * n.y + l[3] * n.z, vec3(0.0));
 }
 
-// `local_of` the time `time`; 1 for one without a sky probe, which doesn't use it.
-fn local_at(time: u32, world: vec3<f32>) -> vec3<f32> {
-    let f = fogs[min(time, arrayLength(&fogs) - 1u)];
-    if f.probe[0].w <= 0.5 {
-        return vec3(1.0);
-    }
-    return local_of(f, world);
-}
-
-fn probe_light(time: u32, local: vec3<f32>, n: vec3<f32>, e: f32, flat: vec3<f32>) -> vec3<f32> {
+// Time `time`'s baked light at `world`, at its exposure: its local probes', which hold
+// the ground's bounce; where none reaches, its default probe's, the open sky alone, with
+// the sun's light sent back up by the ground, half on a wall and none on a roof; for a
+// time without one, the sky's colour from above and the ground's from below.
+fn light_at(time: u32, world: vec3<f32>) -> array<vec3<f32>, 4> {
     let f = fogs[min(time, arrayLength(&fogs) - 1u)];
     let p = f.probe;
+    let e = f.sky.w;
     if p[0].w <= 0.5 {
-        return flat;
+        let ground = vec3(push.sun_light.w);
+        let half = 0.5 * (push.sky.rgb - ground);
+        return array(ground + half, vec3(0.0), half, vec3(0.0));
     }
-    let l = p[0].rgb + p[1].rgb * n.x + p[2].rgb * n.y + p[3].rgb * n.z;
-    let ground = push.sun_light.rgb * max(push.sun.y, 0.0) * p[1].w * (1.0 - n.y) * 0.5;
-    // Where the bake is brighter than the open sky, it is other light (by night the lamps'
-    // bounce, up to 14 times the default), not more of the sun's: the local light darkens
-    // the sun's bounce in shade but never brightens it.
-    return max(l, vec3(0.0)) * e * local + ground * min(local, vec3(1.0));
+    let local = local_of(f, world);
+    let open = 1.0 - local.cover;
+    let bounce = push.sun_light.rgb * (max(push.sun.y, 0.0) * p[1].w * 0.5 * open);
+    let l = local.light;
+    return array(
+        (p[0].rgb * open + l[0]) * e + bounce,
+        (p[1].rgb * open + l[1]) * e,
+        (p[2].rgb * open + l[2]) * e - bounce,
+        (p[3].rgb * open + l[3]) * e,
+    );
 }
 
-// The time `f`'s local light at `world` over its default probe's, trilinear over its
-// grid's points that a probe reached; 1 where none did, outside the grid, or the
-// time has no grid.
-fn local_of(f: Fog, world: vec3<f32>) -> vec3<f32> {
+// The local probes' light at a point, by the normal as `Fog.probe`'s, times `cover`:
+// the share of the point they reach.
+struct Local {
+    light: array<vec3<f32>, 4>,
+    cover: f32,
+}
+
+// The time `f`'s local light at `world`, trilinear over its grid's points that a probe
+// reached; none outside the grid, or where the time has none.
+fn local_of(f: Fog, world: vec3<f32>) -> Local {
+    var sum = Local(array(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), 0.0);
     if f.grid_size.w < 0.0 {
-        return vec3(1.0);
+        return sum;
     }
     let dims = vec3<i32>(f.grid_size.xyz);
     let g = (world - f.grid.xyz) * f.grid.w;
     if any(g < vec3(0.0)) || any(g > vec3<f32>(dims - 1)) {
-        return vec3(1.0);
+        return sum;
     }
     let base = min(vec3<i32>(floor(g)), max(dims - 2, vec3(0)));
     let t = clamp(g - vec3<f32>(base), vec3(0.0), vec3(1.0));
     let first = i32(f.grid_size.w);
     let last = i32(arrayLength(&local_light)) - 1;
-    var sum = vec4(0.0);
     for (var c = 0; c < 8; c++) {
         let d = vec3<i32>(c & 1, (c >> 1u) & 1, (c >> 2u) & 1);
         let at = min(base + d, dims - 1);
         let w = select(1.0 - t, t, d == vec3(1));
         let i = first + at.x + dims.x * (at.y + dims.y * at.z);
-        sum += local_light[clamp(i, 0, last)] * (w.x * w.y * w.z);
+        let p = local_light[clamp(i, 0, last)];
+        let x = unpack4x8unorm(p.y);
+        // A point no probe reached is all 0: its weight is too.
+        let weight = w.x * w.y * w.z * x.w;
+        let light = colour_of(p.x) * weight;
+        sum.light[0] += light;
+        sum.light[1] += light * (x.rgb * 4.0 - 2.0);
+        sum.light[2] += light * (unpack4x8unorm(p.z).rgb * 4.0 - 2.0);
+        sum.light[3] += light * (unpack4x8unorm(p.w).rgb * 4.0 - 2.0);
+        sum.cover += weight;
     }
-    return mix(vec3(1.0), sum.rgb / max(sum.w, 1e-4), saturate(sum.w));
+    return sum;
+}
+
+// The R11G11B10 colour `v`: each channel's exponent rebased from 15 to 127, as f32s.
+fn colour_of(v: u32) -> vec3<f32> {
+    let bits = vec3((v & 0x7ffu) << 17u, ((v >> 11u) & 0x7ffu) << 17u, (v >> 22u) << 18u);
+    return bitcast<vec3<f32>>(bits + vec3(112u << 23u));
 }
 
 // The colour of time `time`'s fog seen along the unit ray `ray` from the eye: its sky

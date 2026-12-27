@@ -2764,9 +2764,15 @@ fn the_shore_is_drawn_over_the_sea_after_it_and_hidden_under_its_plane() {
 }
 
 /// The middle pixel of a grey wall at 5 m facing the eye, lit only by the sun's light
-/// off the ground (the sun straight overhead, the baked sky dark), under a local light
-/// grid of `local` times the default probe's throughout.
-fn bounce_under(local: f32) -> [u8; 4] {
+/// off the ground (the sun straight overhead, the default probe dark) and the local
+/// light grid, `local` at every point.
+fn wall_under(local: Option<frostbite::gigrid::Probe>) -> [u8; 4] {
+    wall_between([(local, 1.0); 2], 0.0)
+}
+
+/// [`wall_under`], `t` of the way between two times, each its local light and its
+/// exposure.
+fn wall_between(times: [(Option<frostbite::gigrid::Probe>, f32); 2], t: f32) -> [u8; 4] {
     use frostbite::gigrid::Probe;
     use nfsh_render::fog::Fog;
     let gpu = Gpu::new_headless().unwrap();
@@ -2775,13 +2781,16 @@ fn bounce_under(local: f32) -> [u8; 4] {
         Ok(Model::whole(vec![grey_facing([0.0, 0.0, -1.0])(&square)]))
     });
     let dark = Probe { sh: [[0.0; 3]; 4] };
-    scene.fogs =
-        vec![
+    for (i, (local, exposure)) in times.iter().enumerate() {
+        scene.fogs.push(
             Fog::NONE
+                .with_exposure(*exposure)
                 .with_probe(&dark, 1.0)
-                .with_local([-4.0, -4.0, 0.0], 4.0, [3, 3, 3], 0),
-        ];
-    scene.local_light = vec![[local, local, local, 1.0]; 27];
+                .with_local([-4.0, -4.0, 0.0], 4.0, [3, 3, 3], 27 * i),
+        );
+        let points = [frostbite::giprobes::pack(local.as_ref()); 27];
+        scene.local_light.extend(points);
+    }
     let renderer = ZoneRenderer::new(
         &gpu,
         &scene,
@@ -2798,6 +2807,7 @@ fn bounce_under(local: f32) -> [u8; 4] {
     let light = Light {
         sun: [0.0, 1.0, 0.0],
         sun_light: [0.5; 3],
+        grade: (0, 1, t),
         ..LIGHT
     };
     let rgba = target
@@ -2811,14 +2821,43 @@ fn bounce_under(local: f32) -> [u8; 4] {
 }
 
 #[test]
-fn the_local_light_darkens_the_suns_bounce_but_never_brightens_it() {
-    // A bake ten times the open sky's (by night, the lamps' bounce) leaves the sun's
-    // bounce as it is; one a quarter of it (shade) darkens it.
-    let open = bounce_under(1.0);
-    assert!(open[0] > 20, "{open:?}");
-    assert_eq!(bounce_under(10.0), open);
-    let shade = bounce_under(0.25);
-    assert!(shade[0] + 10 < open[0], "{shade:?} {open:?}");
+fn between_two_times_each_ones_baked_light_is_at_its_own_exposure() {
+    let of = |c: f32| {
+        let o = [0.0; 3];
+        Some(frostbite::gigrid::Probe {
+            sh: [[c; 3], o, o, o],
+        })
+    };
+    // Dusk's 0.25 and midday's 256, a thousand times brighter and exposed as much
+    // less, are the same light; at a blended exposure midday's would be white.
+    let times = [(of(0.25), 1.0), (of(256.0), 1.0 / 1024.0)];
+    let [dusk, half, midday] = [0.0, 0.5, 1.0].map(|t| wall_between(times, t));
+    assert!((20..200).contains(&dusk[0]), "{dusk:?}");
+    assert!(half[0].abs_diff(dusk[0]) <= 2, "{half:?} {dusk:?}");
+    assert!(midday[0].abs_diff(dusk[0]) <= 2, "{midday:?} {dusk:?}");
+}
+
+#[test]
+fn the_local_probes_light_a_wall_by_its_normal_in_place_of_the_guessed_bounce() {
+    use frostbite::gigrid::Probe;
+    // The wall faces -z. Light of 0.2 that comes all from there, or all from behind.
+    let from = |z: f32| {
+        Some(Probe {
+            sh: [[0.2; 3], [0.0; 3], [0.0; 3], [z; 3]],
+        })
+    };
+    // Where no probe reaches, the sun comes back up off the ground.
+    let guessed = wall_under(None);
+    assert!(guessed[0] > 20, "{guessed:?}");
+    // Where one does, its own light is all there is: a dark one leaves the wall black.
+    let dark = wall_under(Some(Probe { sh: [[0.0; 3]; 4] }));
+    assert!(dark[0] < 3, "{dark:?}");
+    let even = wall_under(from(0.0));
+    let faced = wall_under(from(-0.2));
+    let behind = wall_under(from(0.2));
+    assert!(faced[0] > even[0] + 10, "{faced:?} {even:?}");
+    assert!(even[0] > behind[0] + 10, "{even:?} {behind:?}");
+    assert!(behind[0] < 3, "{behind:?}");
 }
 
 #[test]

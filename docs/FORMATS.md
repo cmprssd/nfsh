@@ -2050,20 +2050,28 @@ selectors name); 4 to 8 have 1 to 42 cells (interiors, not followed). Its
 `CustomData`, a `GiGridProbesLevelCustomData`, gives each grid by the same index a
 `DefaultProbe`: nine `Vec`s, of which the first four are set, the rest 0.
 
-**A probe** is first-order spherical harmonics of the light arriving at a point, x, y,
-z the red, green and blue: the constant term, then the x, y and z terms (Frostbite's
-axes, y up), in the real orthonormal basis, in cd/m², without the sun's direct light.
+**A probe** is the light a surface at a point gets, by its normal, x, y, z the red, green
+and blue: the constant term, then the x, y and z terms (Frostbite's axes, y up), in
+cd/m², without the sun's direct light. The terms are the irradiance over π as it stands
+(E = π (c + x n.x + y n.y + z n.z)), with no basis factor or cosine lobe left to apply.
 The w components (0.876, 0.008, 0.216, 0.008) are the same in all four times and not
 read. What settles the reading: midday's x and z terms lean towards the sun's bearing
-(green 151°, the sun 153°), sunset's warm x term towards its sun's (+x), and the
-illuminance the probe gives a surface facing up (π Y00 c0 + 2π/3 Y1 c·n) is sky-like:
+(green 151°, the sun 153°), sunset's warm x term towards its sun's (+x), and the sizes
+are the sky panoramas' (2026-12-27; each decoded, times `LuminanceScale`, summed over the
+dome, black below the horizon). An L1 fit of irradiance over π has a constant of
+∫L / 4π (0.0796 ∫L) and linear terms of ∫L n / 2π (0.159 ∫L n). Green over the
+panorama's: constant 0.0799 midday, 0.0815 low sun, 0.0839 overcast; x, y, z 0.158,
+0.144, 0.153 midday, 0.160, 0.152, 0.155 low sun, y and z 0.145, 0.159 overcast (its x is
+near 0). The night's is off (0.062; its mask and gradient weren't laid in). Read until
+0.225.0 as orthonormal coefficients of the light, they came out 3.5 (constant) and 3.1
+(linear) times too dark. So the default probe is the sky alone: no light from the ground.
 
 | time | green c0 | facing up (lux) | colour |
 |------|---------:|----------------:|--------|
-| midday | 9,433 | 15,000 | blue-white |
-| sunset | 42.1 | 70 | warm, from +x |
-| overcast | 30.5 | 55 | grey |
-| tealnight | 0.245 | 0.3 | teal (0.11, 0.24, 0.25) |
+| midday | 9,433 | 50,300 (the panorama 45,500) | blue-white |
+| sunset | 42.1 | 232 (208) | warm, from +x |
+| overcast | 30.5 | 181 (187) | grey |
+| tealnight | 0.245 | 0.94 (1.39) | teal (0.11, 0.24, 0.25) |
 
 The time's visual environment's `EnlightenComponentData` sets
 `GiGridProbesIrradianceScale` 1 at all four and `BounceScale` 0.65 at midday, 0.55 at
@@ -2100,10 +2108,23 @@ block (pages of probes). Offsets in a block count from its magic plus 8 (`base`)
   11,520 (the default 5,681, 9,433, 12,020), the one below it on the ground 1,296,
   1,984, 2,560. A probe inside a wall has a first u32 below 512 (0, or a slot of the
   page, perhaps the probe standing in for it) and small numbers after it. The other 12
-  bytes of a lit probe, three u32s, a signed byte then three bytes near 128, look like
-  the x, y and z terms against the constant one; their scale isn't settled (taken
-  directly, they don't point at the sun as the default probe's do), so only the
-  constant term is drawn.
+  bytes of a lit probe are the x, y and z terms (worked out 2026-12-27, drawn since 0.226.0), a
+  u32 each: a signed byte, then **blue, green, red** as unsigned bytes, each the term over
+  twice the constant one (term = 2 × constant × (byte / 127.5 - 1), as no light can pass
+  twice). The signed bytes of the three together are a unit vector over 127, mostly
+  straight up ((5, 127, 5)): a direction, its use not known. What settles it: a midday
+  probe over open ground, constant (7,744, 11,264, 12,544), is the default probe plus a
+  warm (2,060, 1,830, 520), and a ground sending that up takes as much off the y term,
+  which gives bytes 138, 155, 174 for its red, green, blue: the data has 137, 155, 177
+  (x predicted 146, 146, 145: 147, 148, 149; z 98, 95, 94: 93, 91, 87). So the cells
+  hold the ground's bounce, with its direction, and nfsh's own (`gigrid::bounce`) counts
+  it twice where they reach; that probe's is a ground of albedo about 0.10, 0.09, 0.03.
+- **Leftovers**: many probes inside walls aren't dark but hold what the bake's reused
+  buffer last held, another place's or time's light: in zone 358's overcast, 528 of cell
+  261's 2,560 lit probes read 400 to 17,000 cd/m², midday's sizes. The tree is the same at
+  every time, and so are the signed bytes' direction and which probes are walled in. So a
+  probe that is dark at any time, faces another way at another, or has the same 16 bytes at
+  two is a leftover, and is dropped at all four (`drop_leftovers`): none of the 528 is left.
 
 The light at a point is the finest level whose eight probes around it are lit for
 more than a third of their trilinear weight, those weighted (nfsh's rule: Heat's own

@@ -6,13 +6,16 @@
 //! A cell (512 m a side) is a sparse tree: each node splits into 3×3×3 children and
 //! holds up to 27 probes on the lattice of its children's near corners, so a level's
 //! probes, over all its nodes, lie on one regular lattice a third as fine as the last
-//! (170.7, 56.9, 19 and 6.3 m). A probe's constant term (the light's average) is read;
-//! one inside a wall is left dark by the bake and taken as missing. The light at a
-//! point is the finest level whose probes around it are mostly there, trilinear.
+//! (170.7, 56.9, 19 and 6.3 m). A probe holds the light by the normal, as the default
+//! probe does ([`Probe`]), with the ground's bounce in it; one inside a wall is left dark
+//! by the bake, or holds leftovers ([`drop_leftovers`]), and is taken as missing. The
+//! light at a point is the finest level whose probes around it are mostly there,
+//! trilinear.
 
 use std::collections::HashMap;
 
 use crate::ebx::Partition;
+use crate::gigrid::Probe;
 use crate::progression::ebx;
 use crate::store::Store;
 use crate::{Result, bail};
@@ -196,6 +199,41 @@ pub fn r11g11b10(v: u32) -> [f32; 3] {
     ]
 }
 
+/// The nearest unsigned float of `bits` mantissa bits under a 5-bit exponent to `v`:
+/// 0 for a negative or NaN one, the greatest finite for one past it.
+fn to_small_float(v: f32, bits: u32) -> u32 {
+    let most = (31 << bits) - 1;
+    if v.is_nan() || v <= 0.0 {
+        return 0;
+    }
+    // The f32's exponent rebased from 127 to 15, its mantissa rounded to `bits`.
+    let v = v.max(2f32.powi(-14)).to_bits() - (112 << 23);
+    ((v + (1 << (22 - bits))) >> (23 - bits)).min(most)
+}
+
+/// `p` as a cell's probe packs it, or none, for the shader: its constant term as
+/// R11G11B10, then its x, y and z terms, a word each: red, green and blue in the low
+/// three bytes, each over twice the constant ([`Cell::light`]), and in the x term's
+/// high byte 255 where there is a probe. All 0 for none.
+pub fn pack(p: Option<&Probe>) -> [u32; 4] {
+    let Some(Probe {
+        sh: [c, linear @ ..],
+    }) = p
+    else {
+        return [0; 4];
+    };
+    let constant =
+        to_small_float(c[0], 6) | to_small_float(c[1], 6) << 11 | to_small_float(c[2], 5) << 22;
+    let [x, y, z] = linear.map(|t| {
+        let b: [u32; 3] = std::array::from_fn(|k| {
+            let share = if c[k] > 0.0 { t[k] / (2.0 * c[k]) } else { 0.0 };
+            ((share + 1.0) * 127.5).round().clamp(0.0, 255.0) as u32
+        });
+        b[0] | b[1] << 8 | b[2] << 16
+    });
+    [constant, x | 0xff << 24, y, z]
+}
+
 impl Cell {
     /// Takes in `other`'s pages where it is the same cell (another zone's group).
     pub fn merge(&mut self, other: Cell) {
@@ -206,29 +244,41 @@ impl Cell {
         }
     }
 
+    /// Probe `i`'s 16 bytes; none where its page isn't here.
+    fn bytes(&self, i: usize) -> Option<&[u8; 16]> {
+        let &(page, slot) = self.addresses.get(i)?;
+        let page = self.pages.get(&(u32::from(page) + 1))?;
+        let at = 16 * usize::from(slot);
+        page.get(at..at + 16)?.try_into().ok()
+    }
+
     /// How many probes the tree places.
     pub fn probe_count(&self) -> usize {
         self.addresses.len()
     }
 
-    /// Probe `i`'s constant term, red, green, blue, in cd/m² (the first 4 of its 16
-    /// bytes, R11G11B10): none where its page isn't here, or the bake left it out
+    /// Probe `i`, in cd/m²: its constant term the first 4 of its 16 bytes (R11G11B10),
+    /// then its x, y and z terms, 4 bytes each: one not read, then blue, green, red,
+    /// each `2 * constant * (byte / 127.5 - 1)`. None where its page isn't here, or the bake left it out
     /// (inside a wall). Such a probe's first u32 is below 512, no green or blue at
     /// all: 0, or what reads as a slot in the page (another probe's, x + 8y + 64z),
     /// and the rest small numbers, not light.
-    pub fn light(&self, i: usize) -> Option<[f32; 3]> {
-        let &(page, slot) = self.addresses.get(i)?;
-        let page = self.pages.get(&(u32::from(page) + 1))?;
-        let at = 16 * usize::from(slot);
-        let v = u32::from_le_bytes(page.get(at..at + 4)?.try_into().ok()?);
+    pub fn light(&self, i: usize) -> Option<Probe> {
+        let b = self.bytes(i)?;
+        let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let c = r11g11b10(v);
-        (v >= 0x800 && c.iter().all(|x| x.is_finite())).then_some(c)
+        let term = |t: usize| {
+            std::array::from_fn(|k| 2.0 * c[k] * (f32::from(b[4 * t + 3 - k]) / 127.5 - 1.0))
+        };
+        (v >= 0x800 && c.iter().all(|x| x.is_finite())).then(|| Probe {
+            sh: [c, term(1), term(2), term(3)],
+        })
     }
 
     /// Every probe the tree places: its level, its place on that level's lattice
     /// counted from the cell's corner, and its light ([`Cell::light`]). A node or
     /// probe index out of range, or a loop, ends that branch.
-    pub fn probes(&self) -> Vec<(usize, [i32; 3], Option<[f32; 3]>)> {
+    pub fn probes(&self) -> Vec<(usize, [i32; 3], Option<Probe>)> {
         let mut out = Vec::new();
         let mut stack = vec![(0usize, 0usize, [0i32; 3])];
         let mut seen = vec![false; self.nodes.len()];
@@ -279,6 +329,53 @@ pub fn read(store: &Store, zone: &str, variant: &str) -> Result<Vec<Cell>> {
     parse(&store.entries()?.read(at)?)
 }
 
+/// Whether a probe's bytes at each time of day are leftovers: the bake writes nothing
+/// for a probe inside a wall, so its slot keeps what the reused buffer last held,
+/// often another place's or time's light. The tree and what is walled in are the same
+/// at every time, so a probe is one if it is dark at any, if its direction (the signed
+/// bytes, from the geometry) isn't the same at all, or if two times' bytes are equal.
+fn is_leftover(times: &[&[u8; 16]]) -> bool {
+    let dark = |b: &[u8; 16]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) < 0x800;
+    let facing = |b: &[u8; 16]| [b[4], b[8], b[12]];
+    times
+        .iter()
+        .enumerate()
+        .any(|(i, a)| dark(a) || (times[..i].iter()).any(|b| a == b || facing(a) != facing(b)))
+}
+
+/// Darkens the leftover probes ([`is_leftover`]) of a zone's cells, `times` each time
+/// of day's; a cell is told by its corner, as its index differs by time.
+pub fn drop_leftovers(times: &mut [Vec<Cell>]) {
+    let mut drops = Vec::new();
+    for (t, cells) in times.iter().enumerate() {
+        for (c, cell) in cells.iter().enumerate() {
+            let same: Vec<&Cell> = (times.iter().flatten())
+                .filter(|o| {
+                    o.corner == cell.corner
+                        && o.nodes == cell.nodes
+                        && o.addresses == cell.addresses
+                })
+                .collect();
+            for i in 0..cell.probe_count() {
+                let bytes: Vec<_> = same.iter().filter_map(|o| o.bytes(i)).collect();
+                if is_leftover(&bytes) {
+                    drops.push((t, c, i));
+                }
+            }
+        }
+    }
+    for (t, c, i) in drops {
+        let cell = &mut times[t][c];
+        let (page, slot) = cell.addresses[i];
+        let at = 16 * usize::from(slot);
+        if let Some(b) =
+            (cell.pages.get_mut(&(u32::from(page) + 1))).and_then(|p| p.get_mut(at..at + 16))
+        {
+            b.fill(0);
+        }
+    }
+}
+
 /// Probes on their levels' lattices, for the light at a point ([`Probes::at`]).
 #[derive(Debug, Clone, Default)]
 pub struct Probes {
@@ -287,7 +384,7 @@ pub struct Probes {
     /// A cell's edge.
     size: f32,
     /// Each level's probes that have light, by place on its lattice.
-    levels: [HashMap<[i32; 3], [f32; 3]>; LEVELS],
+    levels: [HashMap<[i32; 3], Probe>; LEVELS],
     /// The cells' least and greatest corners.
     pub bounds: Option<([f32; 3], [f32; 3])>,
 }
@@ -328,10 +425,10 @@ impl Probes {
         out
     }
 
-    /// The light at `p` (red, green, blue constant terms, cd/m²): from the finest
+    /// The light at `p`, by the normal: from the finest
     /// level whose eight probes around `p` have light for more than a third of their
     /// trilinear weight, those weighted; none where no level has.
-    pub fn at(&self, p: [f32; 3]) -> Option<[f32; 3]> {
+    pub fn at(&self, p: [f32; 3]) -> Option<Probe> {
         if self.size.is_nan() || self.size <= 0.0 || p.iter().any(|v| !v.is_finite()) {
             return None;
         }
@@ -345,7 +442,7 @@ impl Probes {
             let base = f.map(|v| v.floor());
             let t: [f32; 3] = std::array::from_fn(|j| f[j] - base[j]);
             let base = base.map(|v| v as i32);
-            let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
+            let (mut sum, mut weight) = ([[0.0f32; 3]; 4], 0.0f32);
             for corner in 0..8 {
                 let d = [corner & 1, corner >> 1 & 1, corner >> 2 & 1];
                 let key = std::array::from_fn(|j| base[j] + d[j]);
@@ -353,14 +450,16 @@ impl Probes {
                     .map(|j| if d[j] == 1 { t[j] } else { 1.0 - t[j] })
                     .product();
                 if let Some(l) = map.get(&key) {
-                    for k in 0..3 {
-                        sum[k] += l[k] * w;
+                    for (s, t) in sum.iter_mut().flatten().zip(l.sh.iter().flatten()) {
+                        *s += t * w;
                     }
                     weight += w;
                 }
             }
             if weight > 1.0 / 3.0 {
-                return Some(sum.map(|v| v / weight));
+                return Some(Probe {
+                    sh: sum.map(|t| t.map(|v| v / weight)),
+                });
             }
         }
         None
@@ -406,7 +505,7 @@ pub struct Grid {
     pub step: f32,
     pub dims: [u32; 3],
     /// Each point's light, x fastest; none where no probe reaches.
-    pub light: Vec<Option<[f32; 3]>>,
+    pub light: Vec<Option<Probe>>,
 }
 
 #[cfg(test)]
@@ -418,6 +517,11 @@ mod tests {
             d.resize(at + 4, 0);
         }
         d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A probe's constant term.
+    fn constant(p: Option<Probe>) -> Option<[f32; 3]> {
+        p.map(|p| p.sh[0])
     }
 
     /// An R11G11B10 of whole-number exponents: `e` each channel, mantissa 0, so
@@ -507,6 +611,106 @@ mod tests {
         assert_eq!(r11g11b10(0), [0.0; 3]);
     }
 
+    /// A probe of 2, 1 and 4 cd/m² whose x, y and z terms' bytes (not read, blue,
+    /// green, red) are the ones given, on page 1's slot 0.
+    fn with_terms(terms: [[u8; 4]; 3]) -> Probe {
+        let mut d = sample();
+        let at = 0x800 + 0x50 + 0x60;
+        put(&mut d, at, rgb([16, 15, 17]));
+        for (i, t) in terms.into_iter().enumerate() {
+            put(&mut d, at + 4 + 4 * i, u32::from_le_bytes(t));
+        }
+        parse(&d).unwrap()[0].light(0).unwrap()
+    }
+
+    #[test]
+    fn a_probes_linear_terms_are_shares_of_twice_its_constant() {
+        // Blue, green, red after a byte that isn't light: 255 is twice the constant
+        // term, 0 less twice, 51 less 1.2 times.
+        let p = with_terms([[9, 0, 51, 255], [7, 255, 255, 255], [0; 4]]);
+        assert_eq!(p.sh[0], [2.0, 1.0, 4.0]);
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+        assert!(near(p.sh[1], [4.0, -1.2, -8.0]), "{:?}", p.sh[1]);
+        assert!(near(p.sh[2], [4.0, 2.0, 8.0]), "{:?}", p.sh[2]);
+        assert!(near(p.sh[3], [-4.0, -2.0, -8.0]), "{:?}", p.sh[3]);
+    }
+
+    #[test]
+    fn a_probe_packs_as_its_bytes_in_the_shaders_order() {
+        let p = with_terms([[9, 0, 51, 255], [7, 1, 128, 200], [0; 4]]);
+        assert_eq!(
+            pack(Some(&p)),
+            [rgb([16, 15, 17]), 0xff00_33ff, 0x0001_80c8, 0]
+        );
+        assert_eq!(pack(None), [0; 4]);
+        // A channel with no light has no direction, one too bright or broken is kept
+        // in what the floats hold.
+        let odd = Probe {
+            sh: [[0.0, 1e9, f32::NAN], [5.0; 3], [0.0; 3], [f32::NAN; 3]],
+        };
+        let [c, x, _, z] = pack(Some(&odd));
+        assert_eq!(r11g11b10(c), [0.0, 65024.0, 0.0]);
+        assert_eq!((x, z), (0xff80_8080, 0x0080_0080));
+    }
+
+    #[test]
+    fn a_walled_in_probes_leftovers_are_dropped_at_every_time() {
+        // Page 1's slots 0, 1, 2 and 8 are the root's probes 0 to 3: constant, then
+        // each term's word, its first byte the direction's.
+        let at = |slot: usize| 0x800 + 0x50 + 0x60 + 16 * slot;
+        let time = |e: u32, dark: bool, facing: u32, copy: u32| {
+            let mut d = sample();
+            for (slot, c, x) in [
+                (0, rgb([e; 3]), 5),
+                (1, if dark { 0 } else { rgb([e; 3]) }, 5),
+                (2, rgb([e; 3]), facing),
+                (8, rgb([copy; 3]), 5),
+            ] {
+                put(&mut d, at(slot), c);
+                put(&mut d, at(slot) + 4, x);
+            }
+            parse(&d).unwrap()
+        };
+        let mut times = [time(16, false, 5, 18), time(17, true, 9, 18)];
+        // The rest of the sample is the same at both times, so leftovers too.
+        drop_leftovers(&mut times);
+        for (cells, own) in times.iter().zip([2.0, 4.0]) {
+            let light: Vec<_> = (0..4).map(|i| constant(cells[0].light(i))).collect();
+            // Kept; dark at one time; facing elsewhere at one; the same bytes at both.
+            assert_eq!(light, [Some([own; 3]), None, None, None]);
+        }
+        // One time alone has nothing to tell by.
+        let mut alone = [time(16, false, 5, 18)];
+        let before = alone.clone();
+        drop_leftovers(&mut alone);
+        assert_eq!(alone[0][0].light(3), before[0][0].light(3));
+    }
+
+    /// Zone 358's overcast cell 261 at (768, 46, 4,864): a fifth of its lit probes read
+    /// 400 to 17,000 cd/m², midday's sizes, before its leftovers are dropped.
+    #[test]
+    fn zone_358_overcast_has_no_midday_leftovers() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(std::path::Path::new(&dir)).unwrap();
+        let mut times = crate::gigrid::VARIANTS
+            .map(|v| read(&store, "levels/mainlevel/worldart_zs_358", v).unwrap());
+        let count = |cells: &[Cell]| {
+            let c = cells.iter().find(|c| c.index == 261).unwrap();
+            let g: Vec<f32> = (c.probes().iter())
+                .filter_map(|p| p.2.as_ref().map(|l| l.sh[0][1]))
+                .collect();
+            (g.len(), g.iter().filter(|&&g| g > 400.0).count())
+        };
+        assert_eq!(count(&times[3]), (2560, 528));
+        drop_leftovers(&mut times);
+        let (lit, bright) = count(&times[3]);
+        assert_eq!(bright, 0);
+        assert!((1692..1800).contains(&lit), "{lit}");
+    }
+
     #[test]
     fn a_packed_group_reads_its_tree_and_pages() {
         let cells = parse(&sample()).unwrap();
@@ -517,11 +721,13 @@ mod tests {
             (44, [3840.0, 46.0, 1792.0], 512.0)
         );
         assert_eq!(c.probe_count(), 54);
-        assert_eq!(c.light(0), Some([2.0; 3]));
-        assert_eq!(c.light(27), Some([4.0; 3]));
+        assert_eq!(constant(c.light(0)), Some([2.0; 3]));
+        assert_eq!(constant(c.light(27)), Some([4.0; 3]));
         assert_eq!(c.light(27 + 13), None, "a dark probe is missing");
         assert_eq!(c.light(27 + 26), None, "so is one naming a slot");
-        let p = c.probes();
+        let p: Vec<_> = (c.probes().into_iter())
+            .map(|(level, at, l)| (level, at, constant(l)))
+            .collect();
         assert_eq!(p.len(), 54);
         // The child (slot 0) lies at the root's corner, three times as fine.
         assert!(p.contains(&(1, [2, 1, 0], Some([4.0; 3]))));
@@ -533,7 +739,7 @@ mod tests {
         let cells = parse(&sample()).unwrap();
         let probes = Probes::new(&cells);
         let c = [3840.0, 46.0, 1792.0];
-        let at = |d: [f32; 3]| probes.at(std::array::from_fn(|j| c[j] + d[j]));
+        let at = |d: [f32; 3]| constant(probes.at(std::array::from_fn(|j| c[j] + d[j])));
         // Inside the child's lattice (56.9 m apart up to 113.8): its 4 cd/m².
         assert_eq!(at([10.0, 10.0, 10.0]), Some([4.0; 3]));
         // Halfway from the dark probe to the next its neighbour still gives 4; on the
@@ -554,7 +760,7 @@ mod tests {
         let g = probes.grid(512.0 / 27.0, 100_000).unwrap();
         assert_eq!(g.dims, [28; 3]);
         assert_eq!(g.light.len(), 28 * 28 * 28);
-        assert_eq!(g.light[0], Some([4.0; 3]));
+        assert_eq!(constant(g.light[0]), Some([4.0; 3]));
         assert!(probes.grid(1.0, 1000).is_none(), "too many points");
     }
 
@@ -599,12 +805,13 @@ mod tests {
         let mut pages: Vec<u32> = c.pages.keys().copied().collect();
         pages.sort_unstable();
         assert_eq!(pages, [1, 2, 3, 4]);
-        assert_eq!(c.light(3), Some([6848.0, 9472.0, 11520.0]));
-        assert_eq!(c.light(0), Some([1296.0, 1984.0, 2560.0]));
+        assert_eq!(constant(c.light(3)), Some([6848.0, 9472.0, 11520.0]));
+        assert_eq!(constant(c.light(0)), Some([1296.0, 1984.0, 2560.0]));
         let probes = Probes::new(&cells);
         let up = probes
             .at([3840.0 + 300.0, 46.0 + 150.0, 2304.0 + 300.0])
-            .unwrap();
+            .unwrap()
+            .sh[0];
         assert!((5000.0..20000.0).contains(&up[1]), "{up:?}");
         let g = probes.grid(512.0 / 27.0, 1 << 20).unwrap();
         assert_eq!(g.dims, [55, 28, 82]);
