@@ -187,7 +187,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (`Info`, `parse_info`, `parse_paths`, `resample`),
   the countdown to GO (`countdown`), every race's name.
 - `events.rs`: Palm City's race events (`read`, `Event`): where each is started, its name, kind, day or
-  night, the open world's, the story's or a car pack's (`in_free_drive`).
+  night, the open world's, the story's or a car pack's (`in_free_drive`), a drift trial's `target` score.
+- `drift.rs`: Heat's drift scoring (`Scoring::read`: the scoring expression's curves and constants; `tick`: a tick's score, multiplier and its progression; `target`; what counts as a drift: `MIN_SPEED`, `MIN_ANGLE`, `HOLD`).
 - `safehouses.rs`: Palm City's safehouses (`read`, `Safehouse`): where each is, its part of the city, the box it is entered from (`contains`).
 - `text.rs`: Heat's UI text in one language by its ids (`Text::read`, `get`, `hash`).
 - `route.rs`: a race's gates ordered by where its path crosses them, the path cut to one lap or

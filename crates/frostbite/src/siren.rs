@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::audio::{Wave, decode_sps};
-use crate::ebx::{Partition, Ref, Value};
+use crate::ebx::{Object, Partition, Ref, Value};
 use crate::engine_patch::{Patch, guid, number};
 use crate::level::{elements, field};
 use crate::store::Store;
@@ -188,12 +188,16 @@ pub(crate) fn attenuation(
     let Some(curve) = q.instances.iter().find(|x| x.guid == Some(imp.instance)) else {
         bail!("{}: no curve {:?}", q.name, imp.instance);
     };
-    let o = q.object(curve);
+    curve_points(&q, q.object(curve))
+}
+
+/// The `FloatCurve` `o` of `p`: its finite points, in order.
+pub(crate) fn curve_points(p: &Partition, o: Object) -> Result<FloatCurve> {
     let mut points = Vec::new();
-    for v in elements(&q, o, "Points")? {
+    for v in elements(p, o, "Points")? {
         let Value::Struct(s) = v else { continue };
-        let f = |n: &str| -> Result<f32> { Ok(number(field(&q, s, n)?).map_or(0.0, |v| v as f32)) };
-        let p = [
+        let f = |n: &str| -> Result<f32> { Ok(number(field(p, s, n)?).map_or(0.0, |v| v as f32)) };
+        let point = [
             f("X")?,
             f("Y")?,
             f("InTangentOffsetX")?,
@@ -201,12 +205,12 @@ pub(crate) fn attenuation(
             f("OutTangentOffsetX")?,
             f("OutTangentOffsetY")?,
         ];
-        if p.iter().all(|v| v.is_finite()) {
-            points.push(p);
+        if point.iter().all(|v| v.is_finite()) {
+            points.push(point);
         }
     }
     if points.is_empty() {
-        bail!("{}: the attenuation curve has no points", q.name);
+        bail!("{}: a curve has no points", p.name);
     }
     points.sort_by(|a, b| a[0].total_cmp(&b[0]));
     Ok(FloatCurve { points })

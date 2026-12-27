@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{elements, field, transform};
-use crate::race::{self, INFO_COLLECTION, each_value, event_id, read_ebx};
+use crate::race::{self, INFO_COLLECTION, each_value, event_id, parse_info, read_ebx};
 use crate::store::Store;
 use crate::text::Text;
 use crate::{Result, bail};
@@ -18,6 +18,9 @@ const NAME: &str = "gameplay/gameplayinfo/eventname";
 /// The key of the text id of what kind of event it is, and how those ids start.
 const KIND: &str = "gameplay/gameplayinfo/eventtypename";
 const KIND_ID: &str = "ID_GAMEMODES_EVENTTYPE_";
+
+/// The key of the score a drift trial asks for.
+const TARGET: &str = "gameplay/gameplayinfo/targetscoreint";
 
 /// What an event asks of its driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -76,6 +79,9 @@ pub struct Event {
     pub night: bool,
     /// Where it is started from: on its grid for most, up to 6.7 km from it.
     pub start: [f32; 3],
+    /// The score a drift trial asks for, before its difficulty's scale
+    /// ([`crate::drift::Scoring::target`]).
+    pub target: Option<u32>,
 }
 
 impl Event {
@@ -110,6 +116,7 @@ struct Infos {
     tags: HashMap<u64, Vec<String>>,
     names: HashMap<u64, String>,
     kinds: HashMap<u64, Kind>,
+    targets: HashMap<u64, u32>,
 }
 
 impl Infos {
@@ -153,6 +160,7 @@ impl Infos {
             out.tags.insert(id, tags);
             Ok(())
         })?;
+        out.targets = parse_info(p, "GameplayInfoIntData", key(TARGET)?, "Value")?;
         Ok(out)
     }
 
@@ -168,6 +176,7 @@ impl Infos {
             origin,
             night,
             start: *self.starts.get(&id)?,
+            target: self.targets.get(&id).copied(),
             race,
         })
     }
@@ -263,5 +272,39 @@ mod tests {
         assert!(c.night && c.in_free_drive());
         let off = race::dist(c.start, [5423.8, 63.4, -670.4]);
         assert!(off < 1.0, "{:?}", c.start);
+        assert_eq!(c.target, None);
+
+        // The drift trials: the score each asks for and its laps, none from one place to
+        // another.
+        let laps = race::Info::read(&store).unwrap().laps;
+        let mut drifts: Vec<_> = (events.iter().filter(|e| e.kind == Kind::Drift))
+            .map(|e| {
+                let id = event_id(&store, &e.race).unwrap().unwrap();
+                let name = e.race.replace("_drifttrial_", " ");
+                (name, e.target.unwrap(), laps.get(&id).copied())
+            })
+            .collect();
+        drifts.sort();
+        let want = [
+            ("d1 10", 175_000, Some(3)),
+            ("d1 12", 175_000, Some(3)),
+            ("d2 12", 75_000, None),
+            ("d2 13", 110_000, Some(3)),
+            ("d3 02", 90_000, Some(2)),
+            ("d3 07", 90_000, Some(3)),
+            ("d3 08", 60_000, Some(3)),
+            ("d3 09", 100_000, Some(2)),
+            ("d4 11", 90_000, Some(3)),
+            ("d4 12", 70_000, Some(3)),
+            ("d4 13", 140_000, None),
+            ("d4 14", 50_000, None),
+            ("d4 15", 140_000, None),
+            ("d4 16", 50_000, None),
+            ("d4 17", 100_000, None),
+            ("d4 18", 200_000, None),
+            ("d4 19", 200_000, Some(3)),
+            ("d7 09", 125_000, Some(3)),
+        ];
+        assert_eq!(drifts, want.map(|(n, t, l)| (n.to_owned(), t, l)));
     }
 }
