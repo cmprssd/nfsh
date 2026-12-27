@@ -492,30 +492,12 @@ fn local_grid(
         .ok_or_else(|| frostbite::Error(format!("{} cells, too many points", cells.len())))
 }
 
-/// `g`'s points as the shader takes them: each one's light over the default probe
-/// `p`'s constant term, red, green and blue (at most 16 times), and 1; all 0 where no
-/// probe reached it or the default is dark.
-fn over_default<'a>(
-    g: &'a frostbite::giprobes::Grid,
-    p: &frostbite::gigrid::Probe,
-) -> impl Iterator<Item = [f32; 4]> + 'a {
-    let base = p.sh[0];
-    let ok = base.iter().all(|v| v.is_finite() && *v > 0.0);
-    g.light.iter().map(move |l| match l {
-        Some(l) if ok => {
-            let r: [f32; 3] = std::array::from_fn(|k| (l[k] / base[k]).clamp(0.0, 16.0));
-            [r[0], r[1], r[2], 1.0]
-        }
-        _ => [0.0; 4],
-    })
-}
-
 /// [`Times::fog`]'s result: each time's fog, its sky gradient, and the times' local
 /// light points.
 type FogParts = (
     Vec<nfsh_render::fog::Fog>,
     Vec<Option<[u8; 16]>>,
-    Vec<[f32; 4]>,
+    Vec<[u32; 4]>,
 );
 
 /// Heat's times of day that the clock blends between ([`lighting::TIMES`]): their
@@ -748,9 +730,8 @@ impl Times {
         });
         for (i, g) in locals.iter().enumerate() {
             if let (Some(g), Some(p)) = (g, &probes[i]) {
-                let mut over: Vec<f32> = over_default(g, p)
-                    .filter(|v| v[3] > 0.0)
-                    .map(|v| v[1])
+                let mut over: Vec<f32> = (g.light.iter().flatten())
+                    .map(|l| l.sh[0][1] / p.sh[0][1])
                     .collect();
                 over.sort_unstable_by(f32::total_cmp);
                 let at = |q: f32| over.get((over.len() as f32 * q) as usize).copied();
@@ -843,7 +824,7 @@ impl Times {
     /// Each time's fog for the shader, coloured by its sky's gradient where it asks
     /// for that and the time has one, with that gradient; and the times' local light
     /// grids for the scene ([`nfsh_render::scene::Scene::local_light`]), each point
-    /// its light over the time's default probe's. Dry, or in the rain look as far as
+    /// as [`frostbite::giprobes::pack`] has it. Dry, or in the rain look as far as
     /// `look` (0 to 1, [`frostbite::weather::Weather::look`]).
     fn fog(&self, look: f32) -> FogParts {
         let mut local = Vec::new();
@@ -854,7 +835,11 @@ impl Times {
                 match (&self.probes[i], &self.locals[i]) {
                     (Some(p), Some(g)) => {
                         let first = local.len();
-                        local.extend(over_default(g, p));
+                        local.extend(
+                            g.light
+                                .iter()
+                                .map(|l| frostbite::giprobes::pack(l.as_ref())),
+                        );
                         let fog = fog.with_probe(p, self.bounces[i]);
                         (fog.with_local(g.corner, g.step, g.dims, first), gradient)
                     }

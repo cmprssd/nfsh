@@ -1263,8 +1263,8 @@ impl ZoneRenderer {
         });
         let (water_noise, _) = crate::fog::gradients(gpu, &[noise], &mut r.maker.missing)?;
         // The times' local light grids, one unlit point where there are none.
-        let local: &[[f32; 4]] = if scene.local_light.is_empty() {
-            &[[0.0; 4]]
+        let local: &[[u32; 4]] = if scene.local_light.is_empty() {
+            &[[0; 4]]
         } else {
             &scene.local_light
         };
