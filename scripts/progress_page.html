@@ -380,10 +380,9 @@ const FILLS = ["var(--ink)", "var(--ink2)", "var(--ink3)", "var(--ink4)",
   "repeating-linear-gradient(-45deg, var(--ink3) 0 1px, transparent 1px 5px)"];
 
 const cmpv = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let k = 0; k < 3; k++) if (x[k] !== y[k]) return (x[k] || 0) - (y[k] || 0); return 0; };
-// The newest measurement of `metric` by `who` (bench/results.tsv), and the newest nfsh
-// frame time taken in a window, the one to set against Heat's (also in a window).
+// The newest measurement of `metric` by `who` (bench/results.tsv). What is set against
+// Heat's is the whole game (game_*), never one zone without its cars.
 const newest = (R, who, metric) => R.filter((r) => r.who === who && r.metric === metric).sort((a, b) => cmpv(a.release, b.release)).pop();
-const windowed = (R) => R.filter((r) => r.who === "nfsh" && r.metric === "frame_median_ms" && /window/.test(r.source)).sort((a, b) => cmpv(a.release, b.release)).pop();
 const label = (s, attrs, text) => { const t = svg("text", attrs); t.textContent = text; s.append(t); return t; };
 // One tooltip for every chart: a mark with data-tip shows it while hovered or focused.
 const tip = document.getElementById("tip");
@@ -399,10 +398,10 @@ function render(d) {
   $("#lede").textContent = "A clean-room engine for the 2019 game, in Rust and Vulkan: the same game and look, much smaller on disk, " +
     `much faster, and it must not crash. As of ${d.as_of}` + (d.last_pr ? `, through PR #${d.last_pr}.` : ".");
   const R = d.results || [], latest = (m, who = "nfsh") => newest(R, who, m);
-  const lw = latest("load_warm_s"), hl = latest("load_warm_s", "heat"), fm = windowed(R), hf = latest("frame_median_ms", "heat"), st = latest("store_gib");
+  const lw = latest("game_load_s"), hl = latest("load_warm_s", "heat"), fm = latest("game_frame_median_ms"), hf = latest("frame_median_ms", "heat"), st = latest("store_gib");
   const tiles = [
-    lw && hl && [`${lw.value.toFixed(2)} s`, `zone 494 loads (warm, ${lw.release}); Heat takes ${hl.value} s`],
-    fm && hf && [`${(hf.value / fm.value).toFixed(0)}×`, `Heat's frame rate, on its own recorded drive: ${fm.value} ms a frame against ${hf.value}`],
+    lw && hl && [`${lw.value.toFixed(1)} s`, `from start to driving (warm, ${lw.release}); Heat takes ${hl.value} s to its garage`],
+    fm && hf && [`${(hf.value / fm.value).toFixed(1)}×`, `Heat's frame rate, the whole game: ${fm.value.toFixed(0)} ms a frame against ${hf.value} at Low (not the same drive)`],
     st && [size(st.value), `nfsh's store, from a ${size(i.gib)} install`],
     [fmt(d.prs), `PRs merged in ${Object.keys(d.prs_per_day).length} working days`],
     [fmt(d.rust_lines), `lines of Rust in ${Object.keys(d.crates).length} crates`],
@@ -686,8 +685,8 @@ function changes(views, releases) {
 
 function versus(R) {
   const pairs = [
-    ["Time to the first frame", "load_warm_s", "s", "Heat: Play Solo to the garage's menu. nfsh: zone 494, the garage's, warm.", newest(R, "nfsh", "load_warm_s")],
-    ["Frame time, median", "frame_median_ms", "ms", "On the drive recorded from Heat (bench/paths/garage-drive.path), both in a 1280x720 window.", windowed(R)],
+    ["Time to the first frame", "load_warm_s", "s", "Heat: Play Solo to the garage's menu. nfsh: the whole game to driving, warm.", newest(R, "nfsh", "game_load_s")],
+    ["Frame time, median", "frame_median_ms", "ms", "A free drive at 1280x720. Not like for like: Heat in a window on its own recorded drive, nfsh headless on a longer one, with traffic.", newest(R, "nfsh", "game_frame_median_ms")],
   ];
   for (const [title, m, unit, note, n] of pairs) {
     const h = newest(R, "heat", m);
