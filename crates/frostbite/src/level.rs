@@ -2189,8 +2189,9 @@ mod tests {
         // only the zones' connections name (the street lamps and more), 2026-12-05.
         assert_eq!(placements, 275_550);
         assert_eq!(meshes, 28_902);
-        // Two of three (2026-12-11): all the breakables but two, fences, bushes; never a barrier.
-        assert_eq!(yielding, 188_236);
+        // Three of four: 188,236 break or are on the debris layer (2026-12-11: breakables,
+        // fences, bushes), and 23,030 have no body (2026-12-28).
+        assert_eq!(yielding, 211_266);
         // Heard when they break (2026-12-12): by their broken state's sound or their pieces'.
         assert_eq!((heard, sounds.len()), (118_590, 78));
         // The rest meet only debris.
@@ -2202,13 +2203,14 @@ mod tests {
         let breakable = solid.iter().filter(|n| n.contains("_brk_"));
         assert_eq!(
             breakable.collect::<Vec<_>>(),
-            [
-                "lgt_brk_tunnel_tubelight_03_long_mesh",
-                "prop_brk_chainlink_gate_pillar_01_mesh"
-            ]
+            ["prop_brk_chainlink_gate_pillar_01_mesh"]
         );
         assert!(soft.contains("bush_hedgesmall_250cmx100cm_mesh"));
-        assert!(!soft.iter().any(|n| n.starts_with("barr_")));
+        // Never a barrier but the parts Heat gives no body (nor a `.physics` partition).
+        let barriers = soft.iter().filter(|n| n.starts_with("barr_"));
+        let mut bodiless = vec!["barr_concrete_retainer_beam_mesh".to_owned()];
+        bodiless.extend((1..=7).map(|n| format!("barr_speedway_fence_section_0{n}_mesh")));
+        assert!(barriers.eq(&bodiless), "{soft:?}");
         let kinds: Vec<(&str, usize)> = kinds.iter().map(|(k, &n)| (k.as_str(), n)).collect();
         assert_eq!(
             kinds,
