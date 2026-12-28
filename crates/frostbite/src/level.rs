@@ -486,11 +486,14 @@ pub(crate) fn instance_object(p: &Partition, index: usize) -> Result<Object> {
 
 /// What a car does that meets what the blueprint partition `p` places: it breaks (a part
 /// has a health state to fall to, as street lamps, trees and benches have), or nothing but
-/// debris collides with it (hedges). What can't be read stops it.
+/// debris collides with it (hedges), or nothing at all: an object without a rigid body
+/// (rows of grass, cables, wall lights, the `_nc_` props). What can't be read stops it.
 fn meets(p: &Partition) -> Meets {
     let (mut bodies, mut debris) = (0, 0);
+    let (mut object, mut unread) = (false, false);
     for index in 0..p.instances.len() {
         let Ok(o) = instance_object(p, index) else {
+            unread = true;
             continue;
         };
         match p.type_name(o.type_index).as_str() {
@@ -507,10 +510,12 @@ fn meets(p: &Partition) -> Meets {
                     debris += 1;
                 }
             }
+            "ObjectBlueprint" => object = true,
             _ => {}
         }
     }
-    if bodies > 0 && debris == bodies {
+    let bodiless = object && !unread && bodies == 0;
+    if bodiless || (bodies > 0 && debris == bodies) {
         Meets::Through
     } else {
         Meets::Stops
@@ -1883,6 +1888,35 @@ mod tests {
         ] {
             let data = blueprint(states);
             assert_eq!(meets(&Partition::parse(&data).unwrap()), want, "{states:?}");
+        }
+    }
+
+    /// A row of grass is an object with no rigid body, a barrier one with a body; what
+    /// holds neither isn't known to be either, and stops a car.
+    #[test]
+    fn a_car_goes_through_an_object_without_a_body() {
+        let partition = |of: &[&'static str]| {
+            let mut t = types().ty("RigidBodyData", true, &[("Flags", F::U32)]).ty(
+                "HealthStateData",
+                true,
+                &[("Flags", F::U32)],
+            );
+            for (k, ty) in of.iter().enumerate() {
+                let value = match *ty {
+                    "ObjectBlueprint" => V::Ref(0),
+                    _ => V::U32(0),
+                };
+                t = t.instance(ty, [k as u8 + 1; 16], vec![value]);
+            }
+            t.build("props/row", [0x61; 16])
+        };
+        for (of, want) in [
+            (&["ObjectBlueprint", "HealthStateData"][..], Meets::Through),
+            (&["ObjectBlueprint", "RigidBodyData"], Meets::Stops),
+            (&["HealthStateData"], Meets::Stops),
+        ] {
+            let data = partition(of);
+            assert_eq!(meets(&Partition::parse(&data).unwrap()), want, "{of:?}");
         }
     }
 

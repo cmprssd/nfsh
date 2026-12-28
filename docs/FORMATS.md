@@ -291,7 +291,10 @@ hit; a group member's `MemberType` names that blueprint's entity. Its `PartCompo
 `HealthStates`: one for what stands for good, two or more for what breaks (a lamp: `Health` 100,
 then 99.8, whose `Objects` are the crash's effect, its sound and the broken pieces, a
 `DebrisClusterData` blueprint named `…_dc`). Its `RigidBodyData` has a `CollisionLayer`:
-`RigidBodyCollisionLayer_StaticLayer` stops a car, `…_FastDebrisLayer` (hedges) only debris. Of
+`RigidBodyCollisionLayer_StaticLayer` stops a car, `…_FastDebrisLayer` (hedges) only debris. An
+`ObjectBlueprint` with no `RigidBodyData` at all collides with nothing (read 2026-12-28 over
+all 232 zones: grass rows, cables, awnings, vents, shop windows, wall lights, decals and all that Heat
+names `…_nc_…`; no road or building shell), so a car goes through it. Of
 Palm City's 275,550 placements 188,236 break or are on the debris layer: lamps, trees, benches,
 bins and signs (`…_brk_…`, all but two meshes), fences (`fnc_…`), bushes, roof units and cables;
 no barrier (`barr_…`) is. 173,948 of them break; the other 14,288 are only on the debris layer.
