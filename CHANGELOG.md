@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.227.1] - 2026-12-28
+
+### Fixed
+
+- A race entered from a free drive could hold the car on its grid for a minute and then send
+  it back, when the graphics memory was full as the car was moved there: its zone was never
+  asked for again while the car stood still. It now is, as soon as there is room.
+
 ## [0.227.0] - 2026-12-27
 
 ### Changed

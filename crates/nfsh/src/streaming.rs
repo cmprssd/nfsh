@@ -588,7 +588,8 @@ impl Streaming {
 
     /// Whether there is room, among [`MOST`] and in the GPU's memory, for a zone `near`
     /// metres away, the farthest by `gap` dropped for it if it is [`NEARER`]. For memory one
-    /// is dropped at a time, and the zone asked for once it has come back ([`SETTLE`]).
+    /// is dropped at a time, and the zone asked for once it has come back ([`SETTLE`]);
+    /// with none to drop it is tried again after as long.
     fn room(&mut self, gap: &impl Fn(usize) -> f32, near: f32) -> bool {
         while self.held.len() >= MOST || self.full {
             let far = (self.held.iter().map(|h| gap(h.zone)).enumerate())
@@ -601,7 +602,14 @@ impl Streaming {
                         return false;
                     }
                 }
-                _ => return false,
+                _ => {
+                    // Asked again in a while: what was left behind may not be freed yet, and
+                    // a car held still doesn't move to have the zones looked at.
+                    if self.full {
+                        self.settling = SETTLE;
+                    }
+                    return false;
+                }
             }
         }
         true
@@ -1543,6 +1551,28 @@ pub(crate) mod tests {
         // Zone 2 is 100 m ahead, zone 0 300 m behind: it goes first. Zone 3, as near as
         // [`AHEAD`], finds none farther.
         assert_eq!(held(700.0), [1, 2]);
+    }
+
+    /// A car put far off while the GPU is full, and held still there, gets its ground once
+    /// what it left has been freed, though it never moves to have the zones looked at again.
+    #[test]
+    fn a_still_car_put_far_off_gets_its_ground_once_a_full_gpu_has_room() {
+        let home = Surface::of(vec![Arc::new(flat(0))]);
+        let mut s = Streaming::new(row(8), Vec::new(), &home, &[0], |z| Ok(flat(z)));
+        let far = [2600.0, 200.0];
+        // The memory of the zones dropped comes back some frames after them.
+        s.full = true;
+        for _ in 0..5 {
+            s.tick(far, [0.0; 2]);
+        }
+        assert!(s.held.is_empty() && !s.reading());
+        s.full = false;
+        let started = Instant::now();
+        while !s.held_at(far) {
+            s.tick(far, [0.0; 2]);
+            assert!(started.elapsed() < Duration::from_secs(10), "stuck");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// A zone bordering the car's comes however far its outline is, as at a drive's start,
