@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.227.2] - 2026-12-28
+
+### Fixed
+
+- Cars no longer stop dead against what Heat gives no collision: rows of grass, fallen
+  branches, cables, awnings and the like. Rivals wedged on a row of grass at one gate of
+  `d3_offroad_circuitrace_08`, and before another, and never finished it.
+
 ## [0.227.1] - 2026-12-28
 
 ### Fixed

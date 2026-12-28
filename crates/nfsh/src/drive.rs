@@ -3520,9 +3520,12 @@ impl Patch {
                 }
                 let first = d.first_instance as usize;
                 for i in first..first + d.instance_count as usize {
-                    if scene.meets.get(i).is_some_and(|m| *m != Meets::Stops) {
-                        continue;
-                    }
+                    // What nothing collides with still keeps the rain off (an awning).
+                    let through = match scene.meets.get(i) {
+                        None | Some(Meets::Stops) => false,
+                        Some(Meets::Through) => true,
+                        Some(_) => continue,
+                    };
                     // A drivable plot's deck is driven on whatever its shader.
                     let driven = scene.driven.get(i).copied().unwrap_or(false);
                     if (road_or_ground(&d.shading) || driven) != pass {
@@ -3560,6 +3563,9 @@ impl Patch {
                         };
                         let t = [place(a), place(b), place(c)];
                         s.raise_roof(&t);
+                        if through {
+                            continue;
+                        }
                         if !pass {
                             let low = t.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
                             let (x, z) = (
@@ -4999,6 +5005,11 @@ pub(crate) mod tests {
             Meets::Breaks(Default::default()),
         ];
         assert_eq!(found(&scene), (0, Some(0.0)));
+        // An awning without a body: driven through, but dry under it.
+        scene.meets[2] = Meets::Through;
+        assert_eq!(found(&scene), (0, Some(0.0)));
+        let surface = Surface::new(&scene, [0.0; 2], 60.0);
+        assert_eq!(surface.roof(0.5, 10.5), Some(1.0));
     }
 
     #[test]
