@@ -1156,6 +1156,56 @@ frames, two runs each, taken in turns:
   0.1 ms, so all of it is the change. Not split by cause; the shader now unpacks and sums
   four colours at each of the eight grid points a pixel reads, where it summed one.
 
+## The finish line's measurements (0.227.2, 2026-12-28)
+
+At b4c57cc, the head of PR #294 that 0.227.2 is, on the devbox with nothing else running.
+
+`bench/game.sh` as in "The whole game timed": three 10-minute legs, two rounds, headless
+(autopilot job 2026-12-28-010). Times in ms, of every frame of the leg:
+
+| Leg | Round | Frames | Mean | Median | p99 | 1% low | Max | Load to the first frame |
+|---|---|---|---|---|---|---|---|---|
+| free | 1 | 10449 | 57.40 | 58.10 | 79.73 | 86.08 | 123.89 | 13.20 s |
+| free | 2 | 10253 | 58.50 | 59.82 | 75.84 | 84.65 | 231.81 | 13.02 s |
+| chase | 1 | 10653 | 56.27 | 55.35 | 85.99 | 91.07 | 102.02 | 19.21 s |
+| chase | 2 | 10227 | 58.62 | 60.00 | 84.39 | 89.05 | 109.70 | 19.03 s |
+| race | 1 | 8987 | 66.70 | 66.44 | 105.37 | 110.44 | 130.91 | 26.79 s |
+| race | 2 | 8937 | 67.07 | 67.19 | 106.19 | 110.54 | 128.13 | 24.84 s |
+
+- **Slower than 0.178.0:** the free drive's median went from 31.0 to 59.0 ms, a chase's from
+  31 to 58 and a race's from 39 to 67. The releases between added to the look; on the speedway
+  path the sun shadows cost about 2 ms (0.198.0) and the baked light 7.3 (0.226.0). The rest of
+  the difference isn't split by cause. The load is about the same for a free drive and a chase,
+  and 5 to 8 s shorter for a race.
+- **Still faster than Heat:** against its 114.0 ms median at Low and its 88.8 s load, nfsh's
+  medians are 1.7 (race) to 2.1 times (chase) faster and its loads 3.3 to 6.8 times. Its 1% lows,
+  85 to 111 ms, are under Heat's median. The comparison is no more like for like than at 0.178.0:
+  Heat in a window on its own path, nfsh headless on whole drives.
+
+`bench/soak.sh` with `MINUTES=120 SEED=1` (job 2026-12-28-012): no crash and no hang.
+
+| Leg | Minutes | Frames | Median | 1% low | Max | Peak memory | Resident floor, first to last quarter |
+|---|---|---|---|---|---|---|---|
+| day | 120 | 101127 | 68.48 ms | 140.90 ms | 459.94 ms | 1919 MiB | 900 to 1082 MiB |
+| chase, night, downpour | 40 | 38763 | 58.51 ms | 141.65 ms | 173.19 ms | 2358 MiB | 900 to 992 MiB |
+| race, rain | 40 | 37807 | 63.43 ms | 105.44 ms | 132.47 ms | 2638 MiB | 1044 to 1049 MiB |
+
+- **No memory growth found, though the day leg's memory rose:** the median of its minutes went
+  from 1046 MiB in the first 20 to 1136 in the last 20, a fitted 65 MiB an hour after the first
+  10 minutes. The same leg fitted 0 at 0.227.0 and -43 at 0.227.1, and here the chase and the
+  race legs fell slightly after their first 10 minutes. So it is read as where the car went, not
+  a leak; a run longer than two hours hasn't been made.
+- **The worst frames are near Heat's:** the day and chase legs' 1% lows are over Heat's median
+  and just under its p95 (145.1 ms). The longest frame, 460 ms, came once, in minute 36 of the
+  day leg; its cause wasn't looked for.
+- **A rival can still wedge:** in `d3_sprintrace_21` the F-150 was put back 14 times at path
+  point 1639, before gate 19, and never finished. The other two rivals and the soak's driver
+  got past. It isn't a crash or a hang, and the race still ends for the player.
+
+`nfsh disc image` (job 2026-12-28-011) wrote the complete install with both programs:
+24,179,103,744 bytes (22.52 GiB), read back, on a BD-R 25. `nfsh disc check` fails, as it has
+since it measures streaming: the disc is copied from, not played from.
+
 ## The original's half
 
 ### Results, 2026-11-12 (Heat, Steam, through the EA app)
@@ -1220,7 +1270,7 @@ What was found about the matrix:
 
 | Criterion | State |
 |-----------|-------|
-| Lower average and 1%-low frame times on the same path | on garage-drive.path, both in a window: Heat 114.0 ms median at Low, nfsh 6.76 ms median and 16.2 ms 1% low (one zone, no car, traffic or sky dome); the whole game headless (bench/game.sh, 0.178.0): 31.0 ms median and 56 to 62 ms 1% low driving, 37 to 42 ms median in a race with a cop |
-| The same look by automated screenshot comparison | not started: Heat's frames can now be taken at a known camera; nfsh can't yet draw where they were taken |
-| Lower load time to the first frame of Palm City | Heat 88.8 s (Play Solo to the garage); nfsh on zone 494 (the garage's): 42.1 s window with a cold file cache, 12.1 to 12.6 s warm (headless; one zone only); the whole game warm: 13.6 s to driving, 19.7 s with a cop, 31 to 34 s on a race's grid |
+| Lower average and 1%-low frame times on the same path | on garage-drive.path, both in a window: Heat 114.0 ms median at Low, nfsh 6.76 ms median and 16.2 ms 1% low (one zone, no car, traffic or sky dome); the whole game headless (bench/game.sh, 0.227.2): 59.0 ms median and 85 to 86 ms 1% low driving, 67 ms median in a race with a cop (31.0 and 37 to 42 ms at 0.178.0) |
+| The same look by automated screenshot comparison | not done: Heat isn't run on the devbox; the look was checked against the game's own data instead ([FINISH.md](FINISH.md), "Look") |
+| Lower load time to the first frame of Palm City | Heat 88.8 s (Play Solo to the garage); nfsh on zone 494 (the garage's): 42.1 s window with a cold file cache, 12.1 to 12.6 s warm (headless; one zone only); the whole game warm (0.227.2): 13.1 s to driving, 19.1 s with a cop, 26 s on a race's grid |
 | nfsh's copy of the viewer's data is smaller | Heat's install is 34.45 GiB; nfsh's whole install, base plus English, is 18.89 GiB with every tier and 4.91 GiB at the smallest ([SIZES.md](SIZES.md)); the viewer's own share is not split out |

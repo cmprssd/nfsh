@@ -94,3 +94,6 @@ nfsh	0.225.0	frame_median_ms	25.30	BASELINE.md: Heat's baked light by the normal
 nfsh	0.225.0	frame_low1_ms	32.31	BASELINE.md: Heat's baked light by the normal, on the speedway path (0.226.0, 2026-12-27)
 nfsh	0.226.0	frame_median_ms	32.62	BASELINE.md: Heat's baked light by the normal, on the speedway path (0.226.0, 2026-12-27)
 nfsh	0.226.0	frame_low1_ms	47.77	BASELINE.md: Heat's baked light by the normal, on the speedway path (0.226.0, 2026-12-27)
+nfsh	0.227.2	game_frame_median_ms	58.96	BASELINE.md: The finish line's measurements (0.227.2, 2026-12-28)
+nfsh	0.227.2	game_frame_low1_ms	85.37	BASELINE.md: The finish line's measurements (0.227.2, 2026-12-28)
+nfsh	0.227.2	game_load_s	13.11	BASELINE.md: The finish line's measurements (0.227.2, 2026-12-28)
