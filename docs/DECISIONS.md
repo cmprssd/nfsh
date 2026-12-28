@@ -5819,8 +5819,9 @@ and `bench/soak.sh`, run as an autopilot job, never in a window (no window unatt
   a jump, when a block of zones arrives; every other minute's longest frame is under 120 ms. Left
   as they are: a jump is a teleport no player makes, and driving never showed one.
 - **Coverage gaps found, not faults:**
-  - Three met races were left with "its grid's ground didn't come" (the grid's zones not streamed
-    in time after a jump): the race is given up cleanly, as designed.
+  - Three met races were left with "its grid's ground didn't come". Taken here for slow
+    streaming; it was a fault, fixed in 0.227.1: with the GPU full as the car was moved, its zone
+    was refused and, the car being held still, never asked for again.
   - The chase leg's cop busted the pilot at 93 s, and no new pursuit came for the remaining 38
     minutes; the leg was mostly a night drive in a downpour (with 5 races). A later task re-arms
     the pursuit in the soak so a chase leg chases throughout.
