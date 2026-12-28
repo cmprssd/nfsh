@@ -27,22 +27,28 @@ line. The owner gives no input. This overrides the workspace's ask-the-owner def
 - **Finish line:** Heat's open world playable in nfsh: driving with cars, physics,
   keyboard/mouse and gamepad, audio, races, police, progression and day and night, looking
   like the original; measured smaller and faster than Heat; the disc and installer built;
-  no known crash. `docs/FINISH.md` is that line as a checklist; when every box is ticked,
-  the last session writes the final report as a GitHub issue titled "nfsh: finish line reached", saves no
-  handoff and leaves the later file empty.
-- **Never block, never wait for the owner.** No `Blocked:` line, no `[needs …]` tag.
-  Every question, OK, review or design choice the owner would get, Claude decides: the
+  no known crash. `docs/FINISH.md` is that line as a checklist. The game plays (F1 to F19);
+  **the look is open** (F20 on, "Looks like Heat"). When every box is ticked, the last session
+  writes the final report as a GitHub issue titled "nfsh: looks like Heat", saves no handoff
+  and leaves the later file empty. Open no other issue with those words: the watchdog stops
+  the run on that title.
+- **No design decisions** (Owner). Every layout, colour, size, timing and effect is Heat's,
+  read from its files. Where they don't say, trace it (shader programs, executable) or list
+  it in FINISH.md's "Not settled"; never invent it. The only freedom is in making it smaller
+  and faster. A check of the look is a render the session opens and looks at.
+- **Never block, never wait for the owner.** No `Blocked:` line, no `[needs …]` tag (but
+  F39's, which needs the owner signed in to Steam and the EA app).
+  Every question, OK or review the owner would get, Claude decides: the
   safest choice that keeps the project small, fast and reliable. It is settled, not pending
   a review. The only exceptions are the public repo rule and the "Not doing" list below,
   which no decision overrides.
-- **No original running.** Heat isn't run. Where a task wanted screenshots or traces of the
+- **No original running** before F39. Heat isn't run. Where a task wanted screenshots or traces of the
   original, compare against what the game's own data says (bakes, shader programs and
   their defaults, ebx values, the executable's code read for behaviour) and say so in the
   entry; a task that truly can't be settled that way is closed with a DECISIONS entry
   saying why, not parked.
 - **Only the checklist is worked on.** A handoff's Goal starts with its item ("F7: ..."),
-  and the later file holds only steps of open items, in the checklist's order, "Play"
-  first. The PR that meets an item's check ticks its box in `docs/FINISH.md`. A gap or an
+  and the later file holds only steps of open items, in the checklist's order. The PR that meets an item's check ticks its box in `docs/FINISH.md`. A gap or an
   idea found on the way gets a line under "After the finish line", not a task.
 - **Stuck:** a task that fails twice the same way is split smaller or put aside with a
   DECISIONS note, and the next task is taken.

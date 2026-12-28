@@ -6,8 +6,10 @@ scratch: Heat's engine and code were never released.
 
 It ships no game data. It reads the assets from your own copy of the game.
 
-Status: the finish line of [docs/FINISH.md](docs/FINISH.md) is reached. Palm City can be
-driven, with traffic, races, drift trials, police, progression, day and night, weather and
+Status: it plays, but it doesn't look like Heat yet. The menus, HUD, map and garage are
+plain text and lines where Heat has its own screens, and the light is still off;
+[docs/FINISH.md](docs/FINISH.md), "Looks like Heat", is the list being worked on. Palm City
+can be driven, with traffic, races, drift trials, police, progression, day and night, weather and
 sound; the story isn't in it. On an Intel HD 630 a free drive runs at 59 ms a frame, against
 114 ms for Heat at Low ([docs/BASELINE.md](docs/BASELINE.md), which says how the two
 differ). The Windows build is cross-compiled, and this release's hasn't been run. The goal is in

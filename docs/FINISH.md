@@ -3,8 +3,8 @@
 nfsh is finished when every box here is ticked. Each open item says what to build and the
 check that ticks it; a check that can't be met is closed with a line here saying why, not
 left open. **Every task closes, or is a step of, one of these items.** An idea that isn't
-goes under "After the finish line" and is not worked on before it. Adding an item needs a
-gap that stops Heat's open world being played, never one more detail of the look.
+goes under "After the finish line" and is not worked on before it. F1 to F19 make Heat's
+open world playable and are done; what is open is F20 on, "Looks like Heat".
 
 ## Play
 
@@ -22,12 +22,60 @@ gap that stops Heat's open world being played, never one more detail of the look
 
 ## Look
 
-The ranked gaps (DECISIONS "The look's gaps, ranked") are drawn. What is left is this list
-and no more; a new gap goes under "After the finish line".
+The ranked gaps (DECISIONS "The look's gaps, ranked") are drawn. The owner played 0.227.2
+and it still looks nothing like Heat: that is "Looks like Heat", below.
 
 - [x] **F12 The wet road** (0.224.0)**:** the asphalt's occlusion (28 materials, too faint to draw), the post-rain look and puddles. *Check:* drawn as the programs and ebx say, seen at the speedway view.
 - [x] **F13 The freeway signs' lettering** (0.225.0)**.** *Check:* read in a shot of `sgn_brk_fw_i34_west_ahead`.
 - [x] **F14 Light and exposure** (0.226.0)**:** the road close up and the sky's light on surfaces settled from the game's data. *Check:* one entry with the values and shots of the gallery's views.
+
+## Looks like Heat
+
+The owner played 0.227.2: unpolished everywhere, the UI too. Every layout, colour, size,
+timing and effect here is Heat's, read from its files. Where they don't say, trace it (the
+shader programs, the executable) or add a line to "Not settled", below; never invent it. The
+only freedom is in making it smaller and faster. In this order; the story stays out. **Every check is a render
+the session opens and looks at**, next to the values it was drawn from.
+
+Partitions are named as `nfsh ebx` takes them. A screen's own imports lead to the rest.
+
+### The UI
+
+nfsh's screens are its own text in Heat's font. Heat's are `RimeWidgetBlueprint`s: elements
+placed by anchors and offsets, timelines, and small logic entities joined by property, link
+and event connections. nfsh's own layouts go as each screen's real one is drawn.
+
+- [ ] **F20 A Rime reader:** a widget's elements (`Rime*ElementData`, `LayoutItemElementData`, `StackPanelElementData`, `GridPanelElementData`) with their layout, colours (`ui/core/colors/*`), alphas (`ui/core/alphas/*`), textures and fonts, its timelines, its connections, and the widgets it refers to; described in FORMATS. *Check:* every `RimeWidgetBlueprint` under `ui/` reads without an error, element types not understood are counted by name, and `ui/hud/hud_eventcountdown_screen`'s tree is printed.
+- [ ] **F21 A Rime renderer:** layout at any resolution and safe zone (`ui/stretchedfullscreennosafezone`), textures, fills (`RimeFillStyle`), blend modes, masks, circular meters, stacks and grids, text in its `RimeFontStyle` with the effects of `ui/fonts/effects/*`, and the timelines' tracks. *Check:* `ui/hud/hud_eventcountdown_screen` drawn headless at each step's time, 3 to GO, and in a race.
+- [ ] **F22 The screens' logic:** the entities that decide what shows (math, compare, conditional, tween, delay, localization with its units), fed by nfsh's state through the names Heat's screens ask for (`ui/presentationcontextkeys/*`, `ui/uivehiclepropertieschannel`, `ui/uivisibilitychannel`). *Check:* `ui/hud/hud_positiontimewidget` drawn from a race's own time and place, changing as they do.
+- [ ] **F23 The speedometer:** `ui/hud/instruments/hud_instruments_speedo` (dial, rev bar, digits, warning), `hud_instruments_nos` and `hud_instruments_nostanks`. *Check:* drawn standing, at speed, at the limiter, with nitrous full, burning and empty, in mph and km/h.
+- [ ] **F24 The minimap:** `ui/hud/hud_minimap_screen`, `hud_minimap_widget`, `hud_minimap_pois`, their mask, shades and border, the tiled map under it, the route, and the icons of `ui/map/poiwidgets/minimap*`. *Check:* drawn in a free drive with a route, by a safehouse, in a race and in a pursuit.
+- [ ] **F25 An event's HUD:** `ui/hud/eventstart` and its widgets, `ui/hud/hud_eventintrooutro` (`eventintro/hud_eventintro`, `eventoutro/hud_eventoutro_rob`), `ui/hud/hud_sprintrace`, `participanttrackerlistwidget`, `ui/hud/event/hud_drifttrial_screen`. *Check:* a circuit, a sprint and a drift trial, each drawn offered, at its intro, half way and at its result.
+- [ ] **F26 Rep, heat and the police:** `ui/hud/repbarlogic` (`hud_repscoring`, `hud_heatmeter`), `ui/hud/hud_copescape`, `ui/hud/hud_warnings`, the cars' tags (`ui/hud/cartags/*`), `ui/hud/hud_entergarage` and `hud_districtspecifier`. *Check:* rep earned, a heat level gained, a chase, an escape, a bust and a safehouse's entrance drawn; no text of nfsh's own is left in a drive.
+- [ ] **F27 The main menu:** `ui/menu/bootflow/splashscreen`, then `ui/menu/bootflow/mainmenubootflowlogic` with `ui/menu/common/menutabheaderscreen` and `ui/menu/mainmenu/mm_play_menucontainer`, over its 3D scene (`gameplay/virtualspace/mainmenuvirtualspace_spatialprops`, its lights, camera and the car). *Check:* the splash and the menu drawn and worked by keys and gamepad.
+- [ ] **F28 The pause menu:** `ui/menu/mainmenu/mainmenulogic` and its tabs (`mm_play_layout`, `mm_garage_layout`, `mm_profile_layout`), and `ui/menu/settings/settingsmenuwidget`. An entry for what nfsh hasn't got (the story, online, the store) is drawn as Heat draws it when it can't be used. *Check:* drawn in a free drive, a race and a pursuit, and each entry nfsh has works.
+- [ ] **F29 The map:** `ui/map/menu/worldmapmenu` and `worldmap` (`ui/textures/map/mainlevel-worldmap`, 1,360 pieces under `ui/textures/map/tiledtexture`), its cursor, icons (`ui/map/poiwidgets/worldmap*`), route and information panels (`ui/map/infopanels/eventinfopanel`, `locationinfopanel`). *Check:* drawn whole, zoomed in, on an event with its panel, and with a route, by day and night.
+- [ ] **F30 The garage, with the car in it:** the room (`lighting/garage/prefabs/playergarage_*`), its lights and look (`playergarage_lighting_lights`, `lighting/garage/ve/playergarage_ve`, `playergarage_night_ve`), and Heat's cameras round the car. *Check:* two cars drawn in it, by day and night; changing car changes the one shown.
+- [ ] **F31 The garage's menus:** `ui/garage/menu/garagemenucontainer` with its header bar, car contexts, parts (`performancecustomizationmenus`), exhaust (`exhausttuningmenus`) and way out (`garage_quickexit_menu`), and the dealership (`ui/customization/menu/dealerships/dealershipshowroommenucontainer`). *Check:* a car bought, driven and sold, a part bought and the exhaust set, each screen drawn; no text of nfsh's own is left anywhere in the game.
+
+### The light
+
+- [ ] **F32 Trees and shadows aren't black:** in 0.227.2 trees, and what stands in the shade, are near black by day (`~/.nfsh/window/shots`, 3 to 8). Read how `shaders/world/vegetation/veg_ss_leaves_ca_nts_*` and `veg_ss_trunk_ao_vertex` take the sky's light and the light through a leaf, and follow the baked probes' light in the shade to what is drawn. *Check:* the free drive's and the race's shots with each term's cd/m² beside the data's, leaves and shade showing their colours.
+- [ ] **F33 Headlights at night:** each car's `RaceVehicleLightComponentData` names a light set (`vehicles/sharedlightsets/*`): beams masked by `lighting/projection/headlightgobolowbeam`, tail and brake lights, lens flares (`shaders/vfx/lensflares/*`); switched by `vehicles/carlightsystem`. *Check:* the player's, traffic's and police's drawn at night and braking, the beams on the road ahead, and by day as the data says.
+- [ ] **F34 The flat grey ground:** the ground in and near zone 494 is blurred brown or plain grey, and a pavement by the road is a blank slab (`~/.nfsh/window/shots`, 1, 2 and 8). Find which layer, decal or texture is missing. *Check:* the same places drawn with their own textures, and a list of every surface in the city's zones still drawn without one.
+- [ ] **F35 The camera's effects:** the day, morning, overcast and night looks (`levels/mainlevel/lighting/visualenvironments/lighting_mainlevel_*`) set ambient occlusion, vignette, film grain, sun and lens flares, anti-aliasing, depth of field, motion blur and tonemapping (`DynamicAOComponentData`, `VignetteComponentData` and the like); nfsh reads none but the exposure, grading, fog and sky. Each is drawn as its values say, or listed as off in the data. *Check:* each on and off in the same view, with its values and its cost in ms.
+- [ ] **F36 Reflections:** the cars, glass and wet roads reflect only the sky. Read the screen's reflections (`ScreenSpaceRaytraceComponentData`), the environment map (`DynamicEnvmapComponentData`) and the reflection volumes. *Check:* a car by day, at night under the lamps, in the rain and in the garage.
+
+### The rest
+
+- [ ] **F37 Details:** each view of `bench/gallery.txt`, each shot of `bench/window.sh` and six more places of the city by day, night and rain, gone over for what the data says and nfsh doesn't draw, listed here first and then drawn, the largest on screen first. Known: the sea's hard edge at the horizon (garage-overview), the ground missing past the shore (garage-night), rain's rings on standing water, signs' glint in headlights (`generic_retroreflective`), nitrous' flames. *Check:* the list, every line drawn or settled, with its shot.
+- [ ] **F38 Still smaller, faster and solid:** `bench/game.sh`, `bench/soak.sh` (120 minutes) and `docs/SIZES.md` on the release with all of the above. *Check:* F15's and F16's numbers still beat Heat's, the soak is clean, and the disc still fits a BD-R 25.
+- [ ] **F39 Side by side with Heat:** Heat itself run on the devbox, only to take exact screenshots: each HUD state, menu, the garage, the map, and the gallery's places by day, night and rain. *Check:* nfsh's own of the same scenes beside them, each difference fixed from the files, "Not settled" emptied, and F38 run again. Heat's screenshots stay off the repo.
+
+### Not settled
+
+What Heat's files don't say, and its programs or executable didn't either: one line each, with
+what was looked at. Nothing yet.
 
 ## Small, fast, solid
 
@@ -41,5 +89,4 @@ and no more; a new gap goes under "After the finish line".
 
 Not worked on until every box above is ticked, and then only if the owner asks: the story
 and its missions, visual customisation, time trials and the car packs' events, importing
-Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and
-flames and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, the rain's rings on standing water, the other signs' and posts' glint in headlights (`generic_retroreflective`), the baked light's frame cost (BASELINE.md, 0.226.0), the frame time added since 0.178.0 (BASELINE.md, 0.227.2), rivals running wide into the live oak at point 494 of `d3_offroad_circuitrace_08`, the rival wedged at point 1639 of `d3_sprintrace_21`, play from the disc (DECISIONS "The disc is copied from, not played from"), and every other detail of the look.
+Heat's saves, multiplayer, mods, upscaling, further savings on the store, nitrous' sound and what drifts and near misses add to its tank, the pursuit music's overlays, the playing song's title shown, a turbo's lag and spin-down, the baked light's frame cost (BASELINE.md, 0.226.0), the frame time added since 0.178.0 (BASELINE.md, 0.227.2), rivals running wide into the live oak at point 494 of `d3_offroad_circuitrace_08`, the rival wedged at point 1639 of `d3_sprintrace_21`, and play from the disc (DECISIONS "The disc is copied from, not played from").
