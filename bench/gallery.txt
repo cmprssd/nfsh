@@ -1,8 +1,16 @@
 # The gallery on the progress page (scripts/progress_page.py): views drawn by the latest
 # release only (bench/media.sh), unlike bench/history-views.txt, which every release
 # draws. One per line: name, zone, camera (x,y,z,yaw,pitch as `nfsh view --camera`
-# takes it, or - for the zone's overview), time of day (midday or tealnight), and what
+# takes it, - for the zone's overview, or a drive's options joined by +, as
+# --drive+--orbit+150, drawn with no career kept), time of day (midday or tealnight), and what
 # it shows. Our own numbers.
+race-grid          544  --drive+--race+d7_circuitrace_01+--orbit+150  midday  A race's grid: the starter BMW and three rivals
+race-chase         544  --drive+--race+d7_circuitrace_01  midday  The same grid from the camera a drive is played with
+race-gtr           544  --drive+--race+d7_circuitrace_01+--car+car_nissan_gtr_2017+--orbit+215  midday  The Nissan GT-R on the grid, its rivals behind
+pursuit            272  --drive+--race+d3_circuitrace_02+--cop+--heat+3+--orbit+180+--after+8  midday  A pursuit during a race, the police behind
+pursuit-night      272  --drive+--race+d3_circuitrace_02+--cop+--heat+3+--orbit+200+--after+8  tealnight  The same pursuit at night
+rain-night         544  --drive+--race+d7_circuitrace_01+--car+car_ford_mustang_1965+--weather+rain+--orbit+30  tealnight  A Ford Mustang in the rain at night
+garage-cars        494  --garage  midday  The garage's list: the cars owned and the dealership's, over the city
 speedway-overview  495  -                       midday     The speedway's zone from above
 grandstand         495  3880,100,3080,10,-8     midday     The grandstand over the track
 pipe               495  3815,90,3030,40,-20     midday     An infield straight, the pipe beyond

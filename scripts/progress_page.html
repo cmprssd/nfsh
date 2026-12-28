@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000">
 <style>
 /* Layout (lix's page, the owner's pick): a sticky bar to each section, then the work in
-   motion and in pictures first (fly-throughs, gallery, release by release), then how
+   motion and in pictures first (gallery, fly-throughs, release by release), then how
    fast and how small against the original and the install, in two columns on wide
    screens, then the milestones and how the work went; long lists fold to one line.
    Black only, greys only (the cmprssd rule), from --ink (strongest) to --ink4; series
@@ -217,7 +217,7 @@ dialog#box .bar button[hidden] { display: none; }
 .chart .hit { fill: transparent; cursor: crosshair; }
 </style>
 
-<nav class="bar" aria-label="Sections"><b>nfsh</b><a href="#films">Films</a><a href="#gallerySec">Gallery</a><a href="#before">Releases</a><a href="#speed">Speed</a><a href="#small">Size</a><a href="#install">Install</a><a href="#roadSec">Milestones</a><a href="#work">Work</a><a href="#merged">PRs</a><span id="built"></span></nav>
+<nav class="bar" aria-label="Sections"><b>nfsh</b><a href="#gallerySec">Gallery</a><a href="#films">Films</a><a href="#before">Releases</a><a href="#speed">Speed</a><a href="#small">Size</a><a href="#install">Install</a><a href="#roadSec">Milestones</a><a href="#work">Work</a><a href="#merged">PRs</a><span id="built"></span></nav>
 <div class="wrap">
   <header>
     <div class="eyebrow">Need for Speed: Heat · new engine in Rust</div>
@@ -226,6 +226,13 @@ dialog#box .bar button[hidden] { display: none; }
     <div class="tiles" id="tiles"></div>
   </header>
   <div id="readingTop"></div>
+
+  <section aria-labelledby="h-gallery" id="gallerySec">
+    <h2 id="h-gallery">Gallery</h2>
+    <p class="muted" id="galleryNote"></p>
+    <div class="caption"><label>drawn by <select id="galleryRel"></select></label><span class="muted" id="galleryChanged"></span></div>
+    <div class="gallery" id="gallery"></div>
+  </section>
 
   <section aria-labelledby="h-films" id="films">
     <h2 id="h-films">Fly-throughs</h2>
@@ -238,13 +245,6 @@ dialog#box .bar button[hidden] { display: none; }
       <div class="caption"><label>drawn by <select id="thenRel"></select></label><span class="muted" id="thenMb"></span></div>
       <div class="films then" id="thenGrid"></div>
     </div>
-  </section>
-
-  <section aria-labelledby="h-gallery" id="gallerySec">
-    <h2 id="h-gallery">Gallery</h2>
-    <p class="muted" id="galleryNote"></p>
-    <div class="caption"><label>drawn by <select id="galleryRel"></select></label><span class="muted" id="galleryChanged"></span></div>
-    <div class="gallery" id="gallery"></div>
   </section>
   <dialog id="box" aria-label="Picture">
     <img id="boxImg" alt="">
@@ -452,7 +452,7 @@ function reading(list) {
     if (s.items.length) sec.append(...items(s));
     const top = ["finish", "gaps"].includes(s.id);
     $(top ? "#readingTop" : "#reading").append(sec);
-    nav.insertBefore(el("a", { href: `#${s.id}`, text: s.nav }), nav.querySelector(top ? 'a[href="#films"]' : 'a[href="#merged"]'));
+    nav.insertBefore(el("a", { href: `#${s.id}`, text: s.nav }), nav.querySelector(top ? 'a[href="#gallerySec"]' : 'a[href="#merged"]'));
   }
 }
 

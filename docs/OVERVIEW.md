@@ -243,8 +243,8 @@ two columns on wide screens, long lists folded to a line each).
   --path --headless --frames`), encoded at 960x540 with no sound by `bench/media.sh`;
   all of them play at once, silent, looping, with no controls (each while on screen).
   Below them, one film (picked) as any release drew it (picked), beside the newest.
-- **Gallery:** twelve views of the speedway, the garage and the beach
-  (`bench/gallery.txt`), as every release with media drew them, each
+- **Gallery:** seven shots with cars (a race's grid, pursuits, rain, the garage's list)
+  and twelve views of the speedway, the garage and the beach (`bench/gallery.txt`), as every release with media drew them, each
   with the share of it changed since the release before; full size on a click, where one
   button flips to the release before.
 - **Before and after:** the history views (`bench/history-views.txt`: the speedway's
