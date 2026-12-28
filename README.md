@@ -6,9 +6,12 @@ scratch: Heat's engine and code were never released.
 
 It ships no game data. It reads the assets from your own copy of the game.
 
-Status: early. nfsh can read the install's tables, list everything in it, copy it into
-its own store, read the asset descriptions and find where Palm City places every mesh;
-nothing renders yet. The goal is in [docs/BRIEF.md](docs/BRIEF.md).
+Status: the finish line of [docs/FINISH.md](docs/FINISH.md) is reached. Palm City can be
+driven, with traffic, races, drift trials, police, progression, day and night, weather and
+sound; the story isn't in it. On an Intel HD 630 a free drive runs at 59 ms a frame, against
+114 ms for Heat at Low ([docs/BASELINE.md](docs/BASELINE.md), which says how the two
+differ). The Windows build is cross-compiled, and this release's hasn't been run. The goal is in
+[docs/BRIEF.md](docs/BRIEF.md).
 
 ## Use
 
