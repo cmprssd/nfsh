@@ -154,12 +154,6 @@ impl Placement {
         }))
     }
 
-    /// Whether its files hold a recorded load's frames first (`nfsh install --order`),
-    /// the layout `nfsh disc check` passes playing from the disc with.
-    pub fn in_load_order(&self) -> bool {
-        !self.lead.is_empty()
-    }
-
     /// By file, the bytes of its frames a recorded load read (those first in it).
     pub fn lead_bytes(&self) -> Vec<u64> {
         let mut bytes = vec![0; self.files.len()];

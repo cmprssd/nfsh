@@ -105,22 +105,24 @@ usage: nfsh disc image DIR OUT [EXTRA...]
   Writes that disc as a UDF 1.02 image to the file OUT, the files in the plan's
   order, and reads it back against the plan; any system's own burning tool writes it
   to a blank disc. Writes nothing when no disc holds it. Both add the disc's root:
-  README.txt (both ways to play, and burning the image), start-windows.cmd and
+  README.txt (how to play, and burning the image), start-windows.cmd and
   start-linux.sh, which open nfsh setup on the disc and play the local copy once
   made; the start files run nfsh.exe and nfsh, given as EXTRA.
 usage: nfsh disc check DIR TRACE [EXTRA...]
   Plays the read trace TRACE (nfsh writes one to the file $NFSH_READ_TRACE, with a
   mark at each frame's start) against that disc's drive: each read where the plan
   puts its file, read faster further out, a seek when it jumps. Reports the load's
-  reads on the disc and the frames whose reads put them over 16.7 ms; fails when any
-  does, or when the trace has no frames.
+  reads on the disc, the frames whose reads put them over 16.7 ms and how late what
+  streams in play comes; fails when a frame does, the load takes over 60 s, the world
+  comes over 5 s late, or the trace has no frames.
 usage: nfsh setup SOURCE [DEST]
   The setup screen of the complete install in the folder SOURCE (the disc's), on the
   terminal: the languages, one Look (Original, Reduced, Minimum) or, in its advanced
   section, each tier, with every file the copy keeps, its exact size and the running
   total. Typed lines drive it (a row's number, a, g, q). Then it copies the choice
-  into the folder DEST as nfsh install does, or plays from SOURCE with nothing
-  copied (nfsh view SOURCE 494 --drive --menu); without DEST it only plays.
+  into the folder DEST as nfsh install does. Without DEST it plays from SOURCE with
+  nothing copied (nfsh view SOURCE 494 --drive --menu): for an install on a local
+  drive, as a disc is too slow to play from.
 usage: nfsh reindex STORE
   Lists every ebx's partition GUID in the index of the store in the folder STORE
   (the import does it; this adds them to a store made before nfsh 0.6.0).

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.227.0] - 2026-12-27
+
+### Changed
+
+- The disc's setup copies the game to the local drive and no longer offers to play from
+  the disc: driving through the city, a disc brings it minutes too late. An install on a
+  local drive still plays in place.
+- `nfsh disc check` also measures how late the disc brings what streams while driving, and
+  a `view --drive --soak` trace can be checked.
+
 ## [0.226.0] - 2026-12-27
 
 ### Changed

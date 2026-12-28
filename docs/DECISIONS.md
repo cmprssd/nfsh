@@ -3935,6 +3935,16 @@ asked ("An install's files are read as asked", 2026-11-12), so this revises that
   behind on a thread; a texture in two tiers' files streams back whole and in order), and
   the devbox's traces above with `nfsh disc check`.
 
+## The disc is copied from, not played from (0.227.0)
+
+- **Setup offers only the copy on a disc**: the org rule drops play from the disc when it
+  can't keep up. On a five-minute streamed drive from zone 494 (0.226.0) the load reads
+  1.6 GiB, over 60 s at a BD's fastest rate with no seeks (777 s as laid out), and the
+  zones that stream come up to 858 s late against the 5 s they are asked for ahead. The
+  pass below was the speedway path at `--rings 0`, which streams nothing.
+- **Don't bring it back by reordering**: `--order` serves one load, and the bytes alone are
+  over the budget. It would take each zone's data written whole and a local cache.
+
 ## 2026-12-08: An install in its load's order; play from the disc passes (0.130.0)
 
 Decided by Claude. Step 6b of "The disc and installer, in steps": the

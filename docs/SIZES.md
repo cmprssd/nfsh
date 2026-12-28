@@ -484,6 +484,6 @@ until they are near. A 1x drive can't, except in the gentlest rows.
   loaded, and its 2.9 GiB of mips would have to come from a cache or add to these rates.
 - Seeks and the disc's layout.
 
-So the org's check still has to be built: a recorded path played at the disc's throttled
-speed and seek times, with no frame over budget. Until it passes, playing from the disc isn't
-offered.
+The org's check, `nfsh disc check`, plays a recorded drive at the disc's speed and seek
+times. A streamed drive fails it, so playing from the disc isn't offered (DECISIONS "The
+disc is copied from, not played from").

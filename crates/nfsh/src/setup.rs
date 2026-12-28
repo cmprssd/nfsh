@@ -1,7 +1,9 @@
 //! `nfsh setup`: the setup screen of a complete install, such as the disc's. The player
 //! picks the languages and one Look (or, in the advanced section, each tier), sees
 //! every file the copy keeps with its exact size and the running total, and copies it
-//! to the local drive or plays from the disc. The screen is text, drawn in the terminal
+//! to the local drive. Without a folder to copy to it plays from where the install is,
+//! which a disc is too slow for (`disc_check.rs`), so the disc's start files give one and
+//! playing isn't offered there. The screen is text, drawn in the terminal
 //! and driven by typed lines, so a test plays it with no window or terminal.
 
 use std::io::{self, BufRead, Write};
@@ -66,7 +68,7 @@ impl Look {
 pub enum Mode {
     /// The chosen files copied to a folder on the local drive.
     Copy,
-    /// Straight from the source (the disc), nothing copied.
+    /// Straight from the source, an install on a local drive, nothing copied.
     Play,
 }
 
@@ -98,7 +100,8 @@ pub struct Setup<'a> {
     parts: Vec<String>,
     plan: Plan<'a>,
     source: String,
-    /// The folder a copy goes to; without one only playing from the disc is offered.
+    /// The folder a copy goes to; without one only playing from the source is
+    /// offered, with one only copying.
     dest: Option<String>,
     /// The languages the source holds, and whether each is kept.
     languages: Vec<(String, bool)>,
@@ -107,8 +110,6 @@ pub struct Setup<'a> {
     advanced: bool,
     /// Why the last line typed did nothing, shown once.
     note: Option<String>,
-    /// Whether the source's files are in its load's order, as `nfsh disc check` passed.
-    in_load_order: bool,
 }
 
 impl<'a> Setup<'a> {
@@ -154,14 +155,7 @@ impl<'a> Setup<'a> {
             mode,
             advanced: false,
             note: None,
-            in_load_order: false,
         }
-    }
-
-    /// The screen, for a source whose files are in its load's order (or not).
-    pub fn in_load_order(mut self, ordered: bool) -> Self {
-        self.in_load_order = ordered;
-        self
     }
 
     /// The choice as it stands.
@@ -203,7 +197,10 @@ impl<'a> Setup<'a> {
         if self.advanced {
             items.extend(self.tiers().into_iter().map(Item::Tier));
         }
-        items.extend([Item::Mode(Mode::Copy), Item::Mode(Mode::Play)]);
+        items.push(Item::Mode(Mode::Copy));
+        if self.dest.is_none() {
+            items.push(Item::Mode(Mode::Play));
+        }
         items
     }
 
@@ -318,12 +315,10 @@ impl<'a> Setup<'a> {
         let mark = |m| if self.mode == m { "(o)" } else { "( )" };
         let (copy_mark, play_mark) = (mark(Mode::Copy), mark(Mode::Play));
         row(&mut out, copy_mark, copy);
-        let play = if self.in_load_order {
-            "play from the disc, nothing copied (checked: loads in time, plays without stutter)"
-        } else {
-            "play from the disc, nothing copied (slow to load: not in its load's order)"
-        };
-        row(&mut out, play_mark, play.into());
+        if self.dest.is_none() {
+            let play = "play from here, nothing copied (from a local drive: a disc is too slow)";
+            row(&mut out, play_mark, play.into());
+        }
         match &planned {
             Ok(p) => {
                 out.push_str("\nWhat the copy holds\n");
@@ -403,8 +398,7 @@ pub fn run(source: &Path, dest: Option<&Path>) -> Result<String> {
         plan,
         source.display().to_string(),
         dest.map(|d| d.display().to_string()),
-    )
-    .in_load_order(placement.in_load_order());
+    );
     let outcome = setup
         .interact(io::stdin().lock(), &mut io::stdout())
         .map_err(|e| Error(format!("the terminal: {e}")))?;
@@ -544,23 +538,20 @@ mod tests {
     }
 
     #[test]
-    fn with_no_folder_it_only_plays_from_the_disc() {
+    fn it_plays_from_the_source_only_with_no_folder_to_copy_to() {
         let mut s = setup(None);
         // Rows: 6 copy, 7 play.
         s.line("6");
         let screen = s.screen();
         assert!(screen.contains("copying needs a folder"), "{screen}");
-        assert!(screen.contains("(o) play from the disc"), "{screen}");
-        assert!(
-            screen.contains("slow to load: not in its load's order"),
-            "{screen}"
-        );
-        let checked = setup(None).in_load_order(true).screen();
-        assert!(checked.contains("(checked: loads in time"), "{checked}");
+        assert!(screen.contains("(o) play from here"), "{screen}");
         assert!(matches!(s.line("g"), Some(Outcome::Play(_))));
         let mut s = setup(Some("C:/nfsh"));
         s.line("7");
-        assert!(matches!(s.line("g"), Some(Outcome::Play(_))));
+        let screen = s.screen();
+        assert!(screen.contains("no row 7"), "{screen}");
+        assert!(!screen.contains("play from here"), "{screen}");
+        assert!(matches!(s.line("g"), Some(Outcome::Copy(_))));
     }
 
     #[test]

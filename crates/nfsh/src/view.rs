@@ -1719,6 +1719,7 @@ fn soak(
     watchdog(heart.clone(), epoch, Duration::from_secs(120));
     let (mut last, mut minute) = (epoch, epoch);
     while epoch.elapsed().as_secs_f64() < minutes * 60.0 {
+        frostbite::cas::trace_frame();
         let begin = Instant::now();
         let dt = (begin - last).as_secs_f32().min(0.1);
         last = begin;
