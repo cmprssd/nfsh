@@ -8,7 +8,7 @@ checked against the original game's files, and how the work itself is run.
 charts, are on the [progress page](#progress-page).
 
 <!-- progress:asof -->
-Numbers in the generated parts below are as of 2026-12-28 (290 merged PRs), counted by
+Numbers in the generated parts below are as of 2026-12-28 (291 merged PRs), counted by
 `scripts/progress.py`.
 <!-- /progress -->
 The hand-written parts give their own dates.
@@ -136,8 +136,8 @@ Rules that shape it:
 ### History
 
 <!-- progress:history -->
-291 commits, 290 merged PRs from 2026-10-30 to 2026-12-28, on 40 working days: 230 feat,
-24 docs, 22 fix, 9 perf, 2 ci, 2 chore, 1 The. About 144,005 lines added and 12,557
+292 commits, 291 merged PRs from 2026-10-30 to 2026-12-28, on 40 working days: 230 feat,
+25 docs, 22 fix, 9 perf, 2 ci, 2 chore, 1 The. About 144,070 lines added and 12,566
 removed; 190 tracked files.
 
 ```mermaid
@@ -145,7 +145,7 @@ xychart-beta
     title "PRs merged per working day"
     x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Dec 9", "Dec 10", "Dec 11", "Dec 12", "Dec 13", "Dec 14", "Dec 15", "Dec 16", "Dec 17", "Dec 19", "Dec 20", "Dec 23", "Dec 26", "Dec 27", "Dec 28"]
     y-axis "PRs" 0 --> 26
-    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 10, 3]
+    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 10, 4]
 ```
 <!-- /progress -->
 
@@ -225,9 +225,9 @@ From [BRIEF.md](BRIEF.md) and [DECISIONS.md](DECISIONS.md) (2026-10-31):
 | 1 | Data inventory: read the install's tables | done (0.1.0) |
 | 2 | Read entry contents: decompress the cas blocks | done (0.2.0) |
 | 3 | Import step: nfsh's own compact copy of the data | done (0.3.0: dead data dropped; 0.4.0: zstd) |
-| 4 | Palm City viewer: fly-through, frame time, day/night | done: ebx reader (0.5.0); level graph, every zone's placed meshes (0.6.0); mesh geometry (0.7.0); textures (0.8.0); a window flying through one zone, untextured (0.9.0); textured and lit, midday and tealnight (0.10.0); the roads under it (0.11.0); the terrain (0.12.0); road materials (0.13.0); the terrain's colours (0.14.0); the ground's detail (0.15.0); the asphalt's layers (0.16.0); the roads' edges (0.17.0); the meshes' own normals (0.18.0); normal maps (0.19.0); the ground's normal maps (0.20.0); the ground's smooth normals (0.21.0); the ground's far detail (0.22.0); culling (0.23.0); LODs (0.24.0); the look's last gaps closed (0.226.0, [FINISH.md](FINISH.md)) |
+| 4 | Palm City viewer: fly-through, frame time, day/night | done: ebx reader (0.5.0); level graph, every zone's placed meshes (0.6.0); mesh geometry (0.7.0); textures (0.8.0); a window flying through one zone, untextured (0.9.0); textured and lit, midday and tealnight (0.10.0); the roads under it (0.11.0); the terrain (0.12.0); road materials (0.13.0); the terrain's colours (0.14.0); the ground's detail (0.15.0); the asphalt's layers (0.16.0); the roads' edges (0.17.0); the meshes' own normals (0.18.0); normal maps (0.19.0); the ground's normal maps (0.20.0); the ground's smooth normals (0.21.0); the ground's far detail (0.22.0); culling (0.23.0); LODs (0.24.0); the look's last gaps closed (0.226.0) |
 | 5 | Baseline against the original: same camera path, same PC, screenshots | partly: nfsh flies a recorded camera path and times it (0.31.0); the original's frame times, load and camera path measured, not yet on the same path (0.32.0); both timed on the original's recorded drive (0.33.0); the whole game timed (0.178.0, 0.227.2); the screenshots not compared, as the original isn't run on the devbox |
-| 6 | One drivable car, then races, police, campaign | partly: a car's body on the road, driven with the keys (arcade, its tuning's values) and followed by the camera (0.71.0); its stock parts and wheels, turning and steering (0.72.0); in its colours (0.73.0); a gamepad (0.74.0); its engine, gears and brakes as tuned (0.75.0); its tyres gripping and sliding (0.76.0); walls and kerbs (0.77.0); its suspension (0.78.0); its engine sound (0.79.0); the first race timed through its checkpoints (0.80.0); a police car chasing it (0.81.0); the cars colliding, and a pursuit ending in a bust or an escape (0.82.0); a career, bank and rep earned by Heat's payouts and saved (0.87.0); a garage to pick and buy cars (0.93.0); heat built by the chase, banked as rep or fined (0.94.0); races against rivals on the grid, placed and paid (0.101.0); Heat's parked cars on the streets (0.156.0); a traffic car driving Heat's road lanes (0.157.0); traffic all around the player (0.158.0); slowing for bends and giving way at intersections (0.159.0); shoved when hit, and driving back (0.160.0); hit by cops and rivals too (0.161.0); parked cars shoved when hit (0.162.0); a free drive's ground streamed by zone, not drawn yet (0.163.0); the zones drawn as they come (0.164.0); parked cars on the streets it reaches (0.165.0); the streets' cars of one model sharing their meshes (0.166.0); races streaming their zones, to the longest (0.167.0); races entered from a free drive, and driven on from (0.169.0), its gates, flags and barriers along it (0.170.0); lamps, trees, fences and hedges no longer stopping a car (0.170.1), and falling when hit (0.171.0); safehouses to drive into (0.172.0), the car picked there driven from its door (0.173.0); a main menu and a pause menu, `nfsh` alone playing (0.174.0); the rest of the open world to the finish line (0.227.2, [FINISH.md](FINISH.md)); the story not made |
+| 6 | One drivable car, then races, police, campaign | partly: a car's body on the road, driven with the keys (arcade, its tuning's values) and followed by the camera (0.71.0); its stock parts and wheels, turning and steering (0.72.0); in its colours (0.73.0); a gamepad (0.74.0); its engine, gears and brakes as tuned (0.75.0); its tyres gripping and sliding (0.76.0); walls and kerbs (0.77.0); its suspension (0.78.0); its engine sound (0.79.0); the first race timed through its checkpoints (0.80.0); a police car chasing it (0.81.0); the cars colliding, and a pursuit ending in a bust or an escape (0.82.0); a career, bank and rep earned by Heat's payouts and saved (0.87.0); a garage to pick and buy cars (0.93.0); heat built by the chase, banked as rep or fined (0.94.0); races against rivals on the grid, placed and paid (0.101.0); Heat's parked cars on the streets (0.156.0); a traffic car driving Heat's road lanes (0.157.0); traffic all around the player (0.158.0); slowing for bends and giving way at intersections (0.159.0); shoved when hit, and driving back (0.160.0); hit by cops and rivals too (0.161.0); parked cars shoved when hit (0.162.0); a free drive's ground streamed by zone, not drawn yet (0.163.0); the zones drawn as they come (0.164.0); parked cars on the streets it reaches (0.165.0); the streets' cars of one model sharing their meshes (0.166.0); races streaming their zones, to the longest (0.167.0); races entered from a free drive, and driven on from (0.169.0), its gates, flags and barriers along it (0.170.0); lamps, trees, fences and hedges no longer stopping a car (0.170.1), and falling when hit (0.171.0); safehouses to drive into (0.172.0), the car picked there driven from its door (0.173.0); a main menu and a pause menu, `nfsh` alone playing (0.174.0); the rest of the open world to the finish line (0.227.2); the story not made |
 
 ## Progress page
 
