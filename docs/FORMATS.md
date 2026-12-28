@@ -4192,6 +4192,75 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
 - `systems/debugrenderer/font` and `systems/postprocess/minifont` are the engine's own
   debug fonts, not the HUD's.
 
+## Rime widgets
+
+Worked out 2026-12-28 on every partition under `ui/` but the textures. Heat's screens are
+`RimeWidgetBlueprint` partitions, 959 of them, each holding one widget. The blueprint is
+always instance 0:
+
+- **`Object`**: the widget's own entity, a `RimeWidgetEntityData` (497) or one of about 60
+  types ending in `WidgetData` (`MenuWidgetData`, 119): `Width`, `Height` (in a 1920 × 1080
+  screen's units), `Layers` and `Components`, its logic entities (about 400 types).
+- **A layer** (`RimeLayerEntityData`): `Visible` and `Elements`. From there the elements are a
+  strict tree: each of the 6,837 is listed by exactly one layer or parent (`Elements`, or
+  `Masks` in a masking container).
+- **`PropertyConnections`, `LinkConnections`, `EventConnections`**: `Source` and `Target`
+  instances (never an import; two links have a null end) with a field, link or event id each.
+- **`Interface`** (`InterfaceDescriptorData`, may be null): what the widget offers its user:
+  `Fields` (`Id` and a default, `BoxedValue`, else the text `Value`), events and links. Some
+  boxed defaults are of a kind `Partition::boxed` refuses.
+
+**An id is the ebx name hash** (33, xor) of the field's or event's name, as an int32:
+901540267 `Visible`, -2024647575 `Transform`, 205677681 `Alpha`, 212387320 `Color`, 2089309304
+`Text`, 602890055 `LocalizedText`, 230748069 `Start`, 5862146 `In`, 193453899 `Out`.
+
+**Every element** has:
+
+- `HorizontalLayout`, `VerticalLayout` (`RimeAxisLayoutData`): `AnchorStart` and `AnchorEnd`
+  (0 to 1 of the parent), `OffsetStart`, `OffsetEnd`, `SizingPivot`, `SizingWeight`; `Width`,
+  `Height`, `FitWidthToContent`, `FitHeightToContent`. `RtlAlternativeLayout` is null or a
+  `RimeOptionalLayoutData` with the two axes for a right-to-left language.
+- `Transform` round `TransformPivot`, `BlendMode`, `Alpha`, `Visible`, `InstanceName`. A
+  `RimeWidgetReferenceElementData` has `BlueprintTransform` instead, and no blend mode.
+- `ColorValue` (`ColorListValue`): `RawColor`, or the entry `SelectedColorId` of
+  `AccessibleAsset`, an `AccessibleColorListAsset` (`ui/core/colors/*`, `DefaultColorValue`
+  and one for each kind of colour blindness). A few have `Asset` instead, not followed yet.
+  `Color` is 1 but on letterboxes, where it is the bars' colour.
+
+| type | count | what it adds |
+|------|------:|--------------|
+| `RimeWidgetReferenceElementData` | 1,419 | `Blueprint`, another widget; `UseWidgetWidth`, `UseWidgetHeight`, `CreateWidgetOnEvent` |
+| `RimeTextureElementData` | 1,335 | `Texture`, `UvRect`, `ResizeMode`, alignments, address modes, flips |
+| `RimeLabelElementData` | 918 | `Text`, `FontStyle`, `FontEffect`, `TextFit`, alignments |
+| `RimeFillElementData` | 865 | `FillStyle`: null, or a `RimeFillStyle` of solid, outline and texture layers |
+| `RimeContainerElementData` | 775 | `Elements`, `FlowDirection` |
+| `LayoutItemElementData` | 524 | `ZIndex` |
+| `RimeTextFieldElementData` | 500 | a label's fields and `StringId` |
+| `RimeStackContainerElementData` | 269 | `Elements`, `Orientation`, `ItemSpacing`, overflow and distributions |
+| `StackPanelElementData`, `GridPanelElementData` | 70, 12 | a menu's list or grid: `Elements`, keys, wrapping, scrolling |
+| `RimeMaskingContainerElementData` | 54 | `Elements`, `Masks`, `MaskThreshold`, `MaskingMode`, gradient, `InvertMask` |
+| `RimeLetterBoxElementData` | 35 | `PortionToDraw`, `DrawArea` |
+| `RimeCircularMeterElementData` | 26 | `Texture`, `StartAngleRadians`, `MaxRotationRadians`, `MeterValue`, `MeterType` |
+
+Twelve more types are in one to ten places each (map drawers, tiled textures, credits, movies).
+
+**Timelines** are of two kinds:
+
+- A `TimelineEntityData` (`StartTime`, `EndTime` in seconds, `EndRule`, `PlaybackRate`,
+  `AutoPlayOption`, `DeltaTimeClock`) names a `TimelineData` whose `Children` are tracks. An
+  `EntityTrackData` groups the tracks of one element: the link connection from it (source id
+  1697507582) targets that element, and each child drives the field `TargetPinNameHash`. A
+  track outside a group drives the timeline's own output, `SourcePinId`, which property and
+  event connections carry on. Tracks hold keys (`BoolTrackData`, `EventTrackData`,
+  `ColorTrackData`, `IntTrackData`), a `CurveData` (`FloatTrackData`), three of them
+  (`Vec3TrackData`) or layers of them (`LayeredTransformTrackData`).
+- A `SequenceEntityData` (48) has its times in milliseconds; its property tracks each drive the
+  output `Id`. `TransformPartPropertyTrackData` keeps its keys in a res, not read yet.
+
+**Named values**: a `ConfigEntityData`'s `AssetToOutput` is a list, or a `ConfigEntityAssetData`
+of several (`DataLists`); its outputs are the hashes of the entries' names
+(`ScreenBackgroundAlpha`, 0.97, in the `FloatListAsset` `ui/core/alphas/widgetalphas`).
+
 ## A verge's blend into the ground
 
 Worked out on 2026-12-16 from the 34 programs of
