@@ -7,8 +7,8 @@ same nature as `cmprssd/swjkja` (`~/organizations/cmprssd/swjkja`), whose toolin
 and adapted here. It ships no game data: it reads the owner's install, which on the devbox is at
 `~/nfsh-data/Need for Speed Heat`, with the store imported from it at
 `~/nfsh-data/nfsh-store` (`$NFSH_INSTALL`, `$NFSH_STORE`; copies of the owner's USB drive,
-`vol_003`, which now holds only that store's copy and the Steam install: the older stores
-were deleted on 2026-12-11).
+`vol_003`, which now holds only the Steam install: its stores were deleted on 2026-12-11
+and 2026-12-28).
 
 Where each format, decoder, system and tool lives is `docs/MAP.md`: read it before
 searching the tree, and update it in any PR that adds, moves or renames a module.

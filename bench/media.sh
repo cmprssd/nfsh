@@ -41,10 +41,14 @@ fresh() { [ "${FORCE:-}" = 1 ] || [ ! -s "$1" ]; }
 
 grep -v '^#' "$src/bench/gallery.txt" | awk 'NF' | while read -r name zone camera time _; do
 	fresh "$out/$name.png" || continue
-	args=(); [ "$camera" = - ] || args=(--camera "$camera")
+	case $camera in
+		-) args=() ;;
+		--*) IFS=+ read -ra args <<<"$camera" ;;  # a drive's options
+		*) args=(--camera "$camera") ;;
+	esac
 	[ "$time" = tealnight ] && args+=(--night)
 	echo "== $name"
-	timeout 1200 "$nfsh" view "$store" "$zone" --shot "$out/$name.png" "${args[@]}" \
+	NFSH_SAVE="$work/media/no-career.txt" timeout 1200 "$nfsh" view "$store" "$zone" --shot "$out/$name.png" "${args[@]}" \
 		</dev/null >/dev/null 2>&1 || echo "   $name: not drawn"
 done
 

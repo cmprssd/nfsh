@@ -8,7 +8,7 @@ checked against the original game's files, and how the work itself is run.
 charts, are on the [progress page](#progress-page).
 
 <!-- progress:asof -->
-Numbers in the generated parts below are as of 2026-12-28 (291 merged PRs), counted by
+Numbers in the generated parts below are as of 2026-12-28 (292 merged PRs), counted by
 `scripts/progress.py`.
 <!-- /progress -->
 The hand-written parts give their own dates.
@@ -136,8 +136,8 @@ Rules that shape it:
 ### History
 
 <!-- progress:history -->
-292 commits, 291 merged PRs from 2026-10-30 to 2026-12-28, on 40 working days: 230 feat,
-25 docs, 22 fix, 9 perf, 2 ci, 2 chore, 1 The. About 144,070 lines added and 12,566
+293 commits, 292 merged PRs from 2026-10-30 to 2026-12-28, on 40 working days: 230 feat,
+26 docs, 22 fix, 9 perf, 2 ci, 2 chore, 1 The. About 144,098 lines added and 12,582
 removed; 190 tracked files.
 
 ```mermaid
@@ -145,7 +145,7 @@ xychart-beta
     title "PRs merged per working day"
     x-axis ["Oct 30", "Oct 31", "Nov 1", "Nov 2", "Nov 3", "Nov 6", "Nov 7", "Nov 9", "Nov 10", "Nov 11", "Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17", "Nov 18", "Nov 19", "Nov 20", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Dec 9", "Dec 10", "Dec 11", "Dec 12", "Dec 13", "Dec 14", "Dec 15", "Dec 16", "Dec 17", "Dec 19", "Dec 20", "Dec 23", "Dec 26", "Dec 27", "Dec 28"]
     y-axis "PRs" 0 --> 26
-    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 10, 4]
+    bar [1, 13, 15, 6, 3, 3, 3, 1, 3, 2, 5, 3, 2, 12, 7, 11, 15, 2, 1, 1, 23, 12, 6, 15, 24, 12, 8, 15, 9, 4, 8, 5, 3, 4, 6, 5, 3, 6, 10, 5]
 ```
 <!-- /progress -->
 
@@ -243,8 +243,8 @@ two columns on wide screens, long lists folded to a line each).
   --path --headless --frames`), encoded at 960x540 with no sound by `bench/media.sh`;
   all of them play at once, silent, looping, with no controls (each while on screen).
   Below them, one film (picked) as any release drew it (picked), beside the newest.
-- **Gallery:** twelve views of the speedway, the garage and the beach
-  (`bench/gallery.txt`), as every release with media drew them, each
+- **Gallery:** seven shots with cars (a race's grid, pursuits, rain, the garage's list)
+  and twelve views of the speedway, the garage and the beach (`bench/gallery.txt`), as every release with media drew them, each
   with the share of it changed since the release before; full size on a click, where one
   button flips to the release before.
 - **Before and after:** the history views (`bench/history-views.txt`: the speedway's
