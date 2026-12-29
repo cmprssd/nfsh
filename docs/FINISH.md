@@ -82,6 +82,9 @@ what was looked at.
   - A hidden item's place in a stack. nfsh: none, as the `dynamic…buttonprompts` stacks hold up to nine prompts, most hidden.
   - What a container's colour (1 widget) and blend mode (7) do to its children. nfsh: nothing.
   - A layered transform's rotations: degrees or radians. nfsh: degrees, as sequences' are.
+  - `UseFuzzyEdge` (21 meters): how wide the edge is. nfsh: softened over one pixel; a hard cut without it.
+  - A `GrowBothDirections` meter's sweep: to each side, or shared by the two. nfsh: each, as the level-up rings then close.
+  - What a letterbox covers. nfsh: the whole frame, as six are 0 × 0 and dim a dialog's background.
   - Whether a stack's `Equally` (7) and `Proportionally` (1) resize its items or only their places.
 
 ## Small, fast, solid

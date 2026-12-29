@@ -4265,6 +4265,24 @@ confirmed it). Along each axis, of a parent `P` long:
 - Elements draw in the order listed, the last on top: the speedometer's shadow labels (`Z`)
   come before the labels they are under.
 - Colours are linear (white text's unselected grey is 0.6239604, 0.81 in sRGB).
+- **A mask** (54): each of `Masks` is drawn, and its opacity, not its colour, is the mask:
+  `gradient_512` is white with alpha 0 at the top to 1 at the bottom, the circles white with
+  a round alpha. Nothing covered is 0. `Stencil` (50) shows its `Elements` where that
+  reaches `MaskThreshold`; `Gradient` (8, all but one inverted) by how far it is from
+  `GradientStart` to `GradientEnd`; `InvertMask` takes it from 1. It masks with one element,
+  two in the profile pictures (one of which is hidden), and none in two, which show whole
+  (inverted, nothing covered). Nearly all mask with `texturedsolidfill`, whose texture is a
+  white 4 × 4, or `ui_mask_texture`, a white 16 × 16: rectangles.
+- **A circular meter** (26) shows its texture, stretched over the element, in the sector of
+  `MeterValue` (0 to 1) times `MaxRotationRadians` from `StartAngleRadians` round
+  `RelativeCenterOfCircle` (a share of the element), y down: the speedometer's 135° and 270°
+  run clockwise from its lower left to its lower right, and the police units' bar, centred 3
+  widths to its right, fills upwards from 170° by 20.5°. `GrowCounterClockwise` runs the other
+  way (the speedometer's top of the rev bar, from 45°); `GrowBothDirections` (the level-up
+  rings, -90° and 180°) that far to both sides, a whole ring at 1. All values are 0 in the
+  files. Those `AllowRuntimeAngleUpdates` lets change (3) hold degrees.
+- **A letterbox** (36) covers the whole frame, whatever its own size: six dialogs' dims are
+  0 × 0 at the middle. `PortionToDraw` (one is driven by a property, id -39425521) is 1 on all in the files, so `TopAndBottom` and `AllSides` look alike.
 - Blend modes in use: `Normal`, `Add` (444), `Multiply` (16), `Solid` (6), `HardLight` (2), and
   `Darken`, `Lighten`, `Screen` and `Subtract` once or twice each; `Overlay` and `Difference`
   never.
