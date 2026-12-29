@@ -81,6 +81,7 @@ what was looked at.
   - Blending in linear or sRGB values. nfsh: linear, as the files' colours are.
   - A hidden item's place in a stack. nfsh: none, as the `dynamic…buttonprompts` stacks hold up to nine prompts, most hidden.
   - What a container's colour (1 widget) and blend mode (7) do to its children. nfsh: nothing.
+  - A layered transform's rotations: degrees or radians. nfsh: degrees, as sequences' are.
   - Whether a stack's `Equally` (7) and `Proportionally` (1) resize its items or only their places.
 
 ## Small, fast, solid

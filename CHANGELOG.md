@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.229.0] - 2026-12-29
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG` draws one of Heat's screens as it is that many seconds
+  after its animations start: its textures, fills and blend modes, laid out and moved as the
+  game's own files say. The race countdown's 3, 2 and 1 draw whole. Text, masks and meters
+  aren't drawn yet, and the game still shows nfsh's own HUD.
+
 ## [0.228.0] - 2026-12-29
 
 ### Added

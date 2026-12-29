@@ -462,13 +462,16 @@ impl Drop for Text {
     }
 }
 
+/// A shader's SPIR-V and its entry point.
+type Shader<'a> = (&'a [u8], &'a CStr);
+
 /// Quads over everything, no vertex input, no depth test, by a vertex and a
-/// fragment shader (SPIR-V and entry point) and blended as `blend` says.
+/// fragment shader and blended as `blend` says.
 pub(crate) fn overlay_pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     color_format: vk::Format,
-    (vert, frag): ((&[u8], &CStr), (&[u8], &CStr)),
+    (vert, frag): (Shader, Shader),
     blend: vk::PipelineColorBlendAttachmentState,
 ) -> Result<vk::Pipeline> {
     let d = &gpu.device;

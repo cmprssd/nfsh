@@ -4197,7 +4197,7 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
 Worked out 2026-12-28 on the partitions in `ui/`'s folders but the textures (the counts
 below are theirs). Heat's screens are `RimeWidgetBlueprint` partitions, 973 of them with the
 14 directly in `ui/`, each holding one widget. `rime.rs` and `rime_timeline.rs` read them all
-(6,893 elements); `nfsh ui STORE NAME` prints one. The blueprint is always instance 0:
+(6,893 elements); `nfsh ui STORE NAME` prints one, and with `SECONDS PNG` draws it. The blueprint is always instance 0:
 
 - **`Object`**: the widget's own entity, a `RimeWidgetEntityData` (497) or one of about 60
   types ending in `WidgetData` (`MenuWidgetData`, 119): `Width`, `Height` (in a 1920 × 1080
@@ -4258,6 +4258,8 @@ confirmed it). Along each axis, of a parent `P` long:
 - **A stack** places its children one after another by their lengths and `ItemSpacing`; their
   offsets along it are leftovers (a popup's four items, each 256 long, have 0, 70, 140 and
   210). Across it each keeps its own layout. Nearly all have no size or space distribution.
+- A fill's layer is tinted by the element's colour and opacity: `ui/common/texturedsolidfill`,
+  the commonest, is one white layer, and its elements hold the colour.
 - **A menu's list or grid** needs no such rule: each `LayoutItemElementData` has its own
   offset (0, 90, 180, ...), so it lays out as a container.
 - Elements draw in the order listed, the last on top: the speedometer's shadow labels (`Z`)
