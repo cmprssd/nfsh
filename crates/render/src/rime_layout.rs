@@ -434,10 +434,11 @@ impl Layout<'_> {
         let mut items: Vec<&Element> = shown(w, e).collect();
         items.reverse();
         let own: Vec<f32> = items.iter().map(|c| self.length(w, c, main)).collect();
-        let lines = match overflow {
-            Overflow::Wrap => wrapped(&own, *spacing, size[main]),
-            Overflow::Visible | Overflow::Compress => vec![0..own.len()],
+        let room = match overflow {
+            Overflow::Wrap => size[main],
+            Overflow::Visible | Overflow::Compress => f32::INFINITY,
         };
+        let lines = wrapped(&own, *spacing, room);
         let one = lines.len() == 1;
         let mut placed = Vec::with_capacity(items.len());
         let mut down = 0.0;

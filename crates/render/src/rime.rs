@@ -232,7 +232,7 @@ pub fn is_white(format: vk::Format, data: &[u8]) -> bool {
     let white = |block: &[u8]| {
         block[..4] == [255; 4] && (block[4..].iter()).all(|b| (0..4).all(|i| b >> (2 * i) & 3 != 3))
     };
-    bc1 && !data.is_empty() && data.len() % 8 == 0 && data.chunks(8).all(white)
+    bc1 && !data.is_empty() && data.len().is_multiple_of(8) && data.chunks(8).all(white)
 }
 
 /// The pass and the textures it draws from.
