@@ -260,8 +260,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
-- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills (`layout`, a list of `Quad`s; `Assets`, the widgets and texture sizes it needs).
-- `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode (`Rime`: `new`, `record`); its pipelines by `text.rs`'s `overlay_pipeline`.
+- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the widgets, texture sizes and white textures it needs).
+- `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode, the masks in a storage buffer a frame in flight (`Rime`: `new`, `record`; `is_white`); its pipelines by `text.rs`'s `overlay_pipeline`.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

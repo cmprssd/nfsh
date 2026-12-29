@@ -143,9 +143,10 @@ usage: nfsh ui STORE NAME
   textures and fonts, its timelines, and its connections. NAME may be a glob
   with `*` (e.g. 'ui/*'): every widget it matches is read, and what isn't
   understood is counted by name; fails when one doesn't read.
-usage: nfsh ui STORE NAME SECONDS PNG
+usage: nfsh ui STORE NAME SECONDS PNG [METERS]
   Draws that screen without a window, as it is SECONDS after all its timelines start,
-  and writes it to the file PNG. Its text, masks, meters and logic aren't drawn yet.
+  and writes it to the file PNG. Its circular meters, empty in Heat's files, are filled to
+  METERS, 0 to 1, where given. Its text and logic aren't drawn yet.
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as
@@ -436,12 +437,15 @@ fn main() -> ExitCode {
             let result = ebx::search(path.as_ref(), glob, needle);
             return finish(cmd, start, result.map(|text| (text, 0)));
         }
-        [cmd, path, name, seconds, png] if cmd == "ui" => {
+        [cmd, path, name, seconds, png, meters @ ..] if cmd == "ui" && meters.len() < 2 => {
             let start = Instant::now();
-            let result = match seconds.parse() {
-                Ok(seconds) => ui_shot::run(path.as_ref(), name, seconds, png.as_ref()),
-                Err(e) => Err(frostbite::Error(format!("{seconds}: {e}"))),
+            let number = |text: &String| {
+                (text.parse::<f32>()).map_err(|e| frostbite::Error(format!("{text}: {e}")))
             };
+            let result = number(seconds).and_then(|seconds| {
+                let meters = meters.first().map(number).transpose()?;
+                ui_shot::run(path.as_ref(), name, seconds, meters, png.as_ref())
+            });
             return finish(cmd, start, result.map(|text| (text, 0)));
         }
         [cmd, path, name, file] if cmd == "mesh" || cmd == "texture" => {

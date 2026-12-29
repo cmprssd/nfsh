@@ -1,14 +1,15 @@
 //! Heat's screens laid out (FORMATS "Rime widgets"): a [`Widget`]'s elements placed by
 //! their anchors, offsets, stacks and transforms, as the list of [`Quad`]s that draws them,
-//! back to front. Not drawn yet: text, masks (what they mask shows whole), meters and
-//! letterboxes. Stacks neither wrap nor resize their items.
+//! back to front, and of the [`Mask`]s they show through. Not drawn yet: text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use frostbite::level::Transform;
 use frostbite::rime::{
     Address, Axis, BlendMode, ContentX, ContentY, Element, FillKind, FillLayer, Flow, Kind,
-    Orientation, OutlineAlignment, ResizeMode, SpaceDistribution, Widget,
+    LetterboxArea, MaskingMode, MeterType, Orientation, OutlineAlignment, Overflow, ResizeMode,
+    SizeDistribution, SpaceDistribution, Widget,
 };
 
 /// The size every screen is laid out at.
@@ -22,6 +23,8 @@ pub struct Assets {
     pub widgets: HashMap<[u8; 16], Widget>,
     /// Each texture's width and height.
     pub textures: HashMap<[u8; 16], [f32; 2]>,
+    /// Those white and opaque all over, which draw as solids.
+    pub white: HashSet<[u8; 16]>,
 }
 
 /// A 2D transform: a point `p` goes to `x * p.x + y * p.y + origin`.
@@ -59,6 +62,25 @@ impl Affine {
         }
     }
 
+    /// What undoes this, unless it flattens everything.
+    pub fn inverse(&self) -> Option<Self> {
+        let [[a, b], [c, d]] = [self.x, self.y];
+        let area = a * d - b * c;
+        if area == 0.0 || !area.is_finite() {
+            return None;
+        }
+        let back = Self {
+            x: [d / area, -b / area],
+            y: [-c / area, a / area],
+            origin: [0.0; 2],
+        };
+        let [x, y] = back.turn(self.origin);
+        Some(Self {
+            origin: [-x, -y],
+            ..back
+        })
+    }
+
     /// The unit square put on `rect` (left, top, width, height), then this.
     fn on(&self, [left, top, width, height]: [f32; 4]) -> Self {
         self.then(&Self {
@@ -82,31 +104,79 @@ pub struct Quad {
     /// `None` for a solid.
     pub texture: Option<[u8; 16]>,
     pub address: [Address; 2],
+    /// The part shown of a circular meter's.
+    pub sector: Option<Sector>,
+    /// The innermost mask it shows through, in [`Drawing::masks`].
+    pub mask: Option<usize>,
+}
+
+/// A slice of a circle, clockwise from an angle, y down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sector {
+    /// The circle's, as a share of the quad.
+    pub center: [f32; 2],
+    /// In radians.
+    pub from: f32,
+    pub sweep: f32,
+    /// Its straight edges are softened.
+    pub fuzzy: bool,
+}
+
+/// What a masking container's elements show through.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mask {
+    /// Their opacities are the mask, 0 where there is none.
+    pub quads: Vec<Quad>,
+    /// The opacity that hides and the one that shows, going evenly between; where they are
+    /// equal, that opacity and more shows.
+    pub ramp: [f32; 2],
+    pub invert: bool,
+    /// The mask round this one, earlier in the list.
+    pub within: Option<usize>,
+}
+
+/// What draws a screen.
+#[derive(Debug, Default, PartialEq)]
+pub struct Drawing {
+    /// Back to front.
+    pub quads: Vec<Quad>,
+    pub masks: Vec<Mask>,
 }
 
 /// The quads of `widget`, centred on a screen that is scaled up to the `frame`'s size in
 /// pixels with its proportions kept.
-pub fn layout(widget: &Widget, assets: &Assets, frame: [f32; 2]) -> Vec<Quad> {
+pub fn layout(widget: &Widget, assets: &Assets, frame: [f32; 2]) -> Drawing {
     let scale = (frame[0] / SCREEN[0]).min(frame[1] / SCREEN[1]);
     let size = [widget.width, widget.height];
     let origin = [0, 1].map(|i| (frame[i] - size[i] * scale) / 2.0);
     let mut out = Layout {
         assets,
-        quads: Vec::new(),
+        frame,
+        out: Drawing::default(),
+        mask: None,
     };
     let place = Affine::scale_and_move(scale, origin);
     out.widget(widget, place, size, 1.0, 0);
-    out.quads.retain(|q| {
-        let p = &q.place;
-        let numbers = [p.x, p.y, p.origin].concat();
-        numbers.iter().chain(&q.uv).all(|v| v.is_finite()) && q.color[3] > 0.0
-    });
-    out.quads
+    let mut out = out.out;
+    out.quads.retain(drawable);
+    for mask in &mut out.masks {
+        mask.quads.retain(drawable);
+    }
+    out
+}
+
+fn drawable(q: &Quad) -> bool {
+    let p = &q.place;
+    let numbers = [p.x, p.y, p.origin].concat();
+    numbers.iter().chain(&q.uv).all(|v| v.is_finite()) && q.color[3] > 0.0
 }
 
 struct Layout<'a> {
     assets: &'a Assets,
-    quads: Vec<Quad>,
+    frame: [f32; 2],
+    out: Drawing,
+    /// The innermost mask round what is being laid out.
+    mask: Option<usize>,
 }
 
 impl Layout<'_> {
@@ -167,6 +237,8 @@ impl Layout<'_> {
             blend: e.blend,
             texture: None,
             address: [Address::Clamp; 2],
+            sector: None,
+            mask: self.mask,
         };
         match &e.kind {
             Kind::Stack { .. } => self.stack(w, e, place, size, alpha, depth),
@@ -208,15 +280,15 @@ impl Layout<'_> {
                 for (i, _) in flip.iter().enumerate().filter(|(_, f)| **f) {
                     uv.swap(i, i + 2);
                 }
-                self.quads.push(Quad {
+                self.out.quads.push(Quad {
                     place: place.on(rect),
                     uv,
-                    texture: Some(texture.partition),
+                    texture: self.picture(texture.partition),
                     address: *address,
                     ..quad
                 });
             }
-            Kind::Fill(None) => self.quads.push(Quad {
+            Kind::Fill(None) => self.out.quads.push(Quad {
                 place: place.on([0.0, 0.0, size[0], size[1]]),
                 ..quad
             }),
@@ -225,8 +297,74 @@ impl Layout<'_> {
                     self.fill(layer, size, &quad);
                 }
             }
+            Kind::Mask {
+                masks,
+                mode,
+                threshold,
+                gradient,
+                invert,
+            } => {
+                let around = self.mask.take();
+                let drawn = std::mem::take(&mut self.out.quads);
+                self.children(w, masks, place, size, 1.0, depth);
+                let mask = Mask {
+                    quads: std::mem::replace(&mut self.out.quads, drawn),
+                    ramp: match mode {
+                        MaskingMode::Stencil => [*threshold; 2],
+                        MaskingMode::Gradient => *gradient,
+                    },
+                    invert: *invert,
+                    within: around,
+                };
+                self.mask = Some(self.out.masks.len());
+                self.out.masks.push(mask);
+                self.children(w, &e.children, place, size, alpha, depth);
+                self.mask = around;
+            }
+            Kind::Meter {
+                texture: Some(texture),
+                center,
+                start,
+                sweep,
+                value,
+                grows,
+                fuzzy_edge,
+                runtime,
+            } if self.assets.textures.contains_key(&texture.partition) => {
+                let [start, sweep] = runtime.map_or([*start, *sweep], |r| r.map(f32::to_radians));
+                let Some((from, sweep)) = swept(start, sweep * value.clamp(0.0, 1.0), *grows)
+                else {
+                    return;
+                };
+                self.out.quads.push(Quad {
+                    place: place.on([0.0, 0.0, size[0], size[1]]),
+                    texture: self.picture(texture.partition),
+                    sector: Some(Sector {
+                        center: *center,
+                        from,
+                        sweep,
+                        fuzzy: *fuzzy_edge,
+                    }),
+                    ..quad
+                });
+            }
+            Kind::Letterbox { portion, area } => {
+                let whole = Affine::scale_and_move(1.0, [0.0; 2]);
+                let bars = letterbox(self.frame, *portion, *area)
+                    .into_iter()
+                    .map(|r| Quad {
+                        place: whole.on(r),
+                        ..quad
+                    });
+                self.out.quads.extend(bars);
+            }
             _ => self.children(w, &e.children, place, size, alpha, depth),
         }
+    }
+
+    /// What a quad showing the texture `partition` samples.
+    fn picture(&self, partition: [u8; 16]) -> Option<[u8; 16]> {
+        (!self.assets.white.contains(&partition)).then_some(partition)
     }
 
     /// One layer of a fill `size` large, `element` the fill's own quad.
@@ -238,7 +376,7 @@ impl Layout<'_> {
             FillKind::Texture(Some(t)) if !self.assets.textures.contains_key(&t.partition) => {
                 return;
             }
-            FillKind::Texture(Some(t)) => Some(t.partition),
+            FillKind::Texture(Some(t)) => self.picture(t.partition),
             _ => None,
         };
         let quad = Quad {
@@ -262,13 +400,14 @@ impl Layout<'_> {
             _ => vec![rect],
         };
         let visible = rects.into_iter().filter(|r| r[2] > 0.0 && r[3] > 0.0);
-        self.quads.extend(visible.map(|r| Quad {
+        self.out.quads.extend(visible.map(|r| Quad {
             place: element.place.on(r),
             ..quad
         }));
     }
 
-    /// The stack `e`'s children, one after another.
+    /// The stack `e`'s children, one after another from the last listed, in lines where it
+    /// wraps. They draw in the order listed all the same.
     fn stack(
         &mut self,
         w: &Widget,
@@ -282,35 +421,48 @@ impl Layout<'_> {
             flow,
             orientation,
             spacing,
+            wrap_spacing,
+            overflow,
+            sizes,
             spaces,
-            ..
         } = &e.kind
         else {
             return;
         };
         let main = main_axis(*orientation);
-        let items: Vec<(&Element, f32)> =
-            shown(w, e).map(|c| (c, self.length(w, c, main))).collect();
-        let used = stacked(items.iter().map(|i| i.1), *spacing);
-        let n = items.len() as f32;
-        let free = (size[main] - used).max(0.0);
-        let (lead, gap) = match spaces {
-            SpaceDistribution::Between if n > 1.0 => (0.0, free / (n - 1.0)),
-            SpaceDistribution::Around => (free / n / 2.0, free / n),
-            SpaceDistribution::Evenly => (free / (n + 1.0), free / (n + 1.0)),
-            SpaceDistribution::Between | SpaceDistribution::None => (0.0, 0.0),
+        let cross = 1 - main;
+        let mut items: Vec<&Element> = shown(w, e).collect();
+        items.reverse();
+        let own: Vec<f32> = items.iter().map(|c| self.length(w, c, main)).collect();
+        let room = match overflow {
+            Overflow::Wrap => size[main],
+            Overflow::Visible | Overflow::Compress => f32::INFINITY,
         };
-        let mut at = lead;
-        for (c, length) in items {
-            let start = match flow {
-                Flow::Reverse => size[main] - at - length,
-                Flow::Default | Flow::TextDirection => at,
+        let lines = wrapped(&own, *spacing, room);
+        let one = lines.len() == 1;
+        let mut placed = Vec::with_capacity(items.len());
+        let mut down = 0.0;
+        for line in lines {
+            let (items, own) = (&items[line.clone()], &own[line]);
+            let across = match one {
+                true => size[cross],
+                false => self.content(w, items.iter().copied(), cross),
             };
-            let cross = 1 - main;
-            let mut spans = [(start, length); 2];
-            spans[cross] = along(axis(c, cross), self.length(w, c, cross), size[cross]);
+            let along_main = spread(own, *spacing, size[main], *sizes, *spaces);
+            for (c, (at, length)) in items.iter().zip(along_main) {
+                let start = match flow {
+                    Flow::Reverse => size[main] - at - length,
+                    Flow::Default | Flow::TextDirection => at,
+                };
+                let mut spans = [(start, length); 2];
+                spans[cross] = along(axis(c, cross), self.length(w, c, cross), across);
+                spans[cross].0 += down;
+                placed.push((*c, spans));
+            }
+            down += across + wrap_spacing;
+        }
+        for (c, spans) in placed.into_iter().rev() {
             self.element(w, c, place, spans, alpha, depth);
-            at += length + spacing + gap;
         }
     }
 
@@ -403,6 +555,95 @@ fn main_axis(o: Orientation) -> usize {
 fn stacked(lengths: impl Iterator<Item = f32>, spacing: f32) -> f32 {
     let (n, sum) = lengths.fold((0, 0.0), |(n, sum), l| (n + 1, sum + l));
     sum + spacing * (n as f32 - 1.0).max(0.0)
+}
+
+/// The items of each line where those `own` long wrap in a stack `room` long. One longer
+/// than that has a line of its own.
+fn wrapped(own: &[f32], spacing: f32, room: f32) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let (mut first, mut used) = (0, 0.0);
+    for (i, length) in own.iter().enumerate() {
+        if i > first && used + spacing + length > room {
+            lines.push(first..i);
+            first = i;
+        }
+        used = if i == first {
+            *length
+        } else {
+            used + spacing + length
+        };
+    }
+    lines.push(first..own.len());
+    lines
+}
+
+/// Each start and length of a line's items, `own` long, in `room`.
+fn spread(
+    own: &[f32],
+    spacing: f32,
+    room: f32,
+    sizes: SizeDistribution,
+    spaces: SpaceDistribution,
+) -> Vec<(f32, f32)> {
+    let n = own.len() as f32;
+    let sum: f32 = own.iter().sum();
+    let shared = (room - spacing * (n - 1.0)).max(0.0);
+    let lengths = own.iter().map(|length| match sizes {
+        SizeDistribution::Equally => shared / n,
+        SizeDistribution::Proportionally if sum > 0.0 => length / sum * shared,
+        SizeDistribution::Proportionally | SizeDistribution::None => *length,
+    });
+    let lengths: Vec<f32> = lengths.collect();
+    let free = (room - stacked(lengths.iter().copied(), spacing)).max(0.0);
+    let (lead, gap) = match spaces {
+        SpaceDistribution::Between if n > 1.0 => (0.0, free / (n - 1.0)),
+        SpaceDistribution::Around => (free / n / 2.0, free / n),
+        SpaceDistribution::Evenly => (free / (n + 1.0), free / (n + 1.0)),
+        SpaceDistribution::Between | SpaceDistribution::None => (0.0, 0.0),
+    };
+    let mut at = lead;
+    let place = |length| {
+        let start = at;
+        at += length + spacing + gap;
+        (start, length)
+    };
+    lengths.into_iter().map(place).collect()
+}
+
+/// A meter's clockwise sweep: where it starts and how far it goes, if anywhere.
+fn swept(start: f32, sweep: f32, grows: MeterType) -> Option<(f32, f32)> {
+    let (from, sweep) = match grows {
+        MeterType::GrowClockwise => (start, sweep),
+        MeterType::GrowCounterClockwise => (start - sweep, sweep),
+        MeterType::GrowBothDirections => (start - sweep, 2.0 * sweep),
+    };
+    // One that turns the other way ends where it would have started.
+    let (from, sweep) = (from + sweep.min(0.0), sweep.abs());
+    (sweep > 0.0).then_some((from, sweep))
+}
+
+/// The bars that leave all but `portion` of a `frame` clear, in its middle.
+fn letterbox(frame: [f32; 2], portion: f32, area: LetterboxArea) -> Vec<[f32; 4]> {
+    let portion = portion.clamp(0.0, 1.0);
+    let [w, h] = frame;
+    let across = match area {
+        LetterboxArea::TopAndBottom => 0.0,
+        LetterboxArea::LeftAndRight | LetterboxArea::AllSides => portion * w / 2.0,
+    };
+    let down = match area {
+        LetterboxArea::LeftAndRight => 0.0,
+        LetterboxArea::TopAndBottom | LetterboxArea::AllSides => portion * h / 2.0,
+    };
+    let inner = h - 2.0 * down;
+    let bars = [
+        [0.0, 0.0, w, down],
+        [0.0, h - down, w, down],
+        [0.0, down, across, inner],
+        [w - across, down, across, inner],
+    ];
+    (bars.into_iter())
+        .filter(|b| b[2] > 0.0 && b[3] > 0.0)
+        .collect()
 }
 
 /// Where an element `own` long starts in a parent `parent` long, and how long it is.
@@ -609,8 +850,12 @@ mod tests {
         quads.iter().map(rect).collect()
     }
 
+    fn quads(w: &Widget, frame: [f32; 2]) -> Vec<Quad> {
+        layout(w, &Assets::default(), frame).quads
+    }
+
     fn drawn(w: &Widget) -> Vec<[f32; 4]> {
-        rects(&layout(w, &Assets::default(), SCREEN))
+        rects(&quads(w, SCREEN))
     }
 
     #[test]
@@ -643,7 +888,9 @@ mod tests {
             let assets = Assets::default();
             let l = Layout {
                 assets: &assets,
-                quads: vec![],
+                frame: SCREEN,
+                out: Drawing::default(),
+                mask: None,
             };
             l.length(&w, &w.elements[&0], 0)
         };
@@ -660,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stack_leaves_no_room_for_hidden_items() {
+    fn a_stack_goes_from_its_last_item_with_no_room_for_hidden_ones() {
         let mut hidden = solid(50.0, 10.0);
         hidden.visible = false;
         // Heat's items keep offsets along the stack from before it was one.
@@ -669,13 +916,13 @@ mod tests {
         let items = vec![solid(30.0, 10.0), hidden, stale];
         let root = |flow, spaces| element(100.0, 10.0, stack(4.0, flow, spaces));
         let w = widget(root(Flow::Default, SpaceDistribution::None), items.clone());
-        let expected = [[0.0, 0.0, 30.0, 10.0], [34.0, 0.0, 54.0, 10.0]];
+        let expected = [[24.0, 0.0, 54.0, 10.0], [0.0, 0.0, 20.0, 10.0]];
         assert_eq!(drawn(&w), expected);
         let w = widget(root(Flow::Reverse, SpaceDistribution::None), items.clone());
-        let expected = [[70.0, 0.0, 100.0, 10.0], [46.0, 0.0, 66.0, 10.0]];
+        let expected = [[46.0, 0.0, 76.0, 10.0], [80.0, 0.0, 100.0, 10.0]];
         assert_eq!(drawn(&w), expected);
         let w = widget(root(Flow::Default, SpaceDistribution::Between), items);
-        assert_eq!(drawn(&w)[1], [80.0, 0.0, 100.0, 10.0]);
+        assert_eq!(drawn(&w)[0], [70.0, 0.0, 100.0, 10.0]);
         // With nothing in it, it draws nothing.
         let w = widget(root(Flow::Default, SpaceDistribution::Evenly), vec![]);
         assert_eq!(drawn(&w), [[0.0; 4]; 0]);
@@ -695,10 +942,10 @@ mod tests {
         let w = widget(root, vec![child]);
         // Twice as large about its middle, (960, 540), and 10 to the right.
         assert_eq!(drawn(&w), [[870.0, 440.0, 970.0, 640.0]]);
-        let quads = layout(&w, &Assets::default(), SCREEN);
+        let quads = quads(&w, SCREEN);
         assert_eq!(quads[0].color, [1.0, 1.0, 1.0, 0.25]);
         // At twice the resolution but wider, the screen stays in the middle.
-        let quads = layout(&w, &Assets::default(), [4040.0, 2160.0]);
+        let quads = layout(&w, &Assets::default(), [4040.0, 2160.0]).quads;
         assert_eq!(rects(&quads), [[1840.0, 880.0, 2040.0, 1280.0]]);
     }
 
@@ -707,7 +954,7 @@ mod tests {
         let mut e = solid(100.0, 20.0);
         e.transform.right = [0.0, 1.0, 0.0];
         e.transform.up = [-1.0, 0.0, 0.0];
-        let quads = layout(&widget(e, vec![]), &Assets::default(), SCREEN);
+        let quads = quads(&widget(e, vec![]), SCREEN);
         assert_eq!(rects(&quads), [[60.0, -40.0, 40.0, 60.0]]);
     }
 
@@ -782,10 +1029,10 @@ mod tests {
         // One that holds itself ends.
         let around = widget(element(10.0, 10.0, reference([false; 2])), vec![]);
         assets.widgets.insert(id, around.clone());
-        assert_eq!(layout(&around, &assets, SCREEN), []);
+        assert_eq!(layout(&around, &assets, SCREEN).quads, []);
         assets.widgets.insert(id, inner);
         let w = widget(element(256.0, 200.0, reference([true, false])), vec![]);
-        let quads = layout(&w, &assets, SCREEN);
+        let quads = layout(&w, &assets, SCREEN).quads;
         assert_eq!(rects(&quads), [[0.0, 0.0, 86.0, 200.0]]);
     }
 
@@ -810,7 +1057,7 @@ mod tests {
         };
         let mut e = element(20.0, 10.0, Kind::Fill(Some(Arc::new(style))));
         e.blend = BlendMode::Add;
-        let quads = layout(&widget(e, vec![]), &Assets::default(), SCREEN);
+        let quads = quads(&widget(e, vec![]), SCREEN);
         assert_eq!(
             rects(&quads),
             [
@@ -823,5 +1070,165 @@ mod tests {
         );
         assert_eq!(quads[0].color, [0.5, 1.0, 1.0, 0.5]);
         assert!(quads.iter().all(|q| q.blend == BlendMode::Add));
+    }
+
+    #[test]
+    fn a_stack_wraps_and_shares_its_room_out() {
+        let items = |lengths: &[f32]| lengths.iter().map(|&l| solid(l, 10.0)).collect();
+        let kind = |overflow, sizes| Kind::Stack {
+            flow: Flow::Default,
+            orientation: Orientation::Horizontal,
+            spacing: 5.0,
+            wrap_spacing: 3.0,
+            overflow,
+            sizes,
+            spaces: SpaceDistribution::None,
+        };
+        let put = |overflow, sizes, lengths: &[f32]| {
+            let root = element(100.0, 40.0, kind(overflow, sizes));
+            drawn(&widget(root, items(lengths)))
+        };
+        // From the last: 40 and 55 fill a line, 30 begins the next.
+        assert_eq!(
+            put(Overflow::Wrap, SizeDistribution::None, &[30.0, 55.0, 40.0]),
+            [
+                [0.0, 13.0, 30.0, 23.0],
+                [45.0, 0.0, 100.0, 10.0],
+                [0.0, 0.0, 40.0, 10.0],
+            ]
+        );
+        assert_eq!(
+            put(Overflow::Visible, SizeDistribution::Equally, &[1.0, 80.0]),
+            [[52.5, 0.0, 100.0, 10.0], [0.0, 0.0, 47.5, 10.0]]
+        );
+        assert_eq!(
+            put(
+                Overflow::Visible,
+                SizeDistribution::Proportionally,
+                &[10.0, 40.0]
+            ),
+            [[81.0, 0.0, 100.0, 10.0], [0.0, 0.0, 76.0, 10.0]]
+        );
+    }
+
+    #[test]
+    fn a_masks_elements_show_through_it_and_those_round_it() {
+        let kind = |masks, mode| Kind::Mask {
+            masks,
+            mode,
+            threshold: 0.5,
+            gradient: [0.2, 0.9],
+            invert: false,
+        };
+        // 0 holds 1 and 4 and is masked by 5; 1 holds 2, masked by 3.
+        let mut root = element(100.0, 100.0, kind(vec![5], MaskingMode::Stencil));
+        root.alpha = 0.5;
+        let mut half = solid(30.0, 10.0);
+        half.alpha = 0.6;
+        let inner = element(50.0, 50.0, kind(vec![3], MaskingMode::Gradient));
+        let rest = [
+            inner,
+            solid(20.0, 10.0),
+            half,
+            solid(40.0, 10.0),
+            solid(50.0, 10.0),
+        ];
+        let mut w = widget(root, rest.to_vec());
+        w.elements.get_mut(&0).unwrap().children = vec![1, 4];
+        w.elements.get_mut(&1).unwrap().children = vec![2];
+        let Drawing { quads, masks } = layout(&w, &Assets::default(), SCREEN);
+        // What masks isn't drawn.
+        let widths: Vec<_> = quads.iter().map(|q| (q.place.x[0], q.mask)).collect();
+        assert_eq!(widths, [(20.0, Some(1)), (40.0, Some(0))]);
+        let ramps: Vec<_> = masks.iter().map(|m| (m.ramp, m.within)).collect();
+        assert_eq!(ramps, [([0.5, 0.5], None), ([0.2, 0.9], Some(0))]);
+        // Its own opacity counts, its container's doesn't.
+        assert_eq!(masks[1].quads.len(), 1);
+        assert_eq!(masks[1].quads[0].color[3], 0.6);
+    }
+
+    #[test]
+    fn a_meter_shows_as_much_of_its_circle_as_its_value() {
+        let id = [7; 16];
+        let mut assets = Assets::default();
+        assets.textures.insert(id, [64.0, 64.0]);
+        let sector = |value, grows| {
+            let kind = Kind::Meter {
+                texture: Some(AssetRef {
+                    partition: id,
+                    name: String::new(),
+                }),
+                center: [0.5; 2],
+                start: 1.0,
+                sweep: 4.0,
+                value,
+                grows,
+                fuzzy_edge: false,
+                runtime: None,
+            };
+            let w = widget(element(64.0, 64.0, kind), vec![]);
+            let quads = layout(&w, &assets, SCREEN).quads;
+            quads.first().map(|q| q.sector.map(|s| (s.from, s.sweep)))
+        };
+        assert_eq!(sector(0.0, MeterType::GrowClockwise), None);
+        assert_eq!(
+            sector(0.5, MeterType::GrowClockwise),
+            Some(Some((1.0, 2.0)))
+        );
+        assert_eq!(
+            sector(9.0, MeterType::GrowClockwise),
+            Some(Some((1.0, 4.0)))
+        );
+        let other_way = sector(0.5, MeterType::GrowCounterClockwise);
+        assert_eq!(other_way, Some(Some((-1.0, 2.0))));
+        let both = sector(0.5, MeterType::GrowBothDirections);
+        assert_eq!(both, Some(Some((-1.0, 4.0))));
+    }
+
+    #[test]
+    fn a_letterbox_covers_the_frame_from_its_edges() {
+        let kind = |portion, area| Kind::Letterbox { portion, area };
+        let mut e = element(0.0, 0.0, kind(1.0, LetterboxArea::AllSides));
+        e.horizontal = fixed(0.5, 0.0, 0.5);
+        let drawn = quads(&widget(e, vec![]), [2560.0, 1080.0]);
+        let covers = [[0.0, 0.0, 2560.0, 540.0], [0.0, 540.0, 2560.0, 1080.0]];
+        assert_eq!(rects(&drawn), covers);
+        let half = letterbox([100.0, 100.0], 0.5, LetterboxArea::LeftAndRight);
+        assert_eq!(half, [[0.0, 0.0, 25.0, 100.0], [75.0, 0.0, 25.0, 100.0]]);
+    }
+
+    #[test]
+    fn a_white_texture_draws_as_a_solid() {
+        let id = [7; 16];
+        let mut assets = Assets::default();
+        assets.textures.insert(id, [4.0, 4.0]);
+        let kind = Kind::Texture {
+            texture: Some(AssetRef {
+                partition: id,
+                name: String::new(),
+            }),
+            uv: [0.0, 0.0, 1.0, 1.0],
+            resize: ResizeMode::Stretch,
+            align: (ContentX::Left, ContentY::Top),
+            address: [Address::Clamp; 2],
+            flip: [false; 2],
+            clip: false,
+        };
+        let w = widget(element(8.0, 8.0, kind), vec![]);
+        assert_eq!(layout(&w, &assets, SCREEN).quads[0].texture, Some(id));
+        assets.white.insert(id);
+        assert_eq!(layout(&w, &assets, SCREEN).quads[0].texture, None);
+    }
+
+    #[test]
+    fn an_inverse_undoes_a_turn_and_a_flat_one_has_none() {
+        let place = Affine {
+            x: [0.0, 4.0],
+            y: [-2.0, 1.0],
+            origin: [5.0, 6.0],
+        };
+        let back = place.inverse().unwrap();
+        assert_eq!(back.point(place.point([0.25, 0.75])), [0.25, 0.75]);
+        assert_eq!(place.on([0.0, 0.0, 0.0, 3.0]).inverse(), None);
     }
 }
