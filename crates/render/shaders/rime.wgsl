@@ -1,6 +1,6 @@
-// Heat's screens: one quad per draw, from push constants, its texture tinted. The colour
-// goes out multiplied by its opacity, or, where the blend multiplies by it or takes the
-// darker, faded to white: what changes nothing under it.
+// Heat's screens: one quad per draw, from push constants, its texture tinted, cut to a
+// circular meter's sector and shown through its masks. The colour goes out multiplied by
+// its opacity, or as `FADE_…` says.
 
 struct Push {
     // Where the quad's right and down edges go, in pixels.
@@ -11,18 +11,60 @@ struct Push {
     uv: vec4<f32>,
     // Linear colour and opacity.
     colour: vec4<f32>,
-    // 1 where it fades to white.
-    white: vec4<f32>,
+    // A meter's centre as a share of the quad, where it starts and how far it goes
+    // clockwise, in radians.
+    sector: vec4<f32>,
+    // `FADE_…`, `METER_…`, then the innermost mask or `NONE`.
+    how: vec4<u32>,
+}
+
+// To white, which changes nothing where the blend multiplies or takes the darker.
+const FADE_WHITE: u32 = 1u;
+// Hard light in two draws: what is under it multiplied, then this added.
+const FADE_HARD_MULTIPLY: u32 = 2u;
+const FADE_HARD_ADD: u32 = 3u;
+
+const METER_NONE: u32 = 0u;
+const METER_FUZZY: u32 = 2u;
+
+const NONE: u32 = 0xffffffffu;
+const TURN: f32 = 6.283185307179586;
+
+// A mask's own quads are `shapes[first]` on.
+struct Mask {
+    // The opacity that hides and the one that shows.
+    ramp: vec2<f32>,
+    first: u32,
+    count: u32,
+    // The mask round it, an earlier one, or `NONE`.
+    within: u32,
+    invert: u32,
+    pad: vec2<u32>,
+}
+
+struct Shape {
+    // A pixel's place across the quad is `across.xy` · it + `across.z`, 0 to 1 on it.
+    across: vec4<f32>,
+    // Down it, as `across`; w is 1 where it samples the mask texture.
+    down: vec4<f32>,
+    uv: vec4<f32>,
+    opacity: vec4<f32>,
 }
 
 var<immediate> p: Push;
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(0) var smp: sampler;
+@group(2) @binding(0) var mask_picture: texture_2d<f32>;
+@group(3) @binding(0) var<storage, read> masks: array<Mask>;
+@group(3) @binding(1) var<storage, read> shapes: array<Shape>;
+@group(3) @binding(2) var mask_smp: sampler;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    // 0 to 1 across and down the quad.
+    @location(1) at: vec2<f32>,
 }
 
 @vertex
@@ -36,11 +78,86 @@ fn vs_rime(@builtin(vertex_index) i: u32) -> Out {
     var out: Out;
     out.pos = vec4<f32>(px / p.corner.zw * 2.0 - 1.0, 0.0, 1.0);
     out.uv = mix(p.uv.xy, p.uv.zw, c);
+    out.at = c;
     return out;
+}
+
+// How much of a meter shows at `at`. Its angles are the quad's own, whatever its shape.
+fn meter(at: vec2<f32>) -> f32 {
+    if p.how.y == METER_NONE || p.sector.w >= TURN {
+        return 1.0;
+    }
+    let d = at - p.sector.xy;
+    let turned = atan2(d.y, d.x) - p.sector.z;
+    let angle = turned - TURN * floor(turned / TURN);
+    let sweep = p.sector.w;
+    if p.how.y != METER_FUZZY {
+        return select(0.0, 1.0, angle < sweep);
+    }
+    let inside = select(-min(angle - sweep, TURN - angle), min(angle, sweep - angle), angle < sweep);
+    let size = vec2<f32>(length(p.edges.xy), length(p.edges.zw));
+    let pixel = length(vec2<f32>(d.y, d.x) / size) / max(dot(d, d), 1e-6);
+    return clamp(inside / max(pixel, 1e-6) + 0.5, 0.0, 1.0);
+}
+
+fn opacity(s: Shape, px: vec2<f32>) -> f32 {
+    let at = vec2<f32>(dot(s.across.xy, px) + s.across.z, dot(s.down.xy, px) + s.down.z);
+    if any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(1.0)) {
+        return 0.0;
+    }
+    if s.down.w == 0.0 {
+        return s.opacity.x;
+    }
+    let scale = s.uv.zw - s.uv.xy;
+    let dx = vec2<f32>(s.across.x, s.down.x) * scale;
+    let dy = vec2<f32>(s.across.y, s.down.y) * scale;
+    let c = textureSampleGrad(mask_picture, mask_smp, s.uv.xy + at * scale, dx, dy);
+    return c.a * s.opacity.x;
+}
+
+// How much shows at `px` through every mask round the quad.
+fn masked(px: vec2<f32>) -> f32 {
+    var shown = 1.0;
+    var index = p.how.z;
+    while index != NONE && shown > 0.0 {
+        let m = masks[index];
+        var covered = 0.0;
+        for (var i = m.first; i < m.first + m.count; i++) {
+            let a = opacity(shapes[i], px);
+            covered = covered + a - covered * a;
+        }
+        let range = m.ramp.y - m.ramp.x;
+        var shows = select(0.0, 1.0, covered >= m.ramp.x);
+        if range != 0.0 {
+            shows = clamp((covered - m.ramp.x) / range, 0.0, 1.0);
+        }
+        shown *= select(shows, 1.0 - shows, m.invert != 0u);
+        // A mask's own is always an earlier one, so this ends.
+        index = select(NONE, m.within, m.within < index);
+    }
+    return shown;
 }
 
 @fragment
 fn fs_rime(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(picture, smp, in.uv) * p.colour;
-    return vec4<f32>(c.rgb * c.a + p.white.x * (1.0 - c.a), c.a);
+    let shown = meter(in.at) * masked(in.pos.xy);
+    if shown <= 0.0 {
+        discard;
+    }
+    let a = c.a * shown;
+    switch p.how.x {
+        case FADE_WHITE: {
+            return vec4<f32>(c.rgb * a + 1.0 - a, a);
+        }
+        case FADE_HARD_MULTIPLY: {
+            return vec4<f32>(min(2.0 * c.rgb, max(2.0 - 2.0 * c.rgb, vec3<f32>(0.0))) * a + 1.0 - a, a);
+        }
+        case FADE_HARD_ADD: {
+            return vec4<f32>(max(2.0 * c.rgb - 1.0, vec3<f32>(0.0)) * a, a);
+        }
+        default: {
+            return vec4<f32>(c.rgb * a, a);
+        }
+    }
 }
