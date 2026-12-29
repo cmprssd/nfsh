@@ -7,7 +7,7 @@ use std::path::Path;
 
 use frostbite::ebx::name_hash;
 use frostbite::rime::{Axis, Color, Element, FillKind, Kind, Library, NamedValue, Widget};
-use frostbite::rime_timeline::{Keys, SequenceKeys, TransformLayer};
+use frostbite::rime_timeline::{Curve, CurveKind, Keys, SequenceKeys, TransformLayer};
 use frostbite::store::Store;
 use frostbite::{Error, Location, Result};
 
@@ -318,19 +318,37 @@ fn color(c: &Color) -> String {
     }
 }
 
+fn curve(c: &Curve) -> String {
+    let keys: Vec<(f32, f32)> = c.keys.iter().map(|k| (k.time, k.value)).collect();
+    format!("{:?} {keys:?}", c.kind)
+}
+
 fn keys(keys: &Keys) -> String {
     match keys {
         Keys::Bool(k) => format!("{k:?}"),
         Keys::Int(k) => format!("{k:?}"),
         Keys::Event { times, .. } => format!("events at {times:?}"),
         Keys::Color { keys, .. } => format!("{keys:?}"),
-        Keys::Float(c) => {
-            let keys: Vec<(f32, f32)> = c.keys.iter().map(|k| (k.time, k.value)).collect();
-            format!("{:?} {keys:?}", c.kind)
-        }
+        Keys::Float(c) => curve(c),
         Keys::Vec3(_) => "three curves".to_owned(),
         Keys::Transform(layers) => {
-            let layer = |l: &TransformLayer| format!("{:?} {:#x}", l.blend, l.components);
+            let layer = |l: &TransformLayer| {
+                let mut out = format!("{:?} {:#x}", l.blend, l.components);
+                let parts = [
+                    ("moved", &l.translation),
+                    ("turned", &l.rotation),
+                    ("scaled", &l.scale),
+                ];
+                for (what, tracks) in parts {
+                    for (axis, track) in ["x", "y", "z"].iter().zip(tracks) {
+                        if let Some(t) = track.as_ref().filter(|t| t.curve.kind != CurveKind::Zero)
+                        {
+                            let _ = write!(out, " {what} {axis} {}", curve(&t.curve));
+                        }
+                    }
+                }
+                out
+            };
             let layers: Vec<String> = layers.iter().map(layer).collect();
             format!("transform [{}]", layers.join(", "))
         }

@@ -26,6 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
+- `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, a screen drawn without a window at a time of its timelines, with the widgets and textures it names.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
@@ -221,7 +222,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
 - `rime.rs`: Heat's screens (`Library::widget`): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
-- `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`; read, not played).
+- `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
 - `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
@@ -259,6 +260,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
+- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills (`layout`, a list of `Quad`s; `Assets`, the widgets and texture sizes it needs).
+- `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode (`Rime`: `new`, `record`); its pipelines by `text.rs`'s `overlay_pipeline`.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

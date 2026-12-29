@@ -2574,7 +2574,11 @@ fn shot(
     ))
 }
 
-fn write_png(path: &Path, (width, height): (u32, u32), rgba: &[u8]) -> Result<(), String> {
+pub(crate) fn write_png(
+    path: &Path,
+    (width, height): (u32, u32),
+    rgba: &[u8],
+) -> Result<(), String> {
     let error = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let file = std::fs::File::create(path).map_err(|e| error(&e))?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);

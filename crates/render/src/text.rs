@@ -292,7 +292,16 @@ impl Text {
                 None,
             )?
         };
-        t.pipeline = pipeline(gpu, t.layout, color_format)?;
+        let by_coverage = vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .alpha_blend_op(vk::BlendOp::ADD)
+            .color_write_mask(vk::ColorComponentFlags::RGBA);
+        t.pipeline = overlay_pipeline(gpu, t.layout, color_format, (VERT, FRAG), by_coverage)?;
         let sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
@@ -453,15 +462,21 @@ impl Drop for Text {
     }
 }
 
-/// Quads over everything, no vertex input, no depth test, blended by coverage.
-fn pipeline(
+/// A shader's SPIR-V and its entry point.
+type Shader<'a> = (&'a [u8], &'a CStr);
+
+/// Quads over everything, no vertex input, no depth test, by a vertex and a
+/// fragment shader and blended as `blend` says.
+pub(crate) fn overlay_pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     color_format: vk::Format,
+    (vert, frag): (Shader, Shader),
+    blend: vk::PipelineColorBlendAttachmentState,
 ) -> Result<vk::Pipeline> {
     let d = &gpu.device;
-    let vs = shader_module(gpu, VERT.0)?;
-    let fs = match shader_module(gpu, FRAG.0) {
+    let vs = shader_module(gpu, vert.0)?;
+    let fs = match shader_module(gpu, frag.0) {
         Ok(fs) => fs,
         Err(e) => {
             unsafe { d.destroy_shader_module(vs, None) };
@@ -472,11 +487,11 @@ fn pipeline(
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
             .module(vs)
-            .name(VERT.1),
+            .name(vert.1),
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::FRAGMENT)
             .module(fs)
-            .name(FRAG.1),
+            .name(frag.1),
     ];
     let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
     let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
@@ -493,15 +508,7 @@ fn pipeline(
     let depth = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(false)
         .depth_write_enable(false);
-    let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-        .blend_enable(true)
-        .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
-        .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-        .color_blend_op(vk::BlendOp::ADD)
-        .src_alpha_blend_factor(vk::BlendFactor::ONE)
-        .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-        .alpha_blend_op(vk::BlendOp::ADD)
-        .color_write_mask(vk::ColorComponentFlags::RGBA)];
+    let blend_attachments = [blend];
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);

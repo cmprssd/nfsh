@@ -75,7 +75,14 @@ and event connections. nfsh's own layouts go as each screen's real one is drawn.
 ### Not settled
 
 What Heat's files don't say, and its programs or executable didn't either: one line each, with
-what was looked at. Nothing yet.
+what was looked at.
+
+- **Rime** (all 973 widgets' values, FORMATS "Rime widgets"; no Rime shader is named in the store):
+  - Blending in linear or sRGB values. nfsh: linear, as the files' colours are.
+  - A hidden item's place in a stack. nfsh: none, as the `dynamic…buttonprompts` stacks hold up to nine prompts, most hidden.
+  - What a container's colour (1 widget) and blend mode (7) do to its children. nfsh: nothing.
+  - A layered transform's rotations: degrees or radians. nfsh: degrees, as sequences' are.
+  - Whether a stack's `Equally` (7) and `Proportionally` (1) resize its items or only their places.
 
 ## Small, fast, solid
 
