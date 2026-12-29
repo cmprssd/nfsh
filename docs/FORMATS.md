@@ -4246,7 +4246,23 @@ confirmed it). Along each axis, of a parent `P` long:
 - `Transform` is then applied about `TransformPivot`, a share of the element's own size.
 - `UvRect` is two corners (x, y, then z, w), not a corner and a size: an element's proportions
   match its texture's by the corners alone, and 1 to 0 flips it. Past 1 the texture repeats
-  where its address mode is `Wrap`.
+  where its address mode is `Wrap`. Only `ResizeMode` `Custom` uses it: 202 of the 203
+  `Custom` textures set one; the 13 `Fit` ones that aren't 0 to 1 all hold the same leftover
+  (0, 0.3, 0.95, 0.6), and one of 968 `Stretch` ones differs.
+- **Fit to content**: a container is the least length that holds every child where its anchor
+  puts it. For a child `s` long at anchor `a`, pivot `p` and offset `o`: `a * P >= p * s - o`
+  and `(1 - a) * P >= o + (1 - p) * s`, a side with nothing to multiply left out. It gives
+  the stored sizes that are up to date: 884 (three of 292 at -296, 0 and 296 round the
+  middle), 50 (24 long at 25, and 50 round the middle), 48 (32 at 16), 100 (100 long, and
+  another 36 past the end). A texture fitted to its content is its own size.
+- **A stack** places its children one after another by their lengths and `ItemSpacing`; their
+  offsets along it are leftovers (a popup's four items, each 256 long, have 0, 70, 140 and
+  210). Across it each keeps its own layout. Nearly all have no size or space distribution.
+- **A menu's list or grid** needs no such rule: each `LayoutItemElementData` has its own
+  offset (0, 90, 180, ...), so it lays out as a container.
+- Elements draw in the order listed, the last on top: the speedometer's shadow labels (`Z`)
+  come before the labels they are under.
+- Colours are linear (white text's unselected grey is 0.6239604, 0.81 in sRGB).
 - Blend modes in use: `Normal`, `Add` (444), `Multiply` (16), `Solid` (6), `HardLight` (2), and
   `Darken`, `Lighten`, `Screen` and `Subtract` once or twice each; `Overlay` and `Difference`
   never.
@@ -4300,7 +4316,13 @@ Heat running). `IsWeighted` on 23 of 3,176. All hold their end values outside th
 **A transform's layers** (`LayeredTransformTrackData`'s `LayerTracks`): a
 `KeyedTransformLayerData` (translation, rotation, scale: a float track each) with
 `Blendtype` world override, then a `ScaleTransformLayerData`, local additive; both have a
-`Weight` track and the `Components` they set.
+`Weight` track and the `Components` they set. The additive scale adds
+to 1: its unused axis is `Zero`, and the countdown's GO, 108 points at 1.88 more, is then 311
+units high beside digits 320 high (203 were it a factor).
+
+**The countdown's numbers move** by `TranslationX` alone, which replaces the element's own
+`Transform`: 3's picture goes from -580 at 0.017 s to -50 at 0.17, -10 at 0.83 and 588 at 1 s,
+flat at each key. A `Complex` curve's slope at a key is its tangent's value over its time.
 
 **Named values**: a `ConfigEntityData`'s `AssetToOutput` is a list, or a `ConfigEntityAssetData`
 of several (`DataLists`); its outputs are the hashes of the entries' names
