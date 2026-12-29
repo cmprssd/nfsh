@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.230.0] - 2026-12-29
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG` draws a screen's masks, circular meters, letterboxes and
+  hard-light blends, and its stacks wrap and share out their room. The speedometer's dial, rev
+  and nitrous bars draw whole but for their text. `METERS` after the PNG fills every meter to
+  that value, 0 to 1. The game still shows nfsh's own HUD.
+
+### Fixed
+
+- A screen's stacks go from their last listed item, as Heat's do: they were drawn back to
+  front, a heading after what it heads.
+
 ## [0.229.0] - 2026-12-29
 
 ### Added

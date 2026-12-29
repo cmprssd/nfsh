@@ -4255,8 +4255,12 @@ confirmed it). Along each axis, of a parent `P` long:
   the stored sizes that are up to date: 884 (three of 292 at -296, 0 and 296 round the
   middle), 50 (24 long at 25, and 50 round the middle), 48 (32 at 16), 100 (100 long, and
   another 36 past the end). A texture fitted to its content is its own size.
-- **A stack** places its children one after another by their lengths and `ItemSpacing`; their
-  offsets along it are leftovers (a popup's four items, each 256 long, have 0, 70, 140 and
+- **A stack** places its children one after another from the **last** listed, by their lengths
+  and `ItemSpacing`: numbered items are listed downwards (`Button4` to `Button1`, whose old
+  offsets are 210 to 0; `Star 3` to `Star 1`), headings after what they head. `Equally` gives
+  each the same length: the three star bars, 25 long in the file, then make one bar as wide as
+  their stack. `Wrap` begins a new line, `WrapSpacing` on, where the next doesn't fit. The
+  children's offsets along it are leftovers (a popup's four items, each 256 long, have 0, 70, 140 and
   210). Across it each keeps its own layout. Nearly all have no size or space distribution.
 - A fill's layer is tinted by the element's colour and opacity: `ui/common/texturedsolidfill`,
   the commonest, is one white layer, and its elements hold the colour.
@@ -4271,13 +4275,15 @@ confirmed it). Along each axis, of a parent `P` long:
   reaches `MaskThreshold`; `Gradient` (8, all but one inverted) by how far it is from
   `GradientStart` to `GradientEnd`; `InvertMask` takes it from 1. It masks with one element,
   two in the profile pictures (one of which is hidden), and none in two, which show whole
-  (inverted, nothing covered). Nearly all mask with `texturedsolidfill`, whose texture is a
+  (inverted, nothing covered). Masks nest 3 deep at most, over every widget with those in it,
+  and no nest has two whose texture isn't all white. Nearly all mask with `texturedsolidfill`, whose texture is a
   white 4 × 4, or `ui_mask_texture`, a white 16 × 16: rectangles.
 - **A circular meter** (26) shows its texture, stretched over the element, in the sector of
   `MeterValue` (0 to 1) times `MaxRotationRadians` from `StartAngleRadians` round
   `RelativeCenterOfCircle` (a share of the element), y down: the speedometer's 135° and 270°
   run clockwise from its lower left to its lower right, and the police units' bar, centred 3
-  widths to its right, fills upwards from 170° by 20.5°. `GrowCounterClockwise` runs the other
+  widths to its right, fills upwards from 170° by 20.5°. The angles are the
+  element's unit square's, not its pixels': only so does that bar, 64 × 240, fill whole. `GrowCounterClockwise` runs the other
   way (the speedometer's top of the rev bar, from 45°); `GrowBothDirections` (the level-up
   rings, -90° and 180°) that far to both sides, a whole ring at 1. All values are 0 in the
   files. Those `AllowRuntimeAngleUpdates` lets change (3) hold degrees.

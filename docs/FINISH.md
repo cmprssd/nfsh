@@ -85,7 +85,8 @@ what was looked at.
   - `UseFuzzyEdge` (21 meters): how wide the edge is. nfsh: softened over one pixel; a hard cut without it.
   - A `GrowBothDirections` meter's sweep: to each side, or shared by the two. nfsh: each, as the level-up rings then close.
   - What a letterbox covers. nfsh: the whole frame, as six are 0 × 0 and dim a dialog's background.
-  - Whether a stack's `Equally` (7) and `Proportionally` (1) resize its items or only their places.
+  - A stack's `Proportionally` (1, its one item as long as it). nfsh: resizes, as `Equally` does.
+  - A letterbox's bars where `PortionToDraw` isn't 1 (all are). nfsh: that share of the frame, half from each side.
 
 ## Small, fast, solid
 
