@@ -87,7 +87,7 @@ pub fn search(dir: &Path, glob: &str, needle: &str) -> Result<String> {
 }
 
 /// Whether `name` matches `glob`, ignoring case: `*` stands for any run of characters.
-fn matches(glob: &str, name: &str) -> bool {
+pub fn matches(glob: &str, name: &str) -> bool {
     let (glob, name) = (glob.to_lowercase(), name.to_lowercase());
     let mut parts = glob.split('*');
     let first = parts.next().unwrap_or("");
