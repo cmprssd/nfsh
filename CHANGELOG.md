@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.228.0] - 2026-12-29
+
+### Added
+
+- `nfsh ui` prints any of Heat's 973 screens and widgets as a tree, read from the game's own
+  files: elements with their layout, colours, textures and fonts, animations, and
+  connections. With a `*` it reads every match and counts what it doesn't understand. This
+  is the reader the HUD and menus will be drawn from.
+
 ## [0.227.2] - 2026-12-28
 
 ### Fixed

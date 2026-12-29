@@ -87,7 +87,7 @@ pub fn search(dir: &Path, glob: &str, needle: &str) -> Result<String> {
 }
 
 /// Whether `name` matches `glob`, ignoring case: `*` stands for any run of characters.
-fn matches(glob: &str, name: &str) -> bool {
+pub fn matches(glob: &str, name: &str) -> bool {
     let (glob, name) = (glob.to_lowercase(), name.to_lowercase());
     let mut parts = glob.split('*');
     let first = parts.next().unwrap_or("");
@@ -194,6 +194,10 @@ fn value(p: &Partition, out: &mut String, v: Value, depth: usize) -> Result<()> 
             Ok(Some(Value::Int(n))) => writeln!(out, "boxed {n}"),
             Ok(Some(Value::UInt(n))) => writeln!(out, "boxed {n}"),
             Ok(Some(Value::Bool(b))) => writeln!(out, "boxed {b}"),
+            Ok(Some(Value::Struct(s))) => {
+                let _ = writeln!(out, "boxed {}", p.type_name(s.type_index));
+                return object(p, out, s, depth + 1);
+            }
             Ok(Some(v)) => writeln!(out, "boxed {v:?}"),
             Err(_) => writeln!(out, "boxed {}", guid(&b)),
         },

@@ -551,7 +551,7 @@ impl<'a> Partition<'a> {
 
     /// What a boxed value field holds: its first four bytes index the boxed value
     /// records (0xFFFFFFFF: none), whose record says where its value is, from the
-    /// boxed values' start, its type and its kind. A struct, array or a kind not worked
+    /// boxed values' start, its type and its kind. An array or a kind not worked
     /// out is an error.
     pub fn boxed(&self, value: &[u8; 16]) -> Result<Option<Value<'a>>> {
         let index = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
@@ -567,10 +567,7 @@ impl<'a> Partition<'a> {
         let offset = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
         let type_index = u16::from_le_bytes([r[4], r[5]]);
         let kind = Kind::from_code(u16::from_le_bytes([r[6], r[7]]));
-        if matches!(
-            kind,
-            Kind::Base | Kind::Struct | Kind::Array | Kind::Other(_)
-        ) {
+        if matches!(kind, Kind::Base | Kind::Array | Kind::Other(_)) {
             bail!("ebx boxed value {index} is a {kind:?}, not read");
         }
         let at = self.instances_start() + self.header.boxed_offset as usize + offset;
@@ -1252,6 +1249,25 @@ pub(crate) mod tests {
         let count_at = bad.len() - 16;
         bad[count_at] = 4; // the array's stored count disagrees with its record
         assert!(Partition::parse(&bad).unwrap_err().0.contains("array 1"));
+    }
+
+    #[test]
+    fn a_boxed_struct_is_read_where_its_record_says_and_an_array_is_refused() {
+        let data = sample();
+        let mut p = Partition::parse(&data).unwrap();
+        // Records: offset, type index, kind (a struct 0x02, an array 0x04).
+        p.boxed = vec![[0, 0, 0, 0, 1, 0, 2, 0], [0, 0, 0, 0, 2, 0, 4, 0]];
+        let base = p.instances_start() + p.header.boxed_offset as usize;
+        let mut value = [0; 16];
+        assert_eq!(
+            p.boxed(&value).unwrap(),
+            Some(Value::Struct(Object {
+                type_index: 1,
+                base
+            }))
+        );
+        value[0] = 1;
+        assert!(p.boxed(&value).is_err());
     }
 
     #[test]

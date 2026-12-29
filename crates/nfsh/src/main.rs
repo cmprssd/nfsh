@@ -56,6 +56,7 @@ mod texture;
 mod traffic;
 mod trial;
 mod udf;
+mod ui;
 mod verify;
 mod view;
 mod workshop;
@@ -135,6 +136,12 @@ usage: nfsh ebx STORE NAME
 usage: nfsh ebx STORE GLOB TEXT
   Searches every ebx matching GLOB for TEXT (ignoring case): each one holding it,
   with its lines that do and their instances (e.g. 'gameplay/*' reinflate).
+usage: nfsh ui STORE NAME
+  Prints one of Heat's screens or widgets (e.g. ui/hud/hud_eventcountdown_screen) from
+  the store in the folder STORE as a tree: its elements with their layout, colours,
+  textures and fonts, its timelines, and its connections. NAME may be a glob
+  with `*` (e.g. 'ui/*'): every widget it matches is read, and what isn't
+  understood is counted by name; fails when one doesn't read.
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as
@@ -414,7 +421,7 @@ fn main() -> ExitCode {
     let (cmd, install, store) = match args.as_slice() {
         [cmd, store] if cmd == "import" => (cmd.as_str(), env_install(), Some(store)),
         [cmd, path, store]
-            if ["import", "ebx", "level", "mesh", "texture"].contains(&cmd.as_str()) =>
+            if ["import", "ebx", "ui", "level", "mesh", "texture"].contains(&cmd.as_str()) =>
         {
             (cmd.as_str(), Some(path.into()), Some(store))
         }
@@ -455,6 +462,7 @@ fn main() -> ExitCode {
         ("sizes", Some(store), None) => sizes::run(&store).map(|text| (text, 0)),
         ("sizes-trial", Some(store), None) => sizes::trial(&store).map(|text| (text, 0)),
         ("ebx", Some(store), Some(name)) => ebx::run(&store, name).map(|text| (text, 0)),
+        ("ui", Some(store), Some(name)) => ui::run(&store, name),
         ("level", Some(store), zone) => {
             level::run(&store, zone.map(String::as_str)).map(|text| (text, 0))
         }

@@ -13,7 +13,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 
 ## Entry points (`crates/nfsh/src`)
 
-- `main.rs`: command dispatch (inventory, verify, import, install, setup, disc, reindex, ebx, level, mesh,
+- `main.rs`: command dispatch (inventory, verify, import, install, setup, disc, reindex, ebx, ui, level, mesh,
   texture, sizes, sizes-trial, view, camera, replay).
 - `inventory.rs`: `nfsh inventory`, counts and bytes per superbundle and resource type.
 - `verify.rs`: `nfsh verify`, decompress every entry of an install or store, check sizes.
@@ -25,6 +25,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `disc_root.rs`: the disc's root, read-me and start files (`files`, `stage`) and the burning steps (`BURNING`).
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
+- `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
@@ -218,6 +219,10 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
+- `rime.rs`: Heat's screens (`Library::widget`): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
+  font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
+- `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`; read, not played).
+- `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
 ## nfsh's store (`crates/frostbite/src`)
