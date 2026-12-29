@@ -4232,6 +4232,30 @@ below are theirs). Heat's screens are `RimeWidgetBlueprint` partitions, 973 of t
   no list): nfsh gives them their `RawColor`, which Heat running hasn't confirmed.
   `Color` is 1 but on letterboxes, where it is the bars' colour.
 
+**Layout** (worked out 2026-12-29 from all 6,893 elements' values; Heat running hasn't
+confirmed it). Along each axis, of a parent `P` long:
+
+- The offsets are margins, inward from both ends: the span is `AnchorStart * P + OffsetStart`
+  to `AnchorEnd * P - OffsetEnd`. Where the anchors are equal the two offsets are always
+  opposite, which moves the element by `OffsetStart`. Stretched elements whose stored size is
+  up to date fit it exactly (parent 334, offsets 48 and 0, size 286; 139, 2 and 75, 62; 300,
+  -50 and -50, 400).
+- `SizingWeight` is 1 where the anchors are equal: the element is its `Width` or `Height`
+  long, `SizingPivot` of it before the same share of the span. It is 0 where they differ:
+  the element fills the span, and its stored size is stale (often the default 256).
+- `Transform` is then applied about `TransformPivot`, a share of the element's own size.
+- `UvRect` is two corners (x, y, then z, w), not a corner and a size: an element's proportions
+  match its texture's by the corners alone, and 1 to 0 flips it. Past 1 the texture repeats
+  where its address mode is `Wrap`.
+- Blend modes in use: `Normal`, `Add` (444), `Multiply` (16), `Solid` (6), `HardLight` (2), and
+  `Darken`, `Lighten`, `Screen` and `Subtract` once or twice each; `Overlay` and `Difference`
+  never.
+
+**A screen** (`RimeScreenData`: `ui/stretchedfullscreennosafezone`,
+`ui/static/staticscreenwithsafezone`) lays its widgets out at `ScreenLayoutWidth` ×
+`ScreenLayoutHeight` (1920 × 1080), `ScaleUpAndKeepAspectRatio`, and with the safe zone or not
+(`LayoutWithSafeZone`).
+
 | type | count | what it adds |
 |------|------:|--------------|
 | `RimeWidgetReferenceElementData` | 1,419 | `Blueprint`, another widget; `UseWidgetWidth`, `UseWidgetHeight`, `CreateWidgetOnEvent` |
