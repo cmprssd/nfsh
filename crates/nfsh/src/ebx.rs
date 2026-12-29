@@ -194,6 +194,10 @@ fn value(p: &Partition, out: &mut String, v: Value, depth: usize) -> Result<()> 
             Ok(Some(Value::Int(n))) => writeln!(out, "boxed {n}"),
             Ok(Some(Value::UInt(n))) => writeln!(out, "boxed {n}"),
             Ok(Some(Value::Bool(b))) => writeln!(out, "boxed {b}"),
+            Ok(Some(Value::Struct(s))) => {
+                let _ = writeln!(out, "boxed {}", p.type_name(s.type_index));
+                return object(p, out, s, depth + 1);
+            }
             Ok(Some(v)) => writeln!(out, "boxed {v:?}"),
             Err(_) => writeln!(out, "boxed {}", guid(&b)),
         },

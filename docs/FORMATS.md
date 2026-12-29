@@ -225,7 +225,7 @@ A boxed value field (kind 0x1A, 16 bytes) starts with the index of its boxed val
 (0xFFFFFFFF: none); the value itself is stored at the ref's offset from where the boxed
 values start (the header's 0x3C, from the instance data's start), as a field of its kind
 would be. Worked out 2026-12-07 on interface defaults (an `InterfaceDescriptorData`'s
-`DataField.BoxedValue`): floats (kind 0x13), int32 (0x0F) and bools (0x0A) seen.
+`DataField.BoxedValue`): floats (kind 0x13), int32 (0x0F), bools (0x0A), strings and structs (0x02) seen.
 
 Checked on the whole install, 2026-10-31: every ebx in nfsh's store (725,119
 locations, 2.57 GiB decompressed) has the magic, sizes that add up to the entry, field
@@ -4207,8 +4207,9 @@ always instance 0:
 - **`PropertyConnections`, `LinkConnections`, `EventConnections`**: `Source` and `Target`
   instances (never an import; two links have a null end) with a field, link or event id each.
 - **`Interface`** (`InterfaceDescriptorData`, may be null): what the widget offers its user:
-  `Fields` (`Id` and a default, `BoxedValue`, else the text `Value`), events and links. Some
-  boxed defaults are of a kind `Partition::boxed` refuses.
+  `Fields` (`Id` and a default, `BoxedValue`, else the text `Value`), events and links.
+  Boxed defaults are also structs: `Vec3` (89), `Vec2`, `LinearTransform`,
+  `RimeAxisLayoutData`.
 
 **An id is the ebx name hash** (33, xor) of the field's or event's name, as an int32:
 901540267 `Visible`, -2024647575 `Transform`, 205677681 `Alpha`, 212387320 `Color`, 2089309304
@@ -4224,7 +4225,8 @@ always instance 0:
   `RimeWidgetReferenceElementData` has `BlueprintTransform` instead, and no blend mode.
 - `ColorValue` (`ColorListValue`): `RawColor`, or the entry `SelectedColorId` of
   `AccessibleAsset`, an `AccessibleColorListAsset` (`ui/core/colors/*`, `DefaultColorValue`
-  and one for each kind of colour blindness). A few have `Asset` instead, not followed yet.
+  and one for each kind of colour blindness). About 45 have
+  `Asset` instead, a list of the same kind (`genericmenucolors`, `hudcolors`).
   `Color` is 1 but on letterboxes, where it is the bars' colour.
 
 | type | count | what it adds |
@@ -4255,7 +4257,23 @@ Twelve more types are in one to ten places each (map drawers, tiled textures, cr
   `ColorTrackData`, `IntTrackData`), a `CurveData` (`FloatTrackData`), three of them
   (`Vec3TrackData`) or layers of them (`LayeredTransformTrackData`).
 - A `SequenceEntityData` (48) has its times in milliseconds; its property tracks each drive the
-  output `Id`. `TransformPartPropertyTrackData` keeps its keys in a res, not read yet.
+  output `Id`: `Times`, `Values` and `InterpolationType` (linear, Catmull-Rom), or
+  `TransformPartPropertyTrackData`, one part of a transform (`TransformPart`: a translation or
+  a rotation about an axis). The six of a transform share a res (type `d070eed1`, 13 of them):
+  24-byte keys, a track's being `KeyCount` from `KeyStartIndex`. A key is six floats: its time
+  in seconds, its value (degrees for a rotation: 0 at 0 s to 360 at 3 s spins the cogwheel
+  once), the tangent in and the tangent out, each a unit vector (time, value).
+
+**A `CurveData`** by its `CurveType`: `Zero` and `One` are those values whether or not they
+list a key; `Constant` has one key; `Basic_Linear` and `Basic_Step` have `Time` (seconds) and
+`Value`; `Complex` has `InTanX`, `InTanY`, `OutTanX`, `OutTanY` as well, unit vectors, both the
+largest float where the value steps (the usual mark of a stepped tangent; not checked against
+Heat running). `IsWeighted` on 23 of 3,176. All hold their end values outside their keys.
+
+**A transform's layers** (`LayeredTransformTrackData`'s `LayerTracks`): a
+`KeyedTransformLayerData` (translation, rotation, scale: a float track each) with
+`Blendtype` world override, then a `ScaleTransformLayerData`, local additive; both have a
+`Weight` track and the `Components` they set.
 
 **Named values**: a `ConfigEntityData`'s `AssetToOutput` is a list, or a `ConfigEntityAssetData`
 of several (`DataLists`); its outputs are the hashes of the entries' names
