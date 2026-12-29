@@ -55,6 +55,13 @@ prints one ebx partition (an asset description) from the store as text: its impo
 then each object with its fields, structs and arrays spelled out. It also works anywhere.
 
 ```
+cargo run --release -- ui <store folder> ui/hud/hud_eventcountdown_screen
+```
+
+prints one of Heat's screens as a tree: its elements, their layout, colours, textures and
+fonts, its animations and its connections.
+
+```
 cargo run --release -- reindex <store folder>
 cargo run --release -- level <store folder>
 cargo run --release -- level <store folder> 495

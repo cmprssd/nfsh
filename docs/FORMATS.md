@@ -4194,9 +4194,10 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
 
 ## Rime widgets
 
-Worked out 2026-12-28 on every partition under `ui/` but the textures. Heat's screens are
-`RimeWidgetBlueprint` partitions, 959 of them, each holding one widget. The blueprint is
-always instance 0:
+Worked out 2026-12-28 on the partitions in `ui/`'s folders but the textures (the counts
+below are theirs). Heat's screens are `RimeWidgetBlueprint` partitions, 973 of them with the
+14 directly in `ui/`, each holding one widget. `rime.rs` and `rime_timeline.rs` read them all
+(6,893 elements); `nfsh ui STORE NAME` prints one. The blueprint is always instance 0:
 
 - **`Object`**: the widget's own entity, a `RimeWidgetEntityData` (497) or one of about 60
   types ending in `WidgetData` (`MenuWidgetData`, 119): `Width`, `Height` (in a 1920 × 1080
@@ -4226,7 +4227,9 @@ always instance 0:
 - `ColorValue` (`ColorListValue`): `RawColor`, or the entry `SelectedColorId` of
   `AccessibleAsset`, an `AccessibleColorListAsset` (`ui/core/colors/*`, `DefaultColorValue`
   and one for each kind of colour blindness). About 45 have
-  `Asset` instead, a list of the same kind (`genericmenucolors`, `hudcolors`).
+  `Asset` instead, a list of the same kind (`genericmenucolors`, `hudcolors`). 43 select an
+  id the list they name doesn't have (two of the seven ids are in `robotouicolors`, five in
+  no list): nfsh gives them their `RawColor`, which Heat running hasn't confirmed.
   `Color` is 1 but on letterboxes, where it is the bars' colour.
 
 | type | count | what it adds |

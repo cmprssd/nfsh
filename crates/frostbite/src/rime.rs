@@ -1013,6 +1013,7 @@ fn connections(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rime_timeline::Keys;
     use std::path::Path;
 
     /// Every widget under `ui/`, read from the store `NFSH_STORE` points at: the counts
@@ -1039,8 +1040,33 @@ mod tests {
                 widgets.insert(name, widget);
             }
         }
-        assert_eq!(widgets.len(), 959);
+        assert_eq!(widgets.len(), 973);
         let elements = widgets.values().map(|w| w.elements.len());
-        assert_eq!(elements.sum::<usize>(), 6_837);
+        assert_eq!(elements.sum::<usize>(), 6_893);
+        let timelines = widgets.values().map(|w| w.timelines.len());
+        assert_eq!(timelines.sum::<usize>(), 179);
+        assert_eq!(library.missing, BTreeMap::new());
+        assert_eq!(library.unlisted, 43);
+        assert_eq!(library.unknown.get("MapPoiDrawerElementData"), Some(&2));
+
+        // The count before a race: each number shows for a second, then GO.
+        let countdown = &widgets["ui/hud/hud_eventcountdown_screen"];
+        let root = &countdown.elements[&2];
+        assert_eq!((root.width, root.height), (1920.0, 1080.0));
+        assert_eq!(root.children, [9, 6, 5, 3, 8, 4, 7]);
+        let Kind::Text(go) = &countdown.elements[&3].kind else {
+            panic!("{:?}", countdown.elements[&3]);
+        };
+        assert_eq!(go.id.as_deref(), Some("ID_GAMEMODES_COUNTDOWN_GO"));
+        assert_eq!(go.font.as_ref().unwrap().size, 108.0);
+        let timeline = &countdown.timelines[&217];
+        assert_eq!((timeline.start, timeline.end), (0.0, 4.0));
+        let visible = crate::ebx::name_hash("Visible") as i32;
+        let mut tracks = timeline.tracks.iter();
+        let shown = tracks.find(|t| t.element == Some(7) && t.field == visible);
+        assert_eq!(
+            shown.unwrap().keys,
+            Keys::Bool(vec![(0.0, false), (0.016_666_668, true), (1.0, false)])
+        );
     }
 }
