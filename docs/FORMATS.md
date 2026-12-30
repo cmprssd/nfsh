@@ -4199,8 +4199,17 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
   `SetGlyphBrush` shape (0 round, 1 square), size, hardness, opacity; `DrawGlyph` and
   `DrawGlyphSmearOutline` (with the brush); `ApplyBoxBlur` radius, gain, passes; `ApplyCurve`
   type (j darkens the dark, f lightens), strength; `Merge` puts the layer on the result,
-  `Clear` empties it. The scripts also give a curve as 0, 3 or `j`: how those read, and the
-  brush's and the blur's arithmetic, are still to be read from the `.cpp`.
+  `Clear` empties it. All arguments
+  but the brush's last two, the blur's first two and the curve's strength (unused) are read as
+  whole numbers, so Heat's offsets of 1.5 are 1 and its brush of 3.7 is 3; a colour with no
+  opacity is opaque; and the curves (0, 3 and `j`) are all the `j` one. `render/src/text_effect.rs`
+  is the arithmetic. EAText sizes a font by its em at the display's DPI, takes the ascent and
+  descent from the face, sets a line's baseline its (rounded down) ascent below its top, and
+  lines the ascent and descent (each rounded away from the baseline) apart.
+- **Where the texts sit**: of the 1,421, vertically 1,295 `Center`, 70 `Top`, 34 `Bottom`, 19
+  `GlyphTop`, 6 `Baseline`; 5 parse markup. Fits: `Overflow` 954, `GrowField` 147,
+  `ProportionalSquash` 97, `WordWrapOverflow` 65, `WordWrapGrowField` 60, `Squash` 35,
+  `AutoScroll` 33, `Clip` 24, `WordWrapClip` 8, `Truncate` 1.
 - **What the texts ask for**: of 1,421 labels and text fields, 253 are left, centre, `Overflow`
   with no effect; 378 have an `ID_...` string, 872 are empty until logic sets them. Fits met:
   all of `RimeTextFit`. The commonest effects are `dropshadow` and `psychromatic_aberration`.

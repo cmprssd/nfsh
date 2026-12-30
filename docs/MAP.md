@@ -262,6 +262,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
 - `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the widgets, texture sizes and white textures it needs).
 - `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode, the masks in a storage buffer a frame in flight (`Rime`: `new`, `record`; `is_white`); its pipelines by `text.rs`'s `overlay_pipeline`.
+- `src/text_effect.rs`: a font effect's script (`ui/fonts/effects/*`) run on a glyph's coverage (`Effect`: `parse`, `draw`), without the GPU; not used by the screens yet.
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

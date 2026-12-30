@@ -19,6 +19,7 @@ pub mod shadow;
 pub mod sky;
 pub mod swapchain;
 pub mod text;
+pub mod text_effect;
 pub mod zone;
 
 pub use ash::vk;
