@@ -87,6 +87,13 @@ what was looked at.
   - What a letterbox covers. nfsh: the whole frame, as six are 0 × 0 and dim a dialog's background.
   - A stack's `Proportionally` (1, its one item as long as it). nfsh: resizes, as `Equally` does.
   - A letterbox's bars where `PortionToDraw` isn't 1 (all are). nfsh: that share of the frame, half from each side.
+- **Rime's text** (all 1,421 texts' values, EAText's published source):
+  - `GlyphTop` (19) and `Baseline` (6). nfsh: the first line's highest glyph on the field's top; the last line's baseline on its bottom.
+  - `Squash` (35) and `ProportionalSquash` (97). nfsh: to the field's width only, the second lowering the letters as much.
+  - `GrowField` (147, most of them not told to fit). nfsh: the field is never shorter than its text.
+  - `AutoScroll` (33): its speed and pauses. nfsh: cut at the field's edge, not scrolled.
+  - Hinting, kerning and an effect's size at other resolutions. nfsh: neither of the first two; the effect as wide in pixels at any.
+  - An effect's colours, sRGB or linear. nfsh: sRGB.
 
 ## Small, fast, solid
 

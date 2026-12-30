@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.231.0] - 2026-12-30
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG` draws a screen's texts: Heat's English strings in its own
+  fonts and sizes, lined up, wrapped, squashed or cut as each asks, with their shadows, glows
+  and outlines. The race countdown's GO! draws. The game still shows nfsh's own HUD.
+
 ## [0.230.0] - 2026-12-29
 
 ### Added
