@@ -548,10 +548,34 @@ impl<'s> Library<'s> {
                     false => None,
                 };
                 Some(Logic::Key {
-                    name: key.name.rsplit('/').next().unwrap_or_default().to_owned(),
+                    name: last(&key),
                     default: default.map(|d| Data::Bool(d == "DefaultValue_True")),
                 })
             }
+            "ParticipantDataQueryEntityData" | "SchematicChannelEntityData" => {
+                let query = type_name == "ParticipantDataQueryEntityData";
+                let asset = self.asset(o, if query { "MetaData" } else { "Channel" })?;
+                let Some(asset) = asset else {
+                    return Ok(None);
+                };
+                Some(Logic::Channel {
+                    name: last(&asset),
+                    updates: query && o.bool("UpdateContinously")?,
+                })
+            }
+            "UIProfileOptionEntityBoolData" => {
+                let Some(option) = self.asset(o, "ProfileOption")? else {
+                    return Ok(None);
+                };
+                Some(Logic::Key {
+                    name: last(&option),
+                    default: self.first(&option, "Value")?,
+                })
+            }
+            "ConditionalTextureAssetEntityData" => Some(Logic::Textures([
+                self.asset(o, "ValueIfFalse")?,
+                self.asset(o, "ValueIfTrue")?,
+            ])),
             "ColorEntityData" => {
                 let Some(Value::Struct(color)) = o.get("DefaultColor")? else {
                     return Ok(None);
@@ -563,18 +587,23 @@ impl<'s> Library<'s> {
                 let Some(asset) = self.asset(o, "Asset")? else {
                     return Ok(None);
                 };
-                let Some(ebx) = self.store.ebx(&asset.name) else {
-                    return Ok(None);
-                };
-                let data = self.entries.read(ebx.location)?;
-                let p = Partition::parse(&data)?;
-                let asset = Fields::instance(&p, 0)?;
-                let value = match asset.get("DefaultValue")? {
-                    Some(Value::String(Some(text))) => Data::parse(text),
-                    _ => return Ok(None),
-                };
-                Some(Logic::Constant(value))
+                let value = self.first(&asset, "DefaultValue")?;
+                value.map(Logic::Constant)
             }
+            _ => None,
+        })
+    }
+
+    /// The bool, or the value a text stands for, in the field `name` of an option's `asset`.
+    fn first(&mut self, asset: &AssetRef, name: &str) -> Result<Option<Data>> {
+        let Some(ebx) = self.store.ebx(&asset.name) else {
+            return Ok(None);
+        };
+        let data = self.entries.read(ebx.location)?;
+        let p = Partition::parse(&data)?;
+        Ok(match Fields::instance(&p, 0)?.get(name)? {
+            Some(Value::Bool(b)) => Some(Data::Bool(b)),
+            Some(Value::String(Some(text))) => Some(Data::parse(text)),
             _ => None,
         })
     }
@@ -1012,6 +1041,12 @@ impl<'s> Library<'s> {
             layers,
         })
     }
+}
+
+/// An asset's name without its folder, in lowercase.
+fn last(asset: &AssetRef) -> String {
+    let name = asset.name.rsplit('/').next().unwrap_or_default();
+    name.to_lowercase()
 }
 
 fn named(entry: &Fields, id: Option<[u8; 16]>, value: NamedValue) -> Result<Named> {

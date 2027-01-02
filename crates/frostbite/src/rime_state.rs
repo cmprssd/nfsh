@@ -16,6 +16,10 @@ const MAX_EVENTS: usize = 1000;
 const MAX_ROUNDS: usize = 8;
 /// How many events wait in a delay at most.
 const MAX_WAITING: usize = 64;
+/// The event a query that updates sends each step; its name isn't known.
+const UPDATED: i32 = 836_224_534;
+/// The one a maths sends once it has been worked out on `In`; nor is its.
+const WORKED: i32 = -1_245_643_072;
 
 /// What a screen's entities keep, by the widget's place in the tree and the instance.
 #[derive(Debug, Clone, Default)]
@@ -28,6 +32,8 @@ pub struct Memory {
 enum Kept {
     /// A value, and what its `In` was given last.
     Value(Data, Option<Data>),
+    /// What a cache took last, or a maths gave.
+    Taken(Option<Data>),
     /// What was compared last, and how it came out.
     Compared([Option<Data>; 2], Option<Ordering>),
     Tween {
@@ -198,6 +204,14 @@ impl Run<'_> {
                 Some(Kept::Value(value, _)) => Some(value),
                 _ => self.first(node, instance),
             },
+            Logic::Cache { .. } if id == hash("OutValue") => match kept {
+                Some(Kept::Taken(value)) => value,
+                _ => None,
+            },
+            Logic::MathOnEvent(_) if id == hash("Out") => match kept {
+                Some(Kept::Taken(value)) => value,
+                _ => None,
+            },
             Logic::Tween { .. } if id == hash("CurrentValue") => match kept {
                 Some(Kept::Tween { at: Some(at), .. }) => Some(at),
                 _ => self.input((node, instance, hash("StartValue")), depth),
@@ -244,6 +258,7 @@ impl Run<'_> {
         } else {
             self.begin(&mut events);
         }
+        self.updated(&mut events);
         self.known.clear();
         let mut carried = 0;
         for _ in 0..MAX_ROUNDS {
@@ -258,6 +273,17 @@ impl Run<'_> {
                         return self.known.clear();
                     }
                     self.carry(pin, &mut events);
+                }
+            }
+        }
+    }
+
+    /// Sends what each query that updates does every step.
+    fn updated(&self, events: &mut Vec<Pin>) {
+        for (node, n) in self.nodes.iter().enumerate() {
+            for (&i, entity) in &n.widget.entities {
+                if let Some(Logic::Channel { updates: true, .. }) = entity.logic {
+                    events.push((node, i, UPDATED));
                 }
             }
         }
@@ -289,6 +315,7 @@ impl Run<'_> {
                         None => continue,
                     },
                     Some(Logic::Gate { open, .. }) => Kept::Gate { open: *open },
+                    Some(Logic::Cache { on_create: true }) => Kept::Taken(self.own(at, "InValue")),
                     Some(Logic::Tween { auto: true, .. } | Logic::TwoWay { auto: true, .. }) => {
                         self.take(at, hash("Start"), events);
                         continue;
@@ -547,6 +574,17 @@ impl Run<'_> {
                 };
                 Kept::Value(value, last)
             }
+            Logic::Cache { .. } if is("Load") => {
+                let value = self.own(at, "InValue");
+                if !matches!(&kept, Some(Kept::Taken(last)) if *last == value) {
+                    out("OnValueChanged");
+                }
+                Kept::Taken(value)
+            }
+            Logic::MathOnEvent(program) if is("In") => {
+                events.push((node, instance, WORKED));
+                Kept::Taken(program.run(|field| self.input((node, instance, field), 0)))
+            }
             Logic::Compare { .. } if is("In") => {
                 let (inputs, came) = self.compare(at);
                 self.compared(at, came, events);
@@ -705,7 +743,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rime::{Connection, Library};
+    use crate::rime::{Connection, Kind, Library};
     use crate::rime_logic::Given;
     use crate::store::Store;
 
@@ -740,6 +778,8 @@ mod tests {
         widget: Widget,
         memory: Memory,
         inputs: BTreeMap<i32, Data>,
+        keys: BTreeMap<String, Data>,
+        channels: BTreeMap<String, BTreeMap<i32, Data>>,
     }
 
     impl Played {
@@ -755,13 +795,16 @@ mod tests {
                 file,
                 memory: Memory::default(),
                 inputs: BTreeMap::new(),
+                keys: BTreeMap::new(),
+                channels: BTreeMap::new(),
             })
         }
 
         fn step(&mut self, seconds: f32) {
             let given = Given {
                 inputs: &self.inputs,
-                keys: &BTreeMap::new(),
+                keys: &self.keys,
+                channels: &self.channels,
                 participants: 1,
                 language: "LanguageFormat_English",
                 strings: None,
@@ -854,6 +897,103 @@ mod tests {
         // It loops in 3 s.
         w.step(2.5);
         assert_eq!(time(&w), Some(0.5));
+    }
+
+    /// Heat's speedometer, from what its vehicle query and channel hold.
+    #[test]
+    fn the_speedo_shows_a_speed_an_rpm_and_a_gear() {
+        let Some(mut w) = Played::new("ui/hud/instruments/hud_instruments_speedo") else {
+            return;
+        };
+        let give = |w: &mut Played, values: &[(i32, Data)]| {
+            let query = w.channels.entry("vehiclequery".to_owned()).or_default();
+            query.extend(values.iter().cloned());
+        };
+        let text = |w: &Played, element: usize| {
+            let Kind::Text(text) = &w.widget.elements[&element].kind else {
+                panic!("{element}");
+            };
+            text.text.clone().unwrap_or_default()
+        };
+        let meter = |w: &Played, element: usize| match w.widget.elements[&element].kind {
+            Kind::Meter { value, .. } => value,
+            _ => panic!("{element}"),
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
+        let digits = |w: &Played| match &w.widget.elements[&15].kind {
+            Kind::Texture { texture, .. } => texture.clone().unwrap().name,
+            _ => panic!(),
+        };
+        let (speed, rpm, gear) = (hash("Speed"), hash("Rpm"), hash("Gear"));
+        // Where the red zone starts.
+        let red = -1_460_795_241;
+        give(
+            &mut w,
+            &[
+                (speed, Data::Float(30.0)),
+                (rpm, Data::Float(5000.0)),
+                (red, Data::Float(8000.0)),
+                (gear, Data::Int(4)),
+            ],
+        );
+        w.step(0.0);
+        assert_eq!((text(&w, 11), text(&w, 12)), ("67".into(), "3".into()));
+        near(meter(&w, 4), 0.5);
+        near(meter(&w, 5), 0.2);
+        // Half way, the hand stands straight up.
+        near(w.widget.elements[&17].transform.right[0], 1.0);
+        assert!(digits(&w).ends_with("tach-digits-mph"), "{}", digits(&w));
+
+        w.keys
+            .insert("useimperialunits".to_owned(), Data::Bool(false));
+        give(
+            &mut w,
+            &[
+                (speed, Data::Float(50.5)),
+                (rpm, Data::Float(0.0)),
+                (gear, Data::Int(0)),
+            ],
+        );
+        w.step(0.016);
+        assert_eq!((text(&w, 11), text(&w, 12)), ("181".into(), "R".into()));
+        assert!(digits(&w).ends_with("tach-digits-kmh"), "{}", digits(&w));
+        // Resting it points down to the left.
+        let right = w.widget.elements[&17].transform.right;
+        near(right[0], 2.35f32.cos());
+        near(right[1], -(2.35f32.sin()));
+    }
+
+    /// The nitrous' maths work on the event the query sends each step.
+    #[test]
+    fn the_nitrous_burns_down_as_it_is_used() {
+        let Some(mut w) = Played::new("ui/hud/instruments/hud_instruments_speedo") else {
+            return;
+        };
+        let give = |w: &mut Played, burning: bool, left: f32| {
+            let query = w.channels.entry("vehiclequery".to_owned()).or_default();
+            query.insert(2_082_409_702, Data::Bool(burning));
+            // Of two tanks, as one that isn't full shows empty by itself.
+            query.insert(1_646_670_602, Data::Int(2));
+            query.insert(1_482_975_134, Data::Int(1));
+            query.insert(hash("Nos"), Data::Float(left));
+        };
+        // The tank's meter, and whether its burning glow shows.
+        let shown = |w: &Played| {
+            let nos = &w.widget.inner[&22];
+            let Kind::Meter { value, .. } = nos.elements[&2].kind else {
+                panic!();
+            };
+            (value, nos.elements[&2].visible)
+        };
+        give(&mut w, false, 0.75);
+        w.step(0.0);
+        assert_eq!(shown(&w), (0.75, false));
+        give(&mut w, true, 0.5);
+        w.step(0.016);
+        assert_eq!(shown(&w), (0.5, true));
+        give(&mut w, false, 0.25);
+        w.step(0.016);
+        assert_eq!(shown(&w), (0.25, false));
     }
 
     /// Gates, and a loop of events, on a widget of no more than those.
