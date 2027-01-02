@@ -4532,8 +4532,9 @@ value; Heat's order isn't known.
   is in its colour. The border has the N at its top, and is turned with the icons' drawer's output 48673745.
 - **`ui/hud/hud_minimap`** (256 x 256): a `RimeTiledTextureElementData` of `ui/textures/map/mainlevel-worldmap` by
   `ShaderProgram_MiniMapRoad` (`ShaderParameter` (0.6, 0.4, 1, 0), or one of two that a switch builds: (1, 0, 1, 0) and
-  (2, 0.1, 1, 0)), and over it the route, by `ui/textures/map/mapline`. A `FloatCurve` of a maths on a vehicle query's value and
-  interface -246790319 (the context key `pursuitrange`) goes from 255 at 0 to 500 at 80, splines, and is given to the
+  (2, 0.1, 1, 0)), and over it the route, by `ui/textures/map/mapline`. A `FloatCurve` of the larger of the vehicle query's
+  `Speed` and interface -246790319 (the context key `pursuitrange`) goes from 255 at 0 to 500 at 80, splines. The pois'
+  widget takes it as `Radius` in its maths, so it is taken as the metres shown from the middle. It goes to the
   `MiniMapEntityData` (`MetersAheadOfCenter` 100) and out on -1577072202. Routes
   (`minimaprouteandwaypoints`) are 8 or 4 thick, white.
 - **`UITiledTextureAsset`**: `MipLevelInfos`, 32, 16, 8 and 4 tiles a side from tile 0, 1024, 1280 and 1344; `Tiles` are
