@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.237.0] - 2027-01-02
+
+### Added
+
+- Heat's screens run the rest of the logic their instruments need: values that slide to what they
+  are given, hubs that events switch, counts, and texts in units (`300 m`, `100 yd`, `42%`, `1st`).
+  `nfsh ui` draws the heat meter and the cops' health bars from a heat and a health.
+
+### Fixed
+
+- A choice between texts whose inputs have names (`Show`, `Hide`) gives what those inputs hold, not
+  their names.
+
 ## [0.236.0] - 2027-01-02
 
 ### Added
