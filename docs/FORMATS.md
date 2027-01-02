@@ -4187,8 +4187,32 @@ Condensed, in three faces (black, black italic, medium), under `ui/fonts/`:
   use; `LanguageOverrides` change the point size for some (Arabic, 32 points for `m`).
 - **Other languages' faces** merge DIN with another font into one file
   (`ui/fonts/traditionalchinese/dinpro-condblack+ar_heiti2_bold_b5`, 4.2 MB;
-  `ui/fonts/arabic/lotus-bold+dinpro-condblack`); `ui/fonts/effects/` holds the text
-  effects (drop shadows, glows, outlines), not followed yet.
+  `ui/fonts/arabic/lotus-bold+dinpro-condblack`).
+- **The styles** (19): `PointSize` 18 to 396, `LetterSpacing` 0 but in 2 (1), `LineHeight` 0
+  but in 1 (20), no `Capitalization` or `Decoration` in any. `ui/fonts/fontconfiguration` has
+  `FontDpiScale` 1. `eurostile-bold-extended` (the speedometer's) is a fourth face.
+- **`ui/fonts/effects/*`** (and `ui/fonts/lightglownospacing`), each a `RimeFontEffect` whose
+  `EffectScript` is EAText's effect language, a command a line, run once for each glyph. EA
+  published EAText with EAWebKit under a BSD licence (`EATextEffects.h` and `.cpp`), and Heat's
+  executable holds the same command names. Its header gives them as: `SetGlyphColor` ARGB;
+  `SetGlyphOffset` x, y; `SetGlyphHSpace` pixels added left, right; `SetGlyphSmooth` 0 or 1;
+  `SetGlyphBrush` shape (0 round, 1 square), size, hardness, opacity; `DrawGlyph` and
+  `DrawGlyphSmearOutline` (with the brush); `ApplyBoxBlur` radius, gain, passes; `ApplyCurve`
+  type (j darkens the dark, f lightens), strength; `Merge` puts the layer on the result,
+  `Clear` empties it. All arguments
+  but the brush's last two, the blur's first two and the curve's strength (unused) are read as
+  whole numbers, so Heat's offsets of 1.5 are 1 and its brush of 3.7 is 3; a colour with no
+  opacity is opaque; and the curves (0, 3 and `j`) are all the `j` one. `render/src/text_effect.rs`
+  is the arithmetic. EAText sizes a font by its em at the display's DPI, takes the ascent and
+  descent from the face, sets a line's baseline its (rounded down) ascent below its top, and
+  lines the ascent and descent (each rounded away from the baseline) apart.
+- **Where the texts sit**: of the 1,421, vertically 1,295 `Center`, 70 `Top`, 34 `Bottom`, 19
+  `GlyphTop`, 6 `Baseline`; 5 parse markup. Fits: `Overflow` 954, `GrowField` 147,
+  `ProportionalSquash` 97, `WordWrapOverflow` 65, `WordWrapGrowField` 60, `Squash` 35,
+  `AutoScroll` 33, `Clip` 24, `WordWrapClip` 8, `Truncate` 1.
+- **What the texts ask for**: of 1,421 labels and text fields, 253 are left, centre, `Overflow`
+  with no effect; 378 have an `ID_...` string, 872 are empty until logic sets them. Fits met:
+  all of `RimeTextFit`. The commonest effects are `dropshadow` and `psychromatic_aberration`.
 - `systems/debugrenderer/font` and `systems/postprocess/minifont` are the engine's own
   debug fonts, not the HUD's.
 

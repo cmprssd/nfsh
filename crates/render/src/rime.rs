@@ -1,6 +1,6 @@
 //! Draws Heat's screens: the [`Quad`]s `rime_layout.rs` makes of them, each a draw with its
 //! place in push constants, through one pipeline a blend mode; the masks they show through
-//! in a buffer the shader reads.
+//! and the glyphs of their texts in buffers the shader reads.
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -14,6 +14,7 @@ use crate::frame::FRAMES_IN_FLIGHT;
 use crate::gpu::{Gpu, Result};
 use crate::resource::{Buffer, Image, Mip};
 use crate::rime_layout::{Drawing, Mask, Quad};
+use crate::rime_text::HALF;
 use crate::text::overlay_pipeline;
 
 const VERT: (&[u8], &CStr) = (
@@ -141,6 +142,7 @@ struct Push {
     colour: [f32; 4],
     sector: [f32; 4],
     how: [u32; 4],
+    glyph: [u32; 4],
 }
 
 /// rime.wgsl's `NONE`.
@@ -173,13 +175,15 @@ struct Shape {
 
 const MASKS_SIZE: usize = MAX_MASKS * size_of::<GpuMask>();
 const SHAPES_SIZE: usize = MAX_SHAPES * size_of::<Shape>();
+const GLYPHS_SIZE: usize = 2 * HALF * size_of::<[u8; 4]>();
 
-/// As many of `masks` as fit, for the shader. A quad that covers nothing is left out.
+/// As many of `masks` as fit, for the shader. A quad that covers nothing is left out, and a
+/// glyph: no mask of Heat's has text.
 fn packed(masks: &[Mask]) -> (Vec<GpuMask>, Vec<Shape>) {
     let (mut packed, mut shapes) = (Vec::new(), Vec::new());
     for mask in masks.iter().take(MAX_MASKS) {
         let first = shapes.len();
-        for q in &mask.quads {
+        for q in mask.quads.iter().filter(|q| q.glyph.is_none()) {
             let Some(back) = q.place.inverse() else {
                 continue;
             };
@@ -250,6 +254,8 @@ pub struct Rime {
     /// What a solid samples.
     white: vk::DescriptorSet,
     sets: HashMap<[u8; 16], vk::DescriptorSet>,
+    /// The glyphs' texels, in two halves (`rime_text.rs`).
+    glyphs: Buffer,
     /// A frame's masks, then their quads: a buffer and its set for each frame in flight.
     masks: Vec<(Buffer, vk::DescriptorSet)>,
     /// Which of them the next frame takes.
@@ -265,6 +271,12 @@ impl Rime {
         textures: Vec<([u8; 16], Image)>,
     ) -> Result<Self> {
         let d = &gpu.device;
+        let glyphs = Buffer::new(
+            gpu,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            GLYPHS_SIZE as u64,
+            MemoryLocation::CpuToGpu,
+        )?;
         // Made into `r`, so that its Drop frees what was made if a later step fails.
         let mut r = Self {
             gpu: gpu.clone(),
@@ -276,6 +288,7 @@ impl Rime {
             pool: vk::DescriptorPool::null(),
             white: vk::DescriptorSet::null(),
             sets: HashMap::new(),
+            glyphs,
             masks: Vec::new(),
             next: 0,
             _images: Vec::new(),
@@ -285,7 +298,11 @@ impl Rime {
             vk::DescriptorType::SAMPLER,
         ];
         let buffer = vk::DescriptorType::STORAGE_BUFFER;
-        let bindings: [&[_]; 3] = [&kinds[..1], &kinds[1..], &[buffer, buffer, kinds[1]]];
+        let bindings: [&[_]; 3] = [
+            &kinds[..1],
+            &kinds[1..],
+            &[buffer, buffer, kinds[1], buffer],
+        ];
         for (set, kinds) in r.set_layouts.iter_mut().zip(bindings) {
             let bindings = kinds.iter().enumerate().map(|(i, &kind)| {
                 vk::DescriptorSetLayoutBinding::default()
@@ -320,7 +337,7 @@ impl Rime {
         let sizes = [
             (kinds[0], images),
             (kinds[1], samplers + frames),
-            (buffer, 2 * frames),
+            (buffer, 3 * frames),
         ];
         let sizes = sizes.map(|(ty, descriptor_count)| vk::DescriptorPoolSize {
             ty,
@@ -384,13 +401,15 @@ impl Rime {
             MemoryLocation::CpuToGpu,
         )?;
         let set = self.allocate(2)?;
-        let part = |offset: usize, range: usize| {
+        let part = |of: &Buffer, offset: usize, range: usize| {
             [vk::DescriptorBufferInfo::default()
-                .buffer(buffer.buffer)
+                .buffer(of.buffer)
                 .offset(offset as u64)
                 .range(range as u64)]
         };
-        let (masks, shapes) = (part(0, MASKS_SIZE), part(MASKS_SIZE, SHAPES_SIZE));
+        let masks = part(&buffer, 0, MASKS_SIZE);
+        let shapes = part(&buffer, MASKS_SIZE, SHAPES_SIZE);
+        let glyphs = part(&self.glyphs, 0, GLYPHS_SIZE);
         let clamp = address(Address::Clamp);
         let sampler = self.samplers[clamp * ADDRESSES.len() + clamp];
         let sampler = [vk::DescriptorImageInfo::default().sampler(sampler)];
@@ -399,6 +418,7 @@ impl Rime {
         let writes = [
             buffers.dst_binding(0).buffer_info(&masks),
             buffers.dst_binding(1).buffer_info(&shapes),
+            buffers.dst_binding(3).buffer_info(&glyphs),
             write
                 .descriptor_type(vk::DescriptorType::SAMPLER)
                 .dst_binding(2)
@@ -444,7 +464,21 @@ impl Rime {
         extent: vk::Extent2D,
         drawing: &Drawing,
     ) -> Result<()> {
-        let Drawing { quads, masks } = drawing;
+        let Drawing {
+            quads,
+            masks,
+            texels,
+        } = drawing;
+        if !texels.is_empty() {
+            let to = self.glyphs.mapped_mut()?;
+            for t in texels {
+                let from: &[u8] = bytemuck::cast_slice(&t.texels);
+                let first = t.first as usize * size_of::<[u8; 4]>();
+                if let Some(to) = to.get_mut(first..first + from.len()) {
+                    to.copy_from_slice(from);
+                }
+            }
+        }
         if quads.is_empty() || extent.width == 0 || extent.height == 0 {
             return Ok(());
         }
@@ -535,6 +569,9 @@ fn push(q: &Quad, [width, height]: [f32; 2], masks: usize) -> Option<Push> {
         colour: q.color,
         sector,
         how: [0, meter, mask, 0],
+        glyph: q
+            .glyph
+            .map_or([0; 4], |g| [g.first, g.size[0], g.size[1], 0]),
     })
 }
 
@@ -613,6 +650,7 @@ mod tests {
             color: [0.0, 0.0, 0.0, 0.5],
             blend: BlendMode::Normal,
             texture,
+            glyph: None,
             address: [Address::Clamp; 2],
             sector: None,
             mask: None,

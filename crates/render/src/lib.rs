@@ -13,12 +13,14 @@ pub mod pieces;
 pub mod resource;
 pub mod rime;
 pub mod rime_layout;
+pub mod rime_text;
 pub mod scene;
 pub mod sea;
 pub mod shadow;
 pub mod sky;
 pub mod swapchain;
 pub mod text;
+pub mod text_effect;
 pub mod zone;
 
 pub use ash::vk;

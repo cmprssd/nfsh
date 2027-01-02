@@ -26,7 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
-- `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, a screen drawn without a window at a time of its timelines, with the widgets and textures it names.
+- `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, a screen drawn without a window at a time of its timelines, with the widgets, textures and fonts it names.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
@@ -262,6 +262,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
 - `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the widgets, texture sizes and white textures it needs).
 - `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode, the masks in a storage buffer a frame in flight (`Rime`: `new`, `record`; `is_white`); its pipelines by `text.rs`'s `overlay_pipeline`.
+- `src/text_effect.rs`: a font effect's script (`ui/fonts/effects/*`) run on a glyph's coverage (`Effect`: `parse`, `draw`), without the GPU.
+- `src/rime_text.rs`: the screens' texts, without the GPU: fonts, lines, alignments and fits, glyphs made on demand and where their texels go in the buffer (`Fonts`: `add`, `size`, `place`, `end_frame`).
 - `tests/draw.rs`, `tests/sky.rs`: real-device draws (lavapipe or GPU) with pixel readback.
 
 ## Scripts and bench

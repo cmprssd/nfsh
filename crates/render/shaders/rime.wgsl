@@ -1,4 +1,4 @@
-// Heat's screens: one quad per draw, from push constants, its texture tinted, cut to a
+// Heat's screens: one quad per draw, from push constants, its texture or glyph tinted, cut to a
 // circular meter's sector and shown through its masks. The colour goes out multiplied by
 // its opacity, or as `FADE_…` says.
 
@@ -7,7 +7,7 @@ struct Push {
     edges: vec4<f32>,
     // Its left top corner in pixels, then the frame's width and height.
     corner: vec4<f32>,
-    // The texture at its left top and right bottom.
+    // The texture at its left top and right bottom; for a glyph, in its texels.
     uv: vec4<f32>,
     // Linear colour and opacity.
     colour: vec4<f32>,
@@ -16,6 +16,8 @@ struct Push {
     sector: vec4<f32>,
     // `FADE_…`, `METER_…`, then the innermost mask or `NONE`.
     how: vec4<u32>,
+    // A glyph's first texel in `glyphs`, its width, 0 for none, and its height.
+    glyph: vec4<u32>,
 }
 
 // To white, which changes nothing where the blend multiplies or takes the darker.
@@ -59,6 +61,8 @@ var<immediate> p: Push;
 @group(3) @binding(0) var<storage, read> masks: array<Mask>;
 @group(3) @binding(1) var<storage, read> shapes: array<Shape>;
 @group(3) @binding(2) var mask_smp: sampler;
+// Red, green, blue and opacity, 8 bits each, linear.
+@group(3) @binding(3) var<storage, read> glyphs: array<u32>;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
@@ -138,9 +142,34 @@ fn masked(px: vec2<f32>) -> f32 {
     return shown;
 }
 
+// A glyph's texel, its colour multiplied by its opacity; clear past its edges.
+fn texel(at: vec2<i32>) -> vec4<f32> {
+    let size = vec2<i32>(p.glyph.yz);
+    if any(at < vec2<i32>(0)) || any(at >= size) {
+        return vec4<f32>(0.0);
+    }
+    let c = unpack4x8unorm(glyphs[p.glyph.x + u32(at.y * size.x + at.x)]);
+    return vec4<f32>(c.rgb * c.a, c.a);
+}
+
+// The glyph at `at` in its texels, evenly between the four round it.
+fn glyph(at: vec2<f32>) -> vec4<f32> {
+    let corner = floor(at - 0.5);
+    let f = at - 0.5 - corner;
+    let i = vec2<i32>(corner);
+    let top = mix(texel(i), texel(i + vec2<i32>(1, 0)), f.x);
+    let bottom = mix(texel(i + vec2<i32>(0, 1)), texel(i + vec2<i32>(1, 1)), f.x);
+    let c = mix(top, bottom, f.y);
+    return vec4<f32>(c.rgb / max(c.a, 1e-6), c.a);
+}
+
 @fragment
 fn fs_rime(in: Out) -> @location(0) vec4<f32> {
-    let c = textureSample(picture, smp, in.uv) * p.colour;
+    var c = textureSample(picture, smp, in.uv);
+    if p.glyph.y != 0u {
+        c = glyph(in.uv);
+    }
+    c *= p.colour;
     let shown = meter(in.at) * masked(in.pos.xy);
     if shown <= 0.0 {
         discard;
