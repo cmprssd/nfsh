@@ -57,7 +57,7 @@ impl Data {
         }
     }
 
-    fn int(&self) -> Option<i32> {
+    pub(crate) fn int(&self) -> Option<i32> {
         match *self {
             Self::Bool(b) => Some(b.into()),
             Self::Int(i) => Some(i),
@@ -145,8 +145,15 @@ pub enum Logic {
     And(usize),
     /// Any of them.
     Or(usize),
-    /// The input `InputSelect` picks of these ids, each with the text it is by itself.
-    Select(Vec<(i32, Option<String>)>),
+    /// The input `InputSelect` or the last event picked, of each one's field and event.
+    Select(Vec<(i32, i32)>),
+    /// What its one connected input is, as another type.
+    Cast {
+        /// A decimal number's digits as a text, as many as it takes if negative.
+        precision: i32,
+    },
+    /// `In`, from `InMin` to `InMax`, onto `OutMin` to `OutMax`.
+    ScaleClamp,
     /// Whether the game's language is one of these.
     Language(Vec<String>),
     /// The string of the id in the field `id`, with these inputs in its places, given on
@@ -156,10 +163,12 @@ pub enum Logic {
         arguments: Vec<i32>,
         out: &'static str,
     },
-    /// `Value` as a whole number of at least this many digits.
-    Integer(usize),
-    /// `Value` with this many decimals.
-    Decimal(usize),
+    /// `Value` in a unit: a whole number of at least `digits`, or with `precision` decimals.
+    Unit {
+        unit: Unit,
+        digits: usize,
+        precision: usize,
+    },
     Time(TimeStyle),
     /// On `Value`, what the game holds for the context key `name`.
     Key {
@@ -186,6 +195,15 @@ pub enum Logic {
     Cache {
         on_create: bool,
     },
+    /// Sends `ValueChanged` when `Value` isn't what it was, and gives it on `NewValue`.
+    Changed,
+    /// On `Out`, from `DefaultValue` at first to what `In` is, in `Duration` each time that
+    /// changes.
+    Interpolator(Ease),
+    /// On `Value`, a count by this much that goes round from `MinValue` to `MaxValue`.
+    Looping(i32),
+    /// Sends `Out` once this many inputs, from `In1`, have each had an event since `Reset`.
+    EventAnd(usize),
     /// Sends how `A` stands to `B`, or whether `Bool` is true: when asked on `In`, as it
     /// starts, and when that changes, or with `always` when its inputs do.
     Compare {
@@ -221,6 +239,13 @@ pub enum Logic {
     /// Sends `Impulse` on.
     Splitter,
 }
+
+members!(
+    /// What a `UnitLocalizationEntityData` writes its value as. `Currency` isn't run.
+    Unit "LocalizationUnits_" {
+        Integer, Float, ShortDistance, LongDistance, Speed, Percent, Ordinal, OrdinalRaw,
+    }
+);
 
 members!(Padding "TimePadding_" { None, AtLeastSeconds, AtLeastMinutes });
 
@@ -351,6 +376,7 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
             (None, _) => return Ok(None),
         },
         "ConditionalFloatEntityData"
+        | "ConditionalIntEntityData"
         | "ConditionalStringEntityData"
         | "ConditionalVec3EntityData"
         | "ConditionalTransformEntityData" => Logic::Conditional,
@@ -364,17 +390,53 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
         "NotEntityData" => Logic::Not,
         "AndEntityData" => Logic::And(count("InputCount")?),
         "OrEntityData" => Logic::Or(count("InputCount")?),
-        "StringHubEntityData" | "FloatHubEntityData" => {
-            Logic::Select(ids("HashedInput")?.into_iter().map(|i| (i, None)).collect())
+        "StringHubEntityData"
+        | "FloatHubEntityData"
+        | "IntHubEntityData"
+        | "Int64HubEntityData"
+        | "Vec3HubEntityData" => {
+            let inputs = ids("HashedInput")?.into_iter().enumerate();
+            Logic::Select(
+                inputs
+                    .map(|(i, id)| (id, hash(&format!("SelectIn{i}"))))
+                    .collect(),
+            )
         }
-        "SelectStringEntityData" => {
+        "SelectStringEntityData"
+        | "SelectFloatEntityData"
+        | "SelectIntEntityData"
+        | "SelectVec3EntityData"
+        | "SelectVec4EntityData"
+        | "SelectTransformEntityData" => {
             let inputs = o.array("Inputs")?.into_iter().enumerate();
             let inputs = inputs.map(|(i, v)| match v {
-                Value::String(s) => (hash(&format!("In{i}")), s.map(str::to_owned)),
-                _ => (hash(&format!("In{i}")), None),
+                // One with a name has it for both.
+                Value::String(Some(name)) if !name.is_empty() => (hash(name), hash(name)),
+                _ => (hash(&format!("In{i}")), hash(&format!("Select{i}"))),
             });
             Logic::Select(inputs.collect())
         }
+        "PropertyCastEntityData" => Logic::Cast {
+            precision: o.int("Precision")?,
+        },
+        "ScaleClampEntityData" if !o.bool("EvaluateOnEvent")? => Logic::ScaleClamp,
+        "BoolChangedEntityData"
+        | "IntChangedEntityData"
+        | "UintChangedEntityData"
+        | "FloatChangedEntityData"
+        | "Vec3ChangedEntityData" => Logic::Changed,
+        "FloatInterpolatorEntityData"
+        | "Vec3InterpolatorEntityData"
+        | "TransformInterpolatorEntityData" => {
+            let kind = o.member_name("InterpolationType")?;
+            let ease = kind.zip(o.member_name("InterpolationMode")?);
+            let Some(ease) = ease.and_then(|(kind, mode)| Ease::interpolation(kind, mode)) else {
+                return Ok(None);
+            };
+            Logic::Interpolator(ease)
+        }
+        "LoopingIntEntityData" => Logic::Looping(step("IncDecValue")? as i32),
+        "EventAndGateEntityData" => Logic::EventAnd(count("EventCount")?.min(REGISTERS)),
         "ActiveLanguageComparisonEntityData" => {
             let languages = o.array("LanguagesToCompare")?.into_iter();
             let languages = languages.filter_map(|v| match v {
@@ -389,13 +451,16 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
             let inputs = (0..count("InputCount")?.min(REGISTERS)).map(|i| hash(&format!("In{i}")));
             localized("StringId", inputs.collect(), "LocalizedText")
         }
-        "UnitLocalizationEntityData" => match o.member_name("LocalizationUnits")? {
-            Some("LocalizationUnits_Integer") => {
-                Logic::Integer(count("MinimumDigitCount")?.min(20))
+        "UnitLocalizationEntityData" => {
+            let Some(unit) = o.member_name("LocalizationUnits")?.and_then(Unit::named) else {
+                return Ok(None);
+            };
+            Logic::Unit {
+                unit,
+                digits: count("MinimumDigitCount")?.min(20),
+                precision: count("Precision")?.min(20),
             }
-            Some("LocalizationUnits_Float") => Logic::Decimal(count("Precision")?.min(20)),
-            _ => return Ok(None),
-        },
+        }
         "TimeLocalizationEntityData"
             if o.member_name("TimeFormat")? == Some("TimeFormat_HHMMSS") =>
         {
@@ -736,6 +801,63 @@ fn time(seconds: f32, style: TimeStyle, strings: &Strings) -> Option<String> {
     )
 }
 
+impl Unit {
+    /// `value` in this unit, miles or kilometres by `imperial`, and how it is written: the
+    /// number, what follows it and the whole.
+    fn write(
+        self,
+        value: &Data,
+        (digits, precision): (usize, usize),
+        imperial: bool,
+        strings: Option<&Strings>,
+    ) -> Option<(f32, String, String)> {
+        let string = |id: &str| strings?.get(id);
+        let (by, unit, space) = match self {
+            Self::Integer => {
+                let value = value.int()?;
+                return Some((value as f32, String::new(), format!("{value:0digits$}")));
+            }
+            Self::Ordinal | Self::OrdinalRaw => {
+                let value = value.int()?;
+                let suffix = string(match (value % 10, value % 100) {
+                    (_, 11..=13) => "ID_ORDINAL_GREATER_THAN_THREE_SUFFIX",
+                    (1, _) => "ID_ORDINAL_FIRST_SUFFIX",
+                    (2, _) => "ID_ORDINAL_SECOND_SUFFIX",
+                    (3, _) => "ID_ORDINAL_THIRD_SUFFIX",
+                    _ => "ID_ORDINAL_GREATER_THAN_THREE_SUFFIX",
+                })?;
+                let prefix = match self {
+                    Self::Ordinal => string("ID_ORDINAL_PREFIX")?,
+                    _ => String::new(),
+                };
+                let whole = format!("{value}{prefix}{suffix}");
+                return Some((value as f32, suffix, whole));
+            }
+            Self::Float => (1.0, None, ""),
+            Self::Percent => (1.0, Some("ID_UNITS_PERCENTAGE"), ""),
+            Self::ShortDistance if imperial => {
+                (1.0 / 0.9144, Some("ID_UNITS_IMPERIAL_DISTANCE_YARDS"), " ")
+            }
+            Self::ShortDistance => (1.0, Some("ID_UNITS_METRIC_DISTANCE_METERS"), " "),
+            Self::LongDistance if imperial => {
+                (1.0 / 1609.34, Some("ID_UNITS_IMPERIAL_DISTANCE_MILES"), " ")
+            }
+            Self::LongDistance => (0.001, Some("ID_UNITS_METRIC_DISTANCE_KILOMETERS"), " "),
+            Self::Speed if imperial => {
+                (2.23694, Some("ID_UNITS_IMPERIAL_SPEED_MILES_PER_HOUR"), " ")
+            }
+            Self::Speed => (3.6, Some("ID_UNITS_METRIC_SPEED_KILOMETERS_PER_HOUR"), " "),
+        };
+        let value = value.float()? * by;
+        let unit = match unit {
+            Some(id) => string(id)?,
+            None => String::new(),
+        };
+        let whole = format!("{value:.precision$}{space}{unit}");
+        Some((value, unit, whole))
+    }
+}
+
 /// What a screen's logic runs on.
 pub struct Given<'a> {
     /// Its interface's fields, by their names' hash.
@@ -782,6 +904,18 @@ pub(crate) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
+    /// One of `widget` and those in it.
+    pub(crate) fn of(widget: &'a Widget, given: &'a Given<'a>, memory: &'a mut Memory) -> Self {
+        let mut run = Self {
+            nodes: Vec::new(),
+            memory,
+            given,
+            known: HashMap::new(),
+        };
+        run.add(widget, None);
+        run
+    }
+
     /// Adds `widget` and those in it, each before its own.
     fn add(&mut self, widget: &'a Widget, parent: Option<(usize, usize)>) -> usize {
         let mut sources: HashMap<_, Vec<_>> = HashMap::new();
@@ -952,14 +1086,45 @@ impl<'a> Run<'a> {
                 let any = (1..=*count).any(|i| self.truth((node, instance), i, depth));
                 Some(Data::Bool(any))
             }
-            Logic::Select(inputs) if out("Out") => {
-                let select = self
-                    .input((node, instance, hash("InputSelect")), depth)?
-                    .int()?;
-                let (field, own) = inputs.get(usize::try_from(select).ok()?)?;
-                self.given((node, instance, *field), depth)
-                    .or_else(|| own.clone().map(Data::Text))
+            Logic::Select(inputs) if out("Out") || out("SelectedIndex") => {
+                let select = match self.picked((node, instance)) {
+                    Some(picked) => picked,
+                    None => self
+                        .input((node, instance, hash("InputSelect")), depth)?
+                        .int()?,
+                };
+                if out("SelectedIndex") {
+                    return Some(Data::Int(select));
+                }
+                let &(field, _) = inputs.get(usize::try_from(select).ok()?)?;
+                self.given((node, instance, field), depth)
             }
+            Logic::Cast { precision } => {
+                let inputs = [
+                    "BoolValue",
+                    "IntValue",
+                    "UintValue",
+                    "FloatValue",
+                    "StringValue",
+                ];
+                let connected = &self.nodes[node].sources;
+                let from = inputs.map(hash).into_iter();
+                let mut from = from.filter(|&f| connected.contains_key(&(instance, f)));
+                let value = self.input((node, instance, from.next()?), depth)?;
+                cast(value, id, *precision)
+            }
+            Logic::ScaleClamp if out("Out") => {
+                let mut of = |name| self.input((node, instance, hash(name)), depth)?.float();
+                let (value, low, high) = (of("In")?, of("InMin")?, of("InMax")?);
+                let (from, to) = (of("OutMin")?, of("OutMax")?);
+                let part = if low == high {
+                    f32::from(u8::from(value >= low))
+                } else {
+                    ((value - low) / (high - low)).clamp(0.0, 1.0)
+                };
+                Some(Data::Float(from + (to - from) * part))
+            }
+            Logic::Changed if out("NewValue") => self.input((node, instance, hash("Value")), depth),
             Logic::Language(languages) if out("ActiveLanguageMatches") => Some(Data::Bool(
                 languages.iter().any(|l| l == self.given.language),
             )),
@@ -977,15 +1142,23 @@ impl<'a> Run<'a> {
                 let arguments: Vec<String> = arguments.collect();
                 Some(Data::Text(filled(&pattern, &arguments)))
             }
-            Logic::Integer(digits) if out("LocalizedText") => {
-                let value = self.input((node, instance, hash("Value")), depth)?.int()?;
-                Some(Data::Text(format!("{value:0digits$}")))
-            }
-            Logic::Decimal(digits) if out("LocalizedText") => {
-                let value = self
-                    .input((node, instance, hash("Value")), depth)?
-                    .float()?;
-                Some(Data::Text(format!("{value:.digits$}")))
+            Logic::Unit {
+                unit,
+                digits,
+                precision,
+            } => {
+                let value = self.input((node, instance, hash("Value")), depth)?;
+                let imperial = self.given.keys.get("useimperialunits");
+                let imperial = imperial.and_then(Data::bool).unwrap_or(true);
+                let as_written = (*digits, *precision);
+                let (value, unit, whole) =
+                    unit.write(&value, as_written, imperial, self.given.strings)?;
+                match id {
+                    _ if out("LocalizedText") => Some(Data::Text(whole)),
+                    _ if out("LocalizedUnit") => Some(Data::Text(unit)),
+                    _ if out("LocalizedValue") => Some(Data::Float(value)),
+                    _ => None,
+                }
             }
             Logic::Time(style) if out("LocalizedText") => {
                 let seconds = self.input((node, instance, hash("Time")), depth)?.float()?;
@@ -1005,6 +1178,28 @@ impl<'a> Run<'a> {
     fn truth(&mut self, (node, instance): (usize, usize), i: usize, depth: usize) -> bool {
         let given = self.input((node, instance, hash(&format!("In{i}"))), depth);
         given.and_then(|g| g.bool()).unwrap_or_default()
+    }
+}
+
+/// `value` as the type of the output `id` of a `PropertyCastEntityData`, whose names aren't
+/// known.
+fn cast(value: Data, id: i32, precision: i32) -> Option<Data> {
+    let number = value.float().or_else(|| match &value {
+        Data::Text(text) => text.trim().parse().ok(),
+        _ => None,
+    });
+    match id {
+        936_870_923 => number.map(Data::Float),
+        245_372_264 => value.int().or(number.map(|n| n as i32)).map(Data::Int),
+        142_996_302 => Some(Data::Text(match (value, usize::try_from(precision)) {
+            (Data::Text(text), _) => text,
+            (Data::Float(x), Ok(precision)) => format!("{x:.0$}", precision.min(20)),
+            (Data::Float(x), Err(_)) => x.to_string(),
+            (Data::Int(i), _) => i.to_string(),
+            (Data::Bool(b), _) => b.to_string(),
+            _ => return None,
+        })),
+        _ => None,
     }
 }
 
@@ -1036,13 +1231,7 @@ impl Widget {
     }
 
     fn show(&mut self, file: &Widget, given: &Given, memory: &mut Memory, step: Option<f32>) {
-        let mut run = Run {
-            nodes: Vec::new(),
-            memory,
-            given,
-            known: HashMap::new(),
-        };
-        run.add(file, None);
+        let mut run = Run::of(file, given, memory);
         if let Some(seconds) = step {
             run.step(seconds);
         }
@@ -1191,6 +1380,51 @@ mod tests {
         // A division by 0 isn't a crash.
         let divided = vec![step(OpCode::DivI, 0, 1, 0), step(OpCode::Return, 2, 0, 0)];
         assert_eq!(run(divided), Some(Data::Int(0)));
+    }
+
+    #[test]
+    fn units_are_written_as_their_strings_say() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = crate::store::Store::open(dir.as_ref()).unwrap();
+        let strings = Strings::read(&store, crate::text::ENGLISH).unwrap();
+        let write = |unit: Unit, value: f32, precision, imperial| {
+            let written = unit.write(
+                &Data::Float(value),
+                (1, precision),
+                imperial,
+                Some(&strings),
+            );
+            written.unwrap().2
+        };
+        assert_eq!(write(Unit::ShortDistance, 300.0, 0, false), "300 m");
+        assert_eq!(write(Unit::ShortDistance, 91.44, 0, true), "100 yd");
+        assert_eq!(write(Unit::LongDistance, 1250.0, 2, false), "1.25 km");
+        assert_eq!(write(Unit::LongDistance, 1609.34, 2, true), "1.00 MILES");
+        assert_eq!(write(Unit::Speed, 50.0, 2, false), "180.00 km/h");
+        assert_eq!(write(Unit::Speed, 10.0, 2, true), "22.37 mph");
+        assert_eq!(write(Unit::Percent, 42.0, 0, true), "42%");
+        assert_eq!(write(Unit::Integer, 7.9, 0, true), "7");
+        assert_eq!(write(Unit::Float, 7.25, 1, true), "7.2");
+        let places = [1.0, 2.0, 3.0, 4.0, 11.0, 22.0];
+        let places = places.map(|p| write(Unit::OrdinalRaw, p, 1, true).to_lowercase());
+        assert_eq!(places, ["1st", "2nd", "3rd", "4th", "11th", "22nd"]);
+        assert!(write(Unit::Ordinal, 1.0, 1, true).starts_with("1\\^"));
+    }
+
+    #[test]
+    fn a_cast_gives_a_value_as_another_type() {
+        let (float, int, text) = (936_870_923, 245_372_264, 142_996_302);
+        assert_eq!(cast(Data::Bool(true), float, -5), Some(Data::Float(1.0)));
+        assert_eq!(cast(Data::Bool(true), int, -5), Some(Data::Int(1)));
+        assert_eq!(cast(Data::Float(2.9), int, -5), Some(Data::Int(2)));
+        let written = |value, precision| cast(value, text, precision).unwrap().text().unwrap();
+        assert_eq!(written(Data::Int(12), -5), "12");
+        assert_eq!(written(Data::Float(1.25), 0), "1");
+        assert_eq!(written(Data::Float(1.25), -5), "1.25");
+        assert_eq!(cast(Data::Int(1), 5, 0), None);
     }
 
     #[test]

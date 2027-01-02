@@ -4400,8 +4400,11 @@ value; Heat's order isn't known.
   as `eventstart` scales and then moves; `MulV2I` a `Vec2` by an int. One that
   `EvaluateOnEvent` works on `In`, keeps what it gave, and sends -1245643072 (name not found).
 - **Pins**: `Conditional*` picks `ValueIfTrue` or `ValueIfFalse` by `Condition` on `Output`; `Not` is
-  `In` to `Out`; `And` and `Or` take `In1` on, `InputCount` of them; the hubs and
-  `SelectStringEntityData` give the input `InputSelect` names, from `In0`, on `Out`;
+  `In` to `Out`; `And` and `Or` take `In1` on, `InputCount` of them; the hubs give the
+  input `InputSelect` names, from `In0`, on `Out`, and so do the `Select*` (String, Float, Int, Vec3, Vec4,
+  Transform), on `SelectedIndex` its number too. An event picks one as well: a hub's `SelectIn0` on, a
+  `Select*`'s `Select0` on, which sends `OnSelected`. **A text in a `Select*`'s `Inputs` is that input's name**,
+  for its field and its event (`Show`, `Hide`). nfsh keeps what an event picked until `InputSelect` changes;
   `ActiveLanguageComparisonEntityData` gives `ActiveLanguageMatches`.
 - **Texts**: `LocalizedStringEntityData` (`Sid`, `Arg0` on, out on `String`),
   `SimpleLocalizationEntityData` and `StringBuilderLocalizationEntityData` (`StringId`, `In0` on, out
@@ -4409,8 +4412,7 @@ value; Heat's order isn't known.
   `TimeLocalizationEntityData` in `HHMMSS` uses the strings `ID_TIME_FORMAT_REGION_HHMMSSFF`,
   `_MMSSFF` and `_SSFF` (`mm:ss.ff` in English), which the executable names; `TimePadding` keeps the
   minutes at 0. nfsh cuts the time to the hundredth, which Heat running hasn't confirmed.
-  `UnitLocalizationEntityData` is run for whole numbers and decimals; its speeds, distances,
-  ordinals, percents and money aren't yet.
+  `UnitLocalizationEntityData` is under "Unit texts".
 - **`hud_positiontimewidget`** takes `TimePassed`, `PlayerPosition`, `CurrentLap`, `TotalLaps`,
   `CircuitRaceActive` and `TotalPlayerCount` (unused). No widget of `ui/hud/` refers to it: a
   race's HUD there is `hud_sprintrace`, with `hud_event_position` and `hud_event_time`.
@@ -4451,8 +4453,15 @@ value; Heat's order isn't known.
     taken as one that stands at its start.
   - Caches (Bool, Int, Float, String): `InValue` at the last `Load`, and at first with
     `LoadOnCreate`, on `OutValue`; `OnValueChanged` when it isn't the one before.
-  - Not run yet: `*Changed` (`ValueChanged`), `EventAndGate`, `LoopingInt`, the
-    interpolators (`OnInterpolationDone`), the hubs' `SelectIn0` on, widgets made on an event.
+  - `*Changed` (Bool, Int, Uint, Float, Vec3): `Value` on `NewValue`, and `ValueChanged` when it isn't what it was,
+    at first its own field: `healthwidget` shuts a gate on that one for 0.1 s. `AlwaysSend` isn't read.
+  - Interpolators (Float, Vec3, Transform): `Out` goes from `DefaultValue` at first to `In`, in `Duration` from where it
+    stands each time `In` changes, then `OnInterpolationDone`. None of the HUD's `UseVelocity`.
+  - `EventAndGateEntityData`: `Out` once `In1` to `EventCount` have each come, once until `Reset`, which most wire to
+    their own `Out`. `LoopingIntEntityData`: `Increment`, `Decrement`, `Reset` (to `DefaultValue`), from `MinValue` to
+    `MaxValue` and round, both taken as in it; `JumpValue` isn't read.
+  - Not run yet: widgets made on an event (2 in the HUD), `RandomFloat`, `EventSwitch` (`In`, `NextOut`, `Out0` on),
+    `EventOrderGate`, `RacePropertyChanged` (`PropertyChanged`), `StateNode`, `FloatCurve`, `TextureSwitch`, `ObjectHub`.
 - **Channels and queries.** `SchematicChannelEntityData` (`Channel`) and
   `ParticipantDataQueryEntityData` (`MetaData`) give values the game holds, an output each by the
   `Id` of their asset's `Properties`, itself a name hash. `OutputProperties` are indices in that
@@ -4485,10 +4494,13 @@ value; Heat's order isn't known.
   `ID_UNITS_METRIC_SPEED_KILOMETERS_PER_HOUR` (`km/h`), `ID_UNITS_IMPERIAL_SPEED_MILES_PER_HOUR`
   (`mph`), `ID_UNITS_PERCENTAGE` (`%`), `ID_ORDINAL_FIRST_SUFFIX`, `_SECOND_`, `_THIRD_`,
   `_GREATER_THAN_THREE_` and `ID_ORDINAL_PREFIX` (`\^`). `ID_CURRENCY_AMOUNT` isn't in the English strings.
-  They also give `LocalizedValue` and `LocalizedUnit`.
-- **Pins of what isn't run yet**: `*Changed` give `NewValue`; `EventAndGate` takes `In1` on and
-  `Reset`; interpolators take `In` and `DefaultValue` and give `Out`; `ScaleClamp` maps `InMin` to
-  `InMax` onto `OutMin` to `OutMax`.
+  They also give `LocalizedValue` and `LocalizedUnit`. The executable's code is packed, so how it joins them
+  isn't known. nfsh's choice: a space before a distance's or speed's unit, none before `%`; values are in metres
+  (`distancelocalizerprefab` compares them to 1000 and 1609.34) and, taken so, metres per second; `Precision`
+  decimals; 11 to 13 end as 4 does; `OrdinalRaw` leaves `ID_ORDINAL_PREFIX` out. Money isn't written.
+- `ScaleClampEntityData` maps `InMin` to `InMax` onto `OutMin` to `OutMax`, no further. `PropertyCastEntityData` gives its
+  one connected input as a float (936870923), a whole number (245372264) or a text (142996302; names not
+  found); its `Precision` is taken as a text's decimals, as many as needed if negative.
 - **Not read**: the logic prefabs a widget places (`LogicPrefabReferenceObjectData`, 98 in `ui/hud/`).
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)

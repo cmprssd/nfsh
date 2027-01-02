@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::ebx::name_hash;
+use crate::level::Transform;
 use crate::rime::Widget;
 use crate::rime_logic::{Data, Logic, Pin, Run};
 use crate::rime_timeline::{AutoPlay, EndRule, Keys, Timeline};
@@ -57,6 +58,17 @@ enum Kept {
     Gate {
         open: bool,
     },
+    /// Which input an event picked, and what `InputSelect` was given then.
+    Picked(i32, Option<Data>),
+    Interpolator {
+        from: Data,
+        to: Data,
+        /// Since when it goes there.
+        running: Option<f32>,
+        at: Data,
+    },
+    /// Which inputs have had their event, and whether all had.
+    All(Vec<bool>, bool),
     Timeline(Play),
 }
 
@@ -115,6 +127,23 @@ impl Ease {
         Some(Self { curve, ends })
     }
 
+    /// The one of an interpolator's `PropertyInterpolationType` and `Mode`.
+    pub(crate) fn interpolation(kind: &str, mode: &str) -> Option<Self> {
+        let curve = match kind.strip_prefix("PropertyInterpolationType_")? {
+            "Linear" => Curve::Power(1),
+            "Quad" => Curve::Power(2),
+            "Expo" => Curve::Exponential,
+            _ => return None,
+        };
+        let ends = match mode.strip_prefix("PropertyInterpolationMode_")? {
+            "EaseIn" => Ends::In,
+            "EaseOut" => Ends::Out,
+            "EaseInOut" => Ends::InOut,
+            _ => return None,
+        };
+        Some(Self { curve, ends })
+    }
+
     /// How far along the value is when the time is `t`, both 0 to 1.
     fn at(self, t: f32) -> f32 {
         let eased = |t: f32| match self.curve {
@@ -141,6 +170,15 @@ fn lerp(from: &Data, to: &Data, by: f32) -> Option<Data> {
     let between = |a: f32, b: f32| a + (b - a) * by;
     Some(match (from, to) {
         (Data::Vec3(a), Data::Vec3(b)) => Data::Vec3(std::array::from_fn(|i| between(a[i], b[i]))),
+        (Data::Transform(a), Data::Transform(b)) => {
+            let row = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| between(a[i], b[i]));
+            Data::Transform(Transform {
+                right: row(a.right, b.right),
+                up: row(a.up, b.up),
+                forward: row(a.forward, b.forward),
+                trans: row(a.trans, b.trans),
+            })
+        }
         _ => Data::Float(between(from.float()?, to.float()?)),
     })
 }
@@ -156,6 +194,11 @@ fn order(a: &Option<Data>, b: &Option<Data>) -> Option<Ordering> {
         (Some(Data::Int(a)), Some(Data::Int(b))) => Some(a.cmp(b)),
         _ => a.as_ref()?.float()?.partial_cmp(&b.as_ref()?.float()?),
     }
+}
+
+/// Whether two values are one: a whole number may come as a decimal one.
+fn same(a: &Option<Data>, b: &Option<Data>) -> bool {
+    a == b || (a.is_some() && b.is_some() && order(a, b) == Some(Ordering::Equal))
 }
 
 impl Memory {
@@ -212,6 +255,15 @@ impl Run<'_> {
                 Some(Kept::Taken(value)) => value,
                 _ => None,
             },
+            Logic::Looping(_) if id == hash("Value") => match kept {
+                Some(Kept::Value(value, _)) => Some(value),
+                _ => self.input((node, instance, hash("DefaultValue")), depth),
+            },
+            Logic::Interpolator(_) if id == hash("Out") => match kept {
+                Some(Kept::Interpolator { at, .. }) => Some(at),
+                // Without a step, where it ends.
+                _ => self.input((node, instance, hash("In")), depth),
+            },
             Logic::Tween { .. } if id == hash("CurrentValue") => match kept {
                 Some(Kept::Tween { at: Some(at), .. }) => Some(at),
                 _ => self.input((node, instance, hash("StartValue")), depth),
@@ -225,6 +277,14 @@ impl Run<'_> {
                 let to = self.input((node, instance, hash("EndValue")), depth)?;
                 lerp(&from, &to, ease.at(at))
             }
+            _ => None,
+        }
+    }
+
+    /// The input an event had a hub or a select pick last.
+    pub(crate) fn picked(&self, at: (usize, usize)) -> Option<i32> {
+        match self.memory.kept.get(&at)? {
+            Kept::Picked(input, _) => Some(*input),
             _ => None,
         }
     }
@@ -315,6 +375,19 @@ impl Run<'_> {
                         None => continue,
                     },
                     Some(Logic::Gate { open, .. }) => Kept::Gate { open: *open },
+                    // Its own, as what it is connected to changes it.
+                    Some(Logic::Changed) => Kept::Taken(entity.fields.get(&hash("Value")).cloned()),
+                    Some(Logic::Interpolator(_)) => {
+                        let Some(at) = self.own(at, "DefaultValue") else {
+                            continue;
+                        };
+                        Kept::Interpolator {
+                            from: at.clone(),
+                            to: at.clone(),
+                            running: None,
+                            at,
+                        }
+                    }
                     Some(Logic::Cache { on_create: true }) => Kept::Taken(self.own(at, "InValue")),
                     Some(Logic::Tween { auto: true, .. } | Logic::TwoWay { auto: true, .. }) => {
                         self.take(at, hash("Start"), events);
@@ -360,6 +433,27 @@ impl Run<'_> {
                         *running = None;
                         *value = Some(to);
                         out("Finished");
+                    }
+                }
+                (
+                    Kept::Interpolator {
+                        from,
+                        to,
+                        running: running @ Some(_),
+                        at: value,
+                    },
+                    Some(Logic::Interpolator(ease)),
+                ) => {
+                    let passed = running.unwrap_or_default() + seconds;
+                    let length = self.seconds(at, "Duration");
+                    if passed < length {
+                        *running = Some(passed);
+                        let between = lerp(from, to, ease.at(passed / length));
+                        *value = between.unwrap_or_else(|| to.clone());
+                    } else {
+                        *running = None;
+                        *value = to.clone();
+                        out("OnInterpolationDone");
                     }
                 }
                 (
@@ -433,6 +527,41 @@ impl Run<'_> {
                         {
                             value.clone_from(now);
                             *last = given;
+                            self.known.clear();
+                        }
+                    }
+                    Some(Logic::Changed) => {
+                        let now = self.own(at, "Value");
+                        let last = self.memory.kept.get(&at);
+                        if !matches!(last, Some(Kept::Taken(last)) if same(last, &now)) {
+                            self.memory.kept.insert(at, Kept::Taken(now));
+                            events.push((node, i, hash("ValueChanged")));
+                        }
+                    }
+                    Some(Logic::Interpolator(_)) => {
+                        let Some(now) = self.own(at, "In") else {
+                            continue;
+                        };
+                        if let Some(Kept::Interpolator {
+                            from,
+                            to,
+                            running,
+                            at: value,
+                        }) = self.memory.kept.get_mut(&at)
+                            && *to != now
+                        {
+                            from.clone_from(value);
+                            *to = now;
+                            *running = Some(0.0);
+                        }
+                    }
+                    // What it is given anew goes before what an event picked.
+                    Some(Logic::Select(_)) => {
+                        let Some(Kept::Picked(_, last)) = self.memory.kept.get(&at).cloned() else {
+                            continue;
+                        };
+                        if self.given((node, i, hash("InputSelect")), 0) != last {
+                            self.memory.kept.remove(&at);
                             self.known.clear();
                         }
                     }
@@ -520,7 +649,7 @@ impl Run<'_> {
             }
             return;
         }
-        let is = |name| id == hash(name);
+        let is = |name: &str| id == hash(name);
         let mut out = |name| events.push((node, instance, hash(name)));
         let kept = self.memory.kept.get(&at).cloned();
         if let Some(timeline) = self.nodes[node].widget.timelines.get(&instance) {
@@ -557,7 +686,7 @@ impl Run<'_> {
             return self.known.clear();
         }
         let Some(logic) = self.logic(at) else { return };
-        let kept = match logic {
+        let kept = match logic.clone() {
             Logic::Value { step, .. } => {
                 let Some(Kept::Value(value, last)) = kept else {
                     return;
@@ -684,6 +813,53 @@ impl Run<'_> {
                     return;
                 }
                 Kept::Gate { open }
+            }
+            Logic::Select(inputs) => {
+                let Some(picked) = inputs.iter().position(|&(_, event)| event == id) else {
+                    return;
+                };
+                out("OnSelected");
+                let given = self.given((node, instance, hash("InputSelect")), 0);
+                Kept::Picked(picked as i32, given)
+            }
+            Logic::Looping(step) => {
+                if is("Reset") {
+                    self.memory.kept.remove(&at);
+                    return self.known.clear();
+                }
+                let by = match () {
+                    _ if is("Increment") => step,
+                    _ if is("Decrement") => step.saturating_neg(),
+                    _ => return,
+                };
+                let now = self.kept((node, instance, hash("Value")), &logic, 0);
+                let mut int = |name| self.own(at, name).and_then(|d| d.int()).unwrap_or_default();
+                let (low, high) = (int("MinValue"), int("MaxValue"));
+                let to = now.and_then(|d| d.int()).unwrap_or_default();
+                let to = match to.saturating_add(by) {
+                    to if to > high => low,
+                    to if to < low => high,
+                    to => to,
+                };
+                Kept::Value(Data::Int(to), None)
+            }
+            Logic::EventAnd(count) => {
+                let (mut had, sent) = match kept {
+                    Some(Kept::All(had, sent)) => (had, sent),
+                    _ => (vec![false; count], false),
+                };
+                if is("Reset") {
+                    Kept::All(vec![false; count], false)
+                } else {
+                    let input = (1..=count).find(|i| is(&format!("In{i}")));
+                    let Some(input) = input else { return };
+                    had[input - 1] = true;
+                    let all = had.iter().all(|&h| h);
+                    if all && !sent {
+                        out("Out");
+                    }
+                    Kept::All(had, all)
+                }
             }
             Logic::Splitter if is("Impulse") => return out("OnImpulse"),
             _ => return,
@@ -994,6 +1170,172 @@ mod tests {
         give(&mut w, false, 0.25);
         w.step(0.016);
         assert_eq!(shown(&w), (0.25, false));
+    }
+
+    /// The heat meter's bar slides to the heat's part of its height in 0.2 s, and its glow
+    /// to what an event selects in 0.6 s.
+    #[test]
+    fn the_heat_meter_slides_to_its_heat() {
+        let Some(mut w) = Played::new("ui/hud/hud_heatmeter") else {
+            return;
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        // The heat, how far in its level, and how much that level takes.
+        w.inputs.insert(hash("HeatLevel"), Data::Int(2));
+        w.inputs.insert(1_391_146_229, Data::Int(50));
+        w.inputs.insert(-581_520_046, Data::Int(100));
+        w.step(0.0);
+        let Kind::Text(text) = &w.widget.elements[&5].kind else {
+            panic!();
+        };
+        assert_eq!(text.text.as_deref(), Some("2"));
+        w.step(0.1);
+        let half_way = w.widget.elements[&8].height;
+        w.step(0.1);
+        let full = w.widget.elements[&8].height;
+        assert!(full > 1.0);
+        near(half_way, full / 2.0);
+        w.step(1.0);
+        let before = w.alpha(7);
+        // Select1, as its timeline starts.
+        w.file.events.push(Connection {
+            source: Some(25),
+            source_id: hash("Out"),
+            target: Some(49),
+            target_id: hash("Select1"),
+        });
+        let Some(Logic::Delay { auto, .. }) = &mut w.file.entities.get_mut(&25).unwrap().logic
+        else {
+            panic!();
+        };
+        *auto = true;
+        w.memory = Memory::default();
+        w.step(0.0);
+        w.step(0.6);
+        w.step(0.3);
+        let between = w.alpha(7);
+        w.step(0.3);
+        let after = w.alpha(7);
+        assert_ne!(before, after);
+        near(between, (before + after) / 2.0);
+    }
+
+    /// The cop's health is a bar 92 wide, which takes a second to follow.
+    #[test]
+    fn a_cops_health_bar_follows_it() {
+        let Some(mut w) = Played::new("ui/hud/cartags/hud_aicopcartag_rendertarget") else {
+            return;
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        w.inputs.insert(hash("Health"), Data::Float(1.0));
+        w.step(0.0);
+        near(w.widget.elements[&5].width, 92.0);
+        w.inputs.insert(hash("Health"), Data::Float(0.5));
+        w.step(0.016);
+        w.step(0.5);
+        near(w.widget.elements[&5].width, 69.0);
+        w.step(0.5);
+        near(w.widget.elements[&5].width, 46.0);
+    }
+
+    /// The garage's notice opens from a tenth of its width, and closes to `Hide`'s, both
+    /// inputs by their own names.
+    #[test]
+    fn a_select_takes_its_inputs_by_their_names() {
+        let Some(mut w) = Played::new("ui/hud/hud_entergarageareablocked") else {
+            return;
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        let wide = |w: &Played| w.widget.elements[&1].transform.right[0];
+        w.step(0.0);
+        near(wide(&w), 0.1);
+        w.step(0.15);
+        near(wide(&w), 0.55);
+        w.step(0.15);
+        near(wide(&w), 1.0);
+        let Some(Logic::Select(inputs)) = &w.file.entities[&15].logic else {
+            panic!();
+        };
+        let names = [hash("Show"), hash("Hide")];
+        assert_eq!(*inputs, names.map(|n| (n, n)));
+    }
+
+    /// One made of a compare says so when its value isn't its own, then when it changes.
+    #[test]
+    fn a_change_is_told_once() {
+        let Some(mut w) = Played::new("ui/hud/objectivelist/commonobjectivewidget") else {
+            return;
+        };
+        let changed = w.file.entities.get_mut(&13).unwrap();
+        changed.logic = Some(Logic::Changed);
+        changed.fields = [(hash("Value"), Data::Int(0))].into();
+        let mut told = |value: i32| {
+            w.file.entities.get_mut(&13).unwrap().fields =
+                [(hash("Value"), Data::Int(value))].into();
+            let given = Given {
+                inputs: &w.inputs,
+                keys: &w.keys,
+                channels: &w.channels,
+                participants: 1,
+                language: "LanguageFormat_English",
+                strings: None,
+                size: &|_, _| None,
+            };
+            let mut run = Run::of(&w.file, &given, &mut w.memory);
+            let mut events = Vec::new();
+            if !run.memory.begun {
+                run.begin(&mut events);
+                events.clear();
+            }
+            run.watch(&mut events);
+            events.contains(&(0, 13, hash("ValueChanged")))
+        };
+        assert_eq!([0, 3, 3, 4].map(&mut told), [false, true, false, true]);
+    }
+
+    /// Two entities of Heat's screens made into others, events wired to them.
+    #[test]
+    fn counts_go_round_and_an_and_gate_waits_for_all() {
+        let Some(mut w) = Played::new("ui/hud/objectivelist/commonobjectivewidget") else {
+            return;
+        };
+        let fields = [("DefaultValue", -1), ("MinValue", 0), ("MaxValue", 2)];
+        let looping = w.file.entities.get_mut(&13).unwrap();
+        looping.logic = Some(Logic::Looping(1));
+        looping.fields = fields.map(|(n, v)| (hash(n), Data::Int(v))).into();
+        w.file.entities.get_mut(&16).unwrap().logic = Some(Logic::EventAnd(2));
+        w.step(0.0);
+        let given = Given {
+            inputs: &w.inputs,
+            keys: &w.keys,
+            channels: &w.channels,
+            participants: 1,
+            language: "LanguageFormat_English",
+            strings: None,
+            size: &|_, _| None,
+        };
+        let mut run = Run::of(&w.file, &given, &mut w.memory);
+        let mut value = |event: &str| {
+            run.take((0, 13), hash(event), &mut Vec::new());
+            let value = run.kept((0, 13, hash("Value")), &Logic::Looping(1), 0);
+            value.unwrap().int().unwrap()
+        };
+        let all = [
+            "Increment",
+            "Increment",
+            "Increment",
+            "Increment",
+            "Decrement",
+            "Reset",
+        ];
+        assert_eq!(all.map(&mut value), [0, 1, 2, 0, 2, -1]);
+        let mut sent = |event: &str| {
+            let mut events = Vec::new();
+            run.take((0, 16), hash(event), &mut events);
+            events.len()
+        };
+        let all = ["In1", "In1", "In2", "In1", "Reset", "In2", "In1"];
+        assert_eq!(all.map(&mut sent), [0, 0, 1, 0, 0, 0, 1]);
     }
 
     /// Gates, and a loop of events, on a widget of no more than those.

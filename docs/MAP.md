@@ -225,7 +225,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
 - `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
 - `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements, and on those of the widgets in it, from the values, context keys and channels given, at a moment (`Widget::run`) or frame after frame (`Widget::step`; `Given`, `Data`).
-- `rime_state.rs`: what that logic keeps from a frame to the next (`Memory`): values, caches, compares, maths worked on an event, tweens (`Ease`), delays, gates, timelines played, and the events between them (`Run::step`).
+- `rime_state.rs`: what that logic keeps from a frame to the next (`Memory`): values, caches, compares, maths worked on an event, tweens and interpolators (`Ease`), delays, gates, hubs' picks, counts, timelines played, and the events between them (`Run::step`).
 - `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
