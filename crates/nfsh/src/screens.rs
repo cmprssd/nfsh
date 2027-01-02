@@ -485,8 +485,6 @@ mod tests {
         assert_eq!(texts, own(["10", "12", "01:23.25", "FINAL LAP ", "97"]));
         // The participants stand after the place, however wide it is.
         assert!(third > 30.0 && tenth > third + 20.0, "{third} {tenth}");
-        for _ in 0..2000 {
-            at(&race);
         // A sprint against nobody has neither laps nor a place.
         (race.place, race.lap) = (None, (1, 1));
         let (texts, _) = at(&race);
