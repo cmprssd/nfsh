@@ -4487,6 +4487,17 @@ value; Heat's order isn't known.
   tank that isn't full or burning shows empty, and a tank just filled glows for 2 s. The
   query's 1646670602 is how many tanks there are, 1482975134 which is in use, 1085520235 is 1 as
   one is filled, 2082409702 true while it burns.
+- **Where they stand** (read, not drawn by the game yet): `hud_instruments` (512 x 512) holds the
+  speedometer and `ui/hud/healthwidget`, whose -1519423182 tells it the damage is critical.
+  `hud_instruments_screen` has it in a `RimeScreenRenderTargetEntityData`, whose screen
+  (`instrumentsscreen`) is 512 x 512 with a `FieldOfView` of 45, and shows that target in its
+  `RimeShaderTexturesElementData`: 512 x 512 at the frame's bottom, its middle 704 right of the
+  frame's, by `ShaderProgram_Glitch` with its four parameters 0. Both widgets are turned about x
+  by the logic prefab `ui/hud/hud_transforms`: minus 0 to 0.66 radians as the vehicle query's
+  `Speed` goes from 0 to 89 m/s.
+- **Feeding the nitrous**: the tank in use counts from 0. Of several tanks, the one in use shows
+  `Nos` while it burns and 1085520235 while it doesn't, so that is taken as how far it has filled
+  (0 to 1); those before it show full, those after it empty. A single tank shows `Nos`.
 - `ConditionalTextureAsset` gives one of two textures on `Output` (the dial's digits, in mph or
   km/h); `Vec4Builder` its `X`, `Y`, `Z` and `W` on `Out` (a tank's `UvRect`).
 - **Unit texts** are made by the executable from strings: `ID_UNITS_METRIC_DISTANCE_METERS` (`m`) and
