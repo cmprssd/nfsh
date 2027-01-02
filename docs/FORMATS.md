@@ -4450,6 +4450,36 @@ value; Heat's order isn't known.
     taken as one that stands at its start.
   - Not run yet: `*Changed` (`ValueChanged`), the caches (`Load`), `EventAndGate`, `LoopingInt`, the
     interpolators (`OnInterpolationDone`), the hubs' `SelectIn0` on, widgets made on an event.
+- **Channels and queries** (read 2027-01-02, not run yet). `SchematicChannelEntityData` (`Channel`) and
+  `ParticipantDataQueryEntityData` (`MetaData`) give values the game holds, an output each by the
+  `Id` of their asset's `Properties`, itself a name hash. `OutputProperties` are indices in that
+  list. A query that `UpdateContinously` sends 836224534 (name not found), which the speedo
+  passes to the nitrous' `Evaluate`, where its maths is worked out.
+  - `ui/uivehiclepropertieschannel` (21): `VehicleTransform`, `VehicleSpeed`, `RPM`, `Nos`, `Gear`,
+    `Boost`, `PowerEnabled`, `TopGear` and 13 whose names aren't known.
+  - `gameplay/datacollectors/dataquerymetadata/vehiclequery` (31): `Speed`, `Transform`, `Gear`, `Rpm`,
+    `RpmMax`, `Nos`, `Health`, `IsEngineOn`, `IsDrifting`, `IsAirborne`, `IsCrashed`, `LinearVelocity`,
+    `Acceleration`, `WheelieAngle` and others; the nitrous' are 2082409702 (a bool),
+    1482975134 and 1646670602 (ints) and 1085520235 (a float).
+  - `ui/uivisibilitychannel`: 14 bools, no name known.
+  - `UIProfileOptionEntityBoolData` gives on `Value` its `ProfileOption`'s;
+    `race/configurations/profileoptions/game/useimperialunits` is true by default.
+- **`hud_instruments_speedo`**: the digits are `Speed` (m/s) by 2.23694 or 3.6, cut to a whole
+  number. The dial's meter is (`Rpm` + half the channel's 461879012) / -373703100, the
+  interface's highest rpm (10,000 by default), and its hand turns by 4.7 times that less 2.35
+  radians. The warning zone's is 1 - query's -1460795241 / the highest. `Gear` picks the text of
+  its interface's: 0 `R`, 1 `N`, 2 `1`, up to 10 `9`. Interface -1519423182 is the critical damage
+  that blinks it.
+- **Unit texts** are made by the executable from strings: `ID_UNITS_METRIC_DISTANCE_METERS` (`m`) and
+  `_KILOMETERS` (`km`), `ID_UNITS_IMPERIAL_DISTANCE_YARDS` (`yd`) and `_MILES` (`MILES`),
+  `ID_UNITS_METRIC_SPEED_KILOMETERS_PER_HOUR` (`km/h`), `ID_UNITS_IMPERIAL_SPEED_MILES_PER_HOUR`
+  (`mph`), `ID_UNITS_PERCENTAGE` (`%`), `ID_ORDINAL_FIRST_SUFFIX`, `_SECOND_`, `_THIRD_`,
+  `_GREATER_THAN_THREE_` and `ID_ORDINAL_PREFIX` (`\^`). `ID_CURRENCY_AMOUNT` isn't in the English strings.
+  They also give `LocalizedValue` and `LocalizedUnit`.
+- **Pins of what isn't run yet**: caches take `InValue` on `Load` (and at first with `LoadOnCreate`) to
+  `OutValue`, sending `OnValueChanged`; `*Changed` give `NewValue`; `EventAndGate` takes `In1` on and
+  `Reset`; interpolators take `In` and `DefaultValue` and give `Out`; `ScaleClamp` maps `InMin` to
+  `InMax` onto `OutMin` to `OutMax`. A maths that `EvaluateOnEvent` works on `In`.
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)
   and -324586114 (name not found; true hides the place and the participants). Its keys:
