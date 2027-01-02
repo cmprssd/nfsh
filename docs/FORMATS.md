@@ -4495,6 +4495,13 @@ value; Heat's order isn't known.
   frame's, by `ShaderProgram_Glitch` with its four parameters 0. Both widgets are turned about x
   by the logic prefab `ui/hud/hud_transforms`: minus 0 to 0.66 radians as the vehicle query's
   `Speed` goes from 0 to 89 m/s.
+- **How they are seen**: +z is away from the viewer (the digits' dark shadows, which lie under them, are
+  moved by +5), so as the speed grows their top leans back. The view is taken as the screen's: 45 degrees over
+  its 512, from 618 before its middle, so a point at depth z is drawn 1 / (1 + z / 618) as large. Elements have
+  depths of their own (-10 to 10: the nitrous' bar before the dial, its glows behind), which the tilt parts.
+  `hud_transforms` is a `LogicPrefabBlueprint` with an interface, connections and entities as a widget's
+  (`Objects` for `Components`), its output -759955138. The timeline that plays as `IsEngineOn` turns true
+  scales the same `BlueprintTransform` from 0.85 to 1 (`LocalAdditive`): taken as both, the scale first.
 - **Feeding the nitrous**: the tank in use counts from 0. Of several tanks, the one in use shows
   `Nos` while it burns and 1085520235 while it doesn't, so that is taken as how far it has filled
   (0 to 1); those before it show full, those after it empty. A single tank shows `Nos`.
