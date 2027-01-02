@@ -154,6 +154,8 @@ const NONE: u32 = u32::MAX;
 /// The most masks and mask quads a frame draws with. The deepest of Heat's own nest 3.
 const MAX_MASKS: usize = 1024;
 const MAX_SHAPES: usize = 2048;
+/// How many textures [`Rime::add`] has room for, those just taken away among them.
+const MAX_ADDED: u32 = 48;
 
 /// rime.wgsl's `Mask`.
 #[repr(C)]
@@ -191,14 +193,14 @@ fn packed(masks: &[Mask]) -> (Vec<GpuMask>, Vec<Shape>) {
             let Some([across, down, far]) = q.place.inverse() else {
                 continue;
             };
+            let sampled = match q.texture {
+                None => 0.0,
+                Some(_) if q.red => 2.0,
+                Some(_) => 1.0,
+            };
             shapes.push(Shape {
                 across: [across[0], across[1], across[2], 0.0],
-                down: [
-                    down[0],
-                    down[1],
-                    down[2],
-                    f32::from(u8::from(q.texture.is_some())),
-                ],
+                down: [down[0], down[1], down[2], sampled],
                 uv: q.uv,
                 opacity: [q.color[3], far[0], far[1], far[2]],
             });
@@ -265,6 +267,12 @@ pub struct Rime {
     /// Which of them the next frame takes.
     next: usize,
     _images: Vec<Image>,
+    /// What [`Rime::add`] brought.
+    added: HashMap<[u8; 16], (vk::DescriptorSet, Image)>,
+    /// What was taken away, a frame in flight may still draw, and at which frame.
+    gone: Vec<(u64, vk::DescriptorSet, Image)>,
+    /// How many frames were recorded.
+    frame: u64,
 }
 
 impl Rime {
@@ -296,6 +304,9 @@ impl Rime {
             masks: Vec::new(),
             next: 0,
             _images: Vec::new(),
+            added: HashMap::new(),
+            gone: Vec::new(),
+            frame: 0,
         };
         let kinds = [
             vk::DescriptorType::SAMPLED_IMAGE,
@@ -335,7 +346,7 @@ impl Rime {
             r.pipelines.push(made?);
         }
 
-        let images = textures.len() as u32 + 1;
+        let images = textures.len() as u32 + 1 + MAX_ADDED;
         let samplers = (ADDRESSES.len() * ADDRESSES.len()) as u32;
         let frames = FRAMES_IN_FLIGHT as u32;
         let sizes = [
@@ -395,6 +406,33 @@ impl Rime {
         self.set(0, vk::DescriptorType::SAMPLED_IMAGE, info)
     }
 
+    /// Has `image` be the texture `key` from the next frame on, until it is taken away.
+    pub fn add(&mut self, key: [u8; 16], image: Image) -> Result<()> {
+        self.remove(&key);
+        let ty = vk::DescriptorType::SAMPLED_IMAGE;
+        let info = vk::DescriptorImageInfo::default()
+            .image_view(image.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let done = |at: u64| self.frame > at + FRAMES_IN_FLIGHT as u64;
+        let set = match self.gone.iter().position(|g| done(g.0)) {
+            Some(i) => {
+                let (_, set, _) = self.gone.swap_remove(i);
+                self.write(set, ty, info);
+                set
+            }
+            None => self.set(0, ty, info)?,
+        };
+        self.added.insert(key, (set, image));
+        Ok(())
+    }
+
+    /// Takes away the texture `key` that [`Rime::add`] brought.
+    pub fn remove(&mut self, key: &[u8; 16]) {
+        if let Some((set, image)) = self.added.remove(key) {
+            self.gone.push((self.frame, set, image));
+        }
+    }
+
     /// A frame's room for its masks.
     fn mask_set(&self) -> Result<(Buffer, vk::DescriptorSet)> {
         let d = &self.gpu.device;
@@ -447,16 +485,20 @@ impl Rime {
         ty: vk::DescriptorType,
         info: vk::DescriptorImageInfo,
     ) -> Result<vk::DescriptorSet> {
-        let d = &self.gpu.device;
         let set = self.allocate(layout)?;
+        self.write(set, ty, info);
+        Ok(set)
+    }
+
+    /// Has `set`, which no frame in flight uses, hold `info`.
+    fn write(&self, set: vk::DescriptorSet, ty: vk::DescriptorType, info: vk::DescriptorImageInfo) {
         let info = [info];
         let write = vk::WriteDescriptorSet::default()
             .dst_set(set)
             .dst_binding(0)
             .descriptor_type(ty)
             .image_info(&info);
-        unsafe { d.update_descriptor_sets(&[write], &[]) };
-        Ok(set)
+        unsafe { self.gpu.device.update_descriptor_sets(&[write], &[]) };
     }
 
     /// Draws `drawing` over what was drawn, inside rendering begun at `extent`, once a
@@ -468,6 +510,7 @@ impl Rime {
         extent: vk::Extent2D,
         drawing: &Drawing,
     ) -> Result<()> {
+        self.frame += 1;
         let Drawing {
             quads,
             masks,
@@ -551,7 +594,11 @@ impl Rime {
 
     /// The set of `texture`, white for none.
     fn texture(&self, texture: Option<[u8; 16]>) -> Option<vk::DescriptorSet> {
-        texture.map_or(Some(self.white), |t| self.sets.get(&t).copied())
+        let Some(t) = texture else {
+            return Some(self.white);
+        };
+        let added = || self.added.get(&t).map(|a| a.0);
+        self.sets.get(&t).copied().or_else(added)
     }
 }
 
@@ -659,6 +706,7 @@ mod tests {
             address: [Address::Clamp; 2],
             sector: None,
             mask: None,
+            red: false,
         }
     }
 
@@ -673,21 +721,26 @@ mod tests {
 
     #[test]
     fn masks_are_packed_with_their_quads_undone() {
+        let picture = quad(Some([1; 16]), 100.0);
+        let red = Quad {
+            red: true,
+            ..picture
+        };
         let masks = [
             mask(vec![quad(None, 0.0)], None),
-            mask(vec![quad(None, 100.0), quad(Some([1; 16]), 100.0)], Some(0)),
+            mask(vec![quad(None, 100.0), picture, red], Some(0)),
         ];
         let (packed, shapes) = packed(&masks);
         let runs: Vec<_> = (packed.iter())
             .map(|m| (m.first, m.count, m.within))
             .collect();
         // One flattened to nothing covers nothing.
-        assert_eq!(runs, [(0, 0, NONE), (0, 2, 0)]);
+        assert_eq!(runs, [(0, 0, NONE), (0, 3, 0)]);
         // The pixel (60, 45) is the middle of a quad at (10, 20), 100 by 50.
         let at = |row: [f32; 4]| row[0] * 60.0 + row[1] * 45.0 + row[2];
         assert!((at(shapes[0].across) - 0.5).abs() < 1e-6);
         assert!((at(shapes[0].down) - 0.5).abs() < 1e-6);
-        assert_eq!([shapes[0].down[3], shapes[1].down[3]], [0.0, 1.0]);
+        assert_eq!([0, 1, 2].map(|i| shapes[i].down[3]), [0.0, 1.0, 2.0]);
         assert_eq!(shapes[0].opacity, [0.5, 0.0, 0.0, 1.0]);
     }
 

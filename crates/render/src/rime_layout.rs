@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use frostbite::ebx::name_hash;
 use frostbite::level::Transform;
 use frostbite::rime::{
     Address, Axis, BlendMode, ContentX, ContentY, Element, FillKind, FillLayer, Flow, Kind,
@@ -18,6 +19,12 @@ use crate::rime_text::{Fonts, Glyph, Texels, clips};
 pub const SCREEN: [f32; 2] = [1920.0, 1080.0];
 /// How deep widgets hold widgets at most.
 const MAX_WIDGETS: usize = 16;
+/// The element a map's marks are on.
+const POIS: &str = "MapPoiDrawerElementData";
+/// How wide a map's route is, in its element's units.
+const ROUTE_WIDTH: f32 = 8.0;
+/// Degrees: a route's `CornerTooSharpAngle`.
+const SHARP: f32 = 45.0;
 
 /// What the elements name in other partitions, by partition.
 #[derive(Debug, Default)]
@@ -26,6 +33,145 @@ pub struct Assets {
     pub textures: HashMap<[u8; 16], [f32; 2]>,
     /// Those white and opaque all over, which draw as solids.
     pub white: HashSet<[u8; 16]>,
+    /// What a minimap shows; without it, no map.
+    pub minimap: Option<Minimap>,
+}
+
+/// What of the city a minimap shows, in the world's x and z, metres.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Minimap {
+    /// What is in its middle.
+    pub middle: [f32; 2],
+    /// How far it is turned, in radians, counter-clockwise; 0 has north (-z) up.
+    pub turn: f32,
+    /// From its middle to its edge.
+    pub radius: f32,
+    /// The mip its tiles are of.
+    pub mip: u8,
+    /// The tiles there are textures of, by their [`Tile::key`].
+    pub ready: HashSet<Tile>,
+    pub route: Vec<[f32; 2]>,
+    /// Over the map, back to front.
+    pub marks: Vec<Mark>,
+}
+
+/// A solid shape on a minimap, upright whatever its turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    pub at: [f32; 2],
+    /// Its corners from there, clockwise, of a map 1 wide; they make a convex shape.
+    pub corners: [[f32; 2]; 4],
+    pub color: [f32; 4],
+    /// It stays at the edge when it is farther.
+    pub kept: bool,
+}
+
+/// A tile of the city's map, its mip 0 the finest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Tile {
+    pub mip: u8,
+    pub across: u8,
+    pub down: u8,
+}
+
+impl Tile {
+    /// The coarsest mip: 4 tiles a side, each next one twice as many.
+    pub const LAST: u8 = 3;
+    /// The side of the square the tiles cover, its middle the world's.
+    const CITY: f32 = 16384.0;
+    /// A tile's side, in texels.
+    const TEXELS: f32 = 512.0;
+
+    /// What its texture goes by: no partition's.
+    pub fn key(self) -> [u8; 16] {
+        let mut key = *b"minimap-tile\0\0\0\0";
+        key[12..15].copy_from_slice(&[self.mip, self.across, self.down]);
+        key
+    }
+
+    fn a_side(mip: u8) -> u8 {
+        4 << (Self::LAST - mip)
+    }
+
+    /// Metres a side.
+    fn side(mip: u8) -> f32 {
+        Self::CITY / f32::from(Self::a_side(mip))
+    }
+
+    /// Its corner with the least x and z.
+    fn corner(self) -> [f32; 2] {
+        [self.across, self.down].map(|i| f32::from(i) * Self::side(self.mip) - Self::CITY / 2.0)
+    }
+
+    /// The coarsest mip with a texel a pixel or more, where a pixel is so many `metres`.
+    pub fn mip(metres: f32) -> u8 {
+        let texel = Self::side(0) / Self::TEXELS;
+        // One under 0 goes to 0, as NaN does.
+        ((metres / texel).log2().floor() as u8).min(Self::LAST)
+    }
+
+    /// Those of `mip` within `radius` of `middle`, nearest first.
+    pub fn within(mip: u8, middle: [f32; 2], radius: f32) -> Vec<Self> {
+        let side = Self::side(mip);
+        let gap = |t: &Self| {
+            let corner = t.corner();
+            let [x, z] = [0, 1].map(|i| middle[i] - middle[i].clamp(corner[i], corner[i] + side));
+            x.hypot(z)
+        };
+        let span = |i: usize| {
+            let at = |v: f32| ((v + Self::CITY / 2.0) / side).floor();
+            let last = f32::from(Self::a_side(mip) - 1);
+            let [from, to] = [middle[i] - radius, middle[i] + radius].map(at);
+            // Nothing where it is all past an edge.
+            from.max(0.0) as u8..(to.min(last) + 1.0).max(0.0) as u8
+        };
+        let mut all: Vec<Self> = span(1)
+            .flat_map(|down| span(0).map(move |across| Self { mip, across, down }))
+            .filter(|t| gap(t) <= radius)
+            .collect();
+        all.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
+        all
+    }
+
+    /// The finest of `ready` that shows what this does, itself or a coarser one, and the
+    /// part of it that is this.
+    fn shown(self, ready: &HashSet<Self>) -> Option<(Self, [f32; 4])> {
+        (self.mip..=Self::LAST).find_map(|mip| {
+            let by = mip - self.mip;
+            let (across, down) = (self.across >> by, self.down >> by);
+            let share = 1.0 / f32::from(1u8 << by);
+            let [x, y] = [(self.across, across), (self.down, down)]
+                .map(|(own, of)| f32::from(own - (of << by)) * share);
+            let tile = Self { mip, across, down };
+            (ready.contains(&tile)).then_some((tile, [x, y, x + share, y + share]))
+        })
+    }
+}
+
+impl Minimap {
+    /// What puts the world's x and z, as a point's first two, on a map `size` large.
+    fn on(&self, size: [f32; 2]) -> Transform {
+        let (s, c) = self.turn.sin_cos();
+        let [kx, ky] = size.map(|v| v / 2.0 / self.radius);
+        let (x, z) = ([c * kx, -s * ky], [s * kx, c * ky]);
+        let middle = [0, 1].map(|i| size[i] / 2.0 - x[i] * self.middle[0] - z[i] * self.middle[1]);
+        Transform {
+            right: [x[0], x[1], 0.0],
+            up: [z[0], z[1], 0.0],
+            trans: [middle[0], middle[1], 0.0],
+            ..Transform::IDENTITY
+        }
+    }
+
+    /// How its border and what goes by the north turn with it.
+    pub fn rotation(&self) -> Transform {
+        let (s, c) = self.turn.sin_cos();
+        Transform {
+            right: [c, -s, 0.0],
+            up: [s, c, 0.0],
+            ..Transform::IDENTITY
+        }
+    }
 }
 
 /// Where a screen that is seen in depth stands.
@@ -113,6 +259,30 @@ impl Place {
         (size != 0.0 && size.is_finite()).then(|| rows.map(|row| row.map(|v| v / size)))
     }
 
+    /// The unit square's corners put on `corners`, from its left top clockwise, which make a
+    /// convex shape, then this.
+    fn over(&self, [a, b, c, d]: [[f32; 2]; 4]) -> Option<Self> {
+        let minus = |p: [f32; 2], q: [f32; 2]| [p[0] - q[0], p[1] - q[1]];
+        let cross = |p: [f32; 2], q: [f32; 2]| p[0] * q[1] - p[1] * q[0];
+        let (right, down) = (minus(b, c), minus(d, c));
+        let past = [0, 1].map(|i| a[i] - b[i] + c[i] - d[i]);
+        let size = cross(right, down);
+        if size == 0.0 {
+            return None;
+        }
+        // How much farther its right and its down edge are than the corner.
+        let (g, h) = (cross(past, down) / size, cross(right, past) / size);
+        let image = |[x, y]: [f32; 2], w: f32| {
+            std::array::from_fn(|i| self.x[i] * x + self.y[i] * y + self.origin[i] * w)
+        };
+        Some(Self {
+            x: image([0, 1].map(|i| b[i] - a[i] + g * b[i]), g),
+            y: image([0, 1].map(|i| d[i] - a[i] + h * d[i]), h),
+            z: self.z,
+            origin: image(a, 1.0),
+        })
+    }
+
     /// The unit square put on `rect` (left, top, width, height), then this.
     fn on(&self, [left, top, width, height]: [f32; 4]) -> Self {
         Self {
@@ -142,6 +312,8 @@ pub struct Quad {
     pub sector: Option<Sector>,
     /// The innermost mask it shows through, in [`Drawing::masks`].
     pub mask: Option<usize>,
+    /// In a mask, its opacity is its texture's red.
+    pub red: bool,
 }
 
 /// A slice of a circle, clockwise from an angle, y down.
@@ -223,6 +395,45 @@ pub fn layout(
         mask.quads.retain(drawable);
     }
     out
+}
+
+/// The corners, from the left top of one going right, of what shows each line of `points`
+/// `width` wide. Two lines meet along the middle of the angle they make, and where it is
+/// sharper than [`SHARP`] each ends square.
+fn ribbon(points: &[[f32; 2]], width: f32) -> Vec<[[f32; 2]; 4]> {
+    let mut points = points.to_vec();
+    points.dedup();
+    let ways: Vec<[f32; 2]> = (points.windows(2))
+        .map(|p| {
+            let [x, y] = [0, 1].map(|i| p[1][i] - p[0][i]);
+            let length = x.hypot(y);
+            [x / length, y / length]
+        })
+        .collect();
+    // From the middle to the right-hand side of the line `i`, at its joint with `other`.
+    let aside = |i: usize, other: Option<&[f32; 2]>| {
+        let [x, y] = ways[i];
+        let way = match other {
+            Some([ox, oy]) if x * ox + y * oy >= SHARP.to_radians().cos() => [x + ox, y + oy],
+            _ => [x, y],
+        };
+        // As long as leaves the line its width.
+        let by = width / 2.0 / (way[0] * x + way[1] * y);
+        [-way[1] * by, way[0] * by]
+    };
+    (0..ways.len())
+        .map(|i| {
+            let from = aside(i, i.checked_sub(1).and_then(|i| ways.get(i)));
+            let to = aside(i, ways.get(i + 1));
+            let (a, b) = (points[i], points[i + 1]);
+            [
+                [a[0] - from[0], a[1] - from[1]],
+                [b[0] - to[0], b[1] - to[1]],
+                [b[0] + to[0], b[1] + to[1]],
+                [a[0] + from[0], a[1] + from[1]],
+            ]
+        })
+        .collect()
 }
 
 /// Whether `q` shows, no corner of it behind the viewer.
@@ -309,6 +520,7 @@ impl Layout<'_> {
             address: [Address::Clamp; 2],
             sector: None,
             mask: self.mask,
+            red: false,
         };
         match &e.kind {
             Kind::Stack { .. } => self.stack(w, e, place, size, alpha, depth),
@@ -425,7 +637,136 @@ impl Layout<'_> {
                     });
                 self.out.quads.extend(bars);
             }
+            Kind::TiledTexture { parameter } => self.tiles(*parameter, size, &quad),
+            Kind::ShaderTextures { mask } => {
+                // The render target connected to it, drawn here as it is.
+                let target = (w.properties.iter())
+                    .find(|c| {
+                        c.target == Some(e.instance) && c.target_id == name_hash("Texture1") as i32
+                    })
+                    .and_then(|c| w.inner.get(&c.source?));
+                let Some(target) = target else {
+                    return;
+                };
+                let around = self.mask;
+                if let Some(mask) = mask
+                    && self.assets.textures.contains_key(&mask.partition)
+                {
+                    self.mask = Some(self.out.masks.len());
+                    self.out.masks.push(Mask {
+                        quads: vec![Quad {
+                            place: place.on([0.0, 0.0, size[0], size[1]]),
+                            color: [1.0; 4],
+                            texture: self.picture(mask.partition),
+                            red: true,
+                            ..quad
+                        }],
+                        ramp: [0.0, 1.0],
+                        invert: false,
+                        within: around,
+                    });
+                }
+                let own = [target.width, target.height];
+                let scaled = Transform {
+                    right: [size[0] / own[0], 0.0, 0.0],
+                    up: [0.0, size[1] / own[1], 0.0],
+                    ..Transform::IDENTITY
+                };
+                self.widget(target, place.then(&scaled), own, alpha, depth + 1);
+                self.mask = around;
+            }
+            Kind::MapRoute { texture } => {
+                let texture = texture.as_ref().map(|t| t.partition);
+                let texture = texture.filter(|t| self.assets.textures.contains_key(t));
+                self.route(texture.and_then(|t| self.picture(t)), size, &quad);
+            }
+            Kind::Unknown if e.type_name == POIS => self.marks(size, &quad),
             _ => self.children(w, &e.children, place, size, alpha, depth),
+        }
+    }
+
+    /// The map's tiles on an element of `size`, `element` its own quad, as `parameter` has
+    /// them: times its x, and its y more.
+    fn tiles(&mut self, [times, plus, ..]: [f32; 4], size: [f32; 2], element: &Quad) {
+        let Some(map) = &self.assets.minimap else {
+            return;
+        };
+        let [r, g, b, alpha] = element.color;
+        let place = element.place.then(&map.on(size));
+        for tile in Tile::within(map.mip, map.middle, map.radius) {
+            let Some((shown, uv)) = tile.shown(&map.ready) else {
+                continue;
+            };
+            let ([x, z], side) = (tile.corner(), Tile::side(tile.mip));
+            self.out.quads.push(Quad {
+                place: place.on([x, z, side, side]),
+                uv,
+                color: [r * times, g * times, b * times, alpha],
+                texture: Some(shown.key()),
+                ..*element
+            });
+        }
+        if plus > 0.0 {
+            self.out.quads.push(Quad {
+                place: element.place.on([0.0, 0.0, size[0], size[1]]),
+                color: [r, g, b, alpha * plus],
+                blend: BlendMode::Add,
+                ..*element
+            });
+        }
+    }
+
+    /// The way to go on a map's element of `size`, `element` its own quad, with `texture`
+    /// across it.
+    fn route(&mut self, texture: Option<[u8; 16]>, size: [f32; 2], element: &Quad) {
+        let Some(map) = &self.assets.minimap else {
+            return;
+        };
+        let on = map.on(size);
+        let points: Vec<[f32; 2]> = (map.route.iter())
+            .map(|&[x, z]| [0, 1].map(|i| on.right[i] * x + on.up[i] * z + on.trans[i]))
+            .collect();
+        let quads = ribbon(&points, ROUTE_WIDTH).into_iter().filter(|corners| {
+            // Some of it may be on the element.
+            (0..2).all(|i| {
+                corners.iter().any(|c| c[i] > 0.0) && corners.iter().any(|c| c[i] < size[i])
+            })
+        });
+        self.out.quads.extend(quads.filter_map(|corners| {
+            Some(Quad {
+                place: element.place.over(corners)?,
+                // The texture is a dot, whose middle column is the way across it.
+                uv: [0.5, 0.0, 0.5, 1.0],
+                texture,
+                ..*element
+            })
+        }));
+    }
+
+    /// The marks of a map's element of `size`, `element` its own quad.
+    fn marks(&mut self, size: [f32; 2], element: &Quad) {
+        let Some(map) = &self.assets.minimap else {
+            return;
+        };
+        let (s, c) = map.turn.sin_cos();
+        for mark in &map.marks {
+            // From the middle, 1 at the edge.
+            let [x, z] = [0, 1].map(|i| (mark.at[i] - map.middle[i]) / map.radius);
+            let far = x.hypot(z);
+            let by = match mark.kept {
+                true => far.max(1.0),
+                false if far > 1.0 => continue,
+                false => 1.0,
+            };
+            let at = [c * x + s * z, c * z - s * x].map(|v| (v / by + 1.0) / 2.0);
+            let corners = (mark.corners).map(|by| [0, 1].map(|i| (at[i] + by[i]) * size[i]));
+            self.out
+                .quads
+                .extend(element.place.over(corners).map(|place| Quad {
+                    place,
+                    color: mark.color,
+                    ..*element
+                }));
         }
     }
 
@@ -841,7 +1182,9 @@ fn outline(rect: [f32; 4], thickness: f32, alignment: OutlineAlignment) -> Vec<[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use frostbite::rime::{AssetRef, Color, Colors, FillStyle, Layer, Overflow, SizeDistribution};
+    use frostbite::rime::{
+        AssetRef, Color, Colors, Connection, FillStyle, Layer, Overflow, SizeDistribution,
+    };
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -1267,6 +1610,173 @@ mod tests {
         // Its own opacity counts, its container's doesn't.
         assert_eq!(masks[1].quads.len(), 1);
         assert_eq!(masks[1].quads[0].color[3], 0.6);
+    }
+
+    fn tile(mip: u8, across: u8, down: u8) -> Tile {
+        Tile { mip, across, down }
+    }
+
+    #[test]
+    fn the_tiles_near_a_place_are_found_and_a_coarser_one_stands_in() {
+        // The four about the world's middle.
+        let found = Tile::within(1, [10.0, -5.0], 100.0);
+        assert_eq!(found[0], tile(1, 8, 7), "the one it is in comes first");
+        assert_eq!(found.len(), 4);
+        assert_eq!(Tile::within(1, [500.0, -500.0], 100.0), [tile(1, 8, 7)]);
+        // Nothing past the city's edge, and all of the coarsest for a wide enough view.
+        assert_eq!(Tile::within(0, [20_000.0, 0.0], 100.0), []);
+        assert_eq!(Tile::within(0, [f32::NAN, 0.0], 100.0), []);
+        assert_eq!(Tile::within(3, [0.0; 2], 20_000.0).len(), 16);
+        // 1, 2, 4 and 8 metres a texel.
+        assert_eq!(
+            [0.5, 1.9, 2.0, 7.9, 100.0].map(Tile::mip),
+            [0, 0, 1, 2, Tile::LAST]
+        );
+
+        let ready = HashSet::from([tile(3, 2, 1), tile(1, 8, 7)]);
+        let own = tile(1, 8, 7).shown(&ready);
+        assert_eq!(own, Some((tile(1, 8, 7), [0.0, 0.0, 1.0, 1.0])));
+        let coarser = tile(1, 9, 7).shown(&ready);
+        assert_eq!(coarser, Some((tile(3, 2, 1), [0.25, 0.75, 0.5, 1.0])));
+        assert_eq!(tile(1, 0, 0).shown(&ready), None);
+    }
+
+    #[test]
+    fn a_lines_segments_meet_along_the_middle_of_a_bend() {
+        let close = |a: [f32; 2], b: [f32; 2]| {
+            assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1e-4, "{a:?} {b:?}");
+        };
+        // Right, then 36.9 degrees down; a point said twice is one.
+        let gentle = ribbon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [18.0, 6.0]], 2.0);
+        assert_eq!(gentle.len(), 2);
+        close(gentle[0][0], [0.0, -1.0]);
+        close(gentle[0][3], [0.0, 1.0]);
+        close(gentle[0][1], gentle[1][0]);
+        close(gentle[0][2], gentle[1][3]);
+        close(gentle[0][1], [10.0 + 1.0 / 3.0, -1.0]);
+        // A right angle is too sharp.
+        let sharp = ribbon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 2.0);
+        close(sharp[0][1], [10.0, -1.0]);
+        close(sharp[1][0], [11.0, 0.0]);
+
+        // Each corner of the square goes where it is asked, in a place seen in depth too.
+        let place = Place {
+            z: [0.0; 3],
+            ..Place::seen(2.0, [50.0, 40.0], [20.0, 20.0], 30.0)
+        };
+        let over = place.over(gentle[0]).unwrap();
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for (corner, of) in gentle[0].into_iter().zip(square) {
+            close(over.pixel(of), place.pixel(corner));
+        }
+        assert_eq!(place.over([[0.0; 2]; 4]), None);
+    }
+
+    /// A map 100 wide showing 200 m round (1000, 2000), driven east.
+    fn minimap() -> Assets {
+        let mark = Mark {
+            at: [1050.0, 2000.0],
+            corners: [[-0.05, -0.05], [0.05, -0.05], [0.05, 0.05], [-0.05, 0.05]],
+            color: [1.0; 4],
+            kept: false,
+        };
+        Assets {
+            textures: HashMap::from([([7; 16], [256.0; 2])]),
+            minimap: Some(Minimap {
+                middle: [1000.0, 2000.0],
+                turn: std::f32::consts::FRAC_PI_2,
+                radius: 100.0,
+                mip: 3,
+                ready: HashSet::from([tile(3, 2, 2)]),
+                route: vec![[1000.0, 2000.0], [1100.0, 2000.0]],
+                marks: vec![
+                    mark,
+                    Mark {
+                        at: [1000.0, 2500.0],
+                        ..mark
+                    },
+                    Mark {
+                        at: [1000.0, 2500.0],
+                        kept: true,
+                        ..mark
+                    },
+                ],
+            }),
+            ..Assets::default()
+        }
+    }
+
+    #[test]
+    fn a_map_shows_through_its_masks_red_with_the_way_ahead_up() {
+        let map = Kind::TiledTexture {
+            parameter: [2.0, 0.1, 0.0, 0.0],
+        };
+        let route = element(50.0, 50.0, Kind::MapRoute { texture: None });
+        let mut target = widget(element(50.0, 50.0, map), vec![]);
+        target.elements.insert(
+            1,
+            Element {
+                instance: 1,
+                ..route
+            },
+        );
+        target.layers[0].1.elements = vec![0, 1];
+        (target.width, target.height) = (50.0, 50.0);
+        let mask = AssetRef {
+            partition: [7; 16],
+            name: String::new(),
+        };
+        let mut shown = element(100.0, 100.0, Kind::ShaderTextures { mask: Some(mask) });
+        shown.alpha = 0.8;
+        let mut w = widget(shown, vec![]);
+        w.inner.insert(14, target);
+        w.properties.push(Connection {
+            source: Some(14),
+            source_id: 0,
+            target: Some(0),
+            target_id: name_hash("Texture1") as i32,
+        });
+        let assets = minimap();
+        let drawn = layout(&[(&w, None)], &assets, &mut Fonts::default(), SCREEN);
+        assert_eq!(drawn.masks.len(), 1);
+        assert!(drawn.masks[0].quads[0].red);
+        let [map, white, route] = &drawn.quads[..] else {
+            panic!("{:?}", drawn.quads);
+        };
+        assert!(drawn.quads.iter().all(|q| q.mask == Some(0)));
+        assert_eq!(map.texture, Some(tile(3, 2, 2).key()));
+        assert_eq!(map.color, [2.0, 2.0, 2.0, 0.8]);
+        assert_eq!((white.blend, white.texture), (BlendMode::Add, None));
+        assert!((white.color[3] - 0.08).abs() < 1e-6);
+        // From the middle to the top, 8 of the target's units wide.
+        let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-2;
+        assert!(close(route.place.pixel([0.0, 0.5]), [50.0, 50.0]));
+        assert!(close(route.place.pixel([1.0, 0.5]), [50.0, 0.0]));
+        assert!(close(route.place.pixel([0.0, 0.0]), [42.0, 50.0]));
+
+        // Without a map there is nothing to show.
+        let none = layout(
+            &[(&w, None)],
+            &Assets::default(),
+            &mut Fonts::default(),
+            SCREEN,
+        );
+        assert_eq!(none.quads, []);
+    }
+
+    #[test]
+    fn a_maps_marks_are_where_they_are_or_at_its_edge() {
+        let mut pois = element(100.0, 100.0, Kind::Unknown);
+        pois.type_name = POIS.into();
+        let w = widget(pois, vec![]);
+        let drawn = layout(&[(&w, None)], &minimap(), &mut Fonts::default(), SCREEN);
+        let found = rects(&drawn.quads);
+        // 50 m ahead, then 500 m to the right (south) but kept.
+        let wanted = [[45.0, 20.0, 55.0, 30.0], [95.0, 45.0, 105.0, 55.0]];
+        assert_eq!(found.len(), wanted.len());
+        for (found, wanted) in found.iter().flatten().zip(wanted.iter().flatten()) {
+            assert!((found - wanted).abs() < 1e-3, "{found} {wanted}");
+        }
     }
 
     #[test]

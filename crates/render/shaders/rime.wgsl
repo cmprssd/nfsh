@@ -50,7 +50,8 @@ struct Shape {
     // A pixel's place across the quad is `across.xy` · it + `across.z`, 0 to 1 on it, over
     // `opacity.yz` · it + `opacity.w`.
     across: vec4<f32>,
-    // Down it, as `across`; w is 1 where it samples the mask texture.
+    // Down it, as `across`; w is 1 where its opacity is the mask texture's, 2 where
+    // it is that one's red.
     down: vec4<f32>,
     uv: vec4<f32>,
     // x is its opacity.
@@ -122,7 +123,7 @@ fn opacity(s: Shape, px: vec2<f32>) -> f32 {
     let dx = (vec2<f32>(s.across.x, s.down.x) - at * s.opacity.y) / near * scale;
     let dy = (vec2<f32>(s.across.y, s.down.y) - at * s.opacity.z) / near * scale;
     let c = textureSampleGrad(mask_picture, mask_smp, s.uv.xy + at * scale, dx, dy);
-    return c.a * s.opacity.x;
+    return select(c.a, c.r, s.down.w == 2.0) * s.opacity.x;
 }
 
 // How much shows at `px` through every mask round the quad.
