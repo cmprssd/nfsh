@@ -1,17 +1,19 @@
 //! Heat's screens with all they draw with: the widgets, their textures and their fonts, read
 //! once, posed at any time of their timelines and laid out together ([`Kit`]). Every timeline
 //! of a screen itself is taken as started together, and its logic and that of the widgets in
-//! it run on what it is given. [`Hud`] is those a race shows. Their texts are in English.
+//! it run on what it is given. [`Hud`] is those a drive shows. Their texts are in English.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use frostbite::powertrain::MPH;
 use frostbite::rime::{FillKind, Kind, Library, Widget};
 use frostbite::rime_logic::{Data, Given, Logic};
 use frostbite::rime_state::Memory;
 use frostbite::store::Store;
 use frostbite::text::{ENGLISH, Text};
 use frostbite::texture::Textures;
+use frostbite::vehicle::Handling;
 use frostbite::{Result, ebx::name_hash, font};
 use nfsh_render::rime::is_white;
 use nfsh_render::rime_layout::{Assets, Drawing, View, layout};
@@ -19,18 +21,23 @@ use nfsh_render::rime_text::{Fonts, LANGUAGE};
 use nfsh_render::zone::{mips, sampled_format};
 use nfsh_render::{Gpu, Image};
 
+use crate::drive::Car;
 use crate::race::Run;
 
 /// A race's countdown: 3, 2 and 1 a second each, GO! on the third for one more.
 pub const COUNTDOWN: &str = "ui/hud/hud_eventcountdown_screen";
 /// A time GO! shows on it.
 const GO: f32 = 3.5;
+/// A km/h in m/s.
+const KMH: f32 = 1.0 / 3.6;
 /// A race's place, lap, time and progress, a circuit's too.
 pub const RACE: &str = "ui/hud/hud_sprintrace";
 /// The field of [`RACE`]'s interface that hides the place; its name isn't known.
 const NO_PLACE: i32 = -324_586_114;
 /// The speedometer and the nitrous under it.
 const INSTRUMENTS: &str = "ui/hud/instruments/hud_instruments";
+/// What tells them of the car.
+const VEHICLE: &str = "vehiclequery";
 /// Where they stand, and the view they lean back in (FORMATS "Rime widgets").
 const INSTRUMENTS_VIEW: View = View {
     corner: [1408.0, 568.0],
@@ -236,11 +243,61 @@ impl Race {
     }
 }
 
-/// The screens a race shows, drawn together, their glyphs made before they are needed.
+/// What the speedometer and the nitrous under it show of the car driven.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Instruments {
+    /// However it goes, in m/s.
+    pub speed: f32,
+    pub rpm: f32,
+    /// Where the rev limiter cuts.
+    pub max_rpm: f32,
+    /// -1 reverse, 0 neutral, 1 first.
+    pub gear: i8,
+    /// None for a car without.
+    pub nitrous: Option<Nitrous>,
+}
+
+/// A car's nitrous, as its gauge has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Nitrous {
+    pub tanks: u32,
+    /// How many of them what is left would fill.
+    pub held: f32,
+    pub burning: bool,
+}
+
+impl Instruments {
+    pub fn of(car: &Car, handling: &Handling) -> Self {
+        Self {
+            speed: car.speed.hypot(car.slide),
+            rpm: car.rpm,
+            max_rpm: handling.powertrain.max_rpm,
+            gear: car.gear,
+            nitrous: handling.nitrous.as_ref().map(|n| Nitrous {
+                tanks: n.tanks as u32,
+                held: (n.tanks - car.tank.used / n.capacity).clamp(0.0, n.tanks),
+                burning: car.tank.burning.is_some(),
+            }),
+        }
+    }
+}
+
+impl Nitrous {
+    /// Which tank is in use, from 0 (the last is emptied first), and how full it is.
+    fn in_use(&self) -> (u32, f32) {
+        let tank = (self.held.ceil() as u32).saturating_sub(1);
+        (tank, (self.held - tank as f32).clamp(0.0, 1.0))
+    }
+}
+
+/// The screens a drive shows, drawn together, their glyphs made before they are needed.
 pub struct Hud {
     kit: Kit,
+    instruments: Screen,
     race: Screen,
     countdown: Screen,
+    /// The speed in mph, else in km/h.
+    imperial: bool,
     /// The frame glyphs were made for, and how many steps of [`Hud::ahead`].
     ready: ([f32; 2], usize),
     /// The race's time as last drawn; none before its first.
@@ -249,26 +306,48 @@ pub struct Hud {
 
 impl Hud {
     /// The screens [`Hud::new`] takes.
-    pub const SCREENS: [&str; 2] = [RACE, COUNTDOWN];
-    /// GO!, a figure each, the final lap's text.
+    pub const SCREENS: [&str; 3] = [INSTRUMENTS, RACE, COUNTDOWN];
+    /// GO!, a figure each, in the race and on the instruments, the final lap's text.
     const STEPS: usize = 12;
 
-    pub fn new(kit: Kit, [race, countdown]: [Screen; 2]) -> Self {
-        Self {
+    pub fn new(kit: Kit, [instruments, race, countdown]: [Screen; 3]) -> Self {
+        let mut hud = Self {
             kit,
+            instruments,
             race,
             countdown,
+            imperial: true,
             ready: ([0.0; 2], 0),
             time: None,
-        }
+        };
+        hud.imperial(true);
+        hud
     }
 
-    /// What draws the `race` and, over it, the countdown `count` seconds in, on a `frame`
+    /// Whether the speed is in mph, as at first, or in km/h.
+    pub fn imperial(&mut self, yes: bool) {
+        self.imperial = yes;
+        self.instruments.hold("useimperialunits", Data::Bool(yes));
+    }
+
+    /// Has `seconds` pass for the instruments, showing `of` the car.
+    pub fn drive(&mut self, of: &Instruments, seconds: f32) {
+        self.show(of);
+        self.instruments.step(seconds, &self.kit);
+    }
+
+    /// What draws the instruments, showing these after as many seconds, the `race` and, over it, the countdown `count` seconds in, on a `frame`
     /// of this size, to be recorded. Each of the first at a size brings some glyphs to
     /// come: made as they show they'd cost up to 30 ms (GO!'s at 4K), a stutter as the car
     /// is let go. After many sizes the glyphs' buffer may start over, and a glyph is then
     /// made as it shows.
-    pub fn draw(&mut self, race: Option<&Race>, count: Option<f32>, frame: [f32; 2]) -> Drawing {
+    pub fn draw(
+        &mut self,
+        instruments: Option<&(Instruments, f32)>,
+        race: Option<&Race>,
+        count: Option<f32>,
+        frame: [f32; 2],
+    ) -> Drawing {
         if self.ready.0 != frame {
             self.ready = (frame, 0);
         }
@@ -277,7 +356,9 @@ impl Hud {
             texels = self.ahead(self.ready.1, frame);
             self.ready.1 += 1;
         }
-        let mut shown = Vec::new();
+        if let Some((of, seconds)) = instruments {
+            self.drive(of, *seconds);
+        }
         if let Some(race) = race {
             self.give(race);
             // Another race, or the same again.
@@ -286,13 +367,17 @@ impl Hud {
                 race.time
             });
             self.race.step(race.time - last, &self.kit);
-            shown.push(&self.race);
         }
         self.time = race.map(|r| r.time);
         if let Some(seconds) = count {
             self.countdown.pose(seconds, &self.kit);
-            shown.push(&self.countdown);
         }
+        let screens = [
+            instruments.map(|_| &self.instruments),
+            race.map(|_| &self.race),
+            count.map(|_| &self.countdown),
+        ];
+        let shown: Vec<_> = screens.into_iter().flatten().collect();
         let mut drawing = self.kit.layout(&shown, frame);
         texels.append(&mut drawing.texels);
         drawing.texels = texels;
@@ -322,7 +407,47 @@ impl Hud {
             self.race.pose(race.time, &self.kit);
             &self.race
         };
-        self.kit.layout(&[shown], frame).texels
+        let mut texels = self.kit.layout(&[shown], frame).texels;
+        // The figure three times as the speed, and each gear from reverse, a second after
+        // the instruments came; what they stood at is kept.
+        let figure = (step + 9) % 10;
+        let unit = if self.imperial { MPH } else { KMH };
+        self.show(&Instruments {
+            speed: (figure as f32 * 111.0 + 0.5) * unit,
+            rpm: 0.0,
+            max_rpm: 8000.0,
+            gear: (step as i8 - 1).min(9),
+            nitrous: None,
+        });
+        let kept = std::mem::take(&mut self.instruments.memory);
+        self.instruments.step(0.0, &self.kit);
+        self.instruments.step(1.0, &self.kit);
+        self.instruments.memory = kept;
+        texels.extend(self.kit.layout(&[&self.instruments], frame).texels);
+        texels
+    }
+
+    /// Gives the instruments what they show `of` the car.
+    fn show(&mut self, of: &Instruments) {
+        let mut send = |name, value| self.instruments.send(VEHICLE, name, value);
+        send("IsEngineOn", Data::Bool(true));
+        send("Health", Data::Float(1.0));
+        send("Speed", Data::Float(of.speed));
+        send("Rpm", Data::Float(of.rpm));
+        send("-1460795241", Data::Float(of.max_rpm));
+        // Reverse is 0, neutral 1.
+        let gear = i32::from(of.gear) + 1;
+        send("Gear", Data::Int(gear));
+        let (in_use, left) = of.nitrous.map_or((0, 0.0), |n| n.in_use());
+        let tanks = of.nitrous.map_or(0, |n| n.tanks);
+        send("Nos", Data::Float(left));
+        send("1085520235", Data::Float(left));
+        send(
+            "2082409702",
+            Data::Bool(of.nitrous.is_some_and(|n| n.burning)),
+        );
+        send("1646670602", Data::Int(tanks as i32));
+        send("1482975134", Data::Int(in_use as i32));
     }
 
     /// Gives the race's screen what it shows of `race`.
@@ -495,12 +620,12 @@ mod tests {
         for frame in [[1920.0, 1080.0], [3840.0, 2160.0]] {
             let loaded = Kit::load(&gpu, &store, Hud::SCREENS).unwrap();
             let mut hud = Hud::new(loaded.kit, loaded.screens);
-            let first = hud.draw(None, Some(0.5), frame);
+            let first = hud.draw(None, None, Some(0.5), frame);
             assert_eq!((first.quads.len(), first.texels.is_empty()), (2, false));
             for _ in 1..Hud::STEPS {
-                hud.draw(None, Some(0.5), frame);
+                hud.draw(None, None, Some(0.5), frame);
             }
-            let go = hud.draw(None, Some(GO), frame);
+            let go = hud.draw(None, None, Some(GO), frame);
             assert_eq!((go.quads.len(), go.texels.is_empty()), (3, true));
         }
     }
@@ -525,7 +650,7 @@ mod tests {
             progress: 0.0,
         };
         for _ in 0..Hud::STEPS {
-            hud.draw(Some(&race), None, frame);
+            hud.draw(None, Some(&race), None, frame);
         }
         // The text of an element of a widget in it, as shown; none if that is hidden.
         let text = |hud: &Hud, within: usize, element: usize| {
@@ -541,7 +666,7 @@ mod tests {
         // Place, participants, time, lap, percent.
         let pins = [(12, 4), (12, 3), (10, 2), (11, 2), (9, 3)];
         let mut at = |race: &Race| {
-            let made = hud.draw(Some(race), None, frame).texels.len();
+            let made = hud.draw(None, Some(race), None, frame).texels.len();
             assert_eq!(made, 0, "{race:?}: its glyphs are made before");
             let texts = pins.map(|(w, e)| text(&hud, w, e));
             let moved = hud.race.widget.inner[&12].elements[&1].transform.trans[0];
@@ -562,5 +687,73 @@ mod tests {
         let (texts, _) = at(&race);
         assert_eq!([&texts[0], &texts[1], &texts[3]], [&None; 3]);
         assert_eq!(texts[2].as_deref(), Some("01:23.25"));
+    }
+
+    fn instruments(speed: f32, held: Option<(u32, f32, bool)>) -> Instruments {
+        Instruments {
+            speed,
+            rpm: 4000.0,
+            max_rpm: 8000.0,
+            gear: 3,
+            nitrous: held.map(|(tanks, held, burning)| Nitrous {
+                tanks,
+                held,
+                burning,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_last_tank_with_anything_left_is_the_one_in_use() {
+        let of = |held| {
+            let of = instruments(0.0, Some((3, held, false)));
+            of.nitrous.unwrap().in_use()
+        };
+        assert_eq!(of(3.0), (2, 1.0));
+        assert_eq!(of(2.25), (2, 0.25));
+        assert_eq!(of(2.0), (1, 1.0));
+        assert_eq!(of(0.5), (0, 0.5));
+        assert_eq!(of(0.0), (0, 0.0));
+    }
+
+    /// Heat's own, from the store `NFSH_STORE` points at: no glyph is made as they show,
+    /// whatever the car does, in either unit.
+    #[test]
+    fn the_instruments_show_the_car_with_glyphs_made_before() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(dir.as_ref()).unwrap();
+        let gpu = Gpu::new_headless().unwrap();
+        let frame = [1920.0, 1080.0];
+        for imperial in [true, false] {
+            let loaded = Kit::load(&gpu, &store, Hud::SCREENS).unwrap();
+            assert_eq!(loaded.failures, [""; 0]);
+            let mut hud = Hud::new(loaded.kit, loaded.screens);
+            hud.imperial(imperial);
+            let standing = instruments(0.0, None);
+            for _ in 0..Hud::STEPS {
+                hud.draw(Some(&(standing, 1.0 / 60.0)), None, None, frame);
+            }
+            let mut most = 0;
+            for i in 0..400 {
+                let held = match i / 100 {
+                    0 => None,
+                    1 => Some((1, 1.0, false)),
+                    2 => Some((1, 1.0 - (i % 100) as f32 / 100.0, true)),
+                    _ => Some((3, 1.4, false)),
+                };
+                let of = Instruments {
+                    gear: (i % 11) as i8 - 1,
+                    rpm: 20.0 * i as f32,
+                    ..instruments(i as f32 * 0.25, held)
+                };
+                let drawing = hud.draw(Some(&(of, 1.0 / 60.0)), None, None, frame);
+                assert_eq!(drawing.texels.len(), 0, "{of:?}");
+                most = most.max(drawing.quads.len());
+            }
+            assert!(most > 10, "{most}");
+        }
     }
 }

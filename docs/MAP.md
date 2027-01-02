@@ -26,13 +26,13 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
-- `screens.rs`: Heat's screens with the textures and fonts they share (`Kit`: `load`, `layout`), each given values and posed at a time, or step by step with its events (`Screen`: `give`, `hold`, `pose`, `step`, `restart`); those a race shows, its HUD and countdown (`Hud`, `Race`), which `view.rs`'s `Drawn::over` draws.
+- `screens.rs`: Heat's screens with the textures and fonts they share (`Kit`: `load`, `layout`), each given values and posed at a time, or step by step with its events (`Screen`: `give`, `hold`, `pose`, `step`, `restart`); those a drive shows, the car's instruments, a race's HUD and countdown (`Hud`, `Instruments`, `Race`), which `view.rs`'s `Drawn::over` draws.
 - `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, such a screen drawn without a window.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.
 - `sizes.rs`: `nfsh sizes` and `sizes-trial`, what the store's bytes are, streaming cost.
-- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); the fog in the rain look (`Times::fog`, `RainFog`, sent through `zone.rs`'s `ZoneRenderer::set_fogs`); a race started in its grid's zone; the HUD's labels (`hud`: speed, `race_hud`, `career_hud`, `heat_hud`).
+- `view.rs`: `nfsh view`, windowed fly-through of one zone, or a screenshot; the look by the clock or by Heat's day (`Times::at`, `HeatDay`); the fog in the rain look (`Times::fog`, `RainFog`, sent through `zone.rs`'s `ZoneRenderer::set_fogs`); a race started in its grid's zone; the HUD's labels (`hud`: `race_hud`, `career_hud`, `heat_hud`).
 - `fly.rs`: free-flying camera controller for `view`.
 - `soak.rs`: `view --drive --soak MINUTES [--seed N]`, the crash check: a long headless drive (`view.rs`'s `soak`, the window's frame without sound) by a seeded `Pilot` (toward road places, `Follower` in races, `Unstick`, put back on a road when stuck, a jump every `JUMP_EVERY`, every other to a race's start: `Driving::race_starts`; a pursuit over started again, `Cops::rearm`, after `REARM_AFTER`; a `--race` race finished gridded again, `Driving::regrid`); `Log` a line a minute (longest frame and step, where that step's time went: `drive.rs`'s `StepTimes`, `memory`), `trend`; `watchdog` exits 3 on a hang.
 - `engine.rs`: the driven car's engine sound rendered into a buffer (`Engine::render`: grains by

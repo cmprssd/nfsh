@@ -56,7 +56,7 @@ use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::particles::World;
 use crate::path::{Path as CameraPath, Stats};
 use crate::rotor::Rotor;
-use crate::screens::{Hud, Kit, Race as RaceShown};
+use crate::screens::{Hud, Instruments, Kit, Race as RaceShown};
 use crate::sirens::Sirens;
 use crate::sound::Speaker;
 
@@ -172,6 +172,8 @@ pub struct Options {
     pub after_rain: bool,
     /// The driven car's rear tyres smoke as at full slip, to look at the smoke.
     pub smoke: bool,
+    /// Its speed is shown in km/h, not mph.
+    pub kmh: bool,
     /// Minutes of unattended headless driving ([`crate::soak`]), instead of a window.
     pub soak: Option<f64>,
     /// The soak's seed: its pilot's picks and the weather's run.
@@ -192,12 +194,12 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--day-minutes N | --heat-day SEED] [--no-sky]
 /// [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
 /// [--weather dry|drizzle|rain|downpour|postrain]
-/// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--race RACE]
+/// [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--kmh] [--after SECONDS] [--race RACE]
 /// [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map] [--waypoint X,Z] [--soak MINUTES [--seed N]]]
 /// [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
-/// chosen, burst or smoking, only its shot waits, only a shot has a size, only a chase raises every roadblock, and the garage is neither driven nor
+/// chosen, burst, smoking or read in km/h, only its shot waits, only a shot has a size, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path; a soak is a drive with neither a shot, a menu nor the map.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
@@ -207,7 +209,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut car, mut garage, mut roadblock, mut burst) = (None, false, false, false);
     let (mut after, mut menu, mut map, mut waypoint) = (None, false, false, None);
     let (mut weather, mut after_rain, mut smoke) = (None, false, false);
-    let (mut soak, mut seed) = (None, None);
+    let (mut soak, mut seed, mut kmh) = (None, None, false);
     let (mut heat, mut size) = (None, None);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
@@ -257,6 +259,7 @@ pub fn options(args: &[String]) -> Option<Options> {
             }
             "--burst" => burst = true,
             "--smoke" => smoke = true,
+            "--kmh" => kmh = true,
             "--weather" => {
                 let name = it.next()?;
                 after_rain = name == "postrain";
@@ -296,6 +299,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (car.is_some() && !drive)
         || (burst && !drive)
         || (smoke && !drive)
+        || (kmh && !drive)
         || (size.is_some() && shot.is_none())
         || (after.is_some() && !(drive && shot.is_some()))
         || (race.is_some() && path.is_some())
@@ -340,6 +344,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         weather,
         after_rain,
         smoke,
+        kmh,
         soak,
         seed: seed.unwrap_or(1),
     })
@@ -931,7 +936,7 @@ struct Drawn {
     zone: ZoneRenderer,
     sky: Option<Sky>,
     text: Option<Text>,
-    /// Heat's own screens of a race and the pass that draws them, which both keep glyphs: a
+    /// Heat's own screens of a drive and the pass that draws them, which both keep glyphs: a
     /// cell, as a frame is recorded from a shared `Drawn`.
     hud: std::cell::RefCell<Option<(Hud, Rime)>>,
     particles: Option<Particles>,
@@ -940,6 +945,23 @@ struct Drawn {
 }
 
 impl Drawn {
+    /// Has Heat's screens say distances and speeds as `o` asks, for a drive from now on.
+    fn units(&self, o: &Options) {
+        if let Some((screens, _)) = self.hud.borrow_mut().as_mut() {
+            screens.imperial(!o.kmh);
+        }
+    }
+
+    /// Has the instruments of `overlay` stand as 3 s after they came: they fade in, and a
+    /// full tank glows for 2 s.
+    fn settle(&self, overlay: &Overlay) {
+        if let (Some((screens, _)), Some((instruments, _))) =
+            (self.hud.borrow_mut().as_mut(), &overlay.instruments)
+        {
+            (0..180).for_each(|_| screens.drive(instruments, 1.0 / 60.0));
+        }
+    }
+
     /// Records a frame at `extent` into `target`: the zone at `now`, then the pass
     /// after it, its sky, `particles`, and `overlay` over them.
     fn render(
@@ -993,13 +1015,15 @@ impl Drawn {
         if let Some(text) = &self.text {
             text.record(cmd, extent, &overlay.shapes, &overlay.labels);
         }
-        if overlay.race.is_some() || overlay.countdown.is_some() {
+        let instruments = overlay.instruments.as_ref();
+        if instruments.is_some() || overlay.race.is_some() || overlay.countdown.is_some() {
             let mut hud = self.hud.borrow_mut();
             if let Some((screens, rime)) = hud.as_mut() {
                 let frame = [extent.width as f32, extent.height as f32];
-                let drawing = screens.draw(overlay.race.as_ref(), overlay.countdown, frame);
+                let (race, count) = (overlay.race.as_ref(), overlay.countdown);
+                let drawing = screens.draw(instruments, race, count, frame);
                 if let Err(e) = rime.record(cmd, extent, &drawing) {
-                    eprintln!("the race's screens aren't drawn any more: {e}");
+                    eprintln!("Heat's screens aren't drawn any more: {e}");
                     *hud = None;
                 }
             }
@@ -1012,6 +1036,8 @@ impl Drawn {
 struct Overlay {
     shapes: Vec<Shape>,
     labels: Vec<Label>,
+    /// What the car's instruments show, and the seconds since the last frame.
+    instruments: Option<(Instruments, f32)>,
     /// How many seconds into it the race's countdown is ([`crate::race::Run::count`]).
     countdown: Option<f32>,
     /// What the race's own screen shows.
@@ -1031,29 +1057,30 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
     made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
 }
 
-/// Heat's own screens of a race and the pass that draws them, read from `store`; none, with
+/// Heat's own screens of a drive and the pass that draws them, read from `store`; none, with
 /// why on stderr, if they can't be read or the pass made.
-fn race_screens(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<(Hud, Rime)> {
+fn drive_screens(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<(Hud, Rime)> {
     let made = Kit::load(gpu, store, Hud::SCREENS)
         .map_err(|e| e.to_string())
         .and_then(|loaded| {
             for why in &loaded.failures {
-                eprintln!("the race's screens: {why}");
+                eprintln!("Heat's screens: {why}");
             }
             let rime = Rime::new(gpu, format, loaded.images).map_err(|e| e.to_string())?;
             Ok((Hud::new(loaded.kit, loaded.screens), rime))
         });
-    made.map_err(|e| eprintln!("the race's screens aren't drawn: {e}"))
+    made.map_err(|e| eprintln!("Heat's screens aren't drawn: {e}"))
         .ok()
 }
 
 /// What is drawn over a frame `extent` big: the map's shapes and labels over a drive
-/// ([`crate::map`]: the full map alone when open, else the minimap beside [`hud`]'s),
-/// and [`hud`]'s.
+/// ([`crate::map`]: the full map alone when open, else the minimap), [`hud`]'s, and
+/// what Heat's own screens show, `seconds` after the last frame.
 fn overlay(
     driving: Option<&Driving>,
     garage: Option<&crate::garage::Garage>,
     extent: vk::Extent2D,
+    seconds: f32,
 ) -> Overlay {
     let (w, h) = (extent.width as f32, extent.height as f32);
     let on_road = driving.filter(|d| garage.is_none() && d.garage.is_none() && d.menu.is_none());
@@ -1063,10 +1090,10 @@ fn overlay(
             ..Overlay::default()
         };
     };
-    let (mut shapes, mut labels) = d.map_overlay(w, h);
-    let (mut countdown, mut race) = (None, None);
+    let (shapes, mut labels) = d.map_overlay(w, h);
+    let (mut instruments, mut countdown, mut race) = (None, None, None);
     if !d.map_open() {
-        shapes.extend(nitrous_hud(d, w, h));
+        instruments = Some((Instruments::of(&d.car, &d.handling), seconds));
         labels.extend(hud(driving, garage, extent));
         if let Some(run) = &d.race {
             countdown = run.count();
@@ -1077,13 +1104,14 @@ fn overlay(
     Overlay {
         shapes,
         labels,
+        instruments,
         countdown,
         race,
     }
 }
 
-/// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
-/// right, as Heat's HUD has it, a race's clock at the top centre, the career's bank
+/// What is read over a frame `extent` big that Heat's own screens ([`Hud`]) don't show yet.
+/// Driving: a drift trial's clock at the top centre, the career's bank
 /// and rep at the top right and, while chased, the heat level at the top left. In the garage, or a
 /// safehouse's: its list, the bank and rep at the top
 /// right. Nothing otherwise.
@@ -1112,10 +1140,6 @@ fn hud(
         return Vec::new();
     };
     let (w, h) = (extent.width as f32, extent.height as f32);
-    let mph = d.car.speed.hypot(d.car.slide) / frostbite::powertrain::MPH;
-    let (big, small) = (h * 0.09, h * 0.03);
-    let right = w - h * 0.05;
-    let baseline = h * 0.93;
     let mut corners = Vec::new();
     if let Some(c) = &d.career {
         corners.extend(career_hud(c, w, h));
@@ -1133,57 +1157,7 @@ fn hud(
     }
     labels.extend(corners);
     labels.extend(offer_hud(d, w, h));
-    labels.extend([
-        Label {
-            text: format!("{:.0}", mph.min(999.0)),
-            at: [right - small * 2.2, baseline],
-            size: big,
-            align: Align::Right,
-        },
-        Label {
-            text: "MPH".into(),
-            at: [right, baseline],
-            size: small,
-            align: Align::Right,
-        },
-    ]);
     labels
-}
-
-/// The nitrous tanks under the speed, a bar each, filled by what is left from the left;
-/// lighter while it burns or a shot is ready. None without a tank.
-fn nitrous_hud(d: &Driving, w: f32, h: f32) -> Vec<Shape> {
-    let Some(n) = &d.handling.nitrous else {
-        return Vec::new();
-    };
-    let (right, top, bottom) = (w - h * 0.05, h * 0.947, h * 0.96);
-    let (left, gap) = (right - h * 0.24, h * 0.006);
-    let each = (right - left + gap) / n.tanks;
-    let bar = |from: f32, to: f32, colour| Shape {
-        from: [from, top],
-        to: [to, bottom],
-        width: 0.0,
-        colour,
-        clip: None,
-    };
-    let held = n.tanks - d.car.tank.used / n.capacity;
-    let mut out = Vec::new();
-    for k in 0..n.tanks as usize {
-        let from = left + k as f32 * each;
-        let wide = each - gap;
-        out.push(bar(from, from + wide, [0.0, 0.0, 0.0, 0.5]));
-        let fill = (held - k as f32).clamp(0.0, 1.0);
-        if fill > 0.0 {
-            let bright = fill >= 1.0 || d.car.tank.burning.is_some();
-            let colour = if bright {
-                [0.1, 0.6, 1.0, 0.95]
-            } else {
-                [0.05, 0.2, 0.4, 0.9]
-            };
-            out.push(bar(from, from + wide * fill, colour));
-        }
-    }
-    out
 }
 
 /// What of a race Heat's own screen ([`Hud`]) doesn't show yet, over a frame `w` by `h`:
@@ -1746,6 +1720,7 @@ fn soak(
     let gpu = Gpu::new_headless().map_err(|e| e.to_string())?;
     let wanted = Times::wanted(o, true);
     let mut renderer = renderer(&gpu, store, &scene, Target::COLOR_FORMAT, times, wanted)?;
+    renderer.units(o);
     let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
     if let Some(s) = d.streaming.as_mut() {
         s.draw_with(&mut renderer.zone, &scene)
@@ -1803,7 +1778,7 @@ fn soak(
         }
         let moves = renderer.zone.take_moves();
         renderer.zone.set_clock(day_seconds as f32);
-        let overlay = overlay(Some(&d), None, target.color.extent);
+        let overlay = overlay(Some(&d), None, target.color.extent, dt);
         let particles = world.draw(camera.origin, light, Some(&d.surface));
         renderer
             .render(&mut target, &camera, &now, &overlay, particles, &moves)
@@ -1958,7 +1933,7 @@ fn renderer(
         zone: renderer,
         sky,
         text: text(gpu, store, format),
-        hud: std::cell::RefCell::new(race_screens(gpu, store, format)),
+        hud: std::cell::RefCell::new(drive_screens(gpu, store, format)),
         particles,
         drawn: std::cell::Cell::new(0),
     })
@@ -2578,7 +2553,9 @@ fn shot(
     let camera = start_camera(o, scene, driving, o.size);
     let extent = target.color.extent;
     let mut now = times.at(o.clock, 0.0);
-    let overlay = overlay(driving, garage, extent);
+    let overlay = overlay(driving, garage, extent, 0.0);
+    renderer.units(o);
+    renderer.settle(&overlay);
     // Two seconds of the car's particles, as it stands, before the shot.
     let mut weather = world(o, store, false);
     let light = particle_light(&now.light);
@@ -3139,6 +3116,7 @@ impl App<'_> {
             self.times,
             wanted,
         )?;
+        renderer.units(self.options);
         if let Some(s) = self.driving.as_mut().and_then(|d| d.streaming.as_mut()) {
             s.draw_with(&mut renderer.zone, &self.scene)
                 .unwrap_or_else(|e| eprintln!("  the zones that come not drawn: {e}"));
@@ -3323,7 +3301,7 @@ impl View {
             self.renderer.zone.set_fogs(fogs);
         }
         let moves = self.renderer.zone.take_moves();
-        let overlay = overlay(self.driving.as_ref(), garage, extent);
+        let overlay = overlay(self.driving.as_ref(), garage, extent, dt.as_secs_f32());
         let surface = self.driving.as_ref().map(|d| &*d.surface);
         let particles = self.world.draw(self.camera.origin, light, surface);
         let (renderer, camera) = (&self.renderer, &self.camera);
@@ -4577,34 +4555,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hud_shows_the_nitrous_tank() {
-        let mut d = crate::drive::tests::still();
-        let extent = vk::Extent2D {
-            width: 1280,
-            height: 720,
-        };
-        let bars = |d: &Driving| overlay(Some(d), None, extent).shapes;
-        assert!(bars(&d).is_empty(), "no tank, no map");
-        let n = frostbite::nitrous::Nitrous::first();
-        d.handling.nitrous = Some(n);
-        let wide = |s: &Shape| s.to[0] - s.from[0];
-        let full = bars(&d);
-        assert_eq!(full.len(), 2);
-        assert!((wide(&full[0]) - wide(&full[1])).abs() < 1e-3);
-        d.car.tank.used = n.capacity / 2.0;
-        let half = bars(&d);
-        assert!((wide(&half[1]) - wide(&half[0]) / 2.0).abs() < 1e-3);
-        assert_ne!(half[1].colour, full[1].colour);
-        d.car.tank.used = n.capacity;
-        assert_eq!(bars(&d).len(), 1);
-        // A tank each, the last one emptied first.
-        d.handling.nitrous = Some(frostbite::nitrous::Nitrous { tanks: 3.0, ..n });
-        let three = bars(&d);
-        assert_eq!(three.len(), 5);
-        assert!(three.iter().all(|s| s.to[0] <= 1280.0 && s.to[1] <= 720.0));
-    }
-
-    #[test]
     fn a_race_is_entered_from_a_free_drive_and_driven_on_from() {
         let Some(dir) = std::env::var_os("NFSH_STORE") else {
             eprintln!("NFSH_STORE not set; skipped");
@@ -4787,7 +4737,7 @@ mod tests {
             let before = d.career.as_ref().unwrap().save.rep;
             d.career.as_mut().unwrap().save.unbanked = 1200;
             Act::Enter.on(&mut d);
-            assert!(says(&d, "GARAGE") && says(&d, "BANKED") && !says(&d, "MPH"));
+            assert!(says(&d, "GARAGE") && says(&d, "BANKED") && !driven(&d));
             assert_eq!(d.garage.as_ref().unwrap().career.save.rep, before + 1200);
             safehouse_pick(&mut d, &mut clock, Pick::Down);
             safehouse_pick(&mut d, &mut clock, Pick::Enter);
@@ -4796,7 +4746,7 @@ mod tests {
             assert!(is_night(clock) != night);
             d.step(gas, DT);
             safehouse_pick(&mut d, &mut clock, Pick::Leave);
-            assert!(says(&d, "MPH") && !says(&d, "GARAGE"));
+            assert!(driven(&d) && !says(&d, "GARAGE"));
             came(&mut d);
             if let Some((_, exhaust)) = d.swap.sound.take() {
                 assert_eq!(exhaust[0], 1.0, "{exhaust:?}");
@@ -4830,6 +4780,15 @@ mod tests {
         eprintln!("peak memory: {}", peak_memory());
     }
 
+    /// Whether the car's instruments are shown.
+    fn driven(d: &Driving) -> bool {
+        let extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        };
+        overlay(Some(d), None, extent, 0.0).instruments.is_some()
+    }
+
     /// A drive under the main menu, from the store `NFSH_STORE` points at: held with the
     /// menu shown; a new career started, its first starter brought and driven; paused by
     /// Start and resumed by it, paused again and quit.
@@ -4861,12 +4820,12 @@ mod tests {
             crate::pursuit::distance(at, d.car.position)
         };
         d.menu = Some(crate::menu::Menu::main(true));
-        assert!(says(&d, "> CONTINUE CAREER") && says(&d, "NEW CAREER") && !says(&d, "MPH"));
+        assert!(says(&d, "> CONTINUE CAREER") && says(&d, "NEW CAREER") && !driven(&d));
         assert_eq!(drive(&mut d, gas, 1.0), 0.0);
         assert!(!menu_pick(&mut d, Pick::Leave), "the main menu stays");
         assert!(!menu_pick(&mut d, Pick::Down));
         assert!(!menu_pick(&mut d, Pick::Enter));
-        assert!(d.menu.is_none() && says(&d, "MPH"));
+        assert!(d.menu.is_none() && driven(&d));
         let starter = crate::career::first_starter(&d.career.as_ref().unwrap().progression);
         let starter = starter.to_string();
         let began = Instant::now();
@@ -4879,7 +4838,7 @@ mod tests {
         let went = drive(&mut d, gas, 3.0);
         assert!(went > 1.0, "{went} m");
         Act::Pause.on(&mut d);
-        assert!(says(&d, "PAUSED") && says(&d, "> RESUME") && !says(&d, "MPH"));
+        assert!(says(&d, "PAUSED") && says(&d, "> RESUME") && !driven(&d));
         assert_eq!(drive(&mut d, gas, 1.0), 0.0);
         assert!(!menu_pick(&mut d, Pick::Pause));
         assert!(d.menu.is_none());
@@ -5442,6 +5401,10 @@ mod tests {
         assert_eq!((o.weather, o.after_rain), (Some(Rain::None), true));
         assert!(options(&args("store 495 --weather snow")).is_none());
         assert!(options(&args("store 495 --smoke --shot z.png")).is_none());
+        let kmh = |line: &str| options(&args(line)).map(|o| o.kmh);
+        assert_eq!(kmh("store 495 --drive --kmh"), Some(true));
+        assert_eq!(kmh("store 495 --drive"), Some(false));
+        assert_eq!(kmh("store 495 --kmh"), None);
         // Only a driven shot waits, and not for ever.
         let o = options(&args("store 495 --drive --after 3.5 --shot z.png")).unwrap();
         assert_eq!(o.after, 3.5);

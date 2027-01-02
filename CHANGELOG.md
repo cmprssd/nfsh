@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.238.0] - 2027-01-02
+
+### Added
+
+- A drive shows Heat's own speedometer: the dial with its hand, rev bar and red zone, the speed and
+  the gear, leaning back as the car goes faster, and under it the nitrous, a gauge for each tank.
+- `nfsh view --drive --kmh` shows the speed in km/h, on Heat's own dial for it.
+
+### Removed
+
+- nfsh's own speed and nitrous bars.
+
 ## [0.237.0] - 2027-01-02
 
 ### Added

@@ -174,7 +174,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG [--size WxH]] [--vsync] [--n
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
                  [--weather dry|drizzle|rain|downpour|postrain]
-                 [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--after SECONDS] [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map]] [--race RACE]
+                 [--drive [--car CAR] [--orbit DEG] [--burst] [--smoke] [--kmh] [--after SECONDS] [--cop [--roadblock] [--heat LEVEL]] [--menu] [--map]] [--race RACE]
                  [--garage]
   Palm City's zone ZONE (as nfsh level takes it) and the zones up to N borders away
   (default 1: the zones around it; 0: the zone alone), the roads near them and the
@@ -228,6 +228,7 @@ usage: nfsh view STORE ZONE [--rings N] [--shot PNG [--size WxH]] [--vsync] [--n
   tyres smoke as they slip on a dry road and throw spray on a wet one, and its blows and
   scrapes throw sparks; --smoke makes its rear tyres smoke as at full slip (to look at it,
   with --drive only).
+  --kmh shows the speed in km/h rather than mph. With --drive only.
   --after lets the drive run SECONDS, no pedal held, before its --shot.
   --cop sets a police car (the Ford Crown Victoria) 30 m behind it, which chases it:
   it steers toward the car and closes to 8 m behind; the pursuit's start and, every
