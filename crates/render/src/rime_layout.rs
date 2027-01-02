@@ -28,75 +28,107 @@ pub struct Assets {
     pub white: HashSet<[u8; 16]>,
 }
 
-/// A 2D transform: a point `p` goes to `x * p.x + y * p.y + origin`.
+/// Where a screen that is seen in depth stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Affine {
-    pub x: [f32; 2],
-    pub y: [f32; 2],
-    pub origin: [f32; 2],
+pub struct View {
+    /// Its left top, on a [`SCREEN`].
+    pub corner: [f32; 2],
+    /// The angle its height is seen under, in degrees, from before its middle.
+    pub field_of_view: f32,
 }
 
-impl Affine {
-    fn scale_and_move(scale: f32, origin: [f32; 2]) -> Self {
+/// A 3D transform and the view of it: a point `p` goes to `x * p.x + y * p.y + z * p.z +
+/// origin`, whose first two over its third are the frame's pixels. +z is away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub x: [f32; 3],
+    pub y: [f32; 3],
+    pub z: [f32; 3],
+    pub origin: [f32; 3],
+}
+
+impl Place {
+    /// Seen from straight ahead, whatever its depth.
+    pub fn flat(scale: f32, [left, top]: [f32; 2]) -> Self {
         Self {
-            x: [scale, 0.0],
-            y: [0.0, scale],
-            origin,
+            x: [scale, 0.0, 0.0],
+            y: [0.0, scale, 0.0],
+            z: [0.0; 3],
+            origin: [left, top, 1.0],
         }
     }
 
-    fn turn(&self, [x, y]: [f32; 2]) -> [f32; 2] {
-        [self.x[0] * x + self.y[0] * y, self.x[1] * x + self.y[1] * y]
+    /// Of something `size` large at depth 0, its middle at `middle` in pixels, seen from
+    /// `distance` before it.
+    fn seen(scale: f32, middle: [f32; 2], size: [f32; 2], distance: f32) -> Self {
+        let [x, y] = middle;
+        let corner = [0, 1].map(|i| middle[i] - size[i] / 2.0 * scale);
+        Self {
+            z: [x / distance, y / distance, 1.0 / distance],
+            ..Self::flat(scale, corner)
+        }
     }
 
-    fn point(&self, p: [f32; 2]) -> [f32; 2] {
-        let [x, y] = self.turn(p);
-        [x + self.origin[0], y + self.origin[1]]
+    fn turn(&self, v: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|i| self.x[i] * v[0] + self.y[i] * v[1] + self.z[i] * v[2])
+    }
+
+    fn point(&self, p: [f32; 3]) -> [f32; 3] {
+        let v = self.turn(p);
+        std::array::from_fn(|i| v[i] + self.origin[i])
+    }
+
+    /// The pixel a point at depth 0 is on.
+    pub fn pixel(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [x, y, w] = self.point([x, y, 0.0]);
+        [x / w, y / w]
     }
 
     /// `inner`, then this.
-    fn then(&self, inner: &Self) -> Self {
+    fn then(&self, inner: &Transform) -> Self {
         Self {
-            x: self.turn(inner.x),
-            y: self.turn(inner.y),
-            origin: self.point(inner.origin),
+            x: self.turn(inner.right),
+            y: self.turn(inner.up),
+            z: self.turn(inner.forward),
+            origin: self.point(inner.trans),
         }
     }
 
-    /// What undoes this, unless it flattens everything.
-    pub fn inverse(&self) -> Option<Self> {
-        let [[a, b], [c, d]] = [self.x, self.y];
-        let area = a * d - b * c;
-        if area == 0.0 || !area.is_finite() {
-            return None;
-        }
-        let back = Self {
-            x: [d / area, -b / area],
-            y: [-c / area, a / area],
-            origin: [0.0; 2],
+    /// The rows that take a pixel (and 1) back to its point at depth 0, as `[x, y, 1]` times
+    /// the last; none where this flattens everything.
+    pub fn inverse(&self) -> Option<[[f32; 3]; 3]> {
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
         };
-        let [x, y] = back.turn(self.origin);
-        Some(Self {
-            origin: [-x, -y],
-            ..back
-        })
+        let rows = [
+            cross(self.y, self.origin),
+            cross(self.origin, self.x),
+            cross(self.x, self.y),
+        ];
+        let size: f32 = (0..3).map(|i| rows[2][i] * self.origin[i]).sum();
+        (size != 0.0 && size.is_finite()).then(|| rows.map(|row| row.map(|v| v / size)))
     }
 
     /// The unit square put on `rect` (left, top, width, height), then this.
     fn on(&self, [left, top, width, height]: [f32; 4]) -> Self {
-        self.then(&Self {
-            x: [width, 0.0],
-            y: [0.0, height],
-            origin: [left, top],
-        })
+        Self {
+            x: self.x.map(|v| v * width),
+            y: self.y.map(|v| v * height),
+            z: self.z,
+            origin: self.point([left, top, 0.0]),
+        }
     }
 }
 
-/// A textured or solid parallelogram, or a glyph's.
+/// A textured or solid rectangle as it is seen, or a glyph's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quad {
     /// Where the unit square goes, in pixels from the frame's left top.
-    pub place: Affine,
+    pub place: Place,
     /// The texture at the square's left top and right bottom; for a glyph, in its texels.
     pub uv: [f32; 4],
     /// Linear, and opacity.
@@ -148,23 +180,40 @@ pub struct Drawing {
     pub texels: Vec<Texels>,
 }
 
-/// The quads of `widgets`, back to front, each centred on a screen that is scaled up to the
-/// `frame`'s size in pixels with its proportions kept, their texts in `fonts`. Called once a
-/// frame.
-pub fn layout(widgets: &[&Widget], assets: &Assets, fonts: &mut Fonts, frame: [f32; 2]) -> Drawing {
+/// The quads of `widgets`, back to front, on a screen that is scaled up to the `frame`'s size
+/// in pixels with its proportions kept, their texts in `fonts`. One without a view is
+/// centred on it. Called once a frame.
+pub fn layout(
+    widgets: &[(&Widget, Option<View>)],
+    assets: &Assets,
+    fonts: &mut Fonts,
+    frame: [f32; 2],
+) -> Drawing {
     let scale = (frame[0] / SCREEN[0]).min(frame[1] / SCREEN[1]);
     let mut out = Layout {
         assets,
         fonts,
         frame,
         scale,
+        middle: [0.0; 2],
         out: Drawing::default(),
         mask: None,
     };
-    for widget in widgets {
+    for (widget, view) in widgets {
         let size = [widget.width, widget.height];
-        let origin = [0, 1].map(|i| (frame[i] - size[i] * scale) / 2.0);
-        let place = Affine::scale_and_move(scale, origin);
+        let corner = view.map_or([0, 1].map(|i| (SCREEN[i] - size[i]) / 2.0), |v| v.corner);
+        let middle = [0, 1].map(|i| {
+            let from_middle = corner[i] + (size[i] - SCREEN[i]) / 2.0;
+            frame[i] / 2.0 + from_middle * scale
+        });
+        out.middle = middle;
+        let place = match view {
+            Some(view) => {
+                let half = (view.field_of_view / 2.0).to_radians();
+                Place::seen(scale, middle, size, size[1] / 2.0 / half.tan())
+            }
+            None => Place::flat(scale, [0, 1].map(|i| middle[i] - size[i] / 2.0 * scale)),
+        };
         out.widget(widget, place, size, 1.0, 0);
     }
     let mut out = out.out;
@@ -176,10 +225,14 @@ pub fn layout(widgets: &[&Widget], assets: &Assets, fonts: &mut Fonts, frame: [f
     out
 }
 
+/// Whether `q` shows, no corner of it behind the viewer.
 fn drawable(q: &Quad) -> bool {
     let p = &q.place;
     let numbers = [p.x, p.y, p.origin].concat();
-    numbers.iter().chain(&q.uv).all(|v| v.is_finite()) && q.color[3] > 0.0
+    let [across, down, near] = [p.x[2], p.y[2], p.origin[2]];
+    numbers.iter().chain(&q.uv).all(|v| v.is_finite())
+        && q.color[3] > 0.0
+        && near + across.min(0.0) + down.min(0.0) > 0.0
 }
 
 struct Layout<'a> {
@@ -188,13 +241,15 @@ struct Layout<'a> {
     frame: [f32; 2],
     /// The frame's pixels to one of the screen's.
     scale: f32,
+    /// Where the screen being laid out is seen from straight ahead, in pixels.
+    middle: [f32; 2],
     out: Drawing,
     /// The innermost mask round what is being laid out.
     mask: Option<usize>,
 }
 
 impl Layout<'_> {
-    fn widget(&mut self, w: &Widget, place: Affine, size: [f32; 2], alpha: f32, depth: usize) {
+    fn widget(&mut self, w: &Widget, place: Place, size: [f32; 2], alpha: f32, depth: usize) {
         if depth >= MAX_WIDGETS {
             return;
         }
@@ -208,7 +263,7 @@ impl Layout<'_> {
         &mut self,
         w: &Widget,
         list: &[usize],
-        place: Affine,
+        place: Place,
         size: [f32; 2],
         alpha: f32,
         depth: usize,
@@ -231,7 +286,7 @@ impl Layout<'_> {
         &mut self,
         w: &Widget,
         e: &Element,
-        place: Affine,
+        place: Place,
         spans: [(f32, f32); 2],
         alpha: f32,
         depth: usize,
@@ -361,7 +416,7 @@ impl Layout<'_> {
                 });
             }
             Kind::Letterbox { portion, area } => {
-                let whole = Affine::scale_and_move(1.0, [0.0; 2]);
+                let whole = Place::flat(1.0, [0.0; 2]);
                 let bars = letterbox(self.frame, *portion, *area)
                     .into_iter()
                     .map(|r| Quad {
@@ -377,7 +432,10 @@ impl Layout<'_> {
     /// `text` in a field of `size`, `element` the field's own quad.
     fn text(&mut self, text: &Text, size: [f32; 2], element: &Quad) {
         let place = element.place;
-        let longest = [place.x, place.y].map(|[x, y]| x.hypot(y));
+        // Its size before the view, which a tilt leaves as it is: glyphs aren't made again for
+        // each.
+        let [x, y] = self.middle;
+        let longest = [place.x, place.y].map(|[a, b, w]| (a - x * w).hypot(b - y * w));
         let scale = longest[0].max(longest[1]) / self.scale;
         let glyphs = self.fonts.place(text, size, self.scale, scale);
         let mut mask = element.mask;
@@ -453,7 +511,7 @@ impl Layout<'_> {
         &mut self,
         w: &Widget,
         e: &Element,
-        place: Affine,
+        place: Place,
         size: [f32; 2],
         alpha: f32,
         depth: usize,
@@ -707,16 +765,14 @@ fn along(a: &Axis, own: f32, parent: f32) -> (f32, f32) {
 }
 
 /// An element's own transform, about its pivot, at its place in its parent.
-fn turned(t: &Transform, pivot: [f32; 3], spans: [(f32, f32); 2]) -> Affine {
-    let pivot = [0, 1].map(|i| pivot[i] * spans[i].1);
-    let turn = Affine {
-        x: [t.right[0], t.right[1]],
-        y: [t.up[0], t.up[1]],
-        origin: [0.0; 2],
-    };
-    let back = turn.turn(pivot);
-    let origin = [0, 1].map(|i| spans[i].0 + pivot[i] + t.trans[i] - back[i]);
-    Affine { origin, ..turn }
+fn turned(t: &Transform, pivot: [f32; 3], spans: [(f32, f32); 2]) -> Transform {
+    let pivot = [pivot[0] * spans[0].1, pivot[1] * spans[1].1, 0.0];
+    let start = [spans[0].0, spans[1].0, 0.0];
+    let back = t.rotate(pivot);
+    Transform {
+        trans: std::array::from_fn(|i| start[i] + pivot[i] + t.trans[i] - back[i]),
+        ..*t
+    }
 }
 
 /// Where a texture `own` large goes in an element of `size` (left, top, width, height), and
@@ -899,14 +955,20 @@ mod tests {
     /// Each quad's left, top, right and bottom.
     fn rects(quads: &[Quad]) -> Vec<[f32; 4]> {
         let rect = |q: &Quad| {
-            let ([l, t], [r, b]) = (q.place.point([0.0; 2]), q.place.point([1.0; 2]));
+            let ([l, t], [r, b]) = (q.place.pixel([0.0; 2]), q.place.pixel([1.0; 2]));
             [l, t, r, b]
         };
         quads.iter().map(rect).collect()
     }
 
     fn quads(w: &Widget, frame: [f32; 2]) -> Vec<Quad> {
-        layout(&[w], &Assets::default(), &mut Fonts::default(), frame).quads
+        layout(
+            &[(w, None)],
+            &Assets::default(),
+            &mut Fonts::default(),
+            frame,
+        )
+        .quads
     }
 
     fn drawn(w: &Widget) -> Vec<[f32; 4]> {
@@ -946,6 +1008,7 @@ mod tests {
                 fonts: &mut Fonts::default(),
                 frame: SCREEN,
                 scale: 1.0,
+                middle: [0.0; 2],
                 out: Drawing::default(),
                 mask: None,
             };
@@ -1003,7 +1066,7 @@ mod tests {
         assert_eq!(quads[0].color, [1.0, 1.0, 1.0, 0.25]);
         // At twice the resolution but wider, the screen stays in the middle.
         let quads = layout(
-            &[&w],
+            &[(&w, None)],
             &Assets::default(),
             &mut Fonts::default(),
             [4040.0, 2160.0],
@@ -1190,8 +1253,12 @@ mod tests {
         let mut w = widget(root, rest.to_vec());
         w.elements.get_mut(&0).unwrap().children = vec![1, 4];
         w.elements.get_mut(&1).unwrap().children = vec![2];
-        let Drawing { quads, masks, .. } =
-            layout(&[&w], &Assets::default(), &mut Fonts::default(), SCREEN);
+        let Drawing { quads, masks, .. } = layout(
+            &[(&w, None)],
+            &Assets::default(),
+            &mut Fonts::default(),
+            SCREEN,
+        );
         // What masks isn't drawn.
         let widths: Vec<_> = quads.iter().map(|q| (q.place.x[0], q.mask)).collect();
         assert_eq!(widths, [(20.0, Some(1)), (40.0, Some(0))]);
@@ -1222,7 +1289,7 @@ mod tests {
                 runtime: None,
             };
             let w = widget(element(64.0, 64.0, kind), vec![]);
-            let quads = layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads;
+            let quads = layout(&[(&w, None)], &assets, &mut Fonts::default(), SCREEN).quads;
             quads.first().map(|q| q.sector.map(|s| (s.from, s.sweep)))
         };
         assert_eq!(sector(0.0, MeterType::GrowClockwise), None);
@@ -1271,25 +1338,65 @@ mod tests {
         };
         let w = widget(element(8.0, 8.0, kind), vec![]);
         assert_eq!(
-            layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
+            layout(&[(&w, None)], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
             Some(id)
         );
         assets.white.insert(id);
         assert_eq!(
-            layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
+            layout(&[(&w, None)], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
             None
         );
     }
 
     #[test]
     fn an_inverse_undoes_a_turn_and_a_flat_one_has_none() {
-        let place = Affine {
-            x: [0.0, 4.0],
-            y: [-2.0, 1.0],
-            origin: [5.0, 6.0],
+        let place = Place {
+            x: [0.0, 4.0, 0.0],
+            y: [-2.0, 1.0, 0.25],
+            z: [0.0; 3],
+            origin: [5.0, 6.0, 1.0],
         };
-        let back = place.inverse().unwrap();
-        assert_eq!(back.point(place.point([0.25, 0.75])), [0.25, 0.75]);
+        let [x, y] = place.pixel([0.25, 0.75]);
+        let [a, b, c] = (place.inverse().unwrap()).map(|r| r[0] * x + r[1] * y + r[2]);
+        assert!((a / c - 0.25).abs() < 1e-6 && (b / c - 0.75).abs() < 1e-6);
         assert_eq!(place.on([0.0, 0.0, 0.0, 3.0]).inverse(), None);
+    }
+
+    #[test]
+    fn a_view_shows_what_leans_back_smaller_at_its_top() {
+        // 200 by 200 in the middle of a 512 screen, leant back by a turn of 0.5 about x.
+        let mut e = solid(200.0, 200.0);
+        (e.horizontal, e.vertical) = (fixed(0.5, 0.0, 0.5), fixed(0.5, 0.0, 0.5));
+        let (sin, cos) = (-0.5f32).sin_cos();
+        e.transform.up = [0.0, cos, sin];
+        e.transform.forward = [0.0, -sin, cos];
+        let mut w = widget(e, vec![]);
+        (w.width, w.height) = (512.0, 512.0);
+        let view = View {
+            corner: [1408.0, 568.0],
+            field_of_view: 45.0,
+        };
+        let see = |w: &Widget, frame| {
+            let assets = Assets::default();
+            layout(&[(w, Some(view))], &assets, &mut Fonts::default(), frame).quads
+        };
+        let quads = see(&w, [3840.0, 2160.0]);
+        let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+        let seen = corners.map(|c| quads[0].place.pixel(c).map(|v| v / 2.0));
+        let distance = 256.0 / 22.5f32.to_radians().tan();
+        let at = |x: f32, y: f32| {
+            let near = distance / (distance + y * sin);
+            [1664.0 + x * near, 824.0 + y * cos * near]
+        };
+        let wanted = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+        for (seen, [x, y]) in seen.into_iter().zip(wanted) {
+            let wanted = at(x * 100.0, y * 100.0);
+            let off = (seen[0] - wanted[0]).hypot(seen[1] - wanted[1]);
+            assert!(off < 0.01, "{seen:?} {wanted:?}");
+        }
+        assert!(seen[1][0] - seen[0][0] < 190.0 && seen[3][0] - seen[2][0] > 210.0);
+        // One that reaches behind the viewer doesn't draw.
+        w.elements.get_mut(&0).unwrap().transform.trans = [0.0, 0.0, -600.0];
+        assert_eq!(see(&w, SCREEN), []);
     }
 }

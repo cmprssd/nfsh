@@ -143,7 +143,11 @@ struct Push {
     sector: [f32; 4],
     how: [u32; 4],
     glyph: [u32; 4],
+    far: [f32; 4],
 }
+
+/// What every device of Vulkan's takes.
+const _: () = assert!(size_of::<Push>() <= 128);
 
 /// rime.wgsl's `NONE`.
 const NONE: u32 = u32::MAX;
@@ -184,19 +188,19 @@ fn packed(masks: &[Mask]) -> (Vec<GpuMask>, Vec<Shape>) {
     for mask in masks.iter().take(MAX_MASKS) {
         let first = shapes.len();
         for q in mask.quads.iter().filter(|q| q.glyph.is_none()) {
-            let Some(back) = q.place.inverse() else {
+            let Some([across, down, far]) = q.place.inverse() else {
                 continue;
             };
             shapes.push(Shape {
-                across: [back.x[0], back.y[0], back.origin[0], 0.0],
+                across: [across[0], across[1], across[2], 0.0],
                 down: [
-                    back.x[1],
-                    back.y[1],
-                    back.origin[1],
+                    down[0],
+                    down[1],
+                    down[2],
                     f32::from(u8::from(q.texture.is_some())),
                 ],
                 uv: q.uv,
-                opacity: [q.color[3], 0.0, 0.0, 0.0],
+                opacity: [q.color[3], far[0], far[1], far[2]],
             });
         }
         if shapes.len() > MAX_SHAPES {
@@ -553,7 +557,7 @@ impl Rime {
 
 /// `q`'s push constants on a `frame` that has room for `masks` masks, but how it fades.
 fn push(q: &Quad, [width, height]: [f32; 2], masks: usize) -> Option<Push> {
-    let ([rx, ry], [dx, dy], [x, y]) = (q.place.x, q.place.y, q.place.origin);
+    let ([rx, ry, rw], [dx, dy, dw], [x, y, w]) = (q.place.x, q.place.y, q.place.origin);
     let mask = match q.mask {
         Some(i) if i >= masks => return None,
         mask => mask.map_or(NONE, |i| i as u32),
@@ -572,6 +576,7 @@ fn push(q: &Quad, [width, height]: [f32; 2], masks: usize) -> Option<Push> {
         glyph: q
             .glyph
             .map_or([0; 4], |g| [g.first, g.size[0], g.size[1], 0]),
+        far: [rw, dw, w, 0.0],
     })
 }
 
@@ -598,7 +603,7 @@ impl Drop for Rime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rime_layout::Affine;
+    use crate::rime_layout::Place;
 
     #[test]
     fn each_blend_draws_through_its_own_pipeline() {
@@ -641,10 +646,10 @@ mod tests {
 
     fn quad(texture: Option<[u8; 16]>, width: f32) -> Quad {
         Quad {
-            place: Affine {
-                x: [width, 0.0],
-                y: [0.0, 50.0],
-                origin: [10.0, 20.0],
+            place: Place {
+                x: [width, 0.0, 0.0],
+                y: [0.0, 50.0, 0.0],
+                ..Place::flat(1.0, [10.0, 20.0])
             },
             uv: [0.0, 0.0, 1.0, 1.0],
             color: [0.0, 0.0, 0.0, 0.5],
@@ -683,7 +688,7 @@ mod tests {
         assert!((at(shapes[0].across) - 0.5).abs() < 1e-6);
         assert!((at(shapes[0].down) - 0.5).abs() < 1e-6);
         assert_eq!([shapes[0].down[3], shapes[1].down[3]], [0.0, 1.0]);
-        assert_eq!(shapes[0].opacity[0], 0.5);
+        assert_eq!(shapes[0].opacity, [0.5, 0.0, 0.0, 1.0]);
     }
 
     #[test]

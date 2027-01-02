@@ -14,7 +14,7 @@ use frostbite::text::{ENGLISH, Text};
 use frostbite::texture::Textures;
 use frostbite::{Result, ebx::name_hash, font};
 use nfsh_render::rime::is_white;
-use nfsh_render::rime_layout::{Assets, Drawing, layout};
+use nfsh_render::rime_layout::{Assets, Drawing, View, layout};
 use nfsh_render::rime_text::{Fonts, LANGUAGE};
 use nfsh_render::zone::{mips, sampled_format};
 use nfsh_render::{Gpu, Image};
@@ -29,10 +29,19 @@ const GO: f32 = 3.5;
 pub const RACE: &str = "ui/hud/hud_sprintrace";
 /// The field of [`RACE`]'s interface that hides the place; its name isn't known.
 const NO_PLACE: i32 = -324_586_114;
+/// The speedometer and the nitrous under it.
+const INSTRUMENTS: &str = "ui/hud/instruments/hud_instruments";
+/// Where they stand, and the view they lean back in (FORMATS "Rime widgets").
+const INSTRUMENTS_VIEW: View = View {
+    corner: [1408.0, 568.0],
+    field_of_view: 45.0,
+};
 
 pub struct Screen {
     /// As last posed.
     pub widget: Widget,
+    /// Where it stands if it is seen in depth; else it is in the frame's middle.
+    pub view: Option<View>,
     /// As its file has it, which each pose starts from: a track says nothing of the time
     /// before its first key.
     file: Widget,
@@ -119,16 +128,19 @@ impl Kit {
     /// What draws `screens`, back to front, on a `frame` of this size, which must be
     /// recorded, and once a frame.
     pub fn layout(&mut self, screens: &[&Screen], frame: [f32; 2]) -> Drawing {
-        let widgets: Vec<_> = screens.iter().map(|s| &s.widget).collect();
+        let widgets: Vec<_> = screens.iter().map(|s| (&s.widget, s.view)).collect();
         layout(&widgets, &self.assets, &mut self.fonts, frame)
     }
 }
 
 impl Screen {
     fn new(widget: Widget) -> Self {
+        let instruments = widget.name.eq_ignore_ascii_case(INSTRUMENTS);
+        let view = instruments.then_some(INSTRUMENTS_VIEW);
         Self {
             file: widget.clone(),
             widget,
+            view,
             inputs: BTreeMap::new(),
             keys: BTreeMap::new(),
             channels: BTreeMap::new(),
@@ -447,7 +459,7 @@ mod tests {
             screen.pose(seconds, &kit);
             let quads = kit.layout(&[&screen], frame).quads;
             // The middle of each, and how high the highest is.
-            let middle = |p: &nfsh_render::rime_layout::Affine| {
+            let middle = |p: &nfsh_render::rime_layout::Place| {
                 [0, 1].map(|i| p.origin[i] + (p.x[i] + p.y[i]) / 2.0)
             };
             let middles: Vec<_> = quads.iter().map(|q| middle(&q.place)).collect();

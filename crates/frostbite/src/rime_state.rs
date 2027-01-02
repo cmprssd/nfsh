@@ -1139,6 +1139,42 @@ mod tests {
         near(right[1], -(2.35f32.sin()));
     }
 
+    /// The instruments lean back by the logic prefab `hud_transforms`, 0.66 radians at 89 m/s;
+    /// the scales of the timeline that plays as the engine starts aren't among its parts.
+    #[test]
+    fn the_instruments_lean_back_with_the_speed() {
+        let Some(mut w) = Played::new("ui/hud/instruments/hud_instruments") else {
+            return;
+        };
+        let (speed, engine) = (hash("Speed"), hash("IsEngineOn"));
+        let mut at = |metres: f32, on: bool, seconds: f32| {
+            let query = w.channels.entry("vehiclequery".to_owned()).or_default();
+            query.insert(speed, Data::Float(metres));
+            query.insert(engine, Data::Bool(on));
+            w.step(seconds);
+            let speedo = w.widget.elements.values().find(|e| {
+                matches!(&e.kind, Kind::Widget { blueprint: Some(b), .. }
+                    if b.name.ends_with("hud_instruments_speedo"))
+            });
+            let t = speedo.unwrap().transform;
+            (t.right[0], t.up)
+        };
+        at(0.0, false, 0.0);
+        let near = |(x, up): (f32, [f32; 3]), angle: f32| {
+            let wanted = [0.0, angle.cos(), -angle.sin()];
+            let off = (0..3)
+                .map(|i| (up[i] - wanted[i]).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                (x - 1.0).abs() < 1e-3 && off < 1e-3,
+                "{x} {up:?} {wanted:?}"
+            );
+        };
+        near(at(0.0, true, 0.016), 0.0);
+        near(at(44.5, true, 0.016), 0.33);
+        near(at(200.0, true, 0.016), 0.66);
+    }
+
     /// The nitrous' maths work on the event the query sends each step.
     #[test]
     fn the_nitrous_burns_down_as_it_is_used() {

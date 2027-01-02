@@ -338,6 +338,9 @@ pub enum Default {
     Asset(AssetRef),
 }
 
+/// The type of logic that widgets share.
+const PREFAB: &str = "LogicPrefabBlueprint";
+
 /// A widget. Everything in it is by its instance in the partition, as connections name it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Widget {
@@ -359,7 +362,8 @@ pub struct Widget {
     pub links: Vec<Connection>,
     pub events: Vec<Connection>,
     pub interface: Option<Interface>,
-    /// The widget each of its references shows, by the reference's instance; only
+    /// The widget each of its references shows, and the logic prefab each of those to one
+    /// runs, as a widget with no layers, by the reference's instance; only
     /// [`Library::tree`] reads them.
     pub inner: BTreeMap<usize, Widget>,
 }
@@ -419,29 +423,40 @@ impl<'s> Library<'s> {
 
     /// The widget of the ebx at `location`, `None` for a partition that isn't one.
     pub fn widget(&mut self, location: Location) -> Result<Option<Widget>> {
+        self.blueprint(location, "RimeWidgetBlueprint")
+    }
+
+    /// The same of a blueprint of the type `of`: a widget's or a `LogicPrefabBlueprint`,
+    /// which has the same logic but nothing that shows.
+    fn blueprint(&mut self, location: Location, of: &str) -> Result<Option<Widget>> {
         let data = self.entries.read(location)?;
         let p = Partition::parse(&data)?;
         if p.instances.is_empty() {
             return Ok(None);
         }
         let blueprint = Fields::instance(&p, 0)?;
-        if blueprint.type_name() != "RimeWidgetBlueprint" {
+        if blueprint.type_name() != of {
             return Ok(None);
         }
-        let Some(instance) = blueprint.internal("Object")? else {
-            bail!("{}: the widget has no entity", p.name);
+        let (instance, entity) = if of == PREFAB {
+            (0, None)
+        } else {
+            let Some(instance) = blueprint.internal("Object")? else {
+                bail!("{}: the widget has no entity", p.name);
+            };
+            (instance, Some(Fields::instance(&p, instance)?))
         };
-        let entity = Fields::instance(&p, instance)?;
+        let length = |name| entity.as_ref().map_or(Ok(0.0), |e| e.float(name));
         let ids = ("SourceFieldId", "TargetFieldId");
         let links = connections(&blueprint, "LinkConnections", |c| {
             Ok((c.int(ids.0)?, c.int(ids.1)?))
         })?;
         let mut widget = Widget {
             name: p.name.to_owned(),
-            type_name: entity.type_name(),
+            type_name: entity.as_ref().unwrap_or(&blueprint).type_name(),
             instance,
-            width: entity.float("Width")?,
-            height: entity.float("Height")?,
+            width: length("Width")?,
+            height: length("Height")?,
             layers: Vec::new(),
             elements: BTreeMap::new(),
             timelines: BTreeMap::new(),
@@ -462,7 +477,11 @@ impl<'s> Library<'s> {
             links,
             inner: BTreeMap::new(),
         };
-        for index in entity.internals("Layers")? {
+        let (layers, entities) = match &entity {
+            Some(entity) => (entity.internals("Layers")?, entity.internals("Components")?),
+            None => (Vec::new(), blueprint.internals("Objects")?),
+        };
+        for index in layers {
             let o = Fields::instance(&p, index)?;
             let elements = o.internals("Elements")?;
             for &e in &elements {
@@ -474,7 +493,7 @@ impl<'s> Library<'s> {
         let driven = widget.links.iter().filter(|l| l.source_id == DRIVES);
         let targets = driven.filter_map(|l| Some((l.source?, l.target?)));
         let targets: HashMap<usize, usize> = targets.collect();
-        for index in entity.internals("Components")? {
+        for index in entities {
             let o = Fields::instance(&p, index)?;
             let ty = o.type_name();
             match ty.as_str() {
@@ -513,9 +532,19 @@ impl<'s> Library<'s> {
         let Some(asset) = self.store.ebx(name) else {
             bail!("no ebx named {name} in the store");
         };
-        let Some(mut widget) = self.widget(asset.location)? else {
+        let Some(widget) = self.widget(asset.location)? else {
             bail!("{name} is not a widget");
         };
+        self.filled(widget, name, around)
+    }
+
+    /// `widget`, which is `name`'s, with those it holds.
+    fn filled(
+        &mut self,
+        mut widget: Widget,
+        name: &str,
+        around: &mut Vec<String>,
+    ) -> Result<Widget> {
         around.push(name.to_lowercase());
         for (&instance, e) in &widget.elements {
             if let Kind::Widget {
@@ -527,6 +556,17 @@ impl<'s> Library<'s> {
                 && !around.contains(&b.name.to_lowercase())
             {
                 let inner = self.branch(&b.name, around)?;
+                widget.inner.insert(instance, inner);
+            }
+        }
+        for (&instance, entity) in &widget.entities {
+            if let Some(Logic::Prefab(b)) = &entity.logic
+                && around.len() < MAX_DEPTH
+                && !around.contains(&b.name.to_lowercase())
+                && let Some(asset) = self.store.ebx(&b.name)
+                && let Some(prefab) = self.blueprint(asset.location, PREFAB)?
+            {
+                let inner = self.filled(prefab, &b.name, around)?;
                 widget.inner.insert(instance, inner);
             }
         }
@@ -583,6 +623,17 @@ impl<'s> Library<'s> {
                 let color = self.color(&Fields::new(o.p, color)?)?;
                 Some(Logic::Color(color.values.default))
             }
+            "LogicPrefabReferenceObjectData" => match o.class("Blueprint")? {
+                // One that isn't in the store does nothing.
+                Ref::Import(i) => {
+                    let partition = o.p.imports.get(i).map(|i| i.partition);
+                    partition.and_then(|partition| {
+                        let name = self.store.partition_name(&partition)?.to_owned();
+                        Some(Logic::Prefab(AssetRef { partition, name }))
+                    })
+                }
+                _ => None,
+            },
             "TweakableVarEntityData" => {
                 let Some(asset) = self.asset(o, "Asset")? else {
                     return Ok(None);

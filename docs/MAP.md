@@ -221,7 +221,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
-- `rime.rs`: Heat's screens (`Library::widget`; `Library::tree`, with the widgets in it): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
+- `rime.rs`: Heat's screens (`Library::widget`; `Library::tree`, with the widgets and logic prefabs in it): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
 - `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
 - `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements, and on those of the widgets in it, from the values, context keys and channels given, at a moment (`Widget::run`) or frame after frame (`Widget::step`; `Given`, `Data`).
@@ -263,7 +263,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
-- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the texture sizes and white textures it needs).
+- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms in 3D and the view of a screen seen in depth (`Place`, `View`), texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the texture sizes and white textures it needs).
 - `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode, the masks in a storage buffer a frame in flight (`Rime`: `new`, `record`; `is_white`); its pipelines by `text.rs`'s `overlay_pipeline`.
 - `src/text_effect.rs`: a font effect's script (`ui/fonts/effects/*`) run on a glyph's coverage (`Effect`: `parse`, `draw`), without the GPU.
 - `src/rime_text.rs`: the screens' texts, without the GPU: fonts, lines, alignments and fits, glyphs made on demand and where their texels go in the buffer (`Fonts`: `add`, `size`, `place`, `end_frame`).
