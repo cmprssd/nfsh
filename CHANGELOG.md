@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.232.0] - 2027-01-02
+
+### Added
+
+- `nfsh view … --shot PNG --size WxH` draws the shot at any size (1280x720 without it).
+
+### Changed
+
+- A race counts down on Heat's own screen: its glowing 3, 2 and 1 and its GO!, sliding in and
+  out as its timeline has them, at any resolution. nfsh's own numbers are gone.
+
 ## [0.231.0] - 2026-12-30
 
 ### Added

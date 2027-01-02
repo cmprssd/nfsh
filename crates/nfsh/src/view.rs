@@ -36,7 +36,7 @@ use nfsh_render::scene::{self, Scene};
 use nfsh_render::sky::{self, Sky};
 use nfsh_render::zone::{DetailTextures, Loaded, Moves};
 use nfsh_render::{
-    Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Shape, Swapchain, Target, Text,
+    Align, Camera, FrameLoop, Gpu, Label, Light, Presented, Rime, Shape, Swapchain, Target, Text,
     ZoneRenderer, vk,
 };
 use winit::application::ApplicationHandler;
@@ -56,6 +56,7 @@ use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::particles::World;
 use crate::path::{Path as CameraPath, Stats};
 use crate::rotor::Rotor;
+use crate::screens::{COUNTDOWN, Countdown, Screen};
 use crate::sirens::Sirens;
 use crate::sound::Speaker;
 
@@ -111,6 +112,8 @@ pub struct Options {
     /// How many rings of the zones bordering it are drawn too (0: the zone alone).
     pub rings: usize,
     pub shot: Option<PathBuf>,
+    /// The shot's width and height.
+    pub size: (u32, u32),
     pub vsync: bool,
     /// Where the clock starts: `--time`, else 02:00 with `--night`, else 13:00.
     pub clock: Clock,
@@ -194,7 +197,7 @@ fn camera(s: &str) -> Option<[f32; 5]> {
 /// [--garage]`: a
 /// path is not a screenshot, only a drive opens under the menu or the map, only a path is drawn headless, only a headless path writes
 /// its frames, a path is neither driven nor raced, only a driven car is chased,
-/// chosen, burst or smoking, only its shot waits, only a chase raises every roadblock, and the garage is neither driven nor
+/// chosen, burst or smoking, only its shot waits, only a shot has a size, only a chase raises every roadblock, and the garage is neither driven nor
 /// flown along a path; a soak is a drive with neither a shot, a menu nor the map.
 pub fn options(args: &[String]) -> Option<Options> {
     let (mut positional, mut shot, mut vsync, mut night) = (Vec::new(), None, false, false);
@@ -205,7 +208,7 @@ pub fn options(args: &[String]) -> Option<Options> {
     let (mut after, mut menu, mut map, mut waypoint) = (None, false, false, None);
     let (mut weather, mut after_rain, mut smoke) = (None, false, false);
     let (mut soak, mut seed) = (None, None);
-    let mut heat = None;
+    let (mut heat, mut size) = (None, None);
     let (mut time, mut day_minutes, mut heat_day) = (None, 0.0, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -225,6 +228,11 @@ pub fn options(args: &[String]) -> Option<Options> {
             "--rings" => rings = it.next()?.parse().ok()?,
             "--camera" => start = Some(camera(it.next()?)?),
             "--shot" => shot = Some(PathBuf::from(it.next()?)),
+            "--size" => {
+                let (w, h) = it.next()?.split_once('x')?;
+                let side = |s: &str| s.parse().ok().filter(|n| (64..=7680).contains(n));
+                size = Some((side(w)?, side(h)?));
+            }
             "--path" => path = Some(PathBuf::from(it.next()?)),
             "--headless" => headless = true,
             "--frames" => frames = Some(PathBuf::from(it.next()?)),
@@ -288,6 +296,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         || (car.is_some() && !drive)
         || (burst && !drive)
         || (smoke && !drive)
+        || (size.is_some() && shot.is_none())
         || (after.is_some() && !(drive && shot.is_some()))
         || (race.is_some() && path.is_some())
         || (night && time.is_some())
@@ -305,6 +314,7 @@ pub fn options(args: &[String]) -> Option<Options> {
         zone: zone.clone(),
         rings,
         shot,
+        size: size.unwrap_or(SIZE),
         vsync,
         clock,
         day_minutes,
@@ -921,6 +931,9 @@ struct Drawn {
     zone: ZoneRenderer,
     sky: Option<Sky>,
     text: Option<Text>,
+    /// The race's countdown and the pass that draws it, which both keep glyphs: a cell, as
+    /// a frame is recorded from a shared `Drawn`.
+    countdown: std::cell::RefCell<Option<(Countdown, Rime)>>,
     particles: Option<Particles>,
     /// How many particles this frame's [`Drawn::upload_particles`] wrote.
     drawn: std::cell::Cell<u32>,
@@ -928,13 +941,13 @@ struct Drawn {
 
 impl Drawn {
     /// Records a frame at `extent` into `target`: the zone at `now`, then the pass
-    /// after it, its sky, `particles`, and `labels` over them.
+    /// after it, its sky, `particles`, and `overlay` over them.
     fn render(
         &self,
         target: &mut Target,
         camera: &Camera,
         now: &Now,
-        (shapes, labels): (&[Shape], &[Label]),
+        overlay: &Overlay,
         particles: &[Particle],
         moves: &Moves,
     ) -> nfsh_render::Result<Vec<u8>> {
@@ -946,7 +959,7 @@ impl Drawn {
                 self.upload_particles(cmd, particles);
             },
             |cmd| self.zone.record(cmd, camera, extent, &now.light),
-            |cmd, inputs| self.over(cmd, camera, extent, now, (shapes, labels), inputs),
+            |cmd, inputs| self.over(cmd, camera, extent, now, overlay, inputs),
         )
     }
 
@@ -960,14 +973,14 @@ impl Drawn {
     /// What is drawn after the zone, reading its `inputs`: the sky where it drew
     /// nothing, the pass that fogs, tonemaps and grades it at `now` (and draws the sea
     /// over the sky where the zones end), the particles uploaded this frame, then
-    /// `labels`.
+    /// `overlay`.
     fn over(
         &self,
         cmd: vk::CommandBuffer,
         camera: &Camera,
         extent: vk::Extent2D,
         now: &Now,
-        (shapes, labels): (&[Shape], &[Label]),
+        overlay: &Overlay,
         inputs: Inputs,
     ) {
         if let Some(sky) = &self.sky {
@@ -978,9 +991,28 @@ impl Drawn {
             p.record(cmd, camera, extent, self.drawn.get());
         }
         if let Some(text) = &self.text {
-            text.record(cmd, extent, shapes, labels);
+            text.record(cmd, extent, &overlay.shapes, &overlay.labels);
+        }
+        if let Some(seconds) = overlay.countdown {
+            let mut countdown = self.countdown.borrow_mut();
+            if let Some((count, rime)) = countdown.as_mut() {
+                let drawing = count.draw(seconds, [extent.width as f32, extent.height as f32]);
+                if let Err(e) = rime.record(cmd, extent, &drawing) {
+                    eprintln!("the countdown isn't drawn any more: {e}");
+                    *countdown = None;
+                }
+            }
         }
     }
+}
+
+/// What is drawn over a frame, back to front.
+#[derive(Default)]
+struct Overlay {
+    shapes: Vec<Shape>,
+    labels: Vec<Label>,
+    /// How many seconds into it the race's countdown is ([`crate::race::Run::count`]).
+    countdown: Option<f32>,
 }
 
 /// The size Heat's HUD font is rasterized at, in pixels: labels drawn larger are
@@ -996,6 +1028,21 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
     made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
 }
 
+/// Heat's countdown and the pass that draws it, read from `store`; none, with why on
+/// stderr, if it can't be read or the pass made.
+fn countdown(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<(Countdown, Rime)> {
+    let made = Screen::load(gpu, store, COUNTDOWN)
+        .map_err(|e| e.to_string())
+        .and_then(|loaded| {
+            for why in &loaded.failures {
+                eprintln!("the countdown: {why}");
+            }
+            let rime = Rime::new(gpu, format, loaded.images).map_err(|e| e.to_string())?;
+            Ok((Countdown::new(loaded.screen), rime))
+        });
+    made.map_err(|e| eprintln!("no countdown drawn: {e}")).ok()
+}
+
 /// What is drawn over a frame `extent` big: the map's shapes and labels over a drive
 /// ([`crate::map`]: the full map alone when open, else the minimap beside [`hud`]'s),
 /// and [`hud`]'s.
@@ -1003,18 +1050,27 @@ fn overlay(
     driving: Option<&Driving>,
     garage: Option<&crate::garage::Garage>,
     extent: vk::Extent2D,
-) -> (Vec<Shape>, Vec<Label>) {
+) -> Overlay {
     let (w, h) = (extent.width as f32, extent.height as f32);
     let on_road = driving.filter(|d| garage.is_none() && d.garage.is_none() && d.menu.is_none());
     let Some(d) = on_road else {
-        return (Vec::new(), hud(driving, garage, extent));
+        return Overlay {
+            labels: hud(driving, garage, extent),
+            ..Overlay::default()
+        };
     };
     let (mut shapes, mut labels) = d.map_overlay(w, h);
+    let mut countdown = None;
     if !d.map_open() {
         shapes.extend(nitrous_hud(d, w, h));
         labels.extend(hud(driving, garage, extent));
+        countdown = d.race.as_ref().and_then(crate::race::Run::count);
     }
-    (shapes, labels)
+    Overlay {
+        shapes,
+        labels,
+        countdown,
+    }
 }
 
 /// What is read over a frame `extent` big. Driving: the speed in mph at the bottom
@@ -1114,8 +1170,7 @@ fn nitrous_hud(d: &Driving, w: f32, h: f32) -> Vec<Shape> {
 
 /// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
 /// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
-/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. The countdown's step
-/// (`3`, `2`, `1`, `GO`) shows big under them while it counts. Against rivals, the
+/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. Against rivals, the
 /// player's `place` of how many race shows under the gates (`POS 2/4`); in a drift trial,
 /// its score ([`trial_hud`]).
 fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f32) -> Vec<Label> {
@@ -1154,12 +1209,6 @@ fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f3
         align: Align::Center,
     }))
     .chain((run.trial.iter()).flat_map(|t| trial_hud(t, run.finished.is_some(), w, h)))
-    .chain(run.count().map(|c| Label {
-        text: c.into(),
-        at: [w / 2.0, h * 0.32],
-        size: h * 0.16,
-        align: Align::Center,
-    }))
     .collect()
 }
 
@@ -1651,7 +1700,7 @@ fn headless(
                 &mut target,
                 &camera,
                 &now,
-                (&[], &[]),
+                &Overlay::default(),
                 particles,
                 &Moves::default(),
             )
@@ -1753,17 +1802,10 @@ fn soak(
         }
         let moves = renderer.zone.take_moves();
         renderer.zone.set_clock(day_seconds as f32);
-        let (shapes, labels) = overlay(Some(&d), None, target.color.extent);
+        let overlay = overlay(Some(&d), None, target.color.extent);
         let particles = world.draw(camera.origin, light, Some(&d.surface));
         renderer
-            .render(
-                &mut target,
-                &camera,
-                &now,
-                (&shapes, &labels),
-                particles,
-                &moves,
-            )
+            .render(&mut target, &camera, &now, &overlay, particles, &moves)
             .map_err(|e| e.to_string())?;
         let before = clock;
         clock = clock_after(clock, o.day_minutes, f64::from(dt));
@@ -1915,6 +1957,7 @@ fn renderer(
         zone: renderer,
         sky,
         text: text(gpu, store, format),
+        countdown: std::cell::RefCell::new(countdown(gpu, store, format)),
         particles,
         drawn: std::cell::Cell::new(0),
     })
@@ -2530,11 +2573,11 @@ fn shot(
     let gpu = Gpu::new_headless().map_err(|e| e.to_string())?;
     let wanted = Times::wanted(o, false);
     let renderer = renderer(&gpu, store, scene, Target::COLOR_FORMAT, times, wanted)?;
-    let mut target = Target::new(&gpu, SIZE.0, SIZE.1).map_err(|e| e.to_string())?;
-    let camera = start_camera(o, scene, driving, SIZE);
+    let mut target = Target::new(&gpu, o.size.0, o.size.1).map_err(|e| e.to_string())?;
+    let camera = start_camera(o, scene, driving, o.size);
     let extent = target.color.extent;
     let mut now = times.at(o.clock, 0.0);
-    let (shapes, labels) = overlay(driving, garage, extent);
+    let overlay = overlay(driving, garage, extent);
     // Two seconds of the car's particles, as it stands, before the shot.
     let mut weather = world(o, store, false);
     let light = particle_light(&now.light);
@@ -2555,17 +2598,17 @@ fn shot(
             &mut target,
             &camera,
             &now,
-            (&shapes, &labels),
+            &overlay,
             particles,
             &Moves::default(),
         )
         .map_err(|e| e.to_string())?;
-    write_png(png, SIZE, &pixels)?;
+    write_png(png, o.size, &pixels)?;
     Ok(format!(
         "{} written ({}x{}, {}, {}, camera at {:.1?} yaw {:.1} pitch {:.1})\n",
         png.display(),
-        SIZE.0,
-        SIZE.1,
+        o.size.0,
+        o.size.1,
         gpu.name,
         now.label,
         camera.origin,
@@ -3279,7 +3322,7 @@ impl View {
             self.renderer.zone.set_fogs(fogs);
         }
         let moves = self.renderer.zone.take_moves();
-        let (shapes, labels) = overlay(self.driving.as_ref(), garage, extent);
+        let overlay = overlay(self.driving.as_ref(), garage, extent);
         let surface = self.driving.as_ref().map(|d| &*d.surface);
         let particles = self.world.draw(self.camera.origin, light, surface);
         let (renderer, camera) = (&self.renderer, &self.camera);
@@ -3291,9 +3334,7 @@ impl View {
                 renderer.upload_particles(cmd, particles);
             },
             |cmd, extent| renderer.zone.record(cmd, camera, extent, &lit.light),
-            |cmd, extent, inputs| {
-                renderer.over(cmd, camera, extent, lit, (&shapes, &labels), inputs)
-            },
+            |cmd, extent, inputs| renderer.over(cmd, camera, extent, lit, &overlay, inputs),
         )? {
             Presented::Drawn { gpu_ms } => {
                 self.shown.1.push(dt.as_secs_f64() * 1000.0);
@@ -3610,20 +3651,19 @@ mod tests {
             .map(|l| l.text)
             .collect();
         assert_eq!(texts[1], "LAP 2/3  GATE 4/7");
-        // The countdown shows big under them, centred, the clock at 0.
+        // The clock stands at 0 through the countdown, which is a screen of its own.
         let mut run = run.clone().with_countdown(4.5);
         (run.finished, run.ticks) = (None, (2.0 / f64::from(crate::drive::TICK)) as u64);
         let labels = race_hud(&run, None, 1280.0, 720.0);
         let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "3"]);
-        assert!(labels[2].size > labels[0].size && labels[2].at[0] == 640.0);
+        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7"]);
         // Against rivals, the place shows under the gates; alone, none.
         let texts: Vec<_> = race_hud(&run, Some((2, 4)), 1280.0, 720.0)
             .into_iter()
             .map(|l| l.text)
             .collect();
-        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "POS 2/4", "3"]);
-        assert_eq!(race_hud(&run, Some((1, 1)), 1280.0, 720.0).len(), 3);
+        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "POS 2/4"]);
+        assert_eq!(race_hud(&run, Some((1, 1)), 1280.0, 720.0).len(), 2);
     }
 
     #[test]
@@ -3874,7 +3914,7 @@ mod tests {
                         r.zone.shadows(cmd, &camera, &now.light);
                     },
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                    |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
+                    |cmd, inputs| r.over(cmd, &camera, extent, &now, &Overlay::default(), inputs),
                 )
                 .unwrap();
             (pixels, longest)
@@ -4058,7 +4098,14 @@ mod tests {
             let moves = r.zone.take_moves();
             let particles = world.draw(camera.origin, light, Some(&d.surface)).to_vec();
             let pixels = r
-                .render(&mut target, &camera, &now, (&[], &[]), &particles, &moves)
+                .render(
+                    &mut target,
+                    &camera,
+                    &now,
+                    &Overlay::default(),
+                    &particles,
+                    &moves,
+                )
                 .unwrap();
             (pixels, particles.len(), thrown)
         };
@@ -4195,7 +4242,9 @@ mod tests {
                             r.zone.shadows(cmd, &camera, &now.light);
                         },
                         |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                        |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
+                        |cmd, inputs| {
+                            r.over(cmd, &camera, extent, &now, &Overlay::default(), inputs)
+                        },
                     )
                     .unwrap();
                 for (l, t) in longest.iter_mut().zip([ticked, moved, taken, recorded]) {
@@ -4230,7 +4279,7 @@ mod tests {
                         &mut target,
                         &beside,
                         &now,
-                        (&[], &[]),
+                        &Overlay::default(),
                         &[],
                         &Moves::default(),
                     )
@@ -4259,7 +4308,9 @@ mod tests {
                             r.zone.shadows(cmd, &beside, &now.light);
                         },
                         |cmd| r.zone.record(cmd, &beside, extent, &now.light),
-                        |cmd, inputs| r.over(cmd, &beside, extent, &now, (&[], &[]), inputs),
+                        |cmd, inputs| {
+                            r.over(cmd, &beside, extent, &now, &Overlay::default(), inputs)
+                        },
                     )
                     .unwrap();
                 save("shoved.png", &shot);
@@ -4292,7 +4343,7 @@ mod tests {
                     r.zone.shadows(cmd, &camera, &now.light);
                 },
                 |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
+                |cmd, inputs| r.over(cmd, &camera, extent, &now, &Overlay::default(), inputs),
             )
             .unwrap();
         save("streamed.png", &streamed);
@@ -4307,7 +4358,7 @@ mod tests {
                 &mut target,
                 &camera,
                 &now,
-                (&[], &[]),
+                &Overlay::default(),
                 &[],
                 &Moves::default(),
             )
@@ -4322,7 +4373,7 @@ mod tests {
                 &mut target,
                 &camera,
                 &now,
-                (&[], &[]),
+                &Overlay::default(),
                 &[],
                 &Moves::default(),
             )
@@ -4571,7 +4622,7 @@ mod tests {
             width: 1280,
             height: 720,
         };
-        let bars = |d: &Driving| overlay(Some(d), None, extent).0;
+        let bars = |d: &Driving| overlay(Some(d), None, extent).shapes;
         assert!(bars(&d).is_empty(), "no tank, no map");
         let n = frostbite::nitrous::Nitrous::first();
         d.handling.nitrous = Some(n);
@@ -4998,7 +5049,7 @@ mod tests {
                         r.zone.shadows(cmd, &camera, &now.light);
                     },
                     |cmd| r.zone.record(cmd, &camera, extent, &now.light),
-                    |cmd, inputs| r.over(cmd, &camera, extent, &now, (&[], &[]), inputs),
+                    |cmd, inputs| r.over(cmd, &camera, extent, &now, &Overlay::default(), inputs),
                 )
                 .unwrap();
             let took = frame.elapsed().as_secs_f32();
