@@ -240,6 +240,81 @@ pub enum Logic {
     Splitter,
     /// Runs the logic of this blueprint, which [`Widget::inner`] has.
     Prefab(AssetRef),
+    /// Draws this widget, which [`Widget::inner`] has, for an element to show.
+    Screen(AssetRef),
+    /// On `Out`, the curve at `In`.
+    Curve(FloatCurve),
+    /// On `Out`, `In1` in the space `In2` is.
+    Multiply,
+}
+
+/// A `FloatCurve`: its points, by x.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatCurve(Vec<CurvePoint>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CurvePoint {
+    at: [f32; 2],
+    /// From it to the handles before and after it.
+    before: [f32; 2],
+    after: [f32; 2],
+    /// It goes straight to the next.
+    linear: bool,
+}
+
+impl FloatCurve {
+    fn of(o: &Fields) -> Result<Self> {
+        let points = o.objects("Points")?;
+        let points = points.iter().map(|p| {
+            let pair = |x, y| -> Result<[f32; 2]> { Ok([p.float(x)?, p.float(y)?]) };
+            Ok(CurvePoint {
+                at: pair("X", "Y")?,
+                before: pair("InTangentOffsetX", "InTangentOffsetY")?,
+                after: pair("OutTangentOffsetX", "OutTangentOffsetY")?,
+                linear: p.member_name("CurveType")? != Some("FloatCurveType_Spline"),
+            })
+        });
+        Ok(Self(points.collect::<Result<_>>()?))
+    }
+
+    /// Its value at `x`, the first's or the last's past them; 0 with no points. A spline is
+    /// taken as a Bezier curve with the tangents' ends as its handles.
+    pub fn at(&self, x: f32) -> f32 {
+        let (Some(first), Some(last)) = (self.0.first(), self.0.last()) else {
+            return 0.0;
+        };
+        let pair = self
+            .0
+            .windows(2)
+            .find(|p| x >= p[0].at[0] && x < p[1].at[0]);
+        let Some([a, b]) = pair.and_then(|p| <&[CurvePoint; 2]>::try_from(p).ok()) else {
+            return if x < first.at[0] { first } else { last }.at[1];
+        };
+        if a.linear {
+            let t = (x - a.at[0]) / (b.at[0] - a.at[0]);
+            return a.at[1] + (b.at[1] - a.at[1]) * t;
+        }
+        let along = |i: usize, t: f32| {
+            let [p, q, r, s] = [
+                a.at[i],
+                a.at[i] + a.after[i],
+                b.at[i] + b.before[i],
+                b.at[i],
+            ];
+            let u = 1.0 - t;
+            u * u * u * p + 3.0 * u * u * t * q + 3.0 * u * t * t * r + t * t * t * s
+        };
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..24 {
+            let middle = (low + high) / 2.0;
+            if along(0, middle) <= x {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        along(1, low)
+    }
 }
 
 members!(
@@ -510,6 +585,11 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
                 || o.member_name("Closes")? != Some("EventGateCloses_ByEventOnly"),
         },
         "EventSplitterEntityData" => Logic::Splitter,
+        "TransformMultiplierEntityData" => Logic::Multiply,
+        "FloatCurveEntityData" => match o.internal("Curve")? {
+            Some(curve) => Logic::Curve(FloatCurve::of(&Fields::instance(o.p, curve)?)?),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     }))
 }
@@ -1023,6 +1103,10 @@ impl<'a> Run<'a> {
                 }
                 (self.given.size)(&text, e.width).map(Data::Vec2)
             }
+            // How it is turned for the way ahead to be up, which the game works out.
+            _ if e.type_name == "MapPoiDrawerElementData" && id == hash("Rotation") => {
+                self.given.channels.get("minimap")?.get(&id).cloned()
+            }
             _ if e.type_name == "ParticipantTrackerListElementData"
                 && id == hash("TotalParticipantsCount") =>
             {
@@ -1173,6 +1257,15 @@ impl<'a> Run<'a> {
             }
             Logic::Constant(value) if out("Value") => Some(value.clone()),
             Logic::Color(color) if out("Vec3Out") => Some(Data::Vec3(*color)),
+            Logic::Curve(curve) if out("Out") => {
+                let x = self.input((node, instance, hash("In")), depth)?.float()?;
+                Some(Data::Float(curve.at(x)))
+            }
+            Logic::Multiply if out("Out") => {
+                let [a, b] = ["In1", "In2"]
+                    .map(|name| self.input((node, instance, hash(name)), depth)?.transform());
+                Some(Data::Transform(a?.then(&b?)))
+            }
             logic => self.kept((node, instance, id), logic, depth),
         }
     }
@@ -1295,6 +1388,9 @@ impl Widget {
                 e.transform = data.transform().unwrap_or(e.transform);
             }
             Kind::Meter { value, .. } if is("MeterValue") => float(value),
+            Kind::TiledTexture { parameter } if is("ShaderParameter") => {
+                *parameter = data.vec4().unwrap_or(*parameter);
+            }
             Kind::Texture { uv, .. } if is("UvRect") => *uv = data.vec4().unwrap_or(*uv),
             Kind::Texture { texture, .. } | Kind::Meter { texture, .. } if is("Texture") => {
                 if let Data::Texture(given) = data {
@@ -1310,6 +1406,55 @@ impl Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rime::Library;
+    use crate::store::Store;
+
+    /// Heat's own, from the store `NFSH_STORE` points at: its map in its render target, as
+    /// bright as the time of day has it, its border turned with the way ahead.
+    #[test]
+    fn the_minimap_goes_by_the_day_and_the_way_ahead() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(dir.as_ref()).unwrap();
+        let mut library = Library::new(&store).unwrap();
+        let file = library.tree("ui/hud/hud_minimap_widget").unwrap();
+        let turn = turned(2, 1.0);
+        let turning = BTreeMap::from([(hash("Rotation"), Data::Transform(turn))]);
+        let channels = BTreeMap::from([("minimap".to_owned(), turning)]);
+        for (day, wanted) in [(false, [1.0, 0.0, 0.0, 0.0]), (true, [2.0, 0.1, 0.0, 0.0])] {
+            let given = Given {
+                inputs: &BTreeMap::from([(hash("IsDay"), Data::Bool(day))]),
+                keys: &BTreeMap::new(),
+                channels: &channels,
+                participants: 0,
+                language: "",
+                strings: None,
+                size: &|_, _| None,
+            };
+            let mut widget = file.clone();
+            widget.run(&file, &given, 0.0);
+            let pois = &widget.inner[&2];
+            let Kind::TiledTexture { parameter } = pois.inner[&14].elements[&2].kind else {
+                panic!("no map");
+            };
+            assert_eq!(parameter, wanted);
+            assert_eq!(pois.elements[&15].alpha, 0.8);
+            assert_eq!(pois.elements[&18].transform, turn);
+            let deeper = pois.elements[&17].transform;
+            assert_eq!((deeper.right, deeper.trans), (turn.right, [0.0, 0.0, 25.0]));
+        }
+        let Some(Logic::Curve(radius)) = &file.inner[&2].inner[&14].entities[&5].logic else {
+            panic!("no radius");
+        };
+        assert_eq!(
+            [-1.0, 0.0, 80.0, 200.0].map(|v| radius.at(v)),
+            [255.0, 255.0, 500.0, 500.0]
+        );
+        let between: Vec<_> = (0..=80).map(|v| radius.at(v as f32)).collect();
+        assert!(between.windows(2).all(|w| w[0] < w[1]), "{between:?}");
+    }
 
     fn step(code: OpCode, a: i32, b: usize, result: usize) -> Step {
         Step {

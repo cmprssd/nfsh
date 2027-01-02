@@ -4531,15 +4531,15 @@ value; Heat's order isn't known.
   `minimap-mask` is `Texture2` of `ShaderProgram_UIAlphaMaskedTexture`; its alpha is 255 all over and its disc
   is in its colour. The border has the N at its top, and is turned with the icons' drawer's output 48673745.
 - **`ui/hud/hud_minimap`** (256 x 256): a `RimeTiledTextureElementData` of `ui/textures/map/mainlevel-worldmap` by
-  `ShaderProgram_MiniMapRoad` (`ShaderParameter` (0.6, 0.4, 1, 0), or one of two that a switch builds: (1, 0, 1, 0) and
-  (2, 0.1, 1, 0)), and over it the route, by `ui/textures/map/mapline`. A `FloatCurve` of the larger of the vehicle query's
+  `ShaderProgram_MiniMapRoad` (`ShaderParameter` `gParams`: (0.6, 0.4, 1, 0) in the element, but a switch on the interface's `IsDay` always gives it
+  (1, 0, 0, 0) by night or (2, 0.1, 0, 0) by day: the builders' own Z of 1 is overridden by a field that is 0), and over it the route, by `ui/textures/map/mapline`. A `FloatCurve` of the larger of the vehicle query's
   `Speed` and interface -246790319 (the context key `pursuitrange`) goes from 255 at 0 to 500 at 80, splines. The pois'
   widget takes it as `Radius` in its maths, so it is taken as the metres shown from the middle. It goes to the
   `MiniMapEntityData` (`MetersAheadOfCenter` 100) and out on -1577072202. Routes
   (`minimaprouteandwaypoints`) are 8 or 4 thick, white.
 - **`UITiledTextureAsset`**: `MipLevelInfos`, 32, 16, 8 and 4 tiles a side from tile 0, 1024, 1280 and 1344; `Tiles` are
-  textures `ui/textures/map/tiledtexture/win32/mainlevel-worldmap_new_mip<m>_<across>_<down>`, 512 x 512, one mip, BC7
-  sRGB. `levels/mainlevel/uimap` has boxes of 16,384 m centred on the origin, so the finest level is taken as a metre a texel. Across is
+  textures `ui/textures/map/tiledtexture/win32/mainlevel-worldmap_new_mip<m>_<across>_<down>`, 512 x 512, one mip, BC1
+  or BC7, sRGB, as each says. `levels/mainlevel/uimap` has boxes of 16,384 m centred on the origin, so the finest level is taken as a metre a texel. Across is
   +x and down +z, north up: under Heat's roads the green averages 145 that way, 39 at most in the seven others. Red is a grey picture of the city, green mostly its roads, lines and water, blue the ground.
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)

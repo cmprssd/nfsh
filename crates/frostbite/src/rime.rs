@@ -260,6 +260,18 @@ pub enum Kind {
         /// degrees.
         runtime: Option<[f32; 2]>,
     },
+    /// The city's map, cut in tiles, through `gParams`.
+    TiledTexture {
+        parameter: [f32; 4],
+    },
+    /// What its `Texture1` is connected to, shown through a mask.
+    ShaderTextures {
+        mask: Option<AssetRef>,
+    },
+    /// The way to the waypoint, drawn on the map with this across it.
+    MapRoute {
+        texture: Option<AssetRef>,
+    },
     /// A type not read further than what every element has.
     Unknown,
 }
@@ -338,6 +350,8 @@ pub enum Default {
     Asset(AssetRef),
 }
 
+/// A widget's own type.
+const WIDGET: &str = "RimeWidgetBlueprint";
 /// The type of logic that widgets share.
 const PREFAB: &str = "LogicPrefabBlueprint";
 
@@ -362,8 +376,8 @@ pub struct Widget {
     pub links: Vec<Connection>,
     pub events: Vec<Connection>,
     pub interface: Option<Interface>,
-    /// The widget each of its references shows, and the logic prefab each of those to one
-    /// runs, as a widget with no layers, by the reference's instance; only
+    /// The widget each of its references and render targets shows, and the logic prefab each
+    /// of those to one runs, as a widget with no layers, by the reference's instance; only
     /// [`Library::tree`] reads them.
     pub inner: BTreeMap<usize, Widget>,
 }
@@ -423,7 +437,7 @@ impl<'s> Library<'s> {
 
     /// The widget of the ebx at `location`, `None` for a partition that isn't one.
     pub fn widget(&mut self, location: Location) -> Result<Option<Widget>> {
-        self.blueprint(location, "RimeWidgetBlueprint")
+        self.blueprint(location, WIDGET)
     }
 
     /// The same of a blueprint of the type `of`: a widget's or a `LogicPrefabBlueprint`,
@@ -560,11 +574,15 @@ impl<'s> Library<'s> {
             }
         }
         for (&instance, entity) in &widget.entities {
-            if let Some(Logic::Prefab(b)) = &entity.logic
-                && around.len() < MAX_DEPTH
+            let (b, of) = match &entity.logic {
+                Some(Logic::Prefab(b)) => (b, PREFAB),
+                Some(Logic::Screen(b)) => (b, WIDGET),
+                _ => continue,
+            };
+            if around.len() < MAX_DEPTH
                 && !around.contains(&b.name.to_lowercase())
                 && let Some(asset) = self.store.ebx(&b.name)
-                && let Some(prefab) = self.blueprint(asset.location, PREFAB)?
+                && let Some(prefab) = self.blueprint(asset.location, of)?
             {
                 let inner = self.filled(prefab, &b.name, around)?;
                 widget.inner.insert(instance, inner);
@@ -634,6 +652,7 @@ impl<'s> Library<'s> {
                 }
                 _ => None,
             },
+            "RimeScreenRenderTargetEntityData" => self.asset(o, "Blueprint")?.map(Logic::Screen),
             "TweakableVarEntityData" => {
                 let Some(asset) = self.asset(o, "Asset")? else {
                     return Ok(None);
@@ -869,6 +888,15 @@ impl<'s> Library<'s> {
                     ]),
                     false => None,
                 },
+            },
+            "RimeTiledTextureElementData" => Kind::TiledTexture {
+                parameter: o.vector("ShaderParameter")?,
+            },
+            "RimeShaderTexturesElementData" => Kind::ShaderTextures {
+                mask: self.asset(o, "Texture2")?,
+            },
+            "MapRouteDrawerElementData" => Kind::MapRoute {
+                texture: self.asset(o, "MapLineTexture")?,
             },
             _ => {
                 self.count_unknown(type_name.to_owned());
