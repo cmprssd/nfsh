@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.238.1] - 2027-01-02
+
+### Fixed
+
+- The full map has north up, as Heat's own map: it was upside down.
+
 ## [0.238.0] - 2027-01-02
 
 ### Added

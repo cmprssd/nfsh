@@ -18,12 +18,12 @@ use nfsh_render::{Align, Label, Shape};
 
 use crate::drive::Driving;
 
-/// A point seen from above: metres east and north. Frostbite's world is right-handed
-/// with y up, so one facing +z has +x on the left: east is -x, north +z.
+/// A point seen from above: metres east and north. Heat's east is +x and its north -z, as
+/// its own map has them and its freeway signs say (FORMATS "The compass").
 pub type Plan = [f32; 2];
 
 pub fn plan(p: [f32; 3]) -> Plan {
-    [-p[0], p[2]]
+    [p[0], -p[2]]
 }
 
 /// Metres between the points a road is drawn through.
@@ -494,7 +494,8 @@ impl View {
     pub fn ahead(centre: Plan, heading: f32, scale: f32, at: [f32; 2]) -> Self {
         View {
             centre,
-            turn: -heading.to_radians(),
+            // A heading of 0 faces +z, south.
+            turn: std::f32::consts::PI - heading.to_radians(),
             scale,
             at,
         }
@@ -934,8 +935,8 @@ fn full(
         dot(&mut out, view.screen(wp), icon * 1.3, WAYPOINT, None);
     }
     let (s, c) = heading.to_radians().sin_cos();
-    // Forward is (-sin, cos) in plan; screen y runs down.
-    arrow(&mut out, view.screen(player), [-s, -c], icon * 1.2, None);
+    // Forward is (sin, -cos) in plan; screen y runs down.
+    arrow(&mut out, view.screen(player), [s, c], icon * 1.2, None);
     let cursor = view.screen(m.cursor);
     let arm = h * 0.02;
     for (from, to) in [
@@ -1007,23 +1008,23 @@ mod tests {
     }
 
     #[test]
-    fn plan_has_east_at_minus_x_and_north_at_z() {
-        assert_eq!(plan([3.0, 9.0, 4.0]), [-3.0, 4.0]);
+    fn plan_has_east_at_x_and_north_at_minus_z() {
+        assert_eq!(plan([3.0, 9.0, 4.0]), [3.0, -4.0]);
     }
 
     #[test]
     fn the_minimap_turns_the_way_ahead_up_and_the_right_right() {
-        // Heading 90: facing +x, which is west in plan; the car's right is north.
+        // Heading 90: facing +x, east; the car's right is south.
         let v = View::ahead([0.0, 0.0], 90.0, 2.0, [100.0, 100.0]);
-        assert!(close(v.screen([-10.0, 0.0]), [100.0, 80.0]), "ahead is up");
+        assert!(close(v.screen([10.0, 0.0]), [100.0, 80.0]), "ahead is up");
         assert!(
-            close(v.screen([0.0, 10.0]), [120.0, 100.0]),
+            close(v.screen([0.0, -10.0]), [120.0, 100.0]),
             "right is right"
         );
-        // Heading 0: facing +z, north.
+        // Heading 0: facing +z, south.
         let v = View::ahead([5.0, 5.0], 0.0, 1.0, [0.0, 0.0]);
-        assert!(close(v.screen([5.0, 15.0]), [0.0, -10.0]));
-        assert!(close(v.screen([15.0, 5.0]), [10.0, 0.0]), "east is right");
+        assert!(close(v.screen([5.0, -5.0]), [0.0, -10.0]));
+        assert!(close(v.screen([-5.0, 5.0]), [10.0, 0.0]), "west is right");
     }
 
     #[test]

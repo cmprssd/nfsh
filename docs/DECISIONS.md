@@ -5701,7 +5701,7 @@ added to the text pass, `text.rs`'s `Shape`).
   widgets, POI widgets, info panels), which nfsh doesn't read (as the menus). The roads come from
   its road network (`frostbite::roads`, 6,418 edges: 49,698 lines every 12 m at most; 9,507 for
   the full map, straightened to within 6 m), the places from its events and safehouses.
-- **Plan**: east is -x and north +z (the world is right-handed, y up); the minimap turns with the
+- **Plan**: east is +x and north -z (Heat's map and freeway signs); the minimap turns with the
   car, the way ahead up, 260 m from its middle to its edge; the full map is north up and fits the
   roads in the frame.
 - **Marks**: the races a free drive meets at this time of day (blue), the safehouses (green), the
