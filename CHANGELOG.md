@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.235.0] - 2027-01-02
+
+### Changed
+
+- Heat's screens run the logic that keeps state from frame to frame: events, tweens, delays,
+  gates, compares and the timelines they start. In a race, `FINAL LAP` starts its blinking as
+  the final lap does, as its file says, not at a moment left over from the race's clock.
+
 ## [0.234.0] - 2027-01-02
 
 ### Added

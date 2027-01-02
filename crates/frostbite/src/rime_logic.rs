@@ -1,7 +1,8 @@
 //! The logic of Heat's screens (FORMATS "Rime logic"): a widget's entities that turn the
 //! values it is given into what its elements show. Each value an element is connected to is
-//! worked out from there back ([`Widget::run`]), through the widgets in it both ways, so
-//! nothing is kept from a frame to the next; entities that keep something (tweens, delays, gates) aren't read yet.
+//! worked out from there back, through the widgets in it both ways: at any moment of its
+//! timelines ([`Widget::run`]), or frame after frame with what its entities keep
+//! ([`Widget::step`], `rime_state.rs`).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -10,7 +11,7 @@ use crate::ebx::{Value, name_hash};
 use crate::level::{Transform, transform};
 use crate::rime::{Default, Kind, NamedValue, Text, Widget};
 use crate::rime_fields::{Fields, Member, members};
-use crate::rime_timeline::AutoPlay;
+use crate::rime_state::{Ease, Memory};
 use crate::text::Text as Strings;
 
 /// How many registers of a type a math program has at most; Heat's use under 20.
@@ -46,7 +47,7 @@ impl Data {
         }
     }
 
-    fn bool(&self) -> Option<bool> {
+    pub(crate) fn bool(&self) -> Option<bool> {
         match *self {
             Self::Bool(b) => Some(b),
             Self::Int(i) => Some(i != 0),
@@ -64,7 +65,7 @@ impl Data {
         }
     }
 
-    fn float(&self) -> Option<f32> {
+    pub(crate) fn float(&self) -> Option<f32> {
         match *self {
             Self::Bool(b) => Some(f32::from(u8::from(b))),
             Self::Int(i) => Some(i as f32),
@@ -87,7 +88,7 @@ impl Data {
         }
     }
 
-    fn text(self) -> Option<String> {
+    pub(crate) fn text(self) -> Option<String> {
         match self {
             Self::Text(s) => Some(s),
             _ => None,
@@ -153,6 +154,47 @@ pub enum Logic {
     },
     /// On `Value`, always this.
     Constant(Data),
+    /// On `Vec3Out`, always this colour.
+    Color([f32; 3]),
+    /// On `out`, what events set or count by `step`, or `In` last gave.
+    Value {
+        out: &'static str,
+        step: f32,
+    },
+    /// Sends how `A` stands to `B`, or whether `Bool` is true: when asked on `In`, as it
+    /// starts, and when that changes, or with `always` when its inputs do.
+    Compare {
+        bool: bool,
+        on_start: bool,
+        on_change: bool,
+        always: bool,
+    },
+    /// On `CurrentValue`, from `StartValue` to `TargetValue` in `Duration` once started;
+    /// again from where it stands, or from the start with `reset`.
+    Tween {
+        ease: Ease,
+        auto: bool,
+        reset: bool,
+    },
+    /// On `CurrentValue`, from `StartValue` to `EndValue` and back.
+    TwoWay {
+        ease: Ease,
+        auto: bool,
+    },
+    /// Sends on `Out` what comes on `In`, `Delay` later: only the first of those until it is
+    /// reset with `once`, none while one waits with `single`.
+    Delay {
+        once: bool,
+        auto: bool,
+        single: bool,
+    },
+    /// Sends on `Out` what comes on `In` while it is open; with `closes`, one at a time.
+    Gate {
+        open: bool,
+        closes: bool,
+    },
+    /// Sends `Impulse` on.
+    Splitter,
 }
 
 members!(Padding "TimePadding_" { None, AtLeastSeconds, AtLeastMinutes });
@@ -263,6 +305,14 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
         Ok(ids.collect())
     };
     let localized = |id, arguments, out| Logic::Localized { id, arguments, out };
+    let value = |out, step| Logic::Value { out, step };
+    let step = |name| -> Result<f32> {
+        Ok(match o.get(name)? {
+            Some(Value::Int(x)) => x as f32,
+            Some(Value::Float32(x)) => x,
+            _ => 1.0,
+        })
+    };
     Ok(Some(match type_name {
         "MathEntityData" if !o.bool("EvaluateOnEvent")? => match program(o)? {
             Some(program) => Logic::Math(program),
@@ -315,6 +365,45 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
                 hundreds: o.bool("ShowHundreds")?,
             })
         }
+        "BoolEntityData" => value("Value", 0.0),
+        "IntEntityData" | "FloatEntityData" => value("Value", step("IncDecValue")?),
+        "StringEntityData" => value("String", 0.0),
+        "CompareBoolEntityData"
+        | "CompareIntEntityData"
+        | "CompareUintEntityData"
+        | "CompareInt64EntityData"
+        | "CompareFloatEntityData"
+        | "CompareStringEntityData" => Logic::Compare {
+            bool: type_name == "CompareBoolEntityData",
+            on_start: o.bool("TriggerOnStart")?,
+            on_change: o.bool("TriggerOnPropertyChange")?,
+            always: o.bool("AlwaysSend")?,
+        },
+        "FloatTweenEntityData" | "Vec3TweenEntityData" | "FloatTwoWayTweenEntityData" => {
+            let Some(ease) = o.member_name("Easing")?.and_then(Ease::named) else {
+                return Ok(None);
+            };
+            let auto = o.bool("AutoStart")?;
+            match type_name {
+                "FloatTwoWayTweenEntityData" => Logic::TwoWay { ease, auto },
+                _ => Logic::Tween {
+                    ease,
+                    auto,
+                    reset: o.bool("ResetOnStart")?,
+                },
+            }
+        }
+        "DelayEntityData" => Logic::Delay {
+            once: o.bool("RunOnce")?,
+            auto: o.bool("AutoStart")?,
+            single: o.bool("RemoveDuplicateEvents")?,
+        },
+        "EventGateEntityData" => Logic::Gate {
+            open: o.bool("Default")?,
+            closes: o.bool("AutoClose")?
+                || o.member_name("Closes")? != Some("EventGateCloses_ByEventOnly"),
+        },
+        "EventSplitterEntityData" => Logic::Splitter,
         _ => return Ok(None),
     }))
 }
@@ -590,8 +679,6 @@ pub struct Given<'a> {
     pub keys: &'a BTreeMap<String, Data>,
     /// How many take part in the event.
     pub participants: usize,
-    /// Since the screen came.
-    pub seconds: f32,
     /// A `LanguageFormat` name, and its strings.
     pub language: &'a str,
     pub strings: Option<&'a Strings>,
@@ -600,29 +687,29 @@ pub struct Given<'a> {
 }
 
 /// A widget of the tree a [`Widget::run`] goes over.
-struct Node<'a> {
-    widget: &'a Widget,
+pub(crate) struct Node<'a> {
+    pub widget: &'a Widget,
     /// The widget it is in and the reference there, `None` for the screen itself.
-    parent: Option<(usize, usize)>,
+    pub parent: Option<(usize, usize)>,
     /// Those in it, by the reference's instance.
-    inner: HashMap<usize, usize>,
+    pub inner: HashMap<usize, usize>,
     /// Each target's sources, in the file's order.
     sources: HashMap<(usize, i32), Vec<(usize, i32)>>,
     /// The elements' fields something is connected to.
     driven: Vec<(usize, i32)>,
-    times: Vec<(usize, f32)>,
 }
 
 /// A field or output: the widget in [`Run::nodes`], the instance and the id.
-type Pin = (usize, usize, i32);
+pub(crate) type Pin = (usize, usize, i32);
 
-/// What a [`Widget::run`] works its values out from.
-struct Run<'a> {
-    nodes: Vec<Node<'a>>,
+/// What a [`Widget::run`] or [`Widget::step`] works its values out from.
+pub(crate) struct Run<'a> {
+    pub nodes: Vec<Node<'a>>,
+    pub memory: &'a mut Memory,
     given: &'a Given<'a>,
     /// Outputs worked out already, and those being, as `None`: one that needs itself has
     /// nothing.
-    known: HashMap<Pin, Option<Data>>,
+    pub known: HashMap<Pin, Option<Data>>,
 }
 
 impl<'a> Run<'a> {
@@ -648,7 +735,6 @@ impl<'a> Run<'a> {
             inner: HashMap::new(),
             sources,
             driven,
-            times: widget.times(self.given.seconds, parent.is_none()),
         });
         for (&reference, inner) in &widget.inner {
             let at = self.add(inner, Some((node, reference)));
@@ -659,7 +745,7 @@ impl<'a> Run<'a> {
 
     /// What the field `id` of `instance` is given: by the last connection to it that
     /// gives something, an interface's default only where none other does.
-    fn given(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+    pub fn given(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
         let sources = self.nodes[node].sources.get(&(instance, id))?.clone();
         let mut default = None;
         for (from, field) in sources.into_iter().rev() {
@@ -694,7 +780,7 @@ impl<'a> Run<'a> {
     }
 
     /// An entity's input: what it is given, else its own field.
-    fn input(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+    pub fn input(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
         self.given((node, instance, id), depth).or_else(|| {
             let entity = self.nodes[node].widget.entities.get(&instance)?;
             entity.fields.get(&id).cloned()
@@ -755,11 +841,8 @@ impl<'a> Run<'a> {
             };
         }
         if let Some(timeline) = widget.timelines.get(&instance) {
-            let (_, time) = self.nodes[node]
-                .times
-                .iter()
-                .find(|(i, _)| *i == instance)?;
-            return timeline.output(id, *time);
+            let time = self.memory.time((node, instance), timeline)?;
+            return timeline.output(id, time);
         }
         let entity = widget.entities.get(&instance)?;
         let out = |name| id == hash(name);
@@ -831,7 +914,8 @@ impl<'a> Run<'a> {
                 held.or(default.as_ref()).cloned()
             }
             Logic::Constant(value) if out("Value") => Some(value.clone()),
-            _ => None,
+            Logic::Color(color) if out("Vec3Out") => Some(Data::Vec3(*color)),
+            logic => self.kept((node, instance, id), logic, depth),
         }
     }
 
@@ -855,25 +939,31 @@ fn put(text: &mut Text, field: i32, data: Data) {
 }
 
 impl Widget {
-    /// The timelines that play and where each is `seconds` after the screen came: all of the
-    /// `screen` itself's, as if started together; of one in it, those that play by themselves.
-    fn times(&self, seconds: f32, screen: bool) -> Vec<(usize, f32)> {
-        let plays = |auto| screen || auto == AutoPlay::Play;
-        let picked = self.timelines.iter().filter(|(_, t)| plays(t.auto_play));
-        picked.map(|(&i, t)| (i, t.time(seconds))).collect()
+    /// Puts its elements, and those of the widgets in it, as its `file` has them `seconds`
+    /// after its timelines all started, and on them what its logic makes of what it is
+    /// `given`. A field nothing gives a value stays as it is, and no event is sent.
+    pub fn run(&mut self, file: &Widget, given: &Given, seconds: f32) {
+        let mut memory = Memory::at(file, seconds);
+        self.show(file, given, &mut memory, None);
     }
 
-    /// Puts its elements, and those of the widgets in it, as its `file` has them, then
-    /// where their timelines have them, then on them what its logic makes of what it is
-    /// `given`. A field nothing gives a value stays as it is.
-    pub fn run(&mut self, file: &Widget, given: &Given) {
-        self.play(file, given.seconds, true);
+    /// The same a frame later, `seconds` after the last, with what its entities keep in
+    /// `memory`; a new one is a screen just come, which plays what starts by itself.
+    pub fn step(&mut self, file: &Widget, given: &Given, memory: &mut Memory, seconds: f32) {
+        self.show(file, given, memory, Some(seconds));
+    }
+
+    fn show(&mut self, file: &Widget, given: &Given, memory: &mut Memory, step: Option<f32>) {
         let mut run = Run {
             nodes: Vec::new(),
+            memory,
             given,
             known: HashMap::new(),
         };
-        run.add(self, None);
+        run.add(file, None);
+        if let Some(seconds) = step {
+            run.step(seconds);
+        }
         let mut sets = Vec::new();
         for node in 0..run.nodes.len() {
             let driven = std::mem::take(&mut run.nodes[node].driven);
@@ -883,17 +973,23 @@ impl Widget {
             };
             sets.push(driven.into_iter().filter_map(of).collect());
         }
+        self.play(file, memory, &mut 0);
         self.take(&mut sets.into_iter());
     }
 
-    fn play(&mut self, file: &Widget, seconds: f32, screen: bool) {
+    /// Puts its elements where the timelines that have played have them, its own and, in
+    /// [`Run::add`]'s order from `node`, those of the widgets in it.
+    fn play(&mut self, file: &Widget, memory: &Memory, node: &mut usize) {
         self.elements.clone_from(&file.elements);
-        for (timeline, time) in self.times(seconds, screen) {
-            self.pose(timeline, time);
+        for (&i, timeline) in &file.timelines {
+            if let Some(time) = memory.time((*node, i), timeline) {
+                self.pose(i, time);
+            }
         }
+        *node += 1;
         for (reference, inner) in &mut self.inner {
             if let Some(file) = file.inner.get(reference) {
-                inner.play(file, seconds, false);
+                inner.play(file, memory, node);
             }
         }
     }

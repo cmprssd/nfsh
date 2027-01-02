@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use frostbite::rime::{FillKind, Kind, Library, Widget};
 use frostbite::rime_logic::{Data, Given};
+use frostbite::rime_state::Memory;
 use frostbite::store::Store;
 use frostbite::text::{ENGLISH, Text};
 use frostbite::texture::Textures;
@@ -39,6 +40,8 @@ pub struct Screen {
     inputs: BTreeMap<i32, Data>,
     /// What the game holds, by context key.
     keys: BTreeMap<String, Data>,
+    /// What its logic keeps from a step to the next.
+    memory: Memory,
     /// How many take part in the event.
     pub participants: usize,
 }
@@ -126,6 +129,7 @@ impl Screen {
             widget,
             inputs: BTreeMap::new(),
             keys: BTreeMap::new(),
+            memory: Memory::default(),
             participants: 0,
         }
     }
@@ -143,16 +147,34 @@ impl Screen {
     /// Puts its elements where its timelines have them `seconds` after they started, and
     /// on them what its logic makes of what it is given.
     pub fn pose(&mut self, seconds: f32, kit: &Kit) {
+        self.shown(kit, |widget, file, given, _| {
+            widget.run(file, given, seconds)
+        });
+    }
+
+    /// Puts them as they are `seconds` after the last step: its logic's events sent, its
+    /// tweens, delays and the timelines they start moved on.
+    pub fn step(&mut self, seconds: f32, kit: &Kit) {
+        self.shown(kit, |widget, file, given, memory| {
+            widget.step(file, given, memory, seconds);
+        });
+    }
+
+    /// Has the next step be a screen's first.
+    pub fn restart(&mut self) {
+        self.memory = Memory::default();
+    }
+
+    fn shown(&mut self, kit: &Kit, by: impl FnOnce(&mut Widget, &Widget, &Given, &mut Memory)) {
         let given = Given {
             inputs: &self.inputs,
             keys: &self.keys,
             participants: self.participants,
-            seconds,
             language: &format!("LanguageFormat_{LANGUAGE}"),
             strings: kit.fonts.strings(),
             size: &|text, room| kit.fonts.size(text, room),
         };
-        self.widget.run(&self.file, &given);
+        by(&mut self.widget, &self.file, &given, &mut self.memory);
     }
 }
 
@@ -188,6 +210,8 @@ pub struct Hud {
     countdown: Screen,
     /// The frame glyphs were made for, and how many steps of [`Hud::ahead`].
     ready: ([f32; 2], usize),
+    /// The race's time as last drawn; none before its first.
+    time: Option<f32>,
 }
 
 impl Hud {
@@ -202,6 +226,7 @@ impl Hud {
             race,
             countdown,
             ready: ([0.0; 2], 0),
+            time: None,
         }
     }
 
@@ -221,9 +246,16 @@ impl Hud {
         }
         let mut shown = Vec::new();
         if let Some(race) = race {
-            self.pose(race);
+            self.give(race);
+            // Another race, or the same again.
+            let last = self.time.filter(|&t| t <= race.time).unwrap_or_else(|| {
+                self.race.restart();
+                race.time
+            });
+            self.race.step(race.time - last, &self.kit);
             shown.push(&self.race);
         }
+        self.time = race.map(|r| r.time);
         if let Some(seconds) = count {
             self.countdown.pose(seconds, &self.kit);
             shown.push(&self.countdown);
@@ -245,20 +277,23 @@ impl Hud {
                 11 => (2, 2),
                 _ => (figure as u32, figure as u32 + 2),
             };
-            self.pose(&Race {
+            let race = Race {
                 // Past a minute, for the colon, and where the final lap's text, which
                 // comes and goes in 3 s, shows.
                 time: 61.5 + figure as f32 * 0.11,
                 place: Some((figure, figure)),
                 lap,
                 progress: figure as f32 * 0.011,
-            });
+            };
+            self.give(&race);
+            self.race.pose(race.time, &self.kit);
             &self.race
         };
         self.kit.layout(&[shown], frame).texels
     }
 
-    fn pose(&mut self, race: &Race) {
+    /// Gives the race's screen what it shows of `race`.
+    fn give(&mut self, race: &Race) {
         let s = &mut self.race;
         let (place, of) = race.place.unwrap_or((1, 1));
         s.participants = of;
@@ -270,7 +305,6 @@ impl Hud {
         s.hold("totallaps", Data::Int(race.lap.1 as i32));
         let percent = Data::Float(race.progress * 100.0);
         s.hold("totalprogressionpercent", percent);
-        s.pose(race.time, &self.kit);
     }
 }
 
