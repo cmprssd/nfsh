@@ -4432,6 +4432,10 @@ value; Heat's order isn't known.
   of each participant. How many race is `participanttrackerlistwidget`'s
   `TotalParticipantsCount`, from its `ParticipantTrackerListElementData`. Nothing under `ui/`,
   `gameplay/` or `gamemodes/` names the widget as text, so who shows it isn't known.
+- **What nfsh gives it**: -324586114 is true in a race against nobody; `totalprogressionpercent` is
+  the way driven along straight lines from gate to gate, 0 to 100 (Heat's own measure isn't
+  known); its timeline runs on the race's clock, not from the final lap's event. The
+  participants' list (`ParticipantTrackerListElementData`) isn't drawn.
 
 ## A verge's blend into the ground
 

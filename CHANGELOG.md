@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.234.0] - 2027-01-02
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG FIELD=VALUE...` runs the logic of the widgets in a screen too,
+  and takes context keys (`position=3`) and how many race (`participants=8`).
+
+### Changed
+
+- A race shows Heat's own HUD: the place and how many race at the top left; the time, a
+  circuit's lap (`FINAL LAP` on the last) and how much of the race is done at the top right.
+  nfsh's own clock, gates and place are gone but for a drift trial's. The bank, rep and heat
+  level stand under it during a race.
+
 ## [0.233.0] - 2027-01-02
 
 ### Added

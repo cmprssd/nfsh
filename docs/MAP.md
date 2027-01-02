@@ -26,7 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
-- `screens.rs`: one of Heat's screens with its widgets, textures and fonts, posed at a time and laid out (`Screen`: `load`, `pose`, `layout`); the race's (`Countdown`), which `view.rs`'s `Drawn::over` draws.
+- `screens.rs`: Heat's screens with the textures and fonts they share (`Kit`: `load`, `layout`), each given values and posed at a time (`Screen`: `give`, `hold`, `pose`); those a race shows, its HUD and countdown (`Hud`, `Race`), which `view.rs`'s `Drawn::over` draws.
 - `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, such a screen drawn without a window.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
@@ -221,10 +221,10 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `progression.rs`: rep levels, payouts by level and place, base fine, opening bank, the
   dealership's cars, prices and models, the starter cars (`Progression::read`, `Offer`, `starters`).
 - `carshaders.rs`: the cars' shader defaults and bound textures filled into their materials.
-- `rime.rs`: Heat's screens (`Library::widget`): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
+- `rime.rs`: Heat's screens (`Library::widget`; `Library::tree`, with the widgets in it): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
 - `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
-- `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements from the values it is given (`Widget::run`, `Data`); those that keep state aren't read.
+- `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements, and on those of the widgets in it, from the values and context keys given (`Widget::run`, `Given`, `Data`); those that keep state aren't read.
 - `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
@@ -262,7 +262,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `src/fog.rs`: the times' fogs and baked sky light as the shader reads them (`Fog::of`, `with_sky`, `with_probe`, the local light grid's place `with_local`), beside the lamps; their sky gradients as one texture array (`gradients`).
 - `shaders/text.wgsl`, `src/text.rs`: text over the frame; a font rasterized into an atlas
   (fontdue), lines laid out into glyph quads (`Glyphs::layout`, `Label`), drawn with a shadow; solid lines and boxes before it (`Shape`, cut to a `clip`).
-- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the widgets, texture sizes and white textures it needs).
+- `src/rime_layout.rs`: Heat's screens laid out, without the GPU: anchors, stacks, fitted sizes, transforms, texture modes, fills, masks, meters, letterboxes (`layout`, a `Drawing` of `Quad`s and the `Mask`s they show through; `Assets`, the texture sizes and white textures it needs).
 - `shaders/rime.wgsl`, `src/rime.rs`: those quads drawn, a pipeline a blend mode, the masks in a storage buffer a frame in flight (`Rime`: `new`, `record`; `is_white`); its pipelines by `text.rs`'s `overlay_pipeline`.
 - `src/text_effect.rs`: a font effect's script (`ui/fonts/effects/*`) run on a glyph's coverage (`Effect`: `parse`, `draw`), without the GPU.
 - `src/rime_text.rs`: the screens' texts, without the GPU: fonts, lines, alignments and fits, glyphs made on demand and where their texels go in the buffer (`Fonts`: `add`, `size`, `place`, `end_frame`).

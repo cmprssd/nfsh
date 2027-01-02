@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Transform, transform};
 use crate::rime_fields::{Fields, members};
-use crate::rime_logic::{self, Entity};
+use crate::rime_logic::{self, Data, Entity, Logic};
 use crate::rime_timeline::{self, Sequence, Timeline};
 use crate::store::{Entries, Store};
 use crate::{Location, Result, bail};
@@ -157,6 +157,8 @@ pub struct Axis {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Element {
+    /// Its own, which connections name.
+    pub instance: usize,
     pub type_name: String,
     pub name: Option<String>,
     pub horizontal: Axis,
@@ -357,6 +359,9 @@ pub struct Widget {
     pub links: Vec<Connection>,
     pub events: Vec<Connection>,
     pub interface: Option<Interface>,
+    /// The widget each of its references shows, by the reference's instance; only
+    /// [`Library::tree`] reads them.
+    pub inner: BTreeMap<usize, Widget>,
 }
 
 /// An asset widgets share, by what it is.
@@ -455,6 +460,7 @@ impl<'s> Library<'s> {
                 None => None,
             },
             links,
+            inner: BTreeMap::new(),
         };
         for index in entity.internals("Layers")? {
             let o = Fields::instance(&p, index)?;
@@ -486,11 +492,84 @@ impl<'s> Library<'s> {
                     widget.values.insert(index, list);
                 }
                 _ => {
-                    widget.entities.insert(index, rime_logic::entity(&o, ty)?);
+                    let mut entity = rime_logic::entity(&o, ty)?;
+                    if let Some(logic) = self.outside(&o, &entity.type_name)? {
+                        entity.logic = Some(logic);
+                    }
+                    widget.entities.insert(index, entity);
                 }
             }
         }
         Ok(Some(widget))
+    }
+
+    /// The widget `name` with those it holds in it, and theirs, each where it is referred
+    /// to. One made on an event is left out, and so is one inside itself.
+    pub fn tree(&mut self, name: &str) -> Result<Widget> {
+        self.branch(name, &mut Vec::new())
+    }
+
+    fn branch(&mut self, name: &str, around: &mut Vec<String>) -> Result<Widget> {
+        let Some(asset) = self.store.ebx(name) else {
+            bail!("no ebx named {name} in the store");
+        };
+        let Some(mut widget) = self.widget(asset.location)? else {
+            bail!("{name} is not a widget");
+        };
+        around.push(name.to_lowercase());
+        for (&instance, e) in &widget.elements {
+            if let Kind::Widget {
+                blueprint: Some(b),
+                on_event: false,
+                ..
+            } = &e.kind
+                && around.len() < MAX_DEPTH
+                && !around.contains(&b.name.to_lowercase())
+            {
+                let inner = self.branch(&b.name, around)?;
+                widget.inner.insert(instance, inner);
+            }
+        }
+        around.pop();
+        Ok(widget)
+    }
+
+    /// What the entity `o` gives, for one that gives a value another partition names.
+    fn outside(&mut self, o: &Fields, type_name: &str) -> Result<Option<Logic>> {
+        Ok(match type_name {
+            "BoolPresentationDataProviderEntityData"
+            | "IntPresentationDataProviderEntityData"
+            | "FloatPresentationDataProviderEntityData" => {
+                let Some(key) = self.asset(o, "Key")? else {
+                    return Ok(None);
+                };
+                let default = match o.has("DefaultValue") {
+                    true => o.member_name("DefaultValue")?,
+                    false => None,
+                };
+                Some(Logic::Key {
+                    name: key.name.rsplit('/').next().unwrap_or_default().to_owned(),
+                    default: default.map(|d| Data::Bool(d == "DefaultValue_True")),
+                })
+            }
+            "TweakableVarEntityData" => {
+                let Some(asset) = self.asset(o, "Asset")? else {
+                    return Ok(None);
+                };
+                let Some(ebx) = self.store.ebx(&asset.name) else {
+                    return Ok(None);
+                };
+                let data = self.entries.read(ebx.location)?;
+                let p = Partition::parse(&data)?;
+                let asset = Fields::instance(&p, 0)?;
+                let value = match asset.get("DefaultValue")? {
+                    Some(Value::String(Some(text))) => Data::parse(text),
+                    _ => return Ok(None),
+                };
+                Some(Logic::Constant(value))
+            }
+            _ => None,
+        })
     }
 
     fn interface(&mut self, p: &Partition, instance: usize) -> Result<Interface> {
@@ -589,6 +668,7 @@ impl<'s> Library<'s> {
             None => None,
         };
         let element = Element {
+            instance: index,
             type_name,
             name: o.string("InstanceName")?,
             horizontal: axis(&o.object("HorizontalLayout")?)?,

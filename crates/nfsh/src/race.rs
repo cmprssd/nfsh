@@ -655,6 +655,42 @@ impl Run {
         (self.laps_done + 1).min(self.race.laps.max(1))
     }
 
+    /// How much of the race is behind a car at `at`, 0 to 1: of the way from the grid
+    /// straight from gate to gate, every lap's.
+    pub fn progress(&self, at: [f32; 3]) -> f32 {
+        let gates: Vec<_> = self.race.gates.iter().map(|g| g.at.trans).collect();
+        let Some(&last) = gates.last() else {
+            return 0.0;
+        };
+        if self.finished.is_some() {
+            return 1.0;
+        }
+        let leg = |lap: u32, k: usize| {
+            let from = match k {
+                0 if lap == 0 => self.race.grid.trans,
+                0 => last,
+                k => gates[k - 1],
+            };
+            distance(from, gates[k])
+        };
+        let until = |lap: u32, k: usize| (0..k).map(|k| leg(lap, k)).sum::<f32>();
+        let (first, other) = (until(0, gates.len()), until(1, gates.len()));
+        let laps = |n: u32| match n {
+            0 => 0.0,
+            n => first + (n - 1) as f32 * other,
+        };
+        let mut done = laps(self.laps_done) + until(self.laps_done, self.next);
+        if let Some(&next) = gates.get(self.next) {
+            done += (leg(self.laps_done, self.next) - distance(at, next)).max(0.0);
+        }
+        let all = laps(self.race.laps.max(1));
+        if all > 0.0 {
+            (done / all).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
     /// The car was put somewhere else: the way there goes through no gate.
     pub fn moved(&mut self) {
         self.last = None;
@@ -848,6 +884,26 @@ pub(crate) mod tests {
             racers: 1,
             path: Vec::new(),
         }
+    }
+
+    #[test]
+    fn progress_is_the_way_driven_of_every_laps() {
+        let mut run = Run::new(sprint());
+        let at = |run: &Run, z: f32| (run.progress([0.0, 0.0, z]) * 1000.0).round();
+        assert_eq!([at(&run, 0.0), at(&run, 50.0)], [0.0, 125.0]);
+        // Driven away from the next gate, what is behind it stays.
+        run.next = 2;
+        assert_eq!([at(&run, 300.0), at(&run, 0.0)], [750.0, 500.0]);
+        run.finished = Some(9.0);
+        assert_eq!(at(&run, 0.0), 1000.0);
+        // Two laps of 400 m.
+        let mut run = Run::new(circuit(2));
+        run.next = 1;
+        assert_eq!(at(&run, 150.0), 188.0);
+        (run.laps_done, run.next) = (1, 0);
+        assert_eq!(at(&run, 50.0), 563.0);
+        run.race.gates.clear();
+        assert_eq!(at(&run, 50.0), 0.0);
     }
 
     #[test]

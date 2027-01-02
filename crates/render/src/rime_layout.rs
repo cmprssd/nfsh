@@ -22,7 +22,6 @@ const MAX_WIDGETS: usize = 16;
 /// What the elements name in other partitions, by partition.
 #[derive(Debug, Default)]
 pub struct Assets {
-    pub widgets: HashMap<[u8; 16], Widget>,
     /// Each texture's width and height.
     pub textures: HashMap<[u8; 16], [f32; 2]>,
     /// Those white and opaque all over, which draw as solids.
@@ -149,12 +148,11 @@ pub struct Drawing {
     pub texels: Vec<Texels>,
 }
 
-/// The quads of `widget`, centred on a screen that is scaled up to the `frame`'s size in
-/// pixels with its proportions kept, its texts in `fonts`. Called once a frame.
-pub fn layout(widget: &Widget, assets: &Assets, fonts: &mut Fonts, frame: [f32; 2]) -> Drawing {
+/// The quads of `widgets`, back to front, each centred on a screen that is scaled up to the
+/// `frame`'s size in pixels with its proportions kept, their texts in `fonts`. Called once a
+/// frame.
+pub fn layout(widgets: &[&Widget], assets: &Assets, fonts: &mut Fonts, frame: [f32; 2]) -> Drawing {
     let scale = (frame[0] / SCREEN[0]).min(frame[1] / SCREEN[1]);
-    let size = [widget.width, widget.height];
-    let origin = [0, 1].map(|i| (frame[i] - size[i] * scale) / 2.0);
     let mut out = Layout {
         assets,
         fonts,
@@ -163,8 +161,12 @@ pub fn layout(widget: &Widget, assets: &Assets, fonts: &mut Fonts, frame: [f32; 
         out: Drawing::default(),
         mask: None,
     };
-    let place = Affine::scale_and_move(scale, origin);
-    out.widget(widget, place, size, 1.0, 0);
+    for widget in widgets {
+        let size = [widget.width, widget.height];
+        let origin = [0, 1].map(|i| (frame[i] - size[i] * scale) / 2.0);
+        let place = Affine::scale_and_move(scale, origin);
+        out.widget(widget, place, size, 1.0, 0);
+    }
     let mut out = out.out;
     out.texels = fonts.end_frame();
     out.quads.retain(drawable);
@@ -255,12 +257,8 @@ impl Layout<'_> {
         };
         match &e.kind {
             Kind::Stack { .. } => self.stack(w, e, place, size, alpha, depth),
-            Kind::Widget {
-                blueprint: Some(blueprint),
-                on_event: false,
-                ..
-            } => {
-                if let Some(inner) = self.assets.widgets.get(&blueprint.partition) {
+            Kind::Widget { .. } => {
+                if let Some(inner) = w.inner.get(&e.instance) {
                     self.widget(inner, place, size, alpha, depth + 1);
                 }
             }
@@ -514,12 +512,8 @@ impl Layout<'_> {
         let stored = [e.width, e.height][i];
         let fit = [e.fit_width, e.fit_height][i];
         match &e.kind {
-            Kind::Widget {
-                blueprint: Some(blueprint),
-                own_size,
-                ..
-            } if own_size[i] || fit => {
-                let inner = self.assets.widgets.get(&blueprint.partition);
+            Kind::Widget { own_size, .. } if own_size[i] || fit => {
+                let inner = w.inner.get(&e.instance);
                 inner.map_or(stored, |w| [w.width, w.height][i])
             }
             Kind::Text(text) => {
@@ -833,6 +827,7 @@ mod tests {
     /// An element in its parent's left top corner.
     fn element(width: f32, height: f32, kind: Kind) -> Element {
         Element {
+            instance: 0,
             type_name: String::new(),
             name: None,
             horizontal: fixed(0.0, 0.0, 0.0),
@@ -874,6 +869,7 @@ mod tests {
     fn widget(mut root: Element, children: Vec<Element>) -> Widget {
         root.children = (1..=children.len()).collect();
         let elements = std::iter::once(root).chain(children).enumerate();
+        let elements = elements.map(|(i, e)| (i, Element { instance: i, ..e }));
         Widget {
             name: String::new(),
             type_name: String::new(),
@@ -896,6 +892,7 @@ mod tests {
             links: vec![],
             events: vec![],
             interface: None,
+            inner: BTreeMap::new(),
         }
     }
 
@@ -909,7 +906,7 @@ mod tests {
     }
 
     fn quads(w: &Widget, frame: [f32; 2]) -> Vec<Quad> {
-        layout(w, &Assets::default(), &mut Fonts::default(), frame).quads
+        layout(&[w], &Assets::default(), &mut Fonts::default(), frame).quads
     }
 
     fn drawn(w: &Widget) -> Vec<[f32; 4]> {
@@ -1006,7 +1003,7 @@ mod tests {
         assert_eq!(quads[0].color, [1.0, 1.0, 1.0, 0.25]);
         // At twice the resolution but wider, the screen stays in the middle.
         let quads = layout(
-            &w,
+            &[&w],
             &Assets::default(),
             &mut Fonts::default(),
             [4040.0, 2160.0],
@@ -1075,33 +1072,21 @@ mod tests {
 
     #[test]
     fn a_widget_in_a_widget_takes_its_own_size_when_asked() {
-        let id = [7; 16];
         let mut back = solid(256.0, 256.0);
         back.horizontal = stretched(0.0, 0.0);
         back.vertical = stretched(0.0, 0.0);
         let mut inner = widget(back, vec![]);
         (inner.width, inner.height) = (86.0, 60.0);
-        let blueprint = Some(AssetRef {
-            partition: id,
-            name: String::new(),
-        });
-        let reference = |own_size| Kind::Widget {
-            blueprint: blueprint.clone(),
+        let reference = Kind::Widget {
+            blueprint: None,
             flow: Flow::Default,
-            own_size,
+            own_size: [true, false],
             on_event: false,
         };
-        let mut assets = Assets::default();
-        // One that holds itself ends.
-        let around = widget(element(10.0, 10.0, reference([false; 2])), vec![]);
-        assets.widgets.insert(id, around.clone());
-        assert_eq!(
-            layout(&around, &assets, &mut Fonts::default(), SCREEN).quads,
-            []
-        );
-        assets.widgets.insert(id, inner);
-        let w = widget(element(256.0, 200.0, reference([true, false])), vec![]);
-        let quads = layout(&w, &assets, &mut Fonts::default(), SCREEN).quads;
+        let mut w = widget(element(256.0, 200.0, reference), vec![]);
+        assert_eq!(quads(&w, SCREEN), []);
+        w.inner.insert(0, inner);
+        let quads = quads(&w, SCREEN);
         assert_eq!(rects(&quads), [[0.0, 0.0, 86.0, 200.0]]);
     }
 
@@ -1206,7 +1191,7 @@ mod tests {
         w.elements.get_mut(&0).unwrap().children = vec![1, 4];
         w.elements.get_mut(&1).unwrap().children = vec![2];
         let Drawing { quads, masks, .. } =
-            layout(&w, &Assets::default(), &mut Fonts::default(), SCREEN);
+            layout(&[&w], &Assets::default(), &mut Fonts::default(), SCREEN);
         // What masks isn't drawn.
         let widths: Vec<_> = quads.iter().map(|q| (q.place.x[0], q.mask)).collect();
         assert_eq!(widths, [(20.0, Some(1)), (40.0, Some(0))]);
@@ -1237,7 +1222,7 @@ mod tests {
                 runtime: None,
             };
             let w = widget(element(64.0, 64.0, kind), vec![]);
-            let quads = layout(&w, &assets, &mut Fonts::default(), SCREEN).quads;
+            let quads = layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads;
             quads.first().map(|q| q.sector.map(|s| (s.from, s.sweep)))
         };
         assert_eq!(sector(0.0, MeterType::GrowClockwise), None);
@@ -1286,12 +1271,12 @@ mod tests {
         };
         let w = widget(element(8.0, 8.0, kind), vec![]);
         assert_eq!(
-            layout(&w, &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
+            layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
             Some(id)
         );
         assets.white.insert(id);
         assert_eq!(
-            layout(&w, &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
+            layout(&[&w], &assets, &mut Fonts::default(), SCREEN).quads[0].texture,
             None
         );
     }

@@ -147,8 +147,8 @@ usage: nfsh ui STORE NAME
 usage: nfsh ui STORE NAME SECONDS PNG [METERS] [FIELD=VALUE...]
   Draws that screen without a window, as it is SECONDS after all its timelines start,
   and writes it to the file PNG. Its circular meters, empty in Heat's files, are filled to
-  METERS, 0 to 1, where given. Its logic runs on the FIELDs of its interface given
-  (TimePassed=6.5 PlayerPosition=3); the logic of the widgets in it doesn't yet.
+  METERS, 0 to 1, where given. Its logic runs on the FIELDs of its interface and the
+  context keys given (TimePassed=6.5 position=3), and on how many race (participants=8).
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as

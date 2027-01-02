@@ -10,7 +10,7 @@ use frostbite::{Error, Result};
 use nfsh_render::rime_layout::SCREEN;
 use nfsh_render::{Gpu, Rime, Target};
 
-use crate::screens::{Loaded, Screen};
+use crate::screens::{Kit, Loaded};
 use crate::view::write_png;
 
 pub fn run(
@@ -24,22 +24,24 @@ pub fn run(
     let store = Store::open(dir)?;
     let gpu = Gpu::new_headless().map_err(failed)?;
     let Loaded {
-        mut screen,
+        mut kit,
+        screens: [mut screen],
         images,
         failures,
-    } = Screen::load(&gpu, &store, name)?;
+    } = Kit::load(&gpu, &store, [name])?;
     let mut out: String = failures.iter().map(|f| format!("{f}\n")).collect();
     for (name, value) in given {
-        screen.give(name, value.clone());
+        match value {
+            Data::Int(n) if name == "participants" => screen.participants = *n.max(&0) as usize,
+            _ => screen.give(name, value.clone()),
+        }
+        screen.hold(name, value.clone());
     }
-    screen.pose(seconds);
+    screen.pose(seconds, &kit);
     if let Some(to) = meters {
         set_meters(&mut screen.widget, to);
-        for widget in screen.assets.widgets.values_mut() {
-            set_meters(widget, to);
-        }
     }
-    let drawing = screen.layout(SCREEN);
+    let drawing = kit.layout(&[&screen], SCREEN);
     let mut rime = Rime::new(&gpu, Target::COLOR_FORMAT, images).map_err(failed)?;
     let size = (SCREEN[0] as u32, SCREEN[1] as u32);
     let mut target = Target::new(&gpu, size.0, size.1).map_err(failed)?;
@@ -55,8 +57,8 @@ pub fn run(
         png.display(),
         drawing.quads.len(),
         drawing.masks.len(),
-        screen.assets.textures.len(),
-        screen.assets.widgets.len() + 1
+        kit.assets.textures.len(),
+        count(&screen.widget)
     ));
     Ok(out)
 }
@@ -64,16 +66,7 @@ pub fn run(
 /// A `FIELD=VALUE` argument: a number with a point or without, `true`, `false` or a text.
 pub fn given(argument: &str) -> Option<(String, Data)> {
     let (name, value) = argument.split_once('=')?;
-    let data = if let Ok(b) = value.parse() {
-        Data::Bool(b)
-    } else if let Ok(i) = value.parse() {
-        Data::Int(i)
-    } else if let Ok(f) = value.parse() {
-        Data::Float(f)
-    } else {
-        Data::Text(value.to_owned())
-    };
-    Some((name.to_owned(), data))
+    Some((name.to_owned(), Data::parse(value)))
 }
 
 fn failed(e: nfsh_render::Error) -> Error {
@@ -86,4 +79,12 @@ fn set_meters(widget: &mut Widget, to: f32) {
             *value = to;
         }
     }
+    for inner in widget.inner.values_mut() {
+        set_meters(inner, to);
+    }
+}
+
+/// How many widgets `widget` is, with those in it.
+fn count(widget: &Widget) -> usize {
+    1 + widget.inner.values().map(count).sum::<usize>()
 }

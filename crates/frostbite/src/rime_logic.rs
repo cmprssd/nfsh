@@ -1,16 +1,17 @@
 //! The logic of Heat's screens (FORMATS "Rime logic"): a widget's entities that turn the
 //! values it is given into what its elements show. Each value an element is connected to is
-//! worked out from there back ([`Widget::run`]), so nothing is kept from a frame to the
-//! next; entities that keep something (tweens, delays, gates) aren't read yet.
+//! worked out from there back ([`Widget::run`]), through the widgets in it both ways, so
+//! nothing is kept from a frame to the next; entities that keep something (tweens, delays, gates) aren't read yet.
 
 use std::collections::{BTreeMap, HashMap};
 
 use crate::Result;
 use crate::ebx::{Value, name_hash};
 use crate::level::{Transform, transform};
-use crate::rime::{Default, Kind, NamedValue, Widget};
+use crate::rime::{Default, Kind, NamedValue, Text, Widget};
 use crate::rime_fields::{Fields, Member, members};
-use crate::text::Text;
+use crate::rime_timeline::AutoPlay;
+use crate::text::Text as Strings;
 
 /// How many registers of a type a math program has at most; Heat's use under 20.
 const REGISTERS: usize = 64;
@@ -31,6 +32,20 @@ pub enum Data {
 }
 
 impl Data {
+    /// The value a text stands for: `true` or `false`, a number with a point or without,
+    /// else the text.
+    pub fn parse(text: &str) -> Self {
+        if let Ok(b) = text.parse() {
+            Self::Bool(b)
+        } else if let Ok(i) = text.parse() {
+            Self::Int(i)
+        } else if let Ok(f) = text.parse() {
+            Self::Float(f)
+        } else {
+            Self::Text(text.to_owned())
+        }
+    }
+
     fn bool(&self) -> Option<bool> {
         match *self {
             Self::Bool(b) => Some(b),
@@ -131,6 +146,13 @@ pub enum Logic {
     /// `Value` with this many decimals.
     Decimal(usize),
     Time(TimeStyle),
+    /// On `Value`, what the game holds for the context key `name`.
+    Key {
+        name: String,
+        default: Option<Data>,
+    },
+    /// On `Value`, always this.
+    Constant(Data),
 }
 
 members!(Padding "TimePadding_" { None, AtLeastSeconds, AtLeastMinutes });
@@ -534,7 +556,7 @@ fn filled(pattern: &str, arguments: &[String]) -> String {
 
 /// `seconds` as the language's own pattern has it (`mm:ss.ff`), its hours and minutes only
 /// as far as they are used or `style` keeps them.
-fn time(seconds: f32, style: TimeStyle, strings: &Text) -> Option<String> {
+fn time(seconds: f32, style: TimeStyle, strings: &Strings) -> Option<String> {
     // To the millisecond first: 4.35 as a float is just under.
     let hundredths = (f64::from(seconds.max(0.0)) * 1000.0).round() as u64 / 10;
     let (minutes, hours) = (hundredths / 6000, hundredths / 360_000);
@@ -559,59 +581,170 @@ fn time(seconds: f32, style: TimeStyle, strings: &Text) -> Option<String> {
     )
 }
 
-/// What a [`Widget::run`] works its values out from.
-struct Run<'a> {
-    widget: &'a Widget,
-    /// Each target's sources, in the file's order.
-    sources: HashMap<(usize, i32), Vec<(usize, i32)>>,
-    inputs: &'a BTreeMap<i32, Data>,
-    times: &'a [(usize, f32)],
-    strings: Option<&'a Text>,
-    language: &'a str,
-    /// Outputs worked out already.
-    known: HashMap<(usize, i32), Option<Data>>,
+/// What a screen's logic runs on.
+pub struct Given<'a> {
+    /// Its interface's fields, by their names' hash.
+    pub inputs: &'a BTreeMap<i32, Data>,
+    /// What the game holds for each context key, by its name in
+    /// `ui/presentationcontextkeys/`.
+    pub keys: &'a BTreeMap<String, Data>,
+    /// How many take part in the event.
+    pub participants: usize,
+    /// Since the screen came.
+    pub seconds: f32,
+    /// A `LanguageFormat` name, and its strings.
+    pub language: &'a str,
+    pub strings: Option<&'a Strings>,
+    /// How wide and high a text is, in a field this wide.
+    pub size: &'a dyn Fn(&Text, f32) -> Option<[f32; 2]>,
 }
 
-impl Run<'_> {
+/// A widget of the tree a [`Widget::run`] goes over.
+struct Node<'a> {
+    widget: &'a Widget,
+    /// The widget it is in and the reference there, `None` for the screen itself.
+    parent: Option<(usize, usize)>,
+    /// Those in it, by the reference's instance.
+    inner: HashMap<usize, usize>,
+    /// Each target's sources, in the file's order.
+    sources: HashMap<(usize, i32), Vec<(usize, i32)>>,
+    /// The elements' fields something is connected to.
+    driven: Vec<(usize, i32)>,
+    times: Vec<(usize, f32)>,
+}
+
+/// A field or output: the widget in [`Run::nodes`], the instance and the id.
+type Pin = (usize, usize, i32);
+
+/// What a [`Widget::run`] works its values out from.
+struct Run<'a> {
+    nodes: Vec<Node<'a>>,
+    given: &'a Given<'a>,
+    /// Outputs worked out already, and those being, as `None`: one that needs itself has
+    /// nothing.
+    known: HashMap<Pin, Option<Data>>,
+}
+
+impl<'a> Run<'a> {
+    /// Adds `widget` and those in it, each before its own.
+    fn add(&mut self, widget: &'a Widget, parent: Option<(usize, usize)>) -> usize {
+        let mut sources: HashMap<_, Vec<_>> = HashMap::new();
+        let mut driven = Vec::new();
+        for c in &widget.properties {
+            let (Some(source), Some(target)) = (c.source, c.target) else {
+                continue;
+            };
+            let to = (target, c.target_id);
+            let from: &mut Vec<_> = sources.entry(to).or_default();
+            if from.is_empty() && widget.elements.contains_key(&target) {
+                driven.push(to);
+            }
+            from.push((source, c.source_id));
+        }
+        let node = self.nodes.len();
+        self.nodes.push(Node {
+            widget,
+            parent,
+            inner: HashMap::new(),
+            sources,
+            driven,
+            times: widget.times(self.given.seconds, parent.is_none()),
+        });
+        for (&reference, inner) in &widget.inner {
+            let at = self.add(inner, Some((node, reference)));
+            self.nodes[node].inner.insert(reference, at);
+        }
+        node
+    }
+
     /// What the field `id` of `instance` is given: by the last connection to it that
-    /// gives something.
-    fn given(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
-        let sources = self.sources.get(&(instance, id))?.clone();
-        let mut sources = sources.into_iter().rev();
-        sources.find_map(|(from, field)| self.output(from, field, depth + 1))
+    /// gives something, an interface's default only where none other does.
+    fn given(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+        let sources = self.nodes[node].sources.get(&(instance, id))?.clone();
+        let mut default = None;
+        for (from, field) in sources.into_iter().rev() {
+            let pin = (node, from, field);
+            let interface = self.nodes[node].widget.interface.as_ref();
+            let data = match interface.filter(|i| i.instance == from) {
+                Some(interface) => {
+                    if default.is_none() {
+                        let own = interface.fields.iter().find(|f| f.0 == field);
+                        default = own.and_then(|f| Data::of(f.1.as_ref()?));
+                    }
+                    self.passed(pin, depth + 1)
+                }
+                None => self.output(pin, depth + 1),
+            };
+            if data.is_some() {
+                return data;
+            }
+        }
+        default
     }
 
-    /// An entity's input: what it is given, else its own field.
-    fn input(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
-        self.given(instance, id, depth).or_else(|| {
-            self.widget
-                .entities
-                .get(&instance)?
-                .fields
-                .get(&id)
-                .cloned()
-        })
-    }
-
-    fn output(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
+    /// What the widget's interface is given for its field, from around it.
+    fn passed(&mut self, (node, _, id): Pin, depth: usize) -> Option<Data> {
         if depth > MAX_DEPTH {
             return None;
         }
-        if let Some(known) = self.known.get(&(instance, id)) {
+        match self.nodes[node].parent {
+            Some((around, reference)) => self.given((around, reference, id), depth),
+            None => self.given.inputs.get(&id).cloned(),
+        }
+    }
+
+    /// An entity's input: what it is given, else its own field.
+    fn input(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+        self.given((node, instance, id), depth).or_else(|| {
+            let entity = self.nodes[node].widget.entities.get(&instance)?;
+            entity.fields.get(&id).cloned()
+        })
+    }
+
+    fn output(&mut self, pin: Pin, depth: usize) -> Option<Data> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        if let Some(known) = self.known.get(&pin) {
             return known.clone();
         }
-        let out = self.fresh(instance, id, depth);
-        self.known.insert((instance, id), out.clone());
+        self.known.insert(pin, None);
+        let out = self.fresh(pin, depth);
+        self.known.insert(pin, out.clone());
         out
     }
 
-    fn fresh(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
-        let widget = self.widget;
-        if let Some(interface) = widget.interface.as_ref().filter(|i| i.instance == instance) {
-            return self.inputs.get(&id).cloned().or_else(|| {
-                let (_, default) = interface.fields.iter().find(|f| f.0 == id)?;
-                Data::of(default.as_ref()?)
-            });
+    /// What an element gives: a widget's own interface's field, a text's size, how many
+    /// its list has.
+    fn shown(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+        if let Some(&inner) = self.nodes[node].inner.get(&instance) {
+            let interface = self.nodes[inner].widget.interface.as_ref()?.instance;
+            return self.given((inner, interface, id), depth);
+        }
+        let e = self.nodes[node].widget.elements.get(&instance)?;
+        match &e.kind {
+            Kind::Text(text) if id == hash("TextSize") => {
+                let mut text = text.clone();
+                for field in ["StringId", "Text"] {
+                    if let Some(data) = self.given((node, instance, hash(field)), depth) {
+                        put(&mut text, hash(field), data);
+                    }
+                }
+                (self.given.size)(&text, e.width).map(Data::Vec2)
+            }
+            _ if e.type_name == "ParticipantTrackerListElementData"
+                && id == hash("TotalParticipantsCount") =>
+            {
+                Some(Data::Int(self.given.participants as i32))
+            }
+            _ => None,
+        }
+    }
+
+    fn fresh(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
+        let widget = self.nodes[node].widget;
+        if widget.elements.contains_key(&instance) {
+            return self.shown((node, instance, id), depth);
         }
         if let Some(values) = widget.values.get(&instance) {
             let named = values.iter().find(|v| hash(&v.name) == id)?;
@@ -622,120 +755,156 @@ impl Run<'_> {
             };
         }
         if let Some(timeline) = widget.timelines.get(&instance) {
-            let (_, time) = self.times.iter().find(|(i, _)| *i == instance)?;
+            let (_, time) = self.nodes[node]
+                .times
+                .iter()
+                .find(|(i, _)| *i == instance)?;
             return timeline.output(id, *time);
         }
         let entity = widget.entities.get(&instance)?;
         let out = |name| id == hash(name);
         match entity.logic.as_ref()? {
             Logic::Math(program) if out("Out") => {
-                program.run(|field| self.input(instance, field, depth))
+                program.run(|field| self.input((node, instance, field), depth))
             }
             Logic::Conditional if out("Output") => {
-                let condition = self.input(instance, hash("Condition"), depth);
+                let condition = self.input((node, instance, hash("Condition")), depth);
                 let name = match condition.as_ref().and_then(Data::bool) {
                     Some(true) => "ValueIfTrue",
                     _ => "ValueIfFalse",
                 };
-                self.input(instance, hash(name), depth)
+                self.input((node, instance, hash(name)), depth)
             }
             Logic::Not if out("Out") => {
-                let given = self.input(instance, hash("In"), depth);
+                let given = self.input((node, instance, hash("In")), depth);
                 Some(Data::Bool(!given?.bool()?))
             }
             Logic::And(count) if out("Out") => {
-                let all = (1..=*count).all(|i| self.truth(instance, i, depth));
+                let all = (1..=*count).all(|i| self.truth((node, instance), i, depth));
                 Some(Data::Bool(all))
             }
             Logic::Or(count) if out("Out") => {
-                let any = (1..=*count).any(|i| self.truth(instance, i, depth));
+                let any = (1..=*count).any(|i| self.truth((node, instance), i, depth));
                 Some(Data::Bool(any))
             }
             Logic::Select(inputs) if out("Out") => {
-                let select = self.input(instance, hash("InputSelect"), depth)?.int()?;
+                let select = self
+                    .input((node, instance, hash("InputSelect")), depth)?
+                    .int()?;
                 let (field, own) = inputs.get(usize::try_from(select).ok()?)?;
-                self.given(instance, *field, depth)
+                self.given((node, instance, *field), depth)
                     .or_else(|| own.clone().map(Data::Text))
             }
-            Logic::Language(languages) if out("ActiveLanguageMatches") => {
-                Some(Data::Bool(languages.iter().any(|l| l == self.language)))
-            }
+            Logic::Language(languages) if out("ActiveLanguageMatches") => Some(Data::Bool(
+                languages.iter().any(|l| l == self.given.language),
+            )),
             Logic::Localized {
                 id,
                 arguments,
                 out: name,
             } if out(name) => {
-                let id = self.input(instance, hash(id), depth)?.text()?;
-                let pattern = self.strings?.get(&id)?;
+                let id = self.input((node, instance, hash(id)), depth)?.text()?;
+                let pattern = self.given.strings?.get(&id)?;
                 let arguments = arguments.iter().map(|&a| {
-                    let given = self.input(instance, a, depth).and_then(Data::text);
+                    let given = self.input((node, instance, a), depth).and_then(Data::text);
                     given.unwrap_or_default()
                 });
                 let arguments: Vec<String> = arguments.collect();
                 Some(Data::Text(filled(&pattern, &arguments)))
             }
             Logic::Integer(digits) if out("LocalizedText") => {
-                let value = self.input(instance, hash("Value"), depth)?.int()?;
+                let value = self.input((node, instance, hash("Value")), depth)?.int()?;
                 Some(Data::Text(format!("{value:0digits$}")))
             }
             Logic::Decimal(digits) if out("LocalizedText") => {
-                let value = self.input(instance, hash("Value"), depth)?.float()?;
+                let value = self
+                    .input((node, instance, hash("Value")), depth)?
+                    .float()?;
                 Some(Data::Text(format!("{value:.digits$}")))
             }
             Logic::Time(style) if out("LocalizedText") => {
-                let seconds = self.input(instance, hash("Time"), depth)?.float()?;
-                time(seconds, *style, self.strings?).map(Data::Text)
+                let seconds = self.input((node, instance, hash("Time")), depth)?.float()?;
+                time(seconds, *style, self.given.strings?).map(Data::Text)
             }
+            Logic::Key { name, default } if out("Value") => {
+                let held = self.given.keys.get(name.as_str());
+                held.or(default.as_ref()).cloned()
+            }
+            Logic::Constant(value) if out("Value") => Some(value.clone()),
             _ => None,
         }
     }
 
     /// Whether the input `In` and `i` is given and true.
-    fn truth(&mut self, instance: usize, i: usize, depth: usize) -> bool {
-        let given = self.input(instance, hash(&format!("In{i}")), depth);
+    fn truth(&mut self, (node, instance): (usize, usize), i: usize, depth: usize) -> bool {
+        let given = self.input((node, instance, hash(&format!("In{i}"))), depth);
         given.and_then(|g| g.bool()).unwrap_or_default()
     }
 }
 
+/// Where a text's field `field` is given `data`.
+fn put(text: &mut Text, field: i32, data: Data) {
+    let Some(given) = data.text() else { return };
+    if field == hash("StringId") {
+        text.id = Some(given);
+    } else if field == hash("Text") {
+        // Its own text shows only without an id.
+        text.text = Some(given);
+        text.id = None;
+    }
+}
+
 impl Widget {
-    /// Puts on the elements what its logic makes of `inputs`, its interface's fields by
-    /// their names' hash, with its timelines at `times` and its texts in `language` (a
-    /// `LanguageFormat` name), whose strings are `strings`. A field nothing gives a value
-    /// stays as it is.
-    pub fn run(
-        &mut self,
-        inputs: &BTreeMap<i32, Data>,
-        times: &[(usize, f32)],
-        language: &str,
-        strings: Option<&Text>,
-    ) {
-        let mut sources: HashMap<_, Vec<_>> = HashMap::new();
-        let mut driven = Vec::new();
-        for c in &self.properties {
-            let (Some(source), Some(target)) = (c.source, c.target) else {
-                continue;
-            };
-            let to = (target, c.target_id);
-            let from: &mut Vec<_> = sources.entry(to).or_default();
-            if from.is_empty() && self.elements.contains_key(&target) {
-                driven.push(to);
-            }
-            from.push((source, c.source_id));
-        }
+    /// The timelines that play and where each is `seconds` after the screen came: all of the
+    /// `screen` itself's, as if started together; of one in it, those that play by themselves.
+    fn times(&self, seconds: f32, screen: bool) -> Vec<(usize, f32)> {
+        let plays = |auto| screen || auto == AutoPlay::Play;
+        let picked = self.timelines.iter().filter(|(_, t)| plays(t.auto_play));
+        picked.map(|(&i, t)| (i, t.time(seconds))).collect()
+    }
+
+    /// Puts its elements, and those of the widgets in it, as its `file` has them, then
+    /// where their timelines have them, then on them what its logic makes of what it is
+    /// `given`. A field nothing gives a value stays as it is.
+    pub fn run(&mut self, file: &Widget, given: &Given) {
+        self.play(file, given.seconds, true);
         let mut run = Run {
-            widget: self,
-            sources,
-            inputs,
-            times,
-            strings,
-            language,
+            nodes: Vec::new(),
+            given,
             known: HashMap::new(),
         };
-        let given: Vec<_> = (driven.into_iter())
-            .filter_map(|(element, field)| Some((element, field, run.given(element, field, 0)?)))
-            .collect();
-        for (element, field, data) in given {
+        run.add(self, None);
+        let mut sets = Vec::new();
+        for node in 0..run.nodes.len() {
+            let driven = std::mem::take(&mut run.nodes[node].driven);
+            let of = |(element, field)| {
+                let data = run.given((node, element, field), 0)?;
+                Some((element, field, data))
+            };
+            sets.push(driven.into_iter().filter_map(of).collect());
+        }
+        self.take(&mut sets.into_iter());
+    }
+
+    fn play(&mut self, file: &Widget, seconds: f32, screen: bool) {
+        self.elements.clone_from(&file.elements);
+        for (timeline, time) in self.times(seconds, screen) {
+            self.pose(timeline, time);
+        }
+        for (reference, inner) in &mut self.inner {
+            if let Some(file) = file.inner.get(reference) {
+                inner.play(file, seconds, false);
+            }
+        }
+    }
+
+    /// Sets what is next in `sets` on it, then on those in it, in [`Run::add`]'s order.
+    fn take(&mut self, sets: &mut impl Iterator<Item = Vec<(usize, i32, Data)>>) {
+        for (element, field, data) in sets.next().unwrap_or_default() {
             self.set(element, field, data);
+        }
+        for inner in self.inner.values_mut() {
+            inner.take(sets);
         }
     }
 
@@ -756,14 +925,7 @@ impl Widget {
                 e.transform = data.transform().unwrap_or(e.transform);
             }
             Kind::Meter { value, .. } if is("MeterValue") => float(value),
-            // Its own text shows only without an id.
-            Kind::Text(text) if is("Text") => {
-                if let Some(s) = data.text() {
-                    text.text = Some(s);
-                    text.id = None;
-                }
-            }
-            Kind::Text(text) if is("StringId") => text.id = data.text().or(text.id.take()),
+            Kind::Text(text) => put(text, field, data),
             _ => {}
         }
     }
