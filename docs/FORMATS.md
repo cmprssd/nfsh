@@ -4521,6 +4521,25 @@ value; Heat's order isn't known.
   one connected input as a float (936870923), a whole number (245372264) or a text (142996302; names not
   found); its `Precision` is taken as a text's decimals, as many as needed if negative.
 - **Not read**: the logic prefabs a widget places (`LogicPrefabReferenceObjectData`, 98 in `ui/hud/`).
+- **The minimap's nesting** (read 2027-01-02, not drawn yet). `ui/hud/hud_minimap_screen` shows
+  `hud_minimap_widget` (512 x 512) through a render target of its own (`ui/minimappoiscreen`, 512 x 512, field of
+  view 45), as the instruments are: 512 x 512 at the frame's bottom, its middle 704 left of the frame's, by
+  `ShaderProgram_Glitch` with its parameters 0. The widget holds `hud_minimap_pois` (384 x 384) in its middle, turned by a logic
+  prefab's output -759955138, and `hud_districtspecifier`. The pois' widget draws, back to front, `minimap-shades`
+  (320, alpha 0.5), `hud_minimap` (256, 25 deep) from a target of `ui/minimapscreen`, `minimap-border` twice (320, added, once
+  at 0.1) and the icons (`MapPoiDrawerElementData`, 256, `UseRadius`). The map's alpha is the tweakable `ui/hud/minimapalpha`, 0.8.
+  `minimap-mask` is `Texture2` of `ShaderProgram_UIAlphaMaskedTexture`; its alpha is 255 all over and its disc
+  is in its colour. The border has the N at its top, and is turned with the icons' drawer's output 48673745.
+- **`ui/hud/hud_minimap`** (256 x 256): a `RimeTiledTextureElementData` of `ui/textures/map/mainlevel-worldmap` by
+  `ShaderProgram_MiniMapRoad` (`ShaderParameter` (0.6, 0.4, 1, 0), or one of two that a switch builds: (1, 0, 1, 0) and
+  (2, 0.1, 1, 0)), and over it the route, by `ui/textures/map/mapline`. A `FloatCurve` of a maths on a vehicle query's value and
+  interface -246790319 (the context key `pursuitrange`) goes from 255 at 0 to 500 at 80, splines, and is given to the
+  `MiniMapEntityData` (`MetersAheadOfCenter` 100) and out on -1577072202. Routes
+  (`minimaprouteandwaypoints`) are 8 or 4 thick, white.
+- **`UITiledTextureAsset`**: `MipLevelInfos`, 32, 16, 8 and 4 tiles a side from tile 0, 1024, 1280 and 1344; `Tiles` are
+  textures `ui/textures/map/tiledtexture/win32/mainlevel-worldmap_new_mip<m>_<across>_<down>`, 512 x 512, one mip, BC7
+  sRGB. `levels/mainlevel/uimap` has boxes of 16,384 m centred on the origin, so the finest level is taken as a metre a texel; which
+  way its axes go isn't checked. Red is a grey picture of the city, green mostly its roads, lines and water, blue the ground.
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)
   and -324586114 (name not found; true hides the place and the participants). Its keys:
