@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use frostbite::rime::{FillKind, Kind, Library, Widget};
-use frostbite::rime_logic::{Data, Given};
+use frostbite::rime_logic::{Data, Given, Logic};
 use frostbite::rime_state::Memory;
 use frostbite::store::Store;
 use frostbite::text::{ENGLISH, Text};
@@ -40,6 +40,8 @@ pub struct Screen {
     inputs: BTreeMap<i32, Data>,
     /// What the game holds, by context key.
     keys: BTreeMap<String, Data>,
+    /// What it holds in each channel and query, by field.
+    channels: BTreeMap<String, BTreeMap<i32, Data>>,
     /// What its logic keeps from a step to the next.
     memory: Memory,
     /// How many take part in the event.
@@ -129,19 +131,32 @@ impl Screen {
             widget,
             inputs: BTreeMap::new(),
             keys: BTreeMap::new(),
+            channels: BTreeMap::new(),
             memory: Memory::default(),
             participants: 0,
         }
     }
 
-    /// Gives its interface's field `name` a value, for the poses from now on.
+    /// Gives its interface's field `name` ([`field`]) a value, for the poses from now on.
     pub fn give(&mut self, name: &str, value: Data) {
-        self.inputs.insert(name_hash(name) as i32, value);
+        self.inputs.insert(field(name), value);
     }
 
     /// Has the game hold `value` for the context key `name`, for the poses from now on.
     pub fn hold(&mut self, name: &str, value: Data) {
         self.keys.insert(name.to_owned(), value);
+    }
+
+    /// Has the game hold `value` in the field `name` ([`field`]) of `channel` (an asset's
+    /// name without its folder, in lowercase), for the poses from now on.
+    pub fn send(&mut self, channel: &str, name: &str, value: Data) {
+        let id = field(name);
+        if let Some(fields) = self.channels.get_mut(channel) {
+            fields.insert(id, value);
+        } else {
+            let fields = BTreeMap::from([(id, value)]);
+            self.channels.insert(channel.to_owned(), fields);
+        }
     }
 
     /// Puts its elements where its timelines have them `seconds` after they started, and
@@ -169,6 +184,7 @@ impl Screen {
         let given = Given {
             inputs: &self.inputs,
             keys: &self.keys,
+            channels: &self.channels,
             participants: self.participants,
             language: &format!("LanguageFormat_{LANGUAGE}"),
             strings: kit.fonts.strings(),
@@ -176,6 +192,11 @@ impl Screen {
         };
         by(&mut self.widget, &self.file, &given, &mut self.memory);
     }
+}
+
+/// A field's id: its name's hash, or the id itself for one whose name isn't known.
+fn field(name: &str) -> i32 {
+    name.parse().unwrap_or_else(|_| name_hash(name) as i32)
 }
 
 /// What a race's own screen shows of it.
@@ -316,8 +337,13 @@ fn each(widget: &Widget, with: &mut impl FnMut(&Widget)) {
     }
 }
 
-/// The textures `widget`'s own elements name.
+/// The textures `widget`'s own elements name, and those its logic puts on them.
 fn named(widget: &Widget, textures: &mut BTreeSet<[u8; 16]>) {
+    for entity in widget.entities.values() {
+        if let Some(Logic::Textures(either)) = &entity.logic {
+            textures.extend(either.iter().flatten().map(|t| t.partition));
+        }
+    }
     for e in widget.elements.values() {
         match &e.kind {
             Kind::Texture {

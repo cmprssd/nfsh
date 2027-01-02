@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.236.0] - 2027-01-02
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG CHANNEL.FIELD=VALUE...` gives a screen what the game's vehicle
+  query and channels hold (`vehiclequery.Speed=30`). Heat's speedometer draws from a speed, an
+  rpm, a gear and the nitrous left, in mph or km/h (`useimperialunits=false`). The game still
+  shows nfsh's own.
+
 ## [0.235.0] - 2027-01-02
 
 ### Changed

@@ -30,14 +30,28 @@ pub fn run(
         failures,
     } = Kit::load(&gpu, &store, [name])?;
     let mut out: String = failures.iter().map(|f| format!("{f}\n")).collect();
+    let mut events = false;
     for (name, value) in given {
+        if let Some((channel, field)) = name.split_once('.') {
+            screen.send(channel, field, value.clone());
+            events = true;
+            continue;
+        }
         match value {
             Data::Int(n) if name == "participants" => screen.participants = *n.max(&0) as usize,
             _ => screen.give(name, value.clone()),
         }
         screen.hold(name, value.clone());
     }
-    screen.pose(seconds, &kit);
+    if events {
+        // What a channel feeds goes by events: as in the game, a frame at a time.
+        screen.step(0.0, &kit);
+        for _ in 0..(seconds.clamp(0.0, 60.0) * 60.0) as usize {
+            screen.step(1.0 / 60.0, &kit);
+        }
+    } else {
+        screen.pose(seconds, &kit);
+    }
     if let Some(to) = meters {
         set_meters(&mut screen.widget, to);
     }

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::Result;
 use crate::ebx::{Value, name_hash};
 use crate::level::{Transform, transform};
-use crate::rime::{Default, Kind, NamedValue, Text, Widget};
+use crate::rime::{AssetRef, Default, Kind, NamedValue, Text, Widget};
 use crate::rime_fields::{Fields, Member, members};
 use crate::rime_state::{Ease, Memory};
 use crate::text::Text as Strings;
@@ -30,6 +30,7 @@ pub enum Data {
     Vec4([f32; 4]),
     Transform(Transform),
     Text(String),
+    Texture(AssetRef),
 }
 
 impl Data {
@@ -81,6 +82,13 @@ impl Data {
         }
     }
 
+    fn vec4(&self) -> Option<[f32; 4]> {
+        match *self {
+            Self::Vec4(v) => Some(v),
+            _ => None,
+        }
+    }
+
     fn transform(&self) -> Option<Transform> {
         match *self {
             Self::Transform(t) => Some(t),
@@ -124,8 +132,14 @@ pub struct Entity {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Logic {
     Math(Program),
+    /// The same, worked out when asked on `In` and kept until it is again.
+    MathOnEvent(Program),
     /// `ValueIfTrue` or `ValueIfFalse`, by `Condition`.
     Conditional,
+    /// The same of two textures, the one for false first.
+    Textures([Option<AssetRef>; 2]),
+    /// On `Out`, a `Vec4` of `X`, `Y`, `Z` and `W`.
+    Vec4,
     Not,
     /// All of this many inputs, from `In1`.
     And(usize),
@@ -152,6 +166,12 @@ pub enum Logic {
         name: String,
         default: Option<Data>,
     },
+    /// On each id of a channel's or query's asset, what the game holds for it there; a query
+    /// that `updates` says so each step.
+    Channel {
+        name: String,
+        updates: bool,
+    },
     /// On `Value`, always this.
     Constant(Data),
     /// On `Vec3Out`, always this colour.
@@ -160,6 +180,11 @@ pub enum Logic {
     Value {
         out: &'static str,
         step: f32,
+    },
+    /// On `OutValue`, `InValue` as it was at the last `Load`, or as the screen came with
+    /// `on_create`.
+    Cache {
+        on_create: bool,
     },
     /// Sends how `A` stands to `B`, or whether `Bool` is true: when asked on `In`, as it
     /// starts, and when that changes, or with `always` when its inputs do.
@@ -231,8 +256,8 @@ struct Step {
     call: Option<(&'static str, Vec<usize>)>,
 }
 
-/// The functions Heat's programs call that are run, by the name their hash is of.
-const FUNCTIONS: [&str; 20] = [
+/// The functions Heat's programs call, by the name their hash is of.
+const FUNCTIONS: [&str; 26] = [
     "ifb",
     "ifi",
     "iff",
@@ -253,6 +278,12 @@ const FUNCTIONS: [&str; 20] = [
     "lerpf",
     "floor",
     "ceil",
+    "round",
+    "sqrtf",
+    "intb",
+    "rotationx",
+    "rotationy",
+    "rotationz",
 ];
 
 fn hash(name: &str) -> i32 {
@@ -314,14 +345,22 @@ fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
         })
     };
     Ok(Some(match type_name {
-        "MathEntityData" if !o.bool("EvaluateOnEvent")? => match program(o)? {
-            Some(program) => Logic::Math(program),
-            None => return Ok(None),
+        "MathEntityData" => match (program(o)?, o.bool("EvaluateOnEvent")?) {
+            (Some(program), false) => Logic::Math(program),
+            (Some(program), true) => Logic::MathOnEvent(program),
+            (None, _) => return Ok(None),
         },
         "ConditionalFloatEntityData"
         | "ConditionalStringEntityData"
         | "ConditionalVec3EntityData"
         | "ConditionalTransformEntityData" => Logic::Conditional,
+        "Vec4BuilderEntityData" => Logic::Vec4,
+        "BoolCacheEntityData"
+        | "IntCacheEntityData"
+        | "FloatCacheEntityData"
+        | "StringCacheEntityData" => Logic::Cache {
+            on_create: o.bool("LoadOnCreate")?,
+        },
         "NotEntityData" => Logic::Not,
         "AndEntityData" => Logic::And(count("InputCount")?),
         "OrEntityData" => Logic::Or(count("InputCount")?),
@@ -431,7 +470,6 @@ fn program(o: &Fields) -> Result<Option<Program>> {
                 });
                 Some((*name, parameters.collect()))
             }
-            OpCode::MulT | OpCode::MulV2I => return Ok(None),
             _ => None,
         };
         steps.push(Step {
@@ -462,7 +500,7 @@ impl<T: Copy> Bank<T> {
 impl Program {
     /// What it returns, each input given by `input`, 0 where it gives none. `None` for a
     /// program that names a register there isn't, or returns nothing.
-    fn run(&self, mut input: impl FnMut(i32) -> Option<Data>) -> Option<Data> {
+    pub(crate) fn run(&self, mut input: impl FnMut(i32) -> Option<Data>) -> Option<Data> {
         use OpCode::*;
         let mut b = Bank([false; REGISTERS]);
         let mut i = Bank([0i32; REGISTERS]);
@@ -536,7 +574,12 @@ impl Program {
                     let (x, y) = (v3.get(x)?, v3.get(y)?);
                     v3.set(to, [0, 1, 2].map(|k| x[k] + y[k]))?;
                 }
-                MulT | MulV2I => return None,
+                // The first, then the second.
+                MulT => t.set(to, t.get(x)?.then(&t.get(y)?))?,
+                MulV2I => {
+                    let by = i.get(y)? as f32;
+                    v2.set(to, v2.get(x)?.map(|v| v * by))?;
+                }
                 Func => {
                     let (name, parameters) = step.call.as_ref()?;
                     let at = |k: usize| parameters.get(k).copied();
@@ -599,6 +642,12 @@ impl Program {
                         }
                         "floor" => f.set(to, f.get(at(0)?)?.floor())?,
                         "ceil" => f.set(to, f.get(at(0)?)?.ceil())?,
+                        "round" => f.set(to, f.get(at(0)?)?.round())?,
+                        "sqrtf" => f.set(to, f.get(at(0)?)?.max(0.0).sqrt())?,
+                        "intb" => i.set(to, b.get(at(0)?)?.into())?,
+                        "rotationx" => t.set(to, turned(0, f.get(at(0)?)?))?,
+                        "rotationy" => t.set(to, turned(1, f.get(at(0)?)?))?,
+                        "rotationz" => t.set(to, turned(2, f.get(at(0)?)?))?,
                         _ => return None,
                     }
                 }
@@ -618,6 +667,23 @@ impl Program {
             }
         }
         None
+    }
+}
+
+/// A turn of `angle` radians about the axis x, y or z, from the next axis to the one after.
+fn turned(axis: usize, angle: f32) -> Transform {
+    let (sin, cos) = angle.sin_cos();
+    let (next, after) = ((axis + 1) % 3, (axis + 2) % 3);
+    let mut rows = [[0.0; 3]; 3];
+    rows[axis][axis] = 1.0;
+    (rows[next][next], rows[next][after]) = (cos, sin);
+    (rows[after][next], rows[after][after]) = (-sin, cos);
+    let [right, up, forward] = rows;
+    Transform {
+        right,
+        up,
+        forward,
+        trans: [0.0; 3],
     }
 }
 
@@ -677,6 +743,9 @@ pub struct Given<'a> {
     /// What the game holds for each context key, by its name in
     /// `ui/presentationcontextkeys/`.
     pub keys: &'a BTreeMap<String, Data>,
+    /// What it holds in each channel and query, by the asset's name without its folder, in
+    /// lowercase, then by the field's id.
+    pub channels: &'a BTreeMap<String, BTreeMap<i32, Data>>,
     /// How many take part in the event.
     pub participants: usize,
     /// A `LanguageFormat` name, and its strings.
@@ -858,6 +927,19 @@ impl<'a> Run<'a> {
                 };
                 self.input((node, instance, hash(name)), depth)
             }
+            Logic::Textures(textures) if out("Output") => {
+                let condition = self.input((node, instance, hash("Condition")), depth);
+                let which = condition.and_then(|c| c.bool()).unwrap_or_default();
+                textures[usize::from(which)].clone().map(Data::Texture)
+            }
+            Logic::Vec4 if out("Out") => {
+                let mut v = [0.0; 4];
+                for (x, name) in v.iter_mut().zip(["X", "Y", "Z", "W"]) {
+                    *x = self.input((node, instance, hash(name)), depth)?.float()?;
+                }
+                Some(Data::Vec4(v))
+            }
+            Logic::Channel { name, .. } => self.given.channels.get(name)?.get(&id).cloned(),
             Logic::Not if out("Out") => {
                 let given = self.input((node, instance, hash("In")), depth);
                 Some(Data::Bool(!given?.bool()?))
@@ -1021,6 +1103,12 @@ impl Widget {
                 e.transform = data.transform().unwrap_or(e.transform);
             }
             Kind::Meter { value, .. } if is("MeterValue") => float(value),
+            Kind::Texture { uv, .. } if is("UvRect") => *uv = data.vec4().unwrap_or(*uv),
+            Kind::Texture { texture, .. } | Kind::Meter { texture, .. } if is("Texture") => {
+                if let Data::Texture(given) = data {
+                    *texture = Some(given);
+                }
+            }
             Kind::Text(text) => put(text, field, data),
             _ => {}
         }
@@ -1067,6 +1155,29 @@ mod tests {
         assert_eq!(run(10), Some(Data::Float(30.0)));
         // Nothing given is 0.
         assert_eq!(program.run(|_| None), Some(Data::Float(0.0)));
+    }
+
+    #[test]
+    fn a_turn_then_another_is_one_by_both() {
+        // As the speedo's hand: 90 degrees less 30, clockwise where y is down.
+        let angle = |a: f32| step(OpCode::ConstF, a.to_radians().to_bits() as i32, 0, 0);
+        let steps = vec![
+            angle(90.0),
+            call("rotationz", &[0], 0),
+            angle(-30.0),
+            call("rotationz", &[0], 1),
+            step(OpCode::MulT, 0, 1, 0),
+            step(OpCode::Return, 64, 0, 0),
+        ];
+        let Some(Data::Transform(t)) = (Program { steps }).run(|_| None) else {
+            panic!("no transform");
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6);
+        let high = 0.75f32.sqrt();
+        assert!(near(t.right, [0.5, high, 0.0]) && near(t.up, [-high, 0.5, 0.0]));
+        // About x, y goes to z; about y, z goes to x.
+        assert!(near(turned(0, 90f32.to_radians()).up, [0.0, 0.0, 1.0]));
+        assert!(near(turned(1, 90f32.to_radians()).forward, [1.0, 0.0, 0.0]));
     }
 
     #[test]
