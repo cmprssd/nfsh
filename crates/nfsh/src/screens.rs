@@ -1,72 +1,86 @@
-//! One of Heat's screens with all it draws with: the widgets in it, their textures and their
-//! fonts, read once, and laid out at any time of its timelines. Every
-//! timeline of the screen itself is taken as started together, and its logic runs on the
-//! values it is given; the widgets in it show as their files have them, their own looping
-//! parts playing. Its texts are in English.
+//! Heat's screens with all they draw with: the widgets, their textures and their fonts, read
+//! once, posed at any time of their timelines and laid out together ([`Kit`]). Every timeline
+//! of a screen itself is taken as started together, and its logic and that of the widgets in
+//! it run on what it is given. [`Hud`] is those a race shows. Their texts are in English.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use frostbite::rime::{AssetRef, Element, FillKind, Kind, Library, Widget};
-use frostbite::rime_logic::Data;
-use frostbite::rime_timeline::AutoPlay;
+use frostbite::rime::{FillKind, Kind, Library, Widget};
+use frostbite::rime_logic::{Data, Given};
 use frostbite::store::Store;
 use frostbite::text::{ENGLISH, Text};
 use frostbite::texture::Textures;
-use frostbite::{Error, Result, ebx::name_hash, font};
+use frostbite::{Result, ebx::name_hash, font};
 use nfsh_render::rime::is_white;
 use nfsh_render::rime_layout::{Assets, Drawing, layout};
 use nfsh_render::rime_text::{Fonts, LANGUAGE};
 use nfsh_render::zone::{mips, sampled_format};
 use nfsh_render::{Gpu, Image};
 
+use crate::race::Run;
+
 /// A race's countdown: 3, 2 and 1 a second each, GO! on the third for one more.
 pub const COUNTDOWN: &str = "ui/hud/hud_eventcountdown_screen";
 /// A time GO! shows on it.
 const GO: f32 = 3.5;
+/// A race's place, lap, time and progress, a circuit's too.
+pub const RACE: &str = "ui/hud/hud_sprintrace";
+/// The field of [`RACE`]'s interface that hides the place; its name isn't known.
+const NO_PLACE: i32 = -324_586_114;
 
 pub struct Screen {
     /// As last posed.
     pub widget: Widget,
-    /// The widgets in it, as last posed, and its textures' sizes.
-    pub assets: Assets,
+    /// As its file has it, which each pose starts from: a track says nothing of the time
+    /// before its first key.
+    file: Widget,
     /// What its interface's fields are given.
     inputs: BTreeMap<i32, Data>,
-    fonts: Fonts,
-    /// The screen's elements as its file has them, which each pose starts from: a track
-    /// says nothing of the time before its first key.
-    file: BTreeMap<usize, Element>,
-    /// The same of the widgets in it, by partition.
-    files: HashMap<[u8; 16], BTreeMap<usize, Element>>,
+    /// What the game holds, by context key.
+    keys: BTreeMap<String, Data>,
+    /// How many take part in the event.
+    pub participants: usize,
 }
 
-/// A [`Screen`] and its textures, for the pass that draws it.
-pub struct Loaded {
-    pub screen: Screen,
+/// What screens draw with.
+pub struct Kit {
+    pub assets: Assets,
+    fonts: Fonts,
+}
+
+/// Screens, and their textures for the pass that draws them.
+pub struct Loaded<const N: usize> {
+    pub kit: Kit,
+    pub screens: [Screen; N],
     pub images: Vec<([u8; 16], Image)>,
-    /// What of it can't be drawn, and why.
+    /// What of them can't be drawn, and why.
     pub failures: Vec<String>,
 }
 
-impl Screen {
-    pub fn load(gpu: &Arc<Gpu>, store: &Store, name: &str) -> Result<Loaded> {
+impl Kit {
+    pub fn load<const N: usize>(
+        gpu: &Arc<Gpu>,
+        store: &Store,
+        names: [&str; N],
+    ) -> Result<Loaded<N>> {
         let mut library = Library::new(store)?;
-        let widget = read(store, &mut library, name)?;
         let mut fonts = Fonts::new(Some(Text::read(store, ENGLISH)?));
-        let mut failures = fonts.add(&widget, |name| font::ttf(store, name));
-        let mut assets = Assets::default();
-        let (mut wanted, mut pictures) = (Vec::new(), BTreeSet::new());
-        named(&widget, &mut wanted, &mut pictures);
-        while let Some(asset) = wanted.pop() {
-            if assets.widgets.contains_key(&asset.partition) {
-                continue;
-            }
-            let inner = read(store, &mut library, &asset.name)?;
-            named(&inner, &mut wanted, &mut pictures);
-            failures.extend(fonts.add(&inner, |name| font::ttf(store, name)));
-            assets.widgets.insert(asset.partition, inner);
+        let mut failures = Vec::new();
+        let mut pictures = BTreeSet::new();
+        let mut widgets = Vec::with_capacity(N);
+        for name in names {
+            let widget = library.tree(name)?;
+            each(&widget, &mut |w| {
+                named(w, &mut pictures);
+                failures.extend(fonts.add(w, |name| font::ttf(store, name)));
+            });
+            widgets.push(widget);
         }
+        let mut widgets = widgets.into_iter();
+        let screens = names.map(|_| Screen::new(widgets.next().expect("one a name")));
 
+        let mut assets = Assets::default();
         let mut textures = Textures::new(store)?;
         let mut images = Vec::new();
         for partition in pictures {
@@ -89,20 +103,31 @@ impl Screen {
                 Err(why) => failures.push(format!("{name} not drawn: {why}")),
             }
         }
-        let inner = assets.widgets.iter();
-        let screen = Self {
-            file: widget.elements.clone(),
-            files: inner.map(|(&p, w)| (p, w.elements.clone())).collect(),
-            widget,
-            assets,
-            inputs: BTreeMap::new(),
-            fonts,
-        };
         Ok(Loaded {
-            screen,
+            kit: Self { assets, fonts },
+            screens,
             images,
             failures,
         })
+    }
+
+    /// What draws `screens`, back to front, on a `frame` of this size, which must be
+    /// recorded, and once a frame.
+    pub fn layout(&mut self, screens: &[&Screen], frame: [f32; 2]) -> Drawing {
+        let widgets: Vec<_> = screens.iter().map(|s| &s.widget).collect();
+        layout(&widgets, &self.assets, &mut self.fonts, frame)
+    }
+}
+
+impl Screen {
+    fn new(widget: Widget) -> Self {
+        Self {
+            file: widget.clone(),
+            widget,
+            inputs: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            participants: 0,
+        }
     }
 
     /// Gives its interface's field `name` a value, for the poses from now on.
@@ -110,91 +135,157 @@ impl Screen {
         self.inputs.insert(name_hash(name) as i32, value);
     }
 
+    /// Has the game hold `value` for the context key `name`, for the poses from now on.
+    pub fn hold(&mut self, name: &str, value: Data) {
+        self.keys.insert(name.to_owned(), value);
+    }
+
     /// Puts its elements where its timelines have them `seconds` after they started, and
     /// on them what its logic makes of what it is given.
-    pub fn pose(&mut self, seconds: f32) {
-        let times = pose(&mut self.widget, &self.file, seconds, |_| true);
-        let language = format!("LanguageFormat_{LANGUAGE}");
-        let strings = self.fonts.strings();
-        (self.widget).run(&self.inputs, &times, &language, strings);
-        for (partition, widget) in &mut self.assets.widgets {
-            if let Some(file) = self.files.get(partition) {
-                pose(widget, file, seconds, |auto| auto == AutoPlay::Play);
-            }
-        }
-    }
-
-    /// What draws it on a `frame` of this size, which must be recorded, and once a frame.
-    pub fn layout(&mut self, frame: [f32; 2]) -> Drawing {
-        layout(&self.widget, &self.assets, &mut self.fonts, frame)
+    pub fn pose(&mut self, seconds: f32, kit: &Kit) {
+        let given = Given {
+            inputs: &self.inputs,
+            keys: &self.keys,
+            participants: self.participants,
+            seconds,
+            language: &format!("LanguageFormat_{LANGUAGE}"),
+            strings: kit.fonts.strings(),
+            size: &|text, room| kit.fonts.size(text, room),
+        };
+        self.widget.run(&self.file, &given);
     }
 }
 
-/// The [`COUNTDOWN`], its glyphs made before they show.
-pub struct Countdown {
-    screen: Screen,
-    /// The frame its glyphs were made for.
-    ready: Option<[f32; 2]>,
+/// What a race's own screen shows of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Race {
+    /// On its clock, in seconds.
+    pub time: f32,
+    /// The player's, from 1, of how many race; none for a race against nobody.
+    pub place: Option<(usize, usize)>,
+    /// The lap driven, from 1, of how many.
+    pub lap: (u32, u32),
+    /// How much of it is done, 0 to 1.
+    pub progress: f32,
 }
 
-impl Countdown {
-    pub fn new(screen: Screen) -> Self {
+impl Race {
+    /// `run`'s, with the player in `place` and their car at `at`.
+    pub fn of(run: &Run, place: Option<(usize, usize)>, at: [f32; 3]) -> Self {
         Self {
-            screen,
-            ready: None,
+            time: run.time() as f32,
+            place: place.filter(|&(_, of)| of > 1),
+            lap: (run.lap(), run.race.laps),
+            progress: run.progress(at),
+        }
+    }
+}
+
+/// The screens a race shows, drawn together, their glyphs made before they are needed.
+pub struct Hud {
+    kit: Kit,
+    race: Screen,
+    countdown: Screen,
+    /// The frame glyphs were made for, and how many steps of [`Hud::ahead`].
+    ready: ([f32; 2], usize),
+}
+
+impl Hud {
+    /// The screens [`Hud::new`] takes.
+    pub const SCREENS: [&str; 2] = [RACE, COUNTDOWN];
+    /// GO!, a figure each, the final lap's text.
+    const STEPS: usize = 12;
+
+    pub fn new(kit: Kit, [race, countdown]: [Screen; 2]) -> Self {
+        Self {
+            kit,
+            race,
+            countdown,
+            ready: ([0.0; 2], 0),
         }
     }
 
-    /// What draws it `seconds` in on a `frame` of this size, to be recorded. The first at a
-    /// size brings GO!'s glyphs too: making them takes up to 30 ms (at 4K), a stutter if it
-    /// came as the car is let go. After many sizes the glyphs' buffer may start over in the
-    /// middle of it, and a glyph is then made as it shows.
-    pub fn draw(&mut self, seconds: f32, frame: [f32; 2]) -> Drawing {
-        let mut texels = Vec::new();
-        if self.ready.replace(frame) != Some(frame) {
-            self.screen.pose(GO);
-            texels = self.screen.layout(frame).texels;
+    /// What draws the `race` and, over it, the countdown `count` seconds in, on a `frame`
+    /// of this size, to be recorded. Each of the first at a size brings some glyphs to
+    /// come: made as they show they'd cost up to 30 ms (GO!'s at 4K), a stutter as the car
+    /// is let go. After many sizes the glyphs' buffer may start over, and a glyph is then
+    /// made as it shows.
+    pub fn draw(&mut self, race: Option<&Race>, count: Option<f32>, frame: [f32; 2]) -> Drawing {
+        if self.ready.0 != frame {
+            self.ready = (frame, 0);
         }
-        self.screen.pose(seconds);
-        let mut drawing = self.screen.layout(frame);
+        let mut texels = Vec::new();
+        if self.ready.1 < Self::STEPS {
+            texels = self.ahead(self.ready.1, frame);
+            self.ready.1 += 1;
+        }
+        let mut shown = Vec::new();
+        if let Some(race) = race {
+            self.pose(race);
+            shown.push(&self.race);
+        }
+        if let Some(seconds) = count {
+            self.countdown.pose(seconds, &self.kit);
+            shown.push(&self.countdown);
+        }
+        let mut drawing = self.kit.layout(&shown, frame);
         texels.append(&mut drawing.texels);
         drawing.texels = texels;
         drawing
     }
-}
 
-fn read(store: &Store, library: &mut Library, name: &str) -> Result<Widget> {
-    let Some(asset) = store.ebx(name) else {
-        return Err(Error(format!("no ebx named {name} in the store")));
-    };
-    let widget = library.widget(asset.location)?;
-    widget.ok_or_else(|| Error(format!("{name} is not a widget")))
-}
-
-/// `widget` as its `file` has it, then the timelines `plays` picks, `seconds` after they
-/// started. Returns where on each of those play is.
-fn pose(
-    widget: &mut Widget,
-    file: &BTreeMap<usize, Element>,
-    seconds: f32,
-    plays: impl Fn(AutoPlay) -> bool,
-) -> Vec<(usize, f32)> {
-    widget.elements.clone_from(file);
-    let picked = widget.timelines.iter().filter(|(_, t)| plays(t.auto_play));
-    let times: Vec<(usize, f32)> = picked.map(|(&i, t)| (i, t.time(seconds))).collect();
-    for &(timeline, time) in &times {
-        widget.pose(timeline, time);
+    /// The glyphs of one of the [`Hud::STEPS`].
+    fn ahead(&mut self, step: usize, frame: [f32; 2]) -> Vec<nfsh_render::rime_text::Texels> {
+        let shown = if step == 0 {
+            self.countdown.pose(GO, &self.kit);
+            &self.countdown
+        } else {
+            let figure = (step - 1) % 10;
+            let lap = match step {
+                11 => (2, 2),
+                _ => (figure as u32, figure as u32 + 2),
+            };
+            self.pose(&Race {
+                // Past a minute, for the colon, and where the final lap's text, which
+                // comes and goes in 3 s, shows.
+                time: 61.5 + figure as f32 * 0.11,
+                place: Some((figure, figure)),
+                lap,
+                progress: figure as f32 * 0.011,
+            });
+            &self.race
+        };
+        self.kit.layout(&[shown], frame).texels
     }
-    times
+
+    fn pose(&mut self, race: &Race) {
+        let s = &mut self.race;
+        let (place, of) = race.place.unwrap_or((1, 1));
+        s.participants = of;
+        s.inputs.insert(NO_PLACE, Data::Bool(race.place.is_none()));
+        s.give("CircuitRaceActive", Data::Bool(race.lap.1 > 1));
+        s.hold("position", Data::Int(place as i32));
+        s.hold("elapsedtimefloat", Data::Float(race.time));
+        s.hold("currentlap", Data::Int(race.lap.0 as i32));
+        s.hold("totallaps", Data::Int(race.lap.1 as i32));
+        let percent = Data::Float(race.progress * 100.0);
+        s.hold("totalprogressionpercent", percent);
+        s.pose(race.time, &self.kit);
+    }
 }
 
-/// The widgets and textures `widget`'s elements name.
-fn named(widget: &Widget, widgets: &mut Vec<AssetRef>, textures: &mut BTreeSet<[u8; 16]>) {
+/// `with` each of `widget` and those in it.
+fn each(widget: &Widget, with: &mut impl FnMut(&Widget)) {
+    with(widget);
+    for inner in widget.inner.values() {
+        each(inner, with);
+    }
+}
+
+/// The textures `widget`'s own elements name.
+fn named(widget: &Widget, textures: &mut BTreeSet<[u8; 16]>) {
     for e in widget.elements.values() {
         match &e.kind {
-            Kind::Widget {
-                blueprint: Some(b), ..
-            } => widgets.push(b.clone()),
             Kind::Texture {
                 texture: Some(t), ..
             }
@@ -231,9 +322,10 @@ mod tests {
         };
         let store = Store::open(dir.as_ref()).unwrap();
         let gpu = Gpu::new_headless().unwrap();
-        let loaded = Screen::load(&gpu, &store, "ui/hud/hud_positiontimewidget").unwrap();
+        let name = "ui/hud/hud_positiontimewidget";
+        let loaded = Kit::load(&gpu, &store, [name]).unwrap();
         assert_eq!(loaded.failures, [""; 0]);
-        let mut screen = loaded.screen;
+        let (mut kit, [mut screen]) = (loaded.kit, loaded.screens);
         let standing = |passed| Standing {
             finished: None,
             passed,
@@ -250,8 +342,8 @@ mod tests {
             screen.give("CurrentLap", Data::Int(run.lap() as i32));
             screen.give("TotalLaps", Data::Int(run.race.laps as i32));
             screen.give("CircuitRaceActive", Data::Bool(true));
-            screen.pose(1.0);
-            let quads = screen.layout([1920.0, 1080.0]).quads.len();
+            screen.pose(1.0, &kit);
+            let quads = kit.layout(&[&screen], [1920.0, 1080.0]).quads.len();
             let texts = ["Time", "Position", "OrdinalText", "Lap Count"].map(|name| {
                 let mut all = screen.widget.elements.values();
                 let e = all.find(|e| e.name.as_deref() == Some(name)).unwrap();
@@ -288,12 +380,12 @@ mod tests {
         };
         let store = Store::open(dir.as_ref()).unwrap();
         let gpu = Gpu::new_headless().unwrap();
-        let loaded = Screen::load(&gpu, &store, COUNTDOWN).unwrap();
+        let loaded = Kit::load(&gpu, &store, [COUNTDOWN]).unwrap();
         assert_eq!(loaded.failures, [""; 0]);
-        let mut screen = loaded.screen;
+        let (mut kit, [mut screen]) = (loaded.kit, loaded.screens);
         let mut at = |seconds: f32, frame: [f32; 2]| {
-            screen.pose(seconds);
-            let quads = screen.layout(frame).quads;
+            screen.pose(seconds, &kit);
+            let quads = kit.layout(&[&screen], frame).quads;
             // The middle of each, and how high the highest is.
             let middle = |p: &nfsh_render::rime_layout::Affine| {
                 [0, 1].map(|i| p.origin[i] + (p.x[i] + p.y[i]) / 2.0)
@@ -329,12 +421,74 @@ mod tests {
 
         // GO!'s glyphs are made in the first frame at a size, none as it comes.
         for frame in [[1920.0, 1080.0], [3840.0, 2160.0]] {
-            let loaded = Screen::load(&gpu, &store, COUNTDOWN).unwrap();
-            let mut countdown = Countdown::new(loaded.screen);
-            let first = countdown.draw(0.5, frame);
+            let loaded = Kit::load(&gpu, &store, Hud::SCREENS).unwrap();
+            let mut hud = Hud::new(loaded.kit, loaded.screens);
+            let first = hud.draw(None, Some(0.5), frame);
             assert_eq!((first.quads.len(), first.texels.is_empty()), (2, false));
-            let go = countdown.draw(GO, frame);
+            for _ in 1..Hud::STEPS {
+                hud.draw(None, Some(0.5), frame);
+            }
+            let go = hud.draw(None, Some(GO), frame);
             assert_eq!((go.quads.len(), go.texels.is_empty()), (3, true));
         }
+    }
+
+    /// Heat's own, from the store `NFSH_STORE` points at, its texts in widgets of their own.
+    #[test]
+    fn a_races_screen_shows_its_place_lap_time_and_progress() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(dir.as_ref()).unwrap();
+        let gpu = Gpu::new_headless().unwrap();
+        let loaded = Kit::load(&gpu, &store, Hud::SCREENS).unwrap();
+        assert_eq!(loaded.failures, [""; 0]);
+        let mut hud = Hud::new(loaded.kit, loaded.screens);
+        let frame = [1920.0, 1080.0];
+        let mut race = Race {
+            time: 0.0,
+            place: Some((3, 8)),
+            lap: (1, 3),
+            progress: 0.0,
+        };
+        for _ in 0..Hud::STEPS {
+            hud.draw(Some(&race), None, frame);
+        }
+        // The text of an element of a widget in it, as shown; none if that is hidden.
+        let text = |hud: &Hud, within: usize, element: usize| {
+            let w = &hud.race.widget;
+            if !w.elements[&within].visible {
+                return None;
+            }
+            let Kind::Text(text) = &w.inner[&within].elements[&element].kind else {
+                panic!("{within} {element}");
+            };
+            text.text.clone()
+        };
+        // Place, participants, time, lap, percent.
+        let pins = [(12, 4), (12, 3), (10, 2), (11, 2), (9, 3)];
+        let mut at = |race: &Race| {
+            let made = hud.draw(Some(race), None, frame).texels.len();
+            assert_eq!(made, 0, "{race:?}: its glyphs are made before");
+            let texts = pins.map(|(w, e)| text(&hud, w, e));
+            let moved = hud.race.widget.inner[&12].elements[&1].transform.trans[0];
+            (texts, moved)
+        };
+        let own = |t: [&str; 5]| t.map(|t| Some(t.to_owned()));
+        (race.time, race.progress) = (6.5, 0.0421);
+        let (texts, third) = at(&race);
+        assert_eq!(texts, own(["3", "8", "06.50", "LAP 1/3", "4"]));
+        (race.time, race.progress) = (83.25, 0.976);
+        (race.place, race.lap) = (Some((10, 12)), (3, 3));
+        let (texts, tenth) = at(&race);
+        assert_eq!(texts, own(["10", "12", "01:23.25", "FINAL LAP ", "97"]));
+        // The participants stand after the place, however wide it is.
+        assert!(third > 30.0 && tenth > third + 20.0, "{third} {tenth}");
+        // A sprint against nobody has neither laps nor a place.
+        (race.place, race.lap) = (None, (1, 1));
+        let (texts, _) = at(&race);
+        assert_eq!([&texts[0], &texts[1], &texts[3]], [&None; 3]);
+        assert_eq!(texts[2].as_deref(), Some("01:23.25"));
     }
 }

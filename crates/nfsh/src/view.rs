@@ -56,7 +56,7 @@ use crate::level::{SUPERBUNDLE, zone_bundle};
 use crate::particles::World;
 use crate::path::{Path as CameraPath, Stats};
 use crate::rotor::Rotor;
-use crate::screens::{COUNTDOWN, Countdown, Screen};
+use crate::screens::{Hud, Kit, Race as RaceShown};
 use crate::sirens::Sirens;
 use crate::sound::Speaker;
 
@@ -931,9 +931,9 @@ struct Drawn {
     zone: ZoneRenderer,
     sky: Option<Sky>,
     text: Option<Text>,
-    /// The race's countdown and the pass that draws it, which both keep glyphs: a cell, as
-    /// a frame is recorded from a shared `Drawn`.
-    countdown: std::cell::RefCell<Option<(Countdown, Rime)>>,
+    /// Heat's own screens of a race and the pass that draws them, which both keep glyphs: a
+    /// cell, as a frame is recorded from a shared `Drawn`.
+    hud: std::cell::RefCell<Option<(Hud, Rime)>>,
     particles: Option<Particles>,
     /// How many particles this frame's [`Drawn::upload_particles`] wrote.
     drawn: std::cell::Cell<u32>,
@@ -993,13 +993,14 @@ impl Drawn {
         if let Some(text) = &self.text {
             text.record(cmd, extent, &overlay.shapes, &overlay.labels);
         }
-        if let Some(seconds) = overlay.countdown {
-            let mut countdown = self.countdown.borrow_mut();
-            if let Some((count, rime)) = countdown.as_mut() {
-                let drawing = count.draw(seconds, [extent.width as f32, extent.height as f32]);
+        if overlay.race.is_some() || overlay.countdown.is_some() {
+            let mut hud = self.hud.borrow_mut();
+            if let Some((screens, rime)) = hud.as_mut() {
+                let frame = [extent.width as f32, extent.height as f32];
+                let drawing = screens.draw(overlay.race.as_ref(), overlay.countdown, frame);
                 if let Err(e) = rime.record(cmd, extent, &drawing) {
-                    eprintln!("the countdown isn't drawn any more: {e}");
-                    *countdown = None;
+                    eprintln!("the race's screens aren't drawn any more: {e}");
+                    *hud = None;
                 }
             }
         }
@@ -1013,6 +1014,8 @@ struct Overlay {
     labels: Vec<Label>,
     /// How many seconds into it the race's countdown is ([`crate::race::Run::count`]).
     countdown: Option<f32>,
+    /// What the race's own screen shows.
+    race: Option<RaceShown>,
 }
 
 /// The size Heat's HUD font is rasterized at, in pixels: labels drawn larger are
@@ -1028,19 +1031,20 @@ fn text(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<Text> {
     made.map_err(|e| eprintln!("no text drawn: {e}")).ok()
 }
 
-/// Heat's countdown and the pass that draws it, read from `store`; none, with why on
-/// stderr, if it can't be read or the pass made.
-fn countdown(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<(Countdown, Rime)> {
-    let made = Screen::load(gpu, store, COUNTDOWN)
+/// Heat's own screens of a race and the pass that draws them, read from `store`; none, with
+/// why on stderr, if they can't be read or the pass made.
+fn race_screens(gpu: &Arc<Gpu>, store: &Store, format: vk::Format) -> Option<(Hud, Rime)> {
+    let made = Kit::load(gpu, store, Hud::SCREENS)
         .map_err(|e| e.to_string())
         .and_then(|loaded| {
             for why in &loaded.failures {
-                eprintln!("the countdown: {why}");
+                eprintln!("the race's screens: {why}");
             }
             let rime = Rime::new(gpu, format, loaded.images).map_err(|e| e.to_string())?;
-            Ok((Countdown::new(loaded.screen), rime))
+            Ok((Hud::new(loaded.kit, loaded.screens), rime))
         });
-    made.map_err(|e| eprintln!("no countdown drawn: {e}")).ok()
+    made.map_err(|e| eprintln!("the race's screens aren't drawn: {e}"))
+        .ok()
 }
 
 /// What is drawn over a frame `extent` big: the map's shapes and labels over a drive
@@ -1060,16 +1064,21 @@ fn overlay(
         };
     };
     let (mut shapes, mut labels) = d.map_overlay(w, h);
-    let mut countdown = None;
+    let (mut countdown, mut race) = (None, None);
     if !d.map_open() {
         shapes.extend(nitrous_hud(d, w, h));
         labels.extend(hud(driving, garage, extent));
-        countdown = d.race.as_ref().and_then(crate::race::Run::count);
+        if let Some(run) = &d.race {
+            countdown = run.count();
+            let own = || RaceShown::of(run, d.place(), d.car.position);
+            race = run.trial.is_none().then(own);
+        }
     }
     Overlay {
         shapes,
         labels,
         countdown,
+        race,
     }
 }
 
@@ -1107,13 +1116,22 @@ fn hud(
     let (big, small) = (h * 0.09, h * 0.03);
     let right = w - h * 0.05;
     let baseline = h * 0.93;
-    let mut labels = (d.race.as_ref()).map_or_else(Vec::new, |r| race_hud(r, d.place(), w, h));
+    let mut corners = Vec::new();
     if let Some(c) = &d.career {
-        labels.extend(career_hud(c, w, h));
+        corners.extend(career_hud(c, w, h));
     }
     if let Some(cops) = &d.cops {
-        labels.extend(heat_hud(&cops.pursuit, h));
+        corners.extend(heat_hud(&cops.pursuit, h));
     }
+    let mut labels = Vec::new();
+    if let Some(run) = &d.race {
+        labels = race_hud(run, w, h);
+        if run.trial.is_none() {
+            // Under the race's own screen, which has the top corners.
+            corners.iter_mut().for_each(|l| l.at[1] += h * 0.15);
+        }
+    }
+    labels.extend(corners);
     labels.extend(offer_hud(d, w, h));
     labels.extend([
         Label {
@@ -1168,48 +1186,31 @@ fn nitrous_hud(d: &Driving, w: f32, h: f32) -> Vec<Shape> {
     out
 }
 
-/// A race's labels over a frame `w` by `h`: the clock at the top centre and, under it,
-/// the gates driven through of all of them (`GATE 2/7`), after the lap driven on a
-/// circuit (`LAP 1/3  GATE 2/7`); `FINISHED` once the last is. Against rivals, the
-/// player's `place` of how many race shows under the gates (`POS 2/4`); in a drift trial,
-/// its score ([`trial_hud`]).
-fn race_hud(run: &crate::race::Run, place: Option<(usize, usize)>, w: f32, h: f32) -> Vec<Label> {
-    let gates = run.race.gates.len();
-    let under = if run.finished.is_some() {
-        "FINISHED".to_string()
-    } else if run.race.laps > 1 {
-        let laps = run.race.laps;
-        format!(
-            "LAP {}/{laps}  GATE {}/{gates}",
-            run.lap(),
-            run.next.min(gates)
-        )
-    } else {
-        format!("GATE {}/{gates}", run.next.min(gates))
-    };
-    vec![
-        Label {
-            text: crate::race::clock(run.time()),
-            at: [w / 2.0, h * 0.1],
-            size: h * 0.06,
-            align: Align::Center,
-        },
-        Label {
-            text: under,
-            at: [w / 2.0, h * 0.145],
-            size: h * 0.03,
-            align: Align::Center,
-        },
-    ]
-    .into_iter()
-    .chain(place.filter(|&(_, of)| of > 1).map(|(p, of)| Label {
-        text: format!("POS {p}/{of}"),
-        at: [w / 2.0, h * 0.185],
-        size: h * 0.03,
+/// What of a race Heat's own screen ([`Hud`]) doesn't show yet, over a frame `w` by `h`:
+/// `FINISHED` once it is; a drift trial's clock at the top centre, the gates driven through
+/// of all of them under it (`GATE 2/7`) and its score ([`trial_hud`]).
+fn race_hud(run: &crate::race::Run, w: f32, h: f32) -> Vec<Label> {
+    let label = |text: String, y: f32, size: f32| Label {
+        text,
+        at: [w / 2.0, h * y],
+        size: h * size,
         align: Align::Center,
-    }))
-    .chain((run.trial.iter()).flat_map(|t| trial_hud(t, run.finished.is_some(), w, h)))
-    .collect()
+    };
+    let finished = run.finished.is_some();
+    let mut labels = Vec::new();
+    if finished {
+        labels.push(label("FINISHED".into(), 0.145, 0.03));
+    }
+    if let Some(trial) = &run.trial {
+        labels.push(label(crate::race::clock(run.time()), 0.1, 0.06));
+        if !finished {
+            let gates = run.race.gates.len();
+            let gate = format!("GATE {}/{gates}", run.next.min(gates));
+            labels.push(label(gate, 0.145, 0.03));
+        }
+        labels.extend(trial_hud(trial, finished, w, h));
+    }
+    labels
 }
 
 /// A drift trial's labels under its clock: the score banked and its target, then the
@@ -1957,7 +1958,7 @@ fn renderer(
         zone: renderer,
         sky,
         text: text(gpu, store, format),
-        countdown: std::cell::RefCell::new(countdown(gpu, store, format)),
+        hud: std::cell::RefCell::new(race_screens(gpu, store, format)),
         particles,
         drawn: std::cell::Cell::new(0),
     })
@@ -3608,62 +3609,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_race_reads_its_clock_and_gates_at_the_top_centre() {
-        use frostbite::level::Transform;
-        use frostbite::race::Race;
-        let gate = frostbite::race::Gate {
-            at: Transform::IDENTITY,
-            half_width: frostbite::race::HALF_WIDTH,
+    fn a_race_says_only_what_heats_screen_does_not() {
+        let mut run = crate::race::Run::new(crate::race::tests::circuit(3));
+        let says = |run: &crate::race::Run| -> Vec<String> {
+            let labels = race_hud(run, 1280.0, 720.0);
+            labels.into_iter().map(|l| l.text).collect()
         };
-        let race = Race {
-            name: "r".into(),
-            grid: Transform::IDENTITY,
-            gates: vec![gate; 7],
-            laps: 1,
-            slots: Vec::new(),
-            player: 0,
-            racers: 1,
-            path: Vec::new(),
-        };
-        let mut run = crate::race::Run::new(race);
         run.next = 2;
         run.ticks = (75.5 / f64::from(crate::drive::TICK)).round() as u64;
-        let labels = race_hud(&run, None, 1280.0, 720.0);
-        let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, ["1:15.50", "GATE 2/7"]);
-        assert!(
-            labels
-                .iter()
-                .all(|l| l.align == Align::Center && l.at[0] == 640.0)
+        assert_eq!(says(&run), [""; 0]);
+        run.trial = Some(crate::trial::tests::trial(50_000));
+        assert_eq!(
+            says(&run),
+            ["1:15.50", "GATE 2/3", "SCORE 0 / 50,000", "X1"]
         );
-        run.next = 7;
-        run.finished = Some(90.0);
-        let texts: Vec<_> = race_hud(&run, None, 1280.0, 720.0)
-            .into_iter()
-            .map(|l| l.text)
-            .collect();
-        assert_eq!(texts, ["1:30.00", "FINISHED"]);
-        // A circuit says its lap before the gate.
-        run.race.laps = 3;
-        (run.finished, run.next, run.laps_done) = (None, 4, 1);
-        let texts: Vec<_> = race_hud(&run, None, 1280.0, 720.0)
-            .into_iter()
-            .map(|l| l.text)
-            .collect();
-        assert_eq!(texts[1], "LAP 2/3  GATE 4/7");
-        // The clock stands at 0 through the countdown, which is a screen of its own.
-        let mut run = run.clone().with_countdown(4.5);
-        (run.finished, run.ticks) = (None, (2.0 / f64::from(crate::drive::TICK)) as u64);
-        let labels = race_hud(&run, None, 1280.0, 720.0);
-        let texts: Vec<_> = labels.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7"]);
-        // Against rivals, the place shows under the gates; alone, none.
-        let texts: Vec<_> = race_hud(&run, Some((2, 4)), 1280.0, 720.0)
-            .into_iter()
-            .map(|l| l.text)
-            .collect();
-        assert_eq!(texts, ["0:00.00", "LAP 2/3  GATE 4/7", "POS 2/4"]);
-        assert_eq!(race_hud(&run, Some((1, 1)), 1280.0, 720.0).len(), 2);
+        (run.trial, run.finished) = (None, Some(90.0));
+        assert_eq!(says(&run), ["FINISHED"]);
     }
 
     #[test]

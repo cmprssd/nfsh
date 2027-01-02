@@ -4413,6 +4413,29 @@ value; Heat's order isn't known.
 - **`hud_positiontimewidget`** takes `TimePassed`, `PlayerPosition`, `CurrentLap`, `TotalLaps`,
   `CircuitRaceActive` and `TotalPlayerCount` (unused). No widget of `ui/hud/` refers to it: a
   race's HUD there is `hud_sprintrace`, with `hud_event_position` and `hud_event_time`.
+- **Constants are connections too**: an interface field named by nothing but a default
+  (`hud_sprintrace`'s ids -141474864 to -141474857) is connected to inputs a live source also
+  feeds (`LapCount` from the key `totallaps`, and 1; `Count` from the participants, and 0),
+  and is listed after it. So a default is what an input has until something live gives it a
+  value, not the last connection's word.
+- **Context keys**: a `*PresentationDataProviderEntityData` (Bool, Int, Float) gives on `Value`
+  what the game holds for its `Key`, a partition of `ui/presentationcontextkeys/`; a Bool one
+  has a `DefaultValue`. Its links name whose value it is (the player's, the event's). A
+  `TweakableVarEntityData` gives on `Value` its `Asset`'s `DefaultValue`, a text (`"true"`).
+- **Widgets in widgets**: a connection to or from a widget reference is to or from the field
+  of that id of the widget's own interface, both ways: `hud_event_position` gives back its
+  text's `TextSize` (a `Vec2`), which moves what stands beside it.
+- **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
+  text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)
+  and -324586114 (name not found; true hides the place and the participants). Its keys:
+  `position`, `elapsedtimefloat`, `currentlap`, `totallaps`, `totalprogressionpercent`, and those
+  of each participant. How many race is `participanttrackerlistwidget`'s
+  `TotalParticipantsCount`, from its `ParticipantTrackerListElementData`. Nothing under `ui/`,
+  `gameplay/` or `gamemodes/` names the widget as text, so who shows it isn't known.
+- **What nfsh gives it**: -324586114 is true in a race against nobody; `totalprogressionpercent` is
+  the way driven along straight lines from gate to gate, 0 to 100 (Heat's own measure isn't
+  known); its timeline runs on the race's clock, not from the final lap's event. The
+  participants' list (`ParticipantTrackerListElementData`) isn't drawn.
 
 ## A verge's blend into the ground
 
