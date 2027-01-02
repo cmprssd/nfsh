@@ -552,6 +552,13 @@ impl<'s> Library<'s> {
                     default: default.map(|d| Data::Bool(d == "DefaultValue_True")),
                 })
             }
+            "ColorEntityData" => {
+                let Some(Value::Struct(color)) = o.get("DefaultColor")? else {
+                    return Ok(None);
+                };
+                let color = self.color(&Fields::new(o.p, color)?)?;
+                Some(Logic::Color(color.values.default))
+            }
             "TweakableVarEntityData" => {
                 let Some(asset) = self.asset(o, "Asset")? else {
                     return Ok(None);

@@ -51,6 +51,7 @@ pub mod rim;
 pub mod rime;
 mod rime_fields;
 pub mod rime_logic;
+pub mod rime_state;
 pub mod rime_timeline;
 pub mod roadblock;
 pub mod roads;

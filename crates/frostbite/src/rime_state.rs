@@ -1,0 +1,896 @@
+//! What the logic of Heat's screens keeps from a frame to the next (FORMATS "Rime logic"):
+//! values that events set, compares, tweens, delays, gates and the timelines events start.
+//! A [`Widget::step`] moves them all on, then carries events until none is left.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::ebx::name_hash;
+use crate::rime::Widget;
+use crate::rime_logic::{Data, Logic, Pin, Run};
+use crate::rime_timeline::{AutoPlay, EndRule, Keys, Timeline};
+
+/// How many events a step carries at most: a loop of them ends there, not the game.
+const MAX_EVENTS: usize = 1000;
+/// How many times a step looks at what the events changed.
+const MAX_ROUNDS: usize = 8;
+/// How many events wait in a delay at most.
+const MAX_WAITING: usize = 64;
+
+/// What a screen's entities keep, by the widget's place in the tree and the instance.
+#[derive(Debug, Clone, Default)]
+pub struct Memory {
+    kept: BTreeMap<(usize, usize), Kept>,
+    begun: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Kept {
+    /// A value, and what its `In` was given last.
+    Value(Data, Option<Data>),
+    /// What was compared last, and how it came out.
+    Compared([Option<Data>; 2], Option<Ordering>),
+    Tween {
+        /// Where it started from, and since when it runs.
+        from: Data,
+        running: Option<f32>,
+        /// Where it stands; its `StartValue` before it ever ran.
+        at: Option<Data>,
+    },
+    TwoWay {
+        /// 0 to 1 of the way.
+        at: f32,
+        forward: bool,
+        running: bool,
+    },
+    Delay {
+        /// The time each event in it has left.
+        waiting: Vec<f32>,
+        spent: bool,
+    },
+    Gate {
+        open: bool,
+    },
+    Timeline(Play),
+}
+
+/// Where a timeline that has played is.
+#[derive(Debug, Clone, Copy)]
+struct Play {
+    /// Seconds since it started.
+    played: f32,
+    running: bool,
+}
+
+/// An `EasingFunction`: its curve, and which ends of it are eased.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ease {
+    curve: Curve,
+    ends: Ends,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Curve {
+    Power(i32),
+    Sine,
+    Exponential,
+    Circular,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ends {
+    In,
+    Out,
+    InOut,
+}
+
+impl Ease {
+    /// The one of that member, `None` for a curve that isn't known.
+    pub(crate) fn named(member: &str) -> Option<Self> {
+        let name = member.strip_prefix("EasingFunction_")?;
+        let (curve, ends) = if let Some(curve) = name.strip_suffix("EaseInOut") {
+            (curve, Ends::InOut)
+        } else if let Some(curve) = name.strip_suffix("EaseIn") {
+            (curve, Ends::In)
+        } else {
+            (name.strip_suffix("EaseOut").unwrap_or(name), Ends::Out)
+        };
+        let curve = match curve {
+            "Linear" => Curve::Power(1),
+            "Quadratic" => Curve::Power(2),
+            "Cubic" => Curve::Power(3),
+            "Quartic" => Curve::Power(4),
+            "Quintic" => Curve::Power(5),
+            "Sine" => Curve::Sine,
+            "Exponential" => Curve::Exponential,
+            "Circular" => Curve::Circular,
+            _ => return None,
+        };
+        Some(Self { curve, ends })
+    }
+
+    /// How far along the value is when the time is `t`, both 0 to 1.
+    fn at(self, t: f32) -> f32 {
+        let eased = |t: f32| match self.curve {
+            Curve::Power(n) => t.powi(n),
+            Curve::Sine => 1.0 - (t * std::f32::consts::FRAC_PI_2).cos(),
+            Curve::Exponential if t <= 0.0 => 0.0,
+            Curve::Exponential => 2.0f32.powf(10.0 * (t - 1.0)),
+            Curve::Circular => 1.0 - (1.0 - t * t).max(0.0).sqrt(),
+        };
+        match self.ends {
+            Ends::In => eased(t),
+            Ends::Out => 1.0 - eased(1.0 - t),
+            Ends::InOut if t < 0.5 => eased(2.0 * t) / 2.0,
+            Ends::InOut => 1.0 - eased(2.0 - 2.0 * t) / 2.0,
+        }
+    }
+}
+
+fn hash(name: &str) -> i32 {
+    name_hash(name) as i32
+}
+
+fn lerp(from: &Data, to: &Data, by: f32) -> Option<Data> {
+    let between = |a: f32, b: f32| a + (b - a) * by;
+    Some(match (from, to) {
+        (Data::Vec3(a), Data::Vec3(b)) => Data::Vec3(std::array::from_fn(|i| between(a[i], b[i]))),
+        _ => Data::Float(between(from.float()?, to.float()?)),
+    })
+}
+
+/// How `a` stands to `b`, a bool as greater than false; `None` where they can't be told.
+fn order(a: &Option<Data>, b: &Option<Data>) -> Option<Ordering> {
+    match (a, b) {
+        // A text not set is an empty one.
+        (Some(Data::Text(_)) | None, Some(Data::Text(_)) | None) => {
+            let text = |d: &Option<Data>| d.clone().and_then(Data::text).unwrap_or_default();
+            Some(text(a).cmp(&text(b)))
+        }
+        (Some(Data::Int(a)), Some(Data::Int(b))) => Some(a.cmp(b)),
+        _ => a.as_ref()?.float()?.partial_cmp(&b.as_ref()?.float()?),
+    }
+}
+
+impl Memory {
+    /// That of `widget` with its timelines `seconds` in: all of the screen's own, as if
+    /// started together; of those in it, the ones that play by themselves. Nothing else
+    /// has happened.
+    pub(crate) fn at(widget: &Widget, seconds: f32) -> Self {
+        fn add(m: &mut Memory, widget: &Widget, node: &mut usize, seconds: f32) {
+            let own = *node;
+            *node += 1;
+            for (&i, t) in &widget.timelines {
+                if own == 0 || t.auto_play == AutoPlay::Play {
+                    let play = Play {
+                        played: seconds,
+                        running: true,
+                    };
+                    m.kept.insert((own, i), Kept::Timeline(play));
+                }
+            }
+            for inner in widget.inner.values() {
+                add(m, inner, node, seconds);
+            }
+        }
+        let mut memory = Self::default();
+        add(&mut memory, widget, &mut 0, seconds);
+        memory
+    }
+
+    /// Where on it the timeline `of` is, `None` for one that hasn't played.
+    pub(crate) fn time(&self, of: (usize, usize), timeline: &Timeline) -> Option<f32> {
+        match self.kept.get(&of)? {
+            Kept::Timeline(play) => Some(timeline.time(play.played)),
+            _ => None,
+        }
+    }
+}
+
+impl Run<'_> {
+    /// What an entity that keeps something gives on `pin`, its first value if it hasn't
+    /// kept any.
+    pub(crate) fn kept(&mut self, pin: Pin, logic: &Logic, depth: usize) -> Option<Data> {
+        let (node, instance, id) = pin;
+        let kept = self.memory.kept.get(&(node, instance)).cloned();
+        match logic {
+            Logic::Value { out, .. } if id == hash(out) => match kept {
+                Some(Kept::Value(value, _)) => Some(value),
+                _ => self.first(node, instance),
+            },
+            Logic::Tween { .. } if id == hash("CurrentValue") => match kept {
+                Some(Kept::Tween { at: Some(at), .. }) => Some(at),
+                _ => self.input((node, instance, hash("StartValue")), depth),
+            },
+            Logic::TwoWay { ease, .. } if id == hash("CurrentValue") => {
+                let at = match kept {
+                    Some(Kept::TwoWay { at, .. }) => at,
+                    _ => 0.0,
+                };
+                let from = self.input((node, instance, hash("StartValue")), depth)?;
+                let to = self.input((node, instance, hash("EndValue")), depth)?;
+                lerp(&from, &to, ease.at(at))
+            }
+            _ => None,
+        }
+    }
+
+    /// What a value is before anything sets it.
+    fn first(&self, node: usize, instance: usize) -> Option<Data> {
+        let fields = &self.nodes[node].widget.entities.get(&instance)?.fields;
+        let of = |name| fields.get(&hash(name)).cloned();
+        of("DefaultValue").or_else(|| of("DefaultString"))
+    }
+
+    fn own(&mut self, (node, instance): (usize, usize), name: &str) -> Option<Data> {
+        self.input((node, instance, hash(name)), 0)
+    }
+
+    fn seconds(&mut self, at: (usize, usize), name: &str) -> f32 {
+        let seconds = self.own(at, name).and_then(|d| d.float());
+        seconds.unwrap_or_default().max(0.0)
+    }
+
+    fn logic(&self, (node, instance): (usize, usize)) -> Option<Logic> {
+        let entity = self.nodes[node].widget.entities.get(&instance)?;
+        entity.logic.clone()
+    }
+
+    /// Moves what is kept `seconds` on, then carries the events that makes.
+    pub(crate) fn step(&mut self, seconds: f32) {
+        let mut events = Vec::new();
+        if self.memory.begun {
+            self.advance(seconds, &mut events);
+        } else {
+            self.begin(&mut events);
+        }
+        self.known.clear();
+        let mut carried = 0;
+        for _ in 0..MAX_ROUNDS {
+            self.watch(&mut events);
+            if events.is_empty() {
+                break;
+            }
+            while !events.is_empty() {
+                for pin in std::mem::take(&mut events) {
+                    carried += 1;
+                    if carried > MAX_EVENTS {
+                        return self.known.clear();
+                    }
+                    self.carry(pin, &mut events);
+                }
+            }
+        }
+    }
+
+    /// Sets up what each entity keeps, and starts what starts by itself.
+    fn begin(&mut self, events: &mut Vec<Pin>) {
+        self.memory.begun = true;
+        for node in 0..self.nodes.len() {
+            let widget = self.nodes[node].widget;
+            for (&i, timeline) in &widget.timelines {
+                let running = match timeline.auto_play {
+                    AutoPlay::Play => true,
+                    AutoPlay::InitConnectedProperties => false,
+                    AutoPlay::None | AutoPlay::Pause => continue,
+                };
+                let played = 0.0;
+                let kept = Kept::Timeline(Play { played, running });
+                self.memory.kept.insert((node, i), kept);
+                if running {
+                    events.push((node, i, hash("OnStarted")));
+                }
+            }
+            for (&i, entity) in &widget.entities {
+                let at = (node, i);
+                let kept = match &entity.logic {
+                    Some(Logic::Value { .. }) => match self.first(node, i) {
+                        Some(first) => Kept::Value(first, None),
+                        None => continue,
+                    },
+                    Some(Logic::Gate { open, .. }) => Kept::Gate { open: *open },
+                    Some(Logic::Tween { auto: true, .. } | Logic::TwoWay { auto: true, .. }) => {
+                        self.take(at, hash("Start"), events);
+                        continue;
+                    }
+                    Some(Logic::Delay { auto: true, .. }) => {
+                        self.take(at, hash("In"), events);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                self.memory.kept.insert(at, kept);
+            }
+        }
+    }
+
+    fn advance(&mut self, seconds: f32, events: &mut Vec<Pin>) {
+        if seconds <= 0.0 {
+            return;
+        }
+        let all: Vec<_> = self.memory.kept.keys().copied().collect();
+        for at in all {
+            let Some(mut kept) = self.memory.kept.get(&at).cloned() else {
+                continue;
+            };
+            let mut out = |name| events.push((at.0, at.1, hash(name)));
+            match (&mut kept, self.logic(at)) {
+                (
+                    Kept::Tween {
+                        from,
+                        running: running @ Some(_),
+                        at: value,
+                    },
+                    Some(Logic::Tween { ease, .. }),
+                ) => {
+                    let passed = running.unwrap_or_default() + seconds;
+                    let (length, to) = (self.seconds(at, "Duration"), self.own(at, "TargetValue"));
+                    let Some(to) = to else { continue };
+                    if passed < length {
+                        *running = Some(passed);
+                        *value = lerp(from, &to, ease.at(passed / length));
+                    } else {
+                        *running = None;
+                        *value = Some(to);
+                        out("Finished");
+                    }
+                }
+                (
+                    Kept::TwoWay {
+                        at: part,
+                        forward,
+                        running: running @ true,
+                    },
+                    _,
+                ) => {
+                    let length = self.seconds(at, "Duration");
+                    let by = if length > 0.0 { seconds / length } else { 1.0 };
+                    *part = (*part + if *forward { by } else { -by }).clamp(0.0, 1.0);
+                    if *part == if *forward { 1.0 } else { 0.0 } {
+                        *running = false;
+                        out(if *forward {
+                            "ReachedEnd"
+                        } else {
+                            "ReachedStart"
+                        });
+                    }
+                }
+                (Kept::Delay { waiting, .. }, _) => {
+                    waiting.iter_mut().for_each(|left| *left -= seconds);
+                    for _ in waiting.iter().filter(|&&left| left <= 0.0) {
+                        out("Out");
+                    }
+                    waiting.retain(|&left| left > 0.0);
+                }
+                (Kept::Timeline(play), _) if play.running => {
+                    let Some(timeline) = self.nodes[at.0].widget.timelines.get(&at.1) else {
+                        continue;
+                    };
+                    let from = play.played;
+                    play.played += seconds;
+                    for (instance, event) in timeline.fired(from, play.played) {
+                        match instance {
+                            // On the element its group drives.
+                            Some(element) => self.take((at.0, element), event, events),
+                            None => events.push((at.0, at.1, event)),
+                        }
+                    }
+                    if timeline.ended(play.played) {
+                        play.running = false;
+                        if timeline.end_rule != EndRule::PauseNoEvents {
+                            events.push((at.0, at.1, hash("OnFinished")));
+                        }
+                    }
+                }
+                _ => continue,
+            }
+            self.memory.kept.insert(at, kept);
+        }
+    }
+
+    /// Takes the values given to what keeps them, and sends what the compares make of what
+    /// changed.
+    fn watch(&mut self, events: &mut Vec<Pin>) {
+        for node in 0..self.nodes.len() {
+            let widget = self.nodes[node].widget;
+            for (&i, entity) in &widget.entities {
+                let at = (node, i);
+                match entity.logic {
+                    Some(Logic::Value { .. }) => {
+                        let given = self.given((node, i, hash("In")), 0);
+                        let Some(Kept::Value(value, last)) = self.memory.kept.get_mut(&at) else {
+                            continue;
+                        };
+                        if let Some(now) = &given
+                            && *last != given
+                        {
+                            value.clone_from(now);
+                            *last = given;
+                            self.known.clear();
+                        }
+                    }
+                    Some(Logic::Compare {
+                        on_change,
+                        on_start,
+                        always,
+                        ..
+                    }) => {
+                        let before = match self.memory.kept.get(&at) {
+                            Some(Kept::Compared(inputs, came)) => Some((inputs.clone(), *came)),
+                            _ => None,
+                        };
+                        let (inputs, came) = self.compare(at);
+                        let send = match &before {
+                            None => on_start,
+                            Some((last, _)) if *last == inputs => false,
+                            Some((_, last)) => on_change && (always || *last != came),
+                        };
+                        if send {
+                            self.compared(at, came, events);
+                        }
+                        self.memory.kept.insert(at, Kept::Compared(inputs, came));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn compare(&mut self, at: (usize, usize)) -> ([Option<Data>; 2], Option<Ordering>) {
+        let inputs = match self.logic(at) {
+            Some(Logic::Compare { bool: true, .. }) => {
+                [self.own(at, "Bool"), Some(Data::Bool(false))]
+            }
+            _ => [self.own(at, "A"), self.own(at, "B")],
+        };
+        let came = order(&inputs[0], &inputs[1]);
+        (inputs, came)
+    }
+
+    fn compared(&self, (node, i): (usize, usize), came: Option<Ordering>, events: &mut Vec<Pin>) {
+        let bool = matches!(
+            self.logic((node, i)),
+            Some(Logic::Compare { bool: true, .. })
+        );
+        let names: &[&str] = match came {
+            Some(Ordering::Greater) if bool => &["OnTrue"],
+            _ if bool => &["OnFalse"],
+            Some(Ordering::Less) => &["A<B", "A<=B", "A!=B"],
+            Some(Ordering::Equal) => &["A=B", "A<=B", "A>=B"],
+            Some(Ordering::Greater) => &["A>B", "A>=B", "A!=B"],
+            None => &[],
+        };
+        events.extend(names.iter().map(|name| (node, i, hash(name))));
+    }
+
+    /// Brings the event sent on `pin` to what it is connected to, in the file's order, into
+    /// the widgets there and out to the one around.
+    fn carry(&mut self, (node, source, id): Pin, events: &mut Vec<Pin>) {
+        let widget = self.nodes[node].widget;
+        let sent = widget.events.iter();
+        for c in sent.filter(|c| c.source == Some(source) && c.source_id == id) {
+            let Some(target) = c.target else { continue };
+            if widget
+                .interface
+                .as_ref()
+                .is_some_and(|i| i.instance == target)
+            {
+                if let Some((around, reference)) = self.nodes[node].parent {
+                    events.push((around, reference, c.target_id));
+                }
+            } else {
+                self.take((node, target), c.target_id, events);
+            }
+        }
+    }
+
+    /// Has an entity, or a widget in this one, take the event `id`.
+    fn take(&mut self, at: (usize, usize), id: i32, events: &mut Vec<Pin>) {
+        let (node, instance) = at;
+        if let Some(&inner) = self.nodes[node].inner.get(&instance) {
+            if let Some(interface) = &self.nodes[inner].widget.interface {
+                events.push((inner, interface.instance, id));
+            }
+            return;
+        }
+        let is = |name| id == hash(name);
+        let mut out = |name| events.push((node, instance, hash(name)));
+        let kept = self.memory.kept.get(&at).cloned();
+        if let Some(timeline) = self.nodes[node].widget.timelines.get(&instance) {
+            let mut play = match kept {
+                Some(Kept::Timeline(play)) => play,
+                _ => Play {
+                    played: 0.0,
+                    running: false,
+                },
+            };
+            if is("Play") || is("Start") {
+                if timeline.reset_on_start || timeline.ended(play.played) {
+                    play.played = 0.0;
+                }
+                play.running = true;
+                out("OnStarted");
+            } else if is("Stop") || is("Pause") {
+                // One that hasn't played stays as it is.
+                if !play.running {
+                    return;
+                }
+                play.running = false;
+                if is("Stop") {
+                    out("OnStopped");
+                }
+            } else if is("GoToStart") {
+                play.played = 0.0;
+            } else if is("GoToEnd") {
+                play.played = timeline.length();
+            } else {
+                return;
+            }
+            self.memory.kept.insert(at, Kept::Timeline(play));
+            return self.known.clear();
+        }
+        let Some(logic) = self.logic(at) else { return };
+        let kept = match logic {
+            Logic::Value { step, .. } => {
+                let Some(Kept::Value(value, last)) = kept else {
+                    return;
+                };
+                let value = match value {
+                    Data::Bool(_) if is("SetTrue") => Data::Bool(true),
+                    Data::Bool(_) if is("SetFalse") => Data::Bool(false),
+                    Data::Bool(b) if is("Toggle") => Data::Bool(!b),
+                    Data::Int(n) if is("Increment") => Data::Int(n.saturating_add(step as i32)),
+                    Data::Int(n) if is("Decrement") => Data::Int(n.saturating_sub(step as i32)),
+                    Data::Float(x) if is("Increment") => Data::Float(x + step),
+                    Data::Float(x) if is("Decrement") => Data::Float(x - step),
+                    _ => return,
+                };
+                Kept::Value(value, last)
+            }
+            Logic::Compare { .. } if is("In") => {
+                let (inputs, came) = self.compare(at);
+                self.compared(at, came, events);
+                Kept::Compared(inputs, came)
+            }
+            Logic::Tween { reset, .. } => {
+                let start = self.own(at, "StartValue");
+                if is("Start") {
+                    let stands = match kept {
+                        Some(Kept::Tween { at, .. }) if !reset => at,
+                        _ => None,
+                    };
+                    let Some(from) = stands.or(start) else { return };
+                    out("Started");
+                    Kept::Tween {
+                        at: Some(from.clone()),
+                        from,
+                        running: Some(0.0),
+                    }
+                } else if is("Reset") {
+                    self.memory.kept.remove(&at);
+                    return self.known.clear();
+                } else {
+                    return;
+                }
+            }
+            Logic::TwoWay { .. } => {
+                let (mut part, mut forward, mut running) = match kept {
+                    Some(Kept::TwoWay {
+                        at,
+                        forward,
+                        running,
+                    }) => (at, forward, running),
+                    _ => (0.0, true, false),
+                };
+                let before = forward;
+                if is("Start") {
+                    running = true;
+                    out("Started");
+                } else if is("Stop") {
+                    running = false;
+                } else if is("GoToStart") {
+                    (part, forward) = (0.0, true);
+                } else if is("GoToEnd") {
+                    (part, forward) = (1.0, false);
+                } else if is("SetDirectionForward") {
+                    forward = true;
+                } else if is("SetDirectionBackward") {
+                    forward = false;
+                } else if is("ToggleDirection") {
+                    forward = !forward;
+                } else {
+                    return;
+                }
+                if forward != before {
+                    out("ChangedDirection");
+                }
+                Kept::TwoWay {
+                    at: part,
+                    forward,
+                    running,
+                }
+            }
+            Logic::Delay { once, single, .. } => {
+                let (mut waiting, mut spent) = match kept {
+                    Some(Kept::Delay { waiting, spent }) => (waiting, spent),
+                    _ => (Vec::new(), false),
+                };
+                let restart = is("Restart");
+                if restart || is("Reset") {
+                    waiting.clear();
+                    spent = false;
+                } else if !is("In") {
+                    return;
+                }
+                let room = if single { 1 } else { MAX_WAITING };
+                if !is("Reset") && !(once && spent) && waiting.len() < room {
+                    waiting.push(self.seconds(at, "Delay"));
+                    spent = true;
+                }
+                Kept::Delay { waiting, spent }
+            }
+            Logic::Gate { closes, open } => {
+                let mut open = match kept {
+                    Some(Kept::Gate { open }) => open,
+                    _ => open,
+                };
+                if is("In") && open {
+                    out("Out");
+                    open = !closes;
+                } else if is("Open") {
+                    open = true;
+                    out("OnOpen");
+                } else if is("Close") {
+                    open = false;
+                } else {
+                    return;
+                }
+                Kept::Gate { open }
+            }
+            Logic::Splitter if is("Impulse") => return out("OnImpulse"),
+            _ => return,
+        };
+        self.memory.kept.insert(at, kept);
+        self.known.clear();
+    }
+}
+
+impl Timeline {
+    /// How long it plays from its start to its end.
+    fn length(&self) -> f32 {
+        let length = (self.end - self.start) / self.rate;
+        if length.is_finite() {
+            length.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether it stops by itself that long after it started.
+    fn ended(&self, played: f32) -> bool {
+        !matches!(self.end_rule, EndRule::Loop | EndRule::Infinite) && played >= self.length()
+    }
+
+    /// The events its tracks have from `from` up to `to` seconds after it started, each
+    /// with the instance it is for, or none for an output of its own; an event at its end
+    /// comes as it ends.
+    fn fired(&self, from: f32, to: f32) -> Vec<(Option<usize>, i32)> {
+        let length = self.length();
+        let mut fired = Vec::new();
+        for track in self.tracks.iter().filter(|t| !t.disabled) {
+            let Keys::Event { times, .. } = &track.keys else {
+                continue;
+            };
+            for time in times {
+                let at = (time - self.start) / self.rate;
+                // How often it has come before `now`.
+                let rounds = |now: f32| match self.end_rule {
+                    EndRule::Loop if length > 0.0 => ((now - at) / length).ceil().max(0.0),
+                    _ => f32::from(u8::from(now > at)),
+                };
+                let due = rounds(to) > rounds(from)
+                    || at == length && from < at && self.ended(to) && to == at;
+                if due {
+                    fired.push(match track.element {
+                        Some(element) => (Some(element), track.field),
+                        None => (None, track.pin),
+                    });
+                }
+            }
+        }
+        fired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rime::{Connection, Library};
+    use crate::rime_logic::Given;
+    use crate::store::Store;
+
+    #[test]
+    fn easings_go_from_0_to_1_by_their_own_way() {
+        let at = |name: &str, t| {
+            Ease::named(&format!("EasingFunction_{name}"))
+                .unwrap()
+                .at(t)
+        };
+        for name in [
+            "Linear",
+            "QuadraticEaseInOut",
+            "SineEaseOut",
+            "ExponentialEaseIn",
+        ] {
+            assert!(
+                at(name, 0.0).abs() < 1e-3 && (at(name, 1.0) - 1.0).abs() < 1e-3,
+                "{name}"
+            );
+        }
+        assert_eq!(at("Linear", 0.25), 0.25);
+        assert_eq!(at("QuadraticEaseIn", 0.5), 0.25);
+        assert_eq!(at("QuadraticEaseOut", 0.5), 0.75);
+        assert_eq!(at("QuadraticEaseInOut", 0.25), 0.125);
+        assert!(Ease::named("EasingFunction_Wobbly").is_none());
+    }
+
+    /// Plays `name`, one of Heat's own widgets, from the store `NFSH_STORE` points at.
+    struct Played {
+        file: Widget,
+        widget: Widget,
+        memory: Memory,
+        inputs: BTreeMap<i32, Data>,
+    }
+
+    impl Played {
+        fn new(name: &str) -> Option<Self> {
+            let Some(dir) = std::env::var_os("NFSH_STORE") else {
+                eprintln!("NFSH_STORE not set; skipped");
+                return None;
+            };
+            let store = Store::open(dir.as_ref()).unwrap();
+            let file = Library::new(&store).unwrap().tree(name).unwrap();
+            Some(Self {
+                widget: file.clone(),
+                file,
+                memory: Memory::default(),
+                inputs: BTreeMap::new(),
+            })
+        }
+
+        fn step(&mut self, seconds: f32) {
+            let given = Given {
+                inputs: &self.inputs,
+                keys: &BTreeMap::new(),
+                participants: 1,
+                language: "LanguageFormat_English",
+                strings: None,
+                size: &|_, _| None,
+            };
+            (self.widget).step(&self.file, &given, &mut self.memory, seconds);
+        }
+
+        fn alpha(&self, element: usize) -> f32 {
+            self.widget.elements[&element].alpha
+        }
+    }
+
+    /// Its tick fades in in 0.1 s as it is completed (tween 16); its glow pulses up to 0.5
+    /// and back in 0.25 s each (two-way tween 17), 0.2 s after it comes (delay 15) and again
+    /// as it is completed (compare 13).
+    #[test]
+    fn an_objective_pulses_as_it_comes_and_as_it_is_done() {
+        let Some(mut w) = Played::new("ui/hud/objectivelist/commonobjectivewidget") else {
+            return;
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
+        let (tick, glow) = (8, 11);
+        w.inputs.insert(hash("IsCompleted"), Data::Bool(false));
+        w.step(0.0);
+        w.step(0.15);
+        near(w.alpha(glow), 0.0);
+        // The delay ends; what it starts moves from the next step on.
+        w.step(0.1);
+        near(w.alpha(glow), 0.0);
+        w.step(0.125);
+        near(w.alpha(glow), 0.25);
+        w.step(0.125);
+        near(w.alpha(glow), 0.5);
+        w.step(0.125);
+        near(w.alpha(glow), 0.25);
+        w.step(0.125);
+        near(w.alpha(glow), 0.0);
+        w.step(1.0);
+        near(w.alpha(glow), 0.0);
+        near(w.alpha(tick), 0.0);
+
+        w.inputs.insert(hash("IsCompleted"), Data::Bool(true));
+        w.step(0.016);
+        w.step(0.05);
+        near(w.alpha(tick), 0.5);
+        near(w.alpha(glow), 0.1);
+        // Paused, nothing moves.
+        w.step(0.0);
+        near(w.alpha(tick), 0.5);
+        w.step(0.05);
+        w.step(1.0);
+        near(w.alpha(tick), 1.0);
+    }
+
+    /// The final lap's text blinks by a timeline its compare starts, from its start.
+    #[test]
+    fn the_final_laps_timeline_starts_with_it() {
+        let Some(mut w) = Played::new("ui/hud/hud_sprintrace") else {
+            return;
+        };
+        let (lap, timeline) = (11, (0, 46));
+        let time = |w: &Played| w.memory.time(timeline, &w.file.timelines[&46]);
+        // What the game holds for its context keys, as their defaults.
+        let give = |w: &mut Played, lap: i32| {
+            for e in w.file.entities.values_mut() {
+                if let Some(Logic::Key { name, default }) = &mut e.logic {
+                    match name.as_str() {
+                        "currentlap" => *default = Some(Data::Int(lap)),
+                        "totallaps" => *default = Some(Data::Int(3)),
+                        _ => {}
+                    }
+                }
+            }
+        };
+        w.inputs.insert(hash("CircuitRaceActive"), Data::Bool(true));
+        give(&mut w, 1);
+        w.step(0.0);
+        w.step(10.0);
+        assert_eq!((time(&w), w.alpha(lap)), (None, 1.0));
+        give(&mut w, 3);
+        w.step(0.016);
+        assert_eq!(time(&w), Some(0.0));
+        w.step(1.0);
+        assert_eq!(time(&w), Some(1.0));
+        let Some(Data::Float(alpha)) = w.file.timelines[&46].output(1_532_123_215, 1.0) else {
+            panic!("no alpha");
+        };
+        assert_eq!(w.alpha(lap), alpha);
+        // It loops in 3 s.
+        w.step(2.5);
+        assert_eq!(time(&w), Some(0.5));
+    }
+
+    /// Gates, and a loop of events, on a widget of no more than those.
+    #[test]
+    fn a_gate_holds_events_and_a_loop_of_them_ends() {
+        let Some(mut w) = Played::new("ui/hud/objectivelist/commonobjectivewidget") else {
+            return;
+        };
+        let gate = Logic::Gate {
+            open: false,
+            closes: true,
+        };
+        w.file.entities.get_mut(&13).unwrap().logic = Some(gate);
+        let wire = |from, sent: &str, to, taken: &str| Connection {
+            source: Some(from),
+            source_id: hash(sent),
+            target: Some(to),
+            target_id: hash(taken),
+        };
+        // The delay goes through the gate to the tick's tween, once it is opened.
+        w.file.events = vec![wire(15, "Out", 13, "In"), wire(13, "Out", 16, "Start")];
+        w.step(0.0);
+        w.step(0.3);
+        w.step(1.0);
+        assert_eq!(w.alpha(8), 0.0);
+        w.memory = Memory::default();
+        w.file.events.insert(0, wire(15, "Out", 13, "Open"));
+        w.step(0.0);
+        w.step(0.3);
+        w.step(1.0);
+        assert_eq!(w.alpha(8), 1.0);
+        let gate = w.memory.kept.get(&(0, 13));
+        assert!(matches!(gate, Some(Kept::Gate { open: false })), "{gate:?}");
+
+        w.memory = Memory::default();
+        w.file.events = vec![wire(15, "Out", 13, "Open"), wire(13, "OnOpen", 13, "Open")];
+        w.step(0.0);
+        w.step(0.3);
+    }
+}

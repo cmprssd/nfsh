@@ -4425,6 +4425,31 @@ value; Heat's order isn't known.
 - **Widgets in widgets**: a connection to or from a widget reference is to or from the field
   of that id of the widget's own interface, both ways: `hud_event_position` gives back its
   text's `TextSize` (a `Vec2`), which moves what stands beside it.
+- **What keeps state** (`rime_state.rs`; events are connections between event ids, the name hash
+  again). `TimeDeltaType` and a timeline's connected `PlaybackRate` aren't read.
+  - `Bool`, `Int`, `Float`, `StringEntityData`: `DefaultValue` (`DefaultString`) on `Value` (`String`)
+    until `SetTrue`, `SetFalse`, `Toggle`, `Increment`, `Decrement` (by `IncDecValue`) or a new `In`.
+    `ColorEntityData` is a constant on `Vec3Out`.
+  - `Compare*EntityData`: `A` to `B` (`A=B`, `A!=B`, `A<B`, ...), or `Bool` (`OnTrue`, `OnFalse`), as it
+    starts (`TriggerOnStart`), when its outcome changes (`TriggerOnPropertyChange`; `AlwaysSend`:
+    when an input does) and on `In`. `In` is always answered: 79 of the 84 that only `In` triggers
+    don't `AlwaysSend`, and would answer once.
+  - `FloatTween`, `Vec3Tween`: `Start`, `Reset`; `Started`, `Finished`; `CurrentValue` from `StartValue`
+    to `TargetValue` in `Duration`. Without `ResetOnStart` nfsh takes a new start to go on from where
+    the value stands. `ForceComplete` (2) isn't read.
+  - `FloatTwoWayTween`: also `Stop`, `GoToStart`, `GoToEnd`, `SetDirectionForward`,
+    `SetDirectionBackward`, `ToggleDirection`; `ReachedStart`, `ReachedEnd`, `ChangedDirection`.
+    `GoToStart` turns it forward: `commonobjectivewidget` pulses twice by `GoToStart` and `Start`, and
+    the first pulse ends backward.
+  - `DelayEntityData`: `In`, `Restart`, `Reset`, `Out`; all of Heat's HUD `RemoveDuplicateEvents`, taken
+    as one waiting at a time, the first. `EventGateEntityData`: `In`, `Open`, `Close`, `Out`, `OnOpen`;
+    it closes as it lets one by unless it `Closes` `ByEventOnly` without `AutoClose`.
+    `EventSplitterEntityData`: `Impulse` to `OnImpulse`.
+  - Timelines: `Play`, `Stop`, `Pause`, `GoToStart`, `GoToEnd`; `OnStarted`, `OnStopped`, `OnFinished`, and
+    their event tracks' own. One that hasn't played drives nothing; `InitConnectedProperties` is
+    taken as one that stands at its start.
+  - Not run yet: `*Changed` (`ValueChanged`), the caches (`Load`), `EventAndGate`, `LoopingInt`, the
+    interpolators (`OnInterpolationDone`), the hubs' `SelectIn0` on, widgets made on an event.
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)
   and -324586114 (name not found; true hides the place and the participants). Its keys:
@@ -4434,7 +4459,7 @@ value; Heat's order isn't known.
   `gameplay/` or `gamemodes/` names the widget as text, so who shows it isn't known.
 - **What nfsh gives it**: -324586114 is true in a race against nobody; `totalprogressionpercent` is
   the way driven along straight lines from gate to gate, 0 to 100 (Heat's own measure isn't
-  known); its timeline runs on the race's clock, not from the final lap's event. The
+  known). The
   participants' list (`ParticipantTrackerListElementData`) isn't drawn.
 
 ## A verge's blend into the ground

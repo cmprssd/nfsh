@@ -26,7 +26,7 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
-- `screens.rs`: Heat's screens with the textures and fonts they share (`Kit`: `load`, `layout`), each given values and posed at a time (`Screen`: `give`, `hold`, `pose`); those a race shows, its HUD and countdown (`Hud`, `Race`), which `view.rs`'s `Drawn::over` draws.
+- `screens.rs`: Heat's screens with the textures and fonts they share (`Kit`: `load`, `layout`), each given values and posed at a time, or step by step with its events (`Screen`: `give`, `hold`, `pose`, `step`, `restart`); those a race shows, its HUD and countdown (`Hud`, `Race`), which `view.rs`'s `Drawn::over` draws.
 - `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, such a screen drawn without a window.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
@@ -224,7 +224,8 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `rime.rs`: Heat's screens (`Library::widget`; `Library::tree`, with the widgets in it): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
 - `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
-- `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements, and on those of the widgets in it, from the values and context keys given (`Widget::run`, `Given`, `Data`); those that keep state aren't read.
+- `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements, and on those of the widgets in it, from the values and context keys given, at a moment (`Widget::run`) or frame after frame (`Widget::step`; `Given`, `Data`).
+- `rime_state.rs`: what that logic keeps from a frame to the next (`Memory`): values, compares, tweens (`Ease`), delays, gates, timelines played, and the events between them (`Run::step`).
 - `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 
