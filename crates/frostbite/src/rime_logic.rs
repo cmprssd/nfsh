@@ -1,0 +1,834 @@
+//! The logic of Heat's screens (FORMATS "Rime logic"): a widget's entities that turn the
+//! values it is given into what its elements show. Each value an element is connected to is
+//! worked out from there back ([`Widget::run`]), so nothing is kept from a frame to the
+//! next; entities that keep something (tweens, delays, gates) aren't read yet.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::Result;
+use crate::ebx::{Value, name_hash};
+use crate::level::{Transform, transform};
+use crate::rime::{Default, Kind, NamedValue, Widget};
+use crate::rime_fields::{Fields, Member, members};
+use crate::text::Text;
+
+/// How many registers of a type a math program has at most; Heat's use under 20.
+const REGISTERS: usize = 64;
+/// How many connections are followed back from an element at most.
+const MAX_DEPTH: usize = 64;
+
+/// A value carried by a property connection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Data {
+    Bool(bool),
+    Int(i32),
+    Float(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Vec4([f32; 4]),
+    Transform(Transform),
+    Text(String),
+}
+
+impl Data {
+    fn bool(&self) -> Option<bool> {
+        match *self {
+            Self::Bool(b) => Some(b),
+            Self::Int(i) => Some(i != 0),
+            Self::Float(f) => Some(f != 0.0),
+            _ => None,
+        }
+    }
+
+    fn int(&self) -> Option<i32> {
+        match *self {
+            Self::Bool(b) => Some(b.into()),
+            Self::Int(i) => Some(i),
+            Self::Float(f) => Some(f as i32),
+            _ => None,
+        }
+    }
+
+    fn float(&self) -> Option<f32> {
+        match *self {
+            Self::Bool(b) => Some(f32::from(u8::from(b))),
+            Self::Int(i) => Some(i as f32),
+            Self::Float(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    fn vec3(&self) -> Option<[f32; 3]> {
+        match *self {
+            Self::Vec3(v) | Self::Vec4([v @ .., _]) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn transform(&self) -> Option<Transform> {
+        match *self {
+            Self::Transform(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn text(self) -> Option<String> {
+        match self {
+            Self::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// What an interface's field is until it is given.
+    fn of(default: &Default) -> Option<Self> {
+        Some(match default {
+            Default::Bool(b) => Self::Bool(*b),
+            Default::Int(i) => Self::Int(*i as i32),
+            Default::Float(f) => Self::Float(*f),
+            Default::Vec2(v) => Self::Vec2(*v),
+            Default::Vec3(v) => Self::Vec3(*v),
+            Default::Vec4(v) => Self::Vec4(*v),
+            Default::Transform(t) => Self::Transform(*t),
+            Default::Text(s) => Self::Text(s.clone()),
+            Default::Axis(_) | Default::Member(_) | Default::Asset(_) => return None,
+        })
+    }
+}
+
+/// A logic entity: what it does, and its own fields' values by their names' hash, which
+/// its inputs are until something is connected to them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entity {
+    pub type_name: String,
+    /// `None` for a type that isn't run.
+    pub logic: Option<Logic>,
+    pub fields: HashMap<i32, Data>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Logic {
+    Math(Program),
+    /// `ValueIfTrue` or `ValueIfFalse`, by `Condition`.
+    Conditional,
+    Not,
+    /// All of this many inputs, from `In1`.
+    And(usize),
+    /// Any of them.
+    Or(usize),
+    /// The input `InputSelect` picks of these ids, each with the text it is by itself.
+    Select(Vec<(i32, Option<String>)>),
+    /// Whether the game's language is one of these.
+    Language(Vec<String>),
+    /// The string of the id in the field `id`, with these inputs in its places, given on
+    /// the output `out`.
+    Localized {
+        id: &'static str,
+        arguments: Vec<i32>,
+        out: &'static str,
+    },
+    /// `Value` as a whole number of at least this many digits.
+    Integer(usize),
+    /// `Value` with this many decimals.
+    Decimal(usize),
+    Time(TimeStyle),
+}
+
+members!(Padding "TimePadding_" { None, AtLeastSeconds, AtLeastMinutes });
+
+/// How a `TimeLocalizationEntityData` writes its seconds as `hh:mm:ss.ff`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeStyle {
+    pub padding: Padding,
+    pub hundreds: bool,
+}
+
+members!(OpCode "MathOpCode_" {
+    ConstB, ConstI, ConstF, InputB, InputI, InputF, InputV2, InputV3, InputT,
+    FieldV2, FieldV3, FieldT, NotB, AndB, OrB, EqB,
+    EqI, NotEqI, LessI, LessEqI, GreaterI, GreaterEqI,
+    EqF, NotEqF, LessF, LessEqF, GreaterF, GreaterEqF,
+    AddI, SubI, MulI, DivI, NegI, AddF, SubF, MulF, DivF, NegF, AddV3,
+    MulT, MulV2I, Func, Return,
+});
+
+/// A math entity's program. Each type of value has its own registers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Step {
+    code: OpCode,
+    a: i32,
+    b: usize,
+    result: usize,
+    /// The function and its parameters' registers, in a `Func`.
+    call: Option<(&'static str, Vec<usize>)>,
+}
+
+/// The functions Heat's programs call that are run, by the name their hash is of.
+const FUNCTIONS: [&str; 20] = [
+    "ifb",
+    "ifi",
+    "iff",
+    "ifv2",
+    "ifv3",
+    "ifv4",
+    "ift",
+    "vec2",
+    "vec3",
+    "vec4",
+    "translation",
+    "scale",
+    "floati",
+    "intf",
+    "maxf",
+    "clampf",
+    "clampi",
+    "lerpf",
+    "floor",
+    "ceil",
+];
+
+fn hash(name: &str) -> i32 {
+    name_hash(name) as i32
+}
+
+/// The entity `o`, its fields read whatever it is.
+pub(crate) fn entity(o: &Fields, type_name: String) -> Result<Entity> {
+    let logic = logic(o, &type_name)?;
+    let mut fields = HashMap::new();
+    if logic.is_some() {
+        for (hash, value) in o.all()? {
+            let value = match value {
+                Value::Bool(b) => Data::Bool(b),
+                Value::Int(i) => Data::Int(i as i32),
+                Value::UInt(i) => Data::Int(i as i32),
+                Value::Float32(f) => Data::Float(f),
+                Value::String(Some(s)) => Data::Text(s.to_owned()),
+                Value::Struct(s) => {
+                    let fields = Fields::new(o.p, s)?;
+                    match fields.type_name().as_str() {
+                        "Vec2" => Data::Vec2(fields.components()?),
+                        "Vec3" => Data::Vec3(fields.components()?),
+                        "Vec4" => Data::Vec4(fields.components()?),
+                        "LinearTransform" => Data::Transform(transform(o.p, Some(value))?),
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            fields.insert(hash as i32, value);
+        }
+    }
+    Ok(Entity {
+        type_name,
+        logic,
+        fields,
+    })
+}
+
+fn logic(o: &Fields, type_name: &str) -> Result<Option<Logic>> {
+    let count = |name| -> Result<usize> { Ok(o.int(name)?.max(0) as usize) };
+    let ids = |name| -> Result<Vec<i32>> {
+        let ids = o.array(name)?;
+        let ids = ids.into_iter().filter_map(|v| match v {
+            Value::UInt(x) => Some(x as i32),
+            Value::Int(x) => Some(x as i32),
+            _ => None,
+        });
+        Ok(ids.collect())
+    };
+    let localized = |id, arguments, out| Logic::Localized { id, arguments, out };
+    Ok(Some(match type_name {
+        "MathEntityData" if !o.bool("EvaluateOnEvent")? => match program(o)? {
+            Some(program) => Logic::Math(program),
+            None => return Ok(None),
+        },
+        "ConditionalFloatEntityData"
+        | "ConditionalStringEntityData"
+        | "ConditionalVec3EntityData"
+        | "ConditionalTransformEntityData" => Logic::Conditional,
+        "NotEntityData" => Logic::Not,
+        "AndEntityData" => Logic::And(count("InputCount")?),
+        "OrEntityData" => Logic::Or(count("InputCount")?),
+        "StringHubEntityData" | "FloatHubEntityData" => {
+            Logic::Select(ids("HashedInput")?.into_iter().map(|i| (i, None)).collect())
+        }
+        "SelectStringEntityData" => {
+            let inputs = o.array("Inputs")?.into_iter().enumerate();
+            let inputs = inputs.map(|(i, v)| match v {
+                Value::String(s) => (hash(&format!("In{i}")), s.map(str::to_owned)),
+                _ => (hash(&format!("In{i}")), None),
+            });
+            Logic::Select(inputs.collect())
+        }
+        "ActiveLanguageComparisonEntityData" => {
+            let languages = o.array("LanguagesToCompare")?.into_iter();
+            let languages = languages.filter_map(|v| match v {
+                Value::Enum(x, ty) => o.p.enum_member(ty, x),
+                _ => None,
+            });
+            Logic::Language(languages.map(str::to_owned).collect())
+        }
+        "LocalizedStringEntityData" => localized("Sid", ids("ArgumentHashes")?, "String"),
+        "SimpleLocalizationEntityData" => localized("StringId", Vec::new(), "LocalizedText"),
+        "StringBuilderLocalizationEntityData" => {
+            let inputs = (0..count("InputCount")?.min(REGISTERS)).map(|i| hash(&format!("In{i}")));
+            localized("StringId", inputs.collect(), "LocalizedText")
+        }
+        "UnitLocalizationEntityData" => match o.member_name("LocalizationUnits")? {
+            Some("LocalizationUnits_Integer") => {
+                Logic::Integer(count("MinimumDigitCount")?.min(20))
+            }
+            Some("LocalizationUnits_Float") => Logic::Decimal(count("Precision")?.min(20)),
+            _ => return Ok(None),
+        },
+        "TimeLocalizationEntityData"
+            if o.member_name("TimeFormat")? == Some("TimeFormat_HHMMSS") =>
+        {
+            Logic::Time(TimeStyle {
+                padding: o.member("TimePadding")?,
+                hundreds: o.bool("ShowHundreds")?,
+            })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// The program of a math entity, `None` if it does something that isn't run.
+fn program(o: &Fields) -> Result<Option<Program>> {
+    let assembly = o.object("Assembly")?;
+    let calls = assembly.objects("FunctionCalls")?;
+    let mut steps = Vec::new();
+    for i in assembly.objects("Instructions")? {
+        let Some(code) = i.member_name("Code")?.and_then(OpCode::named) else {
+            return Ok(None);
+        };
+        let (a, b) = (i.int("Param1")?, i.int("Param2")?.max(0) as usize);
+        let call = match code {
+            OpCode::Func => {
+                let name = FUNCTIONS.iter().find(|n| hash(n) == a);
+                let (Some(name), Some(call)) = (name, calls.get(b)) else {
+                    return Ok(None);
+                };
+                let parameters = call.array("Parameters")?.into_iter();
+                let parameters = parameters.map(|v| match v {
+                    Value::UInt(x) => x as usize,
+                    _ => usize::MAX,
+                });
+                Some((*name, parameters.collect()))
+            }
+            OpCode::MulT | OpCode::MulV2I => return Ok(None),
+            _ => None,
+        };
+        steps.push(Step {
+            code,
+            a,
+            b,
+            result: i.int("Result")?.max(0) as usize,
+            call,
+        });
+    }
+    Ok(Some(Program { steps }))
+}
+
+/// A type's registers.
+struct Bank<T>([T; REGISTERS]);
+
+impl<T: Copy> Bank<T> {
+    fn get(&self, at: usize) -> Option<T> {
+        self.0.get(at).copied()
+    }
+
+    fn set(&mut self, at: usize, to: T) -> Option<()> {
+        *self.0.get_mut(at)? = to;
+        Some(())
+    }
+}
+
+impl Program {
+    /// What it returns, each input given by `input`, 0 where it gives none. `None` for a
+    /// program that names a register there isn't, or returns nothing.
+    fn run(&self, mut input: impl FnMut(i32) -> Option<Data>) -> Option<Data> {
+        use OpCode::*;
+        let mut b = Bank([false; REGISTERS]);
+        let mut i = Bank([0i32; REGISTERS]);
+        let mut f = Bank([0.0f32; REGISTERS]);
+        let mut v2 = Bank([[0.0f32; 2]; REGISTERS]);
+        let mut v3 = Bank([[0.0f32; 3]; REGISTERS]);
+        let mut v4 = Bank([[0.0f32; 4]; REGISTERS]);
+        let mut t = Bank([Transform::IDENTITY; REGISTERS]);
+        for step in &self.steps {
+            let (x, y, to) = (step.a as usize, step.b, step.result);
+            let given = match step.code {
+                InputB | InputI | InputF | InputV2 | InputV3 | InputT => input(step.a),
+                _ => None,
+            };
+            let given = given.as_ref();
+            match step.code {
+                ConstB => b.set(to, step.a != 0)?,
+                ConstI => i.set(to, step.a)?,
+                ConstF => f.set(to, f32::from_bits(step.a as u32))?,
+                InputB => b.set(to, given.and_then(Data::bool).unwrap_or_default())?,
+                InputI => i.set(to, given.and_then(Data::int).unwrap_or_default())?,
+                InputF => f.set(to, given.and_then(Data::float).unwrap_or_default())?,
+                InputV2 => {
+                    let Some(&Data::Vec2(v)) = given else {
+                        v2.set(to, [0.0; 2])?;
+                        continue;
+                    };
+                    v2.set(to, v)?;
+                }
+                InputV3 => v3.set(to, given.and_then(Data::vec3).unwrap_or_default())?,
+                InputT => {
+                    let given = given.and_then(Data::transform);
+                    t.set(to, given.unwrap_or(Transform::IDENTITY))?;
+                }
+                FieldV2 => f.set(to, *v2.get(x)?.get(y)?)?,
+                FieldV3 => f.set(to, *v3.get(x)?.get(y)?)?,
+                FieldT => {
+                    let t = t.get(x)?;
+                    v3.set(to, *[t.right, t.up, t.forward, t.trans].get(y)?)?;
+                }
+                NotB => b.set(to, !b.get(x)?)?,
+                AndB => b.set(to, b.get(x)? & b.get(y)?)?,
+                OrB => b.set(to, b.get(x)? | b.get(y)?)?,
+                EqB => b.set(to, b.get(x)? == b.get(y)?)?,
+                EqI => b.set(to, i.get(x)? == i.get(y)?)?,
+                NotEqI => b.set(to, i.get(x)? != i.get(y)?)?,
+                LessI => b.set(to, i.get(x)? < i.get(y)?)?,
+                LessEqI => b.set(to, i.get(x)? <= i.get(y)?)?,
+                GreaterI => b.set(to, i.get(x)? > i.get(y)?)?,
+                GreaterEqI => b.set(to, i.get(x)? >= i.get(y)?)?,
+                EqF => b.set(to, f.get(x)? == f.get(y)?)?,
+                NotEqF => b.set(to, f.get(x)? != f.get(y)?)?,
+                LessF => b.set(to, f.get(x)? < f.get(y)?)?,
+                LessEqF => b.set(to, f.get(x)? <= f.get(y)?)?,
+                GreaterF => b.set(to, f.get(x)? > f.get(y)?)?,
+                GreaterEqF => b.set(to, f.get(x)? >= f.get(y)?)?,
+                AddI => i.set(to, i.get(x)?.wrapping_add(i.get(y)?))?,
+                SubI => i.set(to, i.get(x)?.wrapping_sub(i.get(y)?))?,
+                MulI => i.set(to, i.get(x)?.wrapping_mul(i.get(y)?))?,
+                DivI => i.set(to, i.get(x)?.checked_div(i.get(y)?).unwrap_or_default())?,
+                NegI => i.set(to, i.get(x)?.wrapping_neg())?,
+                AddF => f.set(to, f.get(x)? + f.get(y)?)?,
+                SubF => f.set(to, f.get(x)? - f.get(y)?)?,
+                MulF => f.set(to, f.get(x)? * f.get(y)?)?,
+                DivF => {
+                    let by = f.get(y)?;
+                    f.set(to, if by == 0.0 { 0.0 } else { f.get(x)? / by })?;
+                }
+                NegF => f.set(to, -f.get(x)?)?,
+                AddV3 => {
+                    let (x, y) = (v3.get(x)?, v3.get(y)?);
+                    v3.set(to, [0, 1, 2].map(|k| x[k] + y[k]))?;
+                }
+                MulT | MulV2I => return None,
+                Func => {
+                    let (name, parameters) = step.call.as_ref()?;
+                    let at = |k: usize| parameters.get(k).copied();
+                    // A condition's register picks one of the two after it.
+                    let pick = || at(if b.get(at(0)?)? { 1 } else { 2 });
+                    match *name {
+                        "ifb" => b.set(to, b.get(pick()?)?)?,
+                        "ifi" => i.set(to, i.get(pick()?)?)?,
+                        "iff" => f.set(to, f.get(pick()?)?)?,
+                        "ifv2" => v2.set(to, v2.get(pick()?)?)?,
+                        "ifv3" => v3.set(to, v3.get(pick()?)?)?,
+                        "ifv4" => v4.set(to, v4.get(pick()?)?)?,
+                        "ift" => t.set(to, t.get(pick()?)?)?,
+                        "vec2" => v2.set(to, [f.get(at(0)?)?, f.get(at(1)?)?])?,
+                        "vec3" => {
+                            let v = [f.get(at(0)?)?, f.get(at(1)?)?, f.get(at(2)?)?];
+                            v3.set(to, v)?;
+                        }
+                        "vec4" => {
+                            let (x, y) = (f.get(at(0)?)?, f.get(at(1)?)?);
+                            v4.set(to, [x, y, f.get(at(2)?)?, f.get(at(3)?)?])?;
+                        }
+                        "translation" => {
+                            let trans = v3.get(at(0)?)?;
+                            let moved = Transform {
+                                trans,
+                                ..Transform::IDENTITY
+                            };
+                            t.set(to, moved)?;
+                        }
+                        "scale" => {
+                            // One for all three axes, or one each.
+                            let x = f.get(at(0)?)?;
+                            let (y, z) = match (at(1), at(2)) {
+                                (Some(y), Some(z)) => (f.get(y)?, f.get(z)?),
+                                _ => (x, x),
+                            };
+                            let scaled = Transform {
+                                right: [x, 0.0, 0.0],
+                                up: [0.0, y, 0.0],
+                                forward: [0.0, 0.0, z],
+                                trans: [0.0; 3],
+                            };
+                            t.set(to, scaled)?;
+                        }
+                        "floati" => f.set(to, i.get(at(0)?)? as f32)?,
+                        "intf" => i.set(to, f.get(at(0)?)? as i32)?,
+                        "maxf" => f.set(to, f.get(at(0)?)?.max(f.get(at(1)?)?))?,
+                        "clampf" => {
+                            let (low, high) = (f.get(at(1)?)?, f.get(at(2)?)?);
+                            f.set(to, f.get(at(0)?)?.max(low).min(high))?;
+                        }
+                        "clampi" => {
+                            let (low, high) = (i.get(at(1)?)?, i.get(at(2)?)?);
+                            i.set(to, i.get(at(0)?)?.max(low).min(high))?;
+                        }
+                        "lerpf" => {
+                            let (from, by) = (f.get(at(0)?)?, f.get(at(2)?)?);
+                            f.set(to, from + (f.get(at(1)?)? - from) * by)?;
+                        }
+                        "floor" => f.set(to, f.get(at(0)?)?.floor())?,
+                        "ceil" => f.set(to, f.get(at(0)?)?.ceil())?,
+                        _ => return None,
+                    }
+                }
+                // Param1 is its type, a bit each.
+                Return => {
+                    return Some(match step.a {
+                        1 => Data::Bool(b.get(to)?),
+                        2 => Data::Int(i.get(to)?),
+                        4 => Data::Float(f.get(to)?),
+                        8 => Data::Vec2(v2.get(to)?),
+                        16 => Data::Vec3(v3.get(to)?),
+                        32 => Data::Vec4(v4.get(to)?),
+                        64 => Data::Transform(t.get(to)?),
+                        _ => return None,
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+/// `pattern` with each `{0:s}` replaced by the argument of its number.
+fn filled(pattern: &str, arguments: &[String]) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let place = rest.find('}').and_then(|close| {
+            let number = rest[1..close].strip_suffix(":s")?;
+            Some((close, number.parse::<usize>().ok()?))
+        });
+        let Some((close, number)) = place else {
+            out.push('{');
+            rest = &rest[1..];
+            continue;
+        };
+        out.push_str(arguments.get(number).map_or("", |s| s));
+        rest = &rest[close + 1..];
+    }
+    out + rest
+}
+
+/// `seconds` as the language's own pattern has it (`mm:ss.ff`), its hours and minutes only
+/// as far as they are used or `style` keeps them.
+fn time(seconds: f32, style: TimeStyle, strings: &Text) -> Option<String> {
+    // To the millisecond first: 4.35 as a float is just under.
+    let hundredths = (f64::from(seconds.max(0.0)) * 1000.0).round() as u64 / 10;
+    let (minutes, hours) = (hundredths / 6000, hundredths / 360_000);
+    let parts = match style.padding {
+        _ if hours > 0 => "HHMMSSFF",
+        Padding::AtLeastMinutes => "MMSSFF",
+        _ if minutes > 0 => "MMSSFF",
+        Padding::None | Padding::AtLeastSeconds => "SSFF",
+    };
+    let pattern = strings.get(&format!("ID_TIME_FORMAT_REGION_{parts}"))?;
+    let pattern = match (style.hundreds, pattern.find("ss")) {
+        (false, Some(seconds)) => &pattern[..seconds + 2],
+        _ => &pattern,
+    };
+    let two = |n: u64| format!("{n:02}");
+    Some(
+        pattern
+            .replace("hh", &two(hours))
+            .replace("mm", &two(minutes % 60))
+            .replace("ss", &two(hundredths / 100 % 60))
+            .replace("ff", &two(hundredths % 100)),
+    )
+}
+
+/// What a [`Widget::run`] works its values out from.
+struct Run<'a> {
+    widget: &'a Widget,
+    /// Each target's sources, in the file's order.
+    sources: HashMap<(usize, i32), Vec<(usize, i32)>>,
+    inputs: &'a BTreeMap<i32, Data>,
+    times: &'a [(usize, f32)],
+    strings: Option<&'a Text>,
+    language: &'a str,
+    /// Outputs worked out already.
+    known: HashMap<(usize, i32), Option<Data>>,
+}
+
+impl Run<'_> {
+    /// What the field `id` of `instance` is given: by the last connection to it that
+    /// gives something.
+    fn given(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
+        let sources = self.sources.get(&(instance, id))?.clone();
+        let mut sources = sources.into_iter().rev();
+        sources.find_map(|(from, field)| self.output(from, field, depth + 1))
+    }
+
+    /// An entity's input: what it is given, else its own field.
+    fn input(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
+        self.given(instance, id, depth).or_else(|| {
+            self.widget
+                .entities
+                .get(&instance)?
+                .fields
+                .get(&id)
+                .cloned()
+        })
+    }
+
+    fn output(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        if let Some(known) = self.known.get(&(instance, id)) {
+            return known.clone();
+        }
+        let out = self.fresh(instance, id, depth);
+        self.known.insert((instance, id), out.clone());
+        out
+    }
+
+    fn fresh(&mut self, instance: usize, id: i32, depth: usize) -> Option<Data> {
+        let widget = self.widget;
+        if let Some(interface) = widget.interface.as_ref().filter(|i| i.instance == instance) {
+            return self.inputs.get(&id).cloned().or_else(|| {
+                let (_, default) = interface.fields.iter().find(|f| f.0 == id)?;
+                Data::of(default.as_ref()?)
+            });
+        }
+        if let Some(values) = widget.values.get(&instance) {
+            let named = values.iter().find(|v| hash(&v.name) == id)?;
+            return match &named.value {
+                NamedValue::Float(f) => Some(Data::Float(*f)),
+                NamedValue::Color(c) => Some(Data::Vec3(c.default)),
+                NamedValue::Texture(_) | NamedValue::Font(_) => None,
+            };
+        }
+        if let Some(timeline) = widget.timelines.get(&instance) {
+            let (_, time) = self.times.iter().find(|(i, _)| *i == instance)?;
+            return timeline.output(id, *time);
+        }
+        let entity = widget.entities.get(&instance)?;
+        let out = |name| id == hash(name);
+        match entity.logic.as_ref()? {
+            Logic::Math(program) if out("Out") => {
+                program.run(|field| self.input(instance, field, depth))
+            }
+            Logic::Conditional if out("Output") => {
+                let condition = self.input(instance, hash("Condition"), depth);
+                let name = match condition.as_ref().and_then(Data::bool) {
+                    Some(true) => "ValueIfTrue",
+                    _ => "ValueIfFalse",
+                };
+                self.input(instance, hash(name), depth)
+            }
+            Logic::Not if out("Out") => {
+                let given = self.input(instance, hash("In"), depth);
+                Some(Data::Bool(!given?.bool()?))
+            }
+            Logic::And(count) if out("Out") => {
+                let all = (1..=*count).all(|i| self.truth(instance, i, depth));
+                Some(Data::Bool(all))
+            }
+            Logic::Or(count) if out("Out") => {
+                let any = (1..=*count).any(|i| self.truth(instance, i, depth));
+                Some(Data::Bool(any))
+            }
+            Logic::Select(inputs) if out("Out") => {
+                let select = self.input(instance, hash("InputSelect"), depth)?.int()?;
+                let (field, own) = inputs.get(usize::try_from(select).ok()?)?;
+                self.given(instance, *field, depth)
+                    .or_else(|| own.clone().map(Data::Text))
+            }
+            Logic::Language(languages) if out("ActiveLanguageMatches") => {
+                Some(Data::Bool(languages.iter().any(|l| l == self.language)))
+            }
+            Logic::Localized {
+                id,
+                arguments,
+                out: name,
+            } if out(name) => {
+                let id = self.input(instance, hash(id), depth)?.text()?;
+                let pattern = self.strings?.get(&id)?;
+                let arguments = arguments.iter().map(|&a| {
+                    let given = self.input(instance, a, depth).and_then(Data::text);
+                    given.unwrap_or_default()
+                });
+                let arguments: Vec<String> = arguments.collect();
+                Some(Data::Text(filled(&pattern, &arguments)))
+            }
+            Logic::Integer(digits) if out("LocalizedText") => {
+                let value = self.input(instance, hash("Value"), depth)?.int()?;
+                Some(Data::Text(format!("{value:0digits$}")))
+            }
+            Logic::Decimal(digits) if out("LocalizedText") => {
+                let value = self.input(instance, hash("Value"), depth)?.float()?;
+                Some(Data::Text(format!("{value:.digits$}")))
+            }
+            Logic::Time(style) if out("LocalizedText") => {
+                let seconds = self.input(instance, hash("Time"), depth)?.float()?;
+                time(seconds, *style, self.strings?).map(Data::Text)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the input `In` and `i` is given and true.
+    fn truth(&mut self, instance: usize, i: usize, depth: usize) -> bool {
+        let given = self.input(instance, hash(&format!("In{i}")), depth);
+        given.and_then(|g| g.bool()).unwrap_or_default()
+    }
+}
+
+impl Widget {
+    /// Puts on the elements what its logic makes of `inputs`, its interface's fields by
+    /// their names' hash, with its timelines at `times` and its texts in `language` (a
+    /// `LanguageFormat` name), whose strings are `strings`. A field nothing gives a value
+    /// stays as it is.
+    pub fn run(
+        &mut self,
+        inputs: &BTreeMap<i32, Data>,
+        times: &[(usize, f32)],
+        language: &str,
+        strings: Option<&Text>,
+    ) {
+        let mut sources: HashMap<_, Vec<_>> = HashMap::new();
+        let mut driven = Vec::new();
+        for c in &self.properties {
+            let (Some(source), Some(target)) = (c.source, c.target) else {
+                continue;
+            };
+            let to = (target, c.target_id);
+            let from: &mut Vec<_> = sources.entry(to).or_default();
+            if from.is_empty() && self.elements.contains_key(&target) {
+                driven.push(to);
+            }
+            from.push((source, c.source_id));
+        }
+        let mut run = Run {
+            widget: self,
+            sources,
+            inputs,
+            times,
+            strings,
+            language,
+            known: HashMap::new(),
+        };
+        let given: Vec<_> = (driven.into_iter())
+            .filter_map(|(element, field)| Some((element, field, run.given(element, field, 0)?)))
+            .collect();
+        for (element, field, data) in given {
+            self.set(element, field, data);
+        }
+    }
+
+    /// Sets an element's field, if it has it and it is one that shows.
+    fn set(&mut self, element: usize, field: i32, data: Data) {
+        let Some(e) = self.elements.get_mut(&element) else {
+            return;
+        };
+        let is = |name| field == hash(name);
+        let float = |to: &mut f32| *to = data.float().unwrap_or(*to);
+        match &mut e.kind {
+            _ if is("Visible") => e.visible = data.bool().unwrap_or(e.visible),
+            _ if is("Alpha") => float(&mut e.alpha),
+            _ if is("Width") => float(&mut e.width),
+            _ if is("Height") => float(&mut e.height),
+            _ if is("Color") => e.tint = data.vec3().unwrap_or(e.tint),
+            _ if is("Transform") || is("BlueprintTransform") => {
+                e.transform = data.transform().unwrap_or(e.transform);
+            }
+            Kind::Meter { value, .. } if is("MeterValue") => float(value),
+            // Its own text shows only without an id.
+            Kind::Text(text) if is("Text") => {
+                if let Some(s) = data.text() {
+                    text.text = Some(s);
+                    text.id = None;
+                }
+            }
+            Kind::Text(text) if is("StringId") => text.id = data.text().or(text.id.take()),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(code: OpCode, a: i32, b: usize, result: usize) -> Step {
+        Step {
+            code,
+            a,
+            b,
+            result,
+            call: None,
+        }
+    }
+
+    fn call(name: &'static str, parameters: &[usize], result: usize) -> Step {
+        Step {
+            call: Some((name, parameters.to_vec())),
+            ..step(OpCode::Func, hash(name), 0, result)
+        }
+    }
+
+    #[test]
+    fn each_type_has_its_own_registers() {
+        // 5 + 20 if the input is 10 or more: bool 0 doesn't overwrite int 0.
+        let steps = vec![
+            step(OpCode::InputI, 7, 0, 0),
+            step(OpCode::ConstI, 10, 0, 1),
+            step(OpCode::GreaterEqI, 0, 1, 0),
+            step(OpCode::ConstF, 20.0f32.to_bits() as i32, 0, 1),
+            call("iff", &[0, 1, 2], 1),
+            call("floati", &[0], 0),
+            step(OpCode::AddF, 0, 1, 0),
+            step(OpCode::Return, 4, 0, 0),
+        ];
+        let program = Program { steps };
+        let run = |n| program.run(|id| (id == 7).then_some(Data::Int(n)));
+        assert_eq!(run(9), Some(Data::Float(9.0)));
+        assert_eq!(run(10), Some(Data::Float(30.0)));
+        // Nothing given is 0.
+        assert_eq!(program.run(|_| None), Some(Data::Float(0.0)));
+    }
+
+    #[test]
+    fn a_damaged_program_gives_nothing() {
+        let run = |steps| Program { steps }.run(|_| None);
+        assert_eq!(run(vec![]), None);
+        assert_eq!(run(vec![step(OpCode::NotB, -1, 0, 0)]), None);
+        assert_eq!(run(vec![step(OpCode::ConstI, 1, 0, REGISTERS)]), None);
+        assert_eq!(run(vec![call("vec3", &[0], 0)]), None);
+        assert_eq!(run(vec![step(OpCode::Return, 3, 0, 0)]), None);
+        // A division by 0 isn't a crash.
+        let divided = vec![step(OpCode::DivI, 0, 1, 0), step(OpCode::Return, 2, 0, 0)];
+        assert_eq!(run(divided), Some(Data::Int(0)));
+    }
+
+    #[test]
+    fn a_pattern_takes_its_arguments_by_number() {
+        let arguments = ["2".to_owned(), "3".to_owned()];
+        assert_eq!(filled("LAP {0:s}/{1:s}", &arguments), "LAP 2/3");
+        assert_eq!(filled("{1:s}{0:s}{2:s}", &arguments), "32");
+        assert_eq!(filled("{x} {0:s", &arguments), "{x} {0:s");
+    }
+}

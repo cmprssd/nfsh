@@ -837,7 +837,7 @@ pub(crate) mod tests {
 
     /// Out from the grid through gates at 100 and 200 m up +z and back down to the
     /// line at 0 (the gates crossed either way), `laps` times round.
-    fn circuit(laps: u32) -> Race {
+    pub(crate) fn circuit(laps: u32) -> Race {
         Race {
             name: "loop".into(),
             grid: Transform::IDENTITY,

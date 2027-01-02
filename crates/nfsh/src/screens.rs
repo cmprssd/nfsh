@@ -1,20 +1,22 @@
 //! One of Heat's screens with all it draws with: the widgets in it, their textures and their
-//! fonts, read once, and laid out at any time of its timelines. Its logic doesn't run: every
-//! timeline of the screen itself is taken as started together, and the widgets in it show as
-//! their files have them, their own looping parts playing. Its texts are in English.
+//! fonts, read once, and laid out at any time of its timelines. Every
+//! timeline of the screen itself is taken as started together, and its logic runs on the
+//! values it is given; the widgets in it show as their files have them, their own looping
+//! parts playing. Its texts are in English.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use frostbite::rime::{AssetRef, Element, FillKind, Kind, Library, Widget};
+use frostbite::rime_logic::Data;
 use frostbite::rime_timeline::AutoPlay;
 use frostbite::store::Store;
 use frostbite::text::{ENGLISH, Text};
 use frostbite::texture::Textures;
-use frostbite::{Error, Result, font};
+use frostbite::{Error, Result, ebx::name_hash, font};
 use nfsh_render::rime::is_white;
 use nfsh_render::rime_layout::{Assets, Drawing, layout};
-use nfsh_render::rime_text::Fonts;
+use nfsh_render::rime_text::{Fonts, LANGUAGE};
 use nfsh_render::zone::{mips, sampled_format};
 use nfsh_render::{Gpu, Image};
 
@@ -28,6 +30,8 @@ pub struct Screen {
     pub widget: Widget,
     /// The widgets in it, as last posed, and its textures' sizes.
     pub assets: Assets,
+    /// What its interface's fields are given.
+    inputs: BTreeMap<i32, Data>,
     fonts: Fonts,
     /// The screen's elements as its file has them, which each pose starts from: a track
     /// says nothing of the time before its first key.
@@ -91,6 +95,7 @@ impl Screen {
             files: inner.map(|(&p, w)| (p, w.elements.clone())).collect(),
             widget,
             assets,
+            inputs: BTreeMap::new(),
             fonts,
         };
         Ok(Loaded {
@@ -100,9 +105,18 @@ impl Screen {
         })
     }
 
-    /// Puts its elements where its timelines have them `seconds` after they started.
+    /// Gives its interface's field `name` a value, for the poses from now on.
+    pub fn give(&mut self, name: &str, value: Data) {
+        self.inputs.insert(name_hash(name) as i32, value);
+    }
+
+    /// Puts its elements where its timelines have them `seconds` after they started, and
+    /// on them what its logic makes of what it is given.
     pub fn pose(&mut self, seconds: f32) {
-        pose(&mut self.widget, &self.file, seconds, |_| true);
+        let times = pose(&mut self.widget, &self.file, seconds, |_| true);
+        let language = format!("LanguageFormat_{LANGUAGE}");
+        let strings = self.fonts.strings();
+        (self.widget).run(&self.inputs, &times, &language, strings);
         for (partition, widget) in &mut self.assets.widgets {
             if let Some(file) = self.files.get(partition) {
                 pose(widget, file, seconds, |auto| auto == AutoPlay::Play);
@@ -158,19 +172,20 @@ fn read(store: &Store, library: &mut Library, name: &str) -> Result<Widget> {
 }
 
 /// `widget` as its `file` has it, then the timelines `plays` picks, `seconds` after they
-/// started.
+/// started. Returns where on each of those play is.
 fn pose(
     widget: &mut Widget,
     file: &BTreeMap<usize, Element>,
     seconds: f32,
     plays: impl Fn(AutoPlay) -> bool,
-) {
+) -> Vec<(usize, f32)> {
     widget.elements.clone_from(file);
     let picked = widget.timelines.iter().filter(|(_, t)| plays(t.auto_play));
     let times: Vec<(usize, f32)> = picked.map(|(&i, t)| (i, t.time(seconds))).collect();
-    for (timeline, time) in times {
+    for &(timeline, time) in &times {
         widget.pose(timeline, time);
     }
+    times
 }
 
 /// The widgets and textures `widget`'s elements name.
@@ -203,6 +218,66 @@ fn named(widget: &Widget, widgets: &mut Vec<AssetRef>, textures: &mut BTreeSet<[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::race::{Standing, place};
+    use frostbite::rime::Kind;
+
+    /// Heat's own, from the store `NFSH_STORE` points at, given a race's clock, laps and
+    /// place at two moments of it.
+    #[test]
+    fn the_position_and_time_are_the_races_own() {
+        let Some(dir) = std::env::var_os("NFSH_STORE") else {
+            eprintln!("NFSH_STORE not set; skipped");
+            return;
+        };
+        let store = Store::open(dir.as_ref()).unwrap();
+        let gpu = Gpu::new_headless().unwrap();
+        let loaded = Screen::load(&gpu, &store, "ui/hud/hud_positiontimewidget").unwrap();
+        assert_eq!(loaded.failures, [""; 0]);
+        let mut screen = loaded.screen;
+        let standing = |passed| Standing {
+            finished: None,
+            passed,
+            to_next: 50.0,
+        };
+        let mut run = crate::race::Run::new(crate::race::tests::circuit(3));
+        let mut at = |ticks: u64, lap: u32, passed: usize, others: &[usize]| {
+            run.ticks = ticks;
+            run.laps_done = lap - 1;
+            let others: Vec<_> = others.iter().map(|&p| standing(p)).collect();
+            let place = place(&standing(passed), &others);
+            screen.give("TimePassed", Data::Float(run.time() as f32));
+            screen.give("PlayerPosition", Data::Int(place as i32));
+            screen.give("CurrentLap", Data::Int(run.lap() as i32));
+            screen.give("TotalLaps", Data::Int(run.race.laps as i32));
+            screen.give("CircuitRaceActive", Data::Bool(true));
+            screen.pose(1.0);
+            let quads = screen.layout([1920.0, 1080.0]).quads.len();
+            let texts = ["Time", "Position", "OrdinalText", "Lap Count"].map(|name| {
+                let mut all = screen.widget.elements.values();
+                let e = all.find(|e| e.name.as_deref() == Some(name)).unwrap();
+                let Kind::Text(text) = &e.kind else { panic!() };
+                (text.text.clone().unwrap(), e.transform.trans[0])
+            });
+            (texts, quads)
+        };
+        let tick = |seconds: f64| (seconds / f64::from(crate::drive::TICK)).round() as u64;
+        let own = |t: &str, x: f32| (t.to_owned(), x);
+        let (texts, quads) = at(tick(6.5), 1, 1, &[4, 3, 0]);
+        assert_eq!(texts[0], own("00:06.50", 0.0));
+        assert_eq!((&*texts[1].0, &*texts[2].0), ("3", "rd"));
+        assert_eq!(texts[3].0, "LAP 1/3");
+        assert!(quads > 15, "{quads}");
+        let (later, _) = at(tick(83.25), 2, 9, &[4, 3, 0]);
+        assert_eq!(later[0], own("01:23.25", 0.0));
+        assert_eq!((&*later[1].0, &*later[2].0), ("1", "st"));
+        assert_eq!(later[3].0, "LAP 2/3");
+        // A place of two digits moves what follows it by 20.
+        let (tenth, _) = at(tick(83.25), 2, 0, &[1; 9]);
+        assert_eq!((&*tenth[1].0, &*tenth[2].0), ("10", "th"));
+        for i in [2, 3] {
+            assert_eq!(tenth[i].1, later[i].1 + 20.0);
+        }
+    }
 
     /// Heat's own countdown, from the store `NFSH_STORE` points at.
     #[test]

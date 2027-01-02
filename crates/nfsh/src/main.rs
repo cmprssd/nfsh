@@ -144,10 +144,11 @@ usage: nfsh ui STORE NAME
   textures and fonts, its timelines, and its connections. NAME may be a glob
   with `*` (e.g. 'ui/*'): every widget it matches is read, and what isn't
   understood is counted by name; fails when one doesn't read.
-usage: nfsh ui STORE NAME SECONDS PNG [METERS]
+usage: nfsh ui STORE NAME SECONDS PNG [METERS] [FIELD=VALUE...]
   Draws that screen without a window, as it is SECONDS after all its timelines start,
   and writes it to the file PNG. Its circular meters, empty in Heat's files, are filled to
-  METERS, 0 to 1, where given. Its text and logic aren't drawn yet.
+  METERS, 0 to 1, where given. Its logic runs on the FIELDs of its interface given
+  (TimePassed=6.5 PlayerPosition=3); the logic of the widgets in it doesn't yet.
 usage: nfsh level STORE [ZONE | X,Z]
   Palm City's level graph from the store in the folder STORE: without ZONE, the
   bundles the level loads and its streaming zones; with ZONE (a zone number such as
@@ -438,14 +439,20 @@ fn main() -> ExitCode {
             let result = ebx::search(path.as_ref(), glob, needle);
             return finish(cmd, start, result.map(|text| (text, 0)));
         }
-        [cmd, path, name, seconds, png, meters @ ..] if cmd == "ui" && meters.len() < 2 => {
+        [cmd, path, name, seconds, png, rest @ ..] if cmd == "ui" => {
             let start = Instant::now();
             let number = |text: &String| {
                 (text.parse::<f32>()).map_err(|e| frostbite::Error(format!("{text}: {e}")))
             };
             let result = number(seconds).and_then(|seconds| {
-                let meters = meters.first().map(number).transpose()?;
-                ui_shot::run(path.as_ref(), name, seconds, meters, png.as_ref())
+                let (mut meters, mut fields) = (None, Vec::new());
+                for argument in rest {
+                    match ui_shot::given(argument) {
+                        Some(field) => fields.push(field),
+                        None => meters = Some(number(argument)?),
+                    }
+                }
+                ui_shot::run(path.as_ref(), name, seconds, meters, &fields, png.as_ref())
             });
             return finish(cmd, start, result.map(|text| (text, 0)));
         }

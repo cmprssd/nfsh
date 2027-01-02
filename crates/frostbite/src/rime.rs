@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::ebx::{Partition, Ref, Value};
 use crate::level::{Transform, transform};
 use crate::rime_fields::{Fields, members};
+use crate::rime_logic::{self, Entity};
 use crate::rime_timeline::{self, Sequence, Timeline};
 use crate::store::{Entries, Store};
 use crate::{Location, Result, bail};
@@ -350,8 +351,8 @@ pub struct Widget {
     pub sequences: BTreeMap<usize, Sequence>,
     /// The named values each `ConfigEntityData` gives, an output each by its name's hash.
     pub values: BTreeMap<usize, Vec<Named>>,
-    /// Its other logic entities' types.
-    pub entities: BTreeMap<usize, String>,
+    /// Its other logic entities.
+    pub entities: BTreeMap<usize, Entity>,
     pub properties: Vec<Connection>,
     pub links: Vec<Connection>,
     pub events: Vec<Connection>,
@@ -485,7 +486,7 @@ impl<'s> Library<'s> {
                     widget.values.insert(index, list);
                 }
                 _ => {
-                    widget.entities.insert(index, ty);
+                    widget.entities.insert(index, rime_logic::entity(&o, ty)?);
                 }
             }
         }

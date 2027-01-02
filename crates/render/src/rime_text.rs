@@ -12,7 +12,7 @@ use crate::frame::FRAMES_IN_FLIGHT;
 use crate::text_effect::{Coverage, Effect, Picture};
 
 /// The language of the strings and of the styles' fonts.
-const LANGUAGE: &str = "English";
+pub const LANGUAGE: &str = "English";
 /// The most texels each half of the glyphs' buffer holds: 4 MiB. The largest style (396
 /// points) at 4K takes about 200,000 a glyph.
 pub const HALF: usize = 1 << 20;
@@ -185,6 +185,11 @@ impl Fonts {
             strings,
             ..Self::default()
         }
+    }
+
+    /// The strings texts with an id show.
+    pub fn strings(&self) -> Option<&Strings> {
+        self.strings.as_ref()
     }
 
     /// Takes in the fonts and effects `widget`'s texts name and aren't here yet, `ttf` giving
