@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use frostbite::rime::{Kind, Widget};
+use frostbite::rime_logic::Data;
 use frostbite::store::Store;
 use frostbite::{Error, Result};
 use nfsh_render::rime_layout::SCREEN;
@@ -17,6 +18,7 @@ pub fn run(
     name: &str,
     seconds: f32,
     meters: Option<f32>,
+    given: &[(String, Data)],
     png: &Path,
 ) -> Result<String> {
     let store = Store::open(dir)?;
@@ -27,6 +29,9 @@ pub fn run(
         failures,
     } = Screen::load(&gpu, &store, name)?;
     let mut out: String = failures.iter().map(|f| format!("{f}\n")).collect();
+    for (name, value) in given {
+        screen.give(name, value.clone());
+    }
     screen.pose(seconds);
     if let Some(to) = meters {
         set_meters(&mut screen.widget, to);
@@ -54,6 +59,21 @@ pub fn run(
         screen.assets.widgets.len() + 1
     ));
     Ok(out)
+}
+
+/// A `FIELD=VALUE` argument: a number with a point or without, `true`, `false` or a text.
+pub fn given(argument: &str) -> Option<(String, Data)> {
+    let (name, value) = argument.split_once('=')?;
+    let data = if let Ok(b) = value.parse() {
+        Data::Bool(b)
+    } else if let Ok(i) = value.parse() {
+        Data::Int(i)
+    } else if let Ok(f) = value.parse() {
+        Data::Float(f)
+    } else {
+        Data::Text(value.to_owned())
+    };
+    Some((name.to_owned(), data))
 }
 
 fn failed(e: nfsh_render::Error) -> Error {

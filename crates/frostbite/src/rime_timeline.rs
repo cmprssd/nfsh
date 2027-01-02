@@ -10,6 +10,7 @@ use crate::level::Transform;
 use crate::reader::Reader;
 use crate::rime::{Library, Widget};
 use crate::rime_fields::{Fields, members};
+use crate::rime_logic::Data;
 use crate::{Result, bail};
 
 /// How deep track groups nest; Heat's nest one deep.
@@ -274,6 +275,24 @@ impl Timeline {
             _ => played.clamp(0.0, length.max(0.0)),
         };
         self.start + played
+    }
+
+    /// What its track of its own output `pin` has at `time` on it.
+    pub fn output(&self, pin: i32, time: f32) -> Option<Data> {
+        let mut tracks = self.tracks.iter().filter(|t| !t.disabled);
+        let track = tracks.find(|t| t.element.is_none() && t.pin == pin)?;
+        Some(match &track.keys {
+            Keys::Bool(keys) => Data::Bool(held(keys, time)?),
+            Keys::Int(keys) => Data::Int(held(keys, time)?),
+            Keys::Float(curve) => Data::Float(curve.at(time)),
+            Keys::Color { keys, .. } => Data::Vec4(between(keys, time)?),
+            Keys::Vec3(tracks) => {
+                let [x, y, z] = tracks.each_ref().map(|t| FloatTrack::at(t, time));
+                Data::Vec3([x?, y?, z?])
+            }
+            Keys::Transform(layers) => Data::Transform(layered(layers, time)),
+            Keys::Event { .. } => return None,
+        })
     }
 }
 

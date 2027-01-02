@@ -84,6 +84,8 @@ what was looked at.
   - A layered transform's rotations: degrees or radians. nfsh: degrees, as sequences' are.
   - `UseFuzzyEdge` (21 meters): how wide the edge is. nfsh: softened over one pixel; a hard cut without it.
   - A `GrowBothDirections` meter's sweep: to each side, or shared by the two. nfsh: each, as the level-up rings then close.
+  - A time label's last digit: cut or rounded. nfsh: cut.
+  - Several connections to one field: which wins. nfsh: the last listed that gives a value.
   - What a letterbox covers. nfsh: the whole frame, as six are 0 × 0 and dim a dialog's background.
   - A stack's `Proportionally` (1, its one item as long as it). nfsh: resizes, as `Equally` does.
   - A letterbox's bars where `PortionToDraw` isn't 1 (all are). nfsh: that share of the frame, half from each side.

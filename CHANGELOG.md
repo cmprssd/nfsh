@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.233.0] - 2027-01-02
+
+### Added
+
+- `nfsh ui STORE NAME SECONDS PNG FIELD=VALUE...` runs a screen's own logic on the values it is
+  given: its math, conditions, and texts for times, numbers and places. Heat's position and
+  time widget draws from a race's clock, laps and place. The game still shows nfsh's own HUD
+  but for the countdown.
+
 ## [0.232.0] - 2027-01-02
 
 ### Added

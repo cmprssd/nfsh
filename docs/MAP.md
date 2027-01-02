@@ -224,6 +224,7 @@ Every reader is bounds-checked and returns `Error`; none panics. Formats are des
 - `rime.rs`: Heat's screens (`Library::widget`): a `Widget`'s elements (`Element`, `Kind`), layout (`Axis`), colours,
   font and fill styles, named values, connections, interface; shared assets read once, unknown types counted.
 - `rime_timeline.rs`: a widget's timelines and sequences: tracks, keys, curves (`Timeline`, `Sequence`); a curve's value (`Curve::at`) and a timeline's tracks put on the elements at a time (`Timeline::time`, `Widget::pose`); sequences are read, not played.
+- `rime_logic.rs`: a widget's logic entities (`Entity`, `Logic`), its math programs (`Program`) and what they put on its elements from the values it is given (`Widget::run`, `Data`); those that keep state aren't read.
 - `rime_fields.rs`: an ebx object's fields by name (`Fields`) and enums by member name (`members!`), for the two above.
 - `font.rs`: Heat's UI fonts, a `RimeTtfAsset`'s TrueType file (`ttf`, `HUD`: DIN Pro Cond Black).
 

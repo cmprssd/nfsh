@@ -67,6 +67,13 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.list.iter().any(|f| f.name_hash == hash)
     }
 
+    /// Every field's value, by its name's hash.
+    pub fn all(&self) -> Result<Vec<(u32, Value<'a>)>> {
+        let values = self.list.iter();
+        let values = values.map(|f| Ok((f.name_hash, self.p.value(f, self.object.base)?)));
+        values.collect()
+    }
+
     fn wrong<T>(&self, name: &str, value: Option<Value>, wanted: &str) -> Result<T> {
         let ty = self.type_name();
         bail!("{}: {ty}'s {name} is {value:?}, not {wanted}", self.p.name)

@@ -166,8 +166,13 @@ fn tree(w: &Widget) -> String {
             let _ = writeln!(out, "  {} = {value}", v.name);
         }
     }
-    for (index, ty) in &w.entities {
-        let _ = writeln!(out, "entity {index}: {ty}");
+    for (index, entity) in &w.entities {
+        let unread = if entity.logic.is_none() {
+            ", not run"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "entity {index}: {}{unread}", entity.type_name);
     }
     if let Some(i) = &w.interface {
         let _ = writeln!(

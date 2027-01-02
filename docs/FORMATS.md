@@ -4378,6 +4378,42 @@ flat at each key. A `Complex` curve's slope at a key is its tangent's value over
 of several (`DataLists`); its outputs are the hashes of the entries' names
 (`ScreenBackgroundAlpha`, 0.97, in the `FloatListAsset` `ui/core/alphas/widgetalphas`).
 
+## Rime logic
+
+Worked out 2027-01-02 on the 257 partitions of `ui/hud/`; `rime_logic.rs` runs it. A widget's
+logic entities (`Components`) have their inputs in fields of their own, so a property
+connection's target id is that field's name hash, and the field's value is the input until
+something is connected. Of several connections to one field nfsh takes the last that gives a
+value; Heat's order isn't known.
+
+- **`MathEntityData`** (376) is a program: `Instructions` (`Code`, `Param1`, `Param2`, `Result`)
+  over registers, **a set for each type**: a comparison's bool 0 leaves int 0 as it was.
+  `Input*` reads the input whose id is `Param1`, `Const*` is `Param1` (a float by its bits),
+  `Field*` takes part `Param2` of register `Param1` (a transform's 3 is its translation), `Func`
+  calls the function whose name hashes to `Param1` with the registers in
+  `FunctionCalls[Param2]`, and `Return` gives register `Result` of the type `Param1`: 1 bool, 2
+  int, 4 float, 8, 16 and 32 vectors of 2, 3 and 4, 64 a transform. Its output is `Out`.
+- **Its functions**, by the names their hashes are of: `ifb`, `ifi`, `iff`, `ifv2` to `ifv4`, `ift`
+  (a condition, then, else), `vec2` to `vec4`, `translation`, `scale` (one float or three),
+  `floati` (from an int), `intf`, `intb`, `maxf`, `clampf`, `clampi`, `lerpf`, `floor`, `ceil`, `round`,
+  `sqrtf`, `rotationx` to `rotationz`. The last five and `intb` aren't run, nor are `MulT` and
+  `MulV2I`, nor programs that `EvaluateOnEvent`.
+- **Pins**: `Conditional*` picks `ValueIfTrue` or `ValueIfFalse` by `Condition` on `Output`; `Not` is
+  `In` to `Out`; `And` and `Or` take `In1` on, `InputCount` of them; the hubs and
+  `SelectStringEntityData` give the input `InputSelect` names, from `In0`, on `Out`;
+  `ActiveLanguageComparisonEntityData` gives `ActiveLanguageMatches`.
+- **Texts**: `LocalizedStringEntityData` (`Sid`, `Arg0` on, out on `String`),
+  `SimpleLocalizationEntityData` and `StringBuilderLocalizationEntityData` (`StringId`, `In0` on, out
+  on `LocalizedText`) put their inputs in the string's `{0:s}`, `{1:s}`. A
+  `TimeLocalizationEntityData` in `HHMMSS` uses the strings `ID_TIME_FORMAT_REGION_HHMMSSFF`,
+  `_MMSSFF` and `_SSFF` (`mm:ss.ff` in English), which the executable names; `TimePadding` keeps the
+  minutes at 0. nfsh cuts the time to the hundredth, which Heat running hasn't confirmed.
+  `UnitLocalizationEntityData` is run for whole numbers and decimals; its speeds, distances,
+  ordinals, percents and money aren't yet.
+- **`hud_positiontimewidget`** takes `TimePassed`, `PlayerPosition`, `CurrentLap`, `TotalLaps`,
+  `CircuitRaceActive` and `TotalPlayerCount` (unused). No widget of `ui/hud/` refers to it: a
+  race's HUD there is `hud_sprintrace`, with `hud_event_position` and `hud_event_time`.
+
 ## A verge's blend into the ground
 
 Worked out on 2026-12-16 from the 34 programs of
