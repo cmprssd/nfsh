@@ -4487,7 +4487,7 @@ value; Heat's order isn't known.
   tank that isn't full or burning shows empty, and a tank just filled glows for 2 s. The
   query's 1646670602 is how many tanks there are, 1482975134 which is in use, 1085520235 is 1 as
   one is filled, 2082409702 true while it burns.
-- **Where they stand** (drawn by `nfsh ui`, not by the game yet): `hud_instruments` (512 x 512) holds the
+- **Where they stand**: `hud_instruments` (512 x 512) holds the
   speedometer and `ui/hud/healthwidget`, whose -1519423182 tells it the damage is critical.
   `hud_instruments_screen` has it in a `RimeScreenRenderTargetEntityData`, whose screen
   (`instrumentsscreen`) is 512 x 512 with a `FieldOfView` of 45, and shows that target in its
