@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use frostbite::roads::{LaneKind, Layer, Roads};
+use nfsh_render::rime_layout::{Mark as Shown, SCREEN};
 use nfsh_render::{Align, Label, Shape};
 
 use crate::drive::Driving;
@@ -791,96 +792,117 @@ impl Driving {
         }
     }
 
-    /// The map's shapes and labels over a frame `w` by `h`: the full map when open, else
-    /// the minimap; none without roads.
+    /// The map's shapes and labels over a frame `w` by `h`: the full map's when open, else
+    /// how far the waypoint is, over Heat's minimap; none without roads.
     pub fn map_overlay(&self, w: f32, h: f32) -> (Vec<Shape>, Vec<Label>) {
         let Some(m) = &self.map else {
             return (Vec::new(), Vec::new());
         };
-        let places = self.places();
+        let player = plan(self.car.position);
         if m.open {
-            full(m, &places, plan(self.car.position), self.car.heading, w, h)
-        } else {
-            mini(m, &places, plan(self.car.position), self.car.heading, h)
+            return full(m, &self.places(), player, self.car.heading, w, h);
+        }
+        let to_go = m.to_go(player).map(|metres| to_go(metres, w, h));
+        (Vec::new(), to_go.into_iter().collect())
+    }
+
+    /// What Heat's minimap shows of the drive, by `night` or by day.
+    pub fn around(&self, night: bool) -> Around {
+        let [x, _, z] = self.car.position;
+        let world = |[x, y]: Plan| [x, -y];
+        let map = self.map.as_ref();
+        let route = map.and_then(|m| m.route.as_ref());
+        let mut marks: Vec<Shown> = (self.places().iter())
+            .flat_map(|p| spot(world(p.at), ICON, p.mark.colour(), false))
+            .collect();
+        if let Some(wp) = map.and_then(|m| m.waypoint) {
+            marks.extend(spot(world(wp), ICON * 1.2, WAYPOINT, true));
+        }
+        marks.extend(arrowhead([x, z]));
+        Around {
+            at: [x, z],
+            heading: self.car.heading,
+            speed: self.car.speed.hypot(self.car.slide),
+            night,
+            route: route.map_or(Vec::new(), |r| {
+                straighten(r, 1.0).into_iter().map(world).collect()
+            }),
+            marks,
         }
     }
 }
 
-/// The minimap's side as a share of the frame's height, and the metres from its middle
-/// to its edge.
-const MINI: f32 = 0.28;
-const MINI_RADIUS: f32 = 260.0;
+/// What a minimap shows round the car, in the world's x and z.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Around {
+    pub at: [f32; 2],
+    /// As [`crate::drive::Car::heading`].
+    pub heading: f32,
+    /// In m/s.
+    pub speed: f32,
+    pub night: bool,
+    pub route: Vec<[f32; 2]>,
+    pub marks: Vec<Shown>,
+}
 
-fn mini(m: &Map, places: &[Place], player: Plan, heading: f32, h: f32) -> (Vec<Shape>, Vec<Label>) {
-    let side = h * MINI;
-    let margin = h * 0.04;
-    let rect = [margin, h - margin - side, margin + side, h - margin];
-    let clip = Some(rect);
-    let middle = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
-    let view = View::ahead(player, heading, side / 2.0 / MINI_RADIUS, middle);
-    let mut out = vec![Shape {
-        from: [rect[0], rect[1]],
-        to: [rect[2], rect[3]],
-        width: 0.0,
-        colour: BACK,
-        clip,
-    }];
-    let width = (h * 0.006).max(1.5);
-    for [a, b] in m.roads.near(player, MINI_RADIUS * 1.5) {
-        out.push(Shape {
-            from: view.screen(a),
-            to: view.screen(b),
-            width,
-            colour: ROAD,
-            clip,
-        });
-    }
-    let reach = MINI_RADIUS * 1.5;
-    let near = |p: Plan| length(sub(p, player)) <= reach;
-    for w in m.route.iter().flat_map(|r| r.windows(2)) {
-        if near(w[0]) || near(w[1]) {
-            out.push(Shape {
-                from: view.screen(w[0]),
-                to: view.screen(w[1]),
-                width: width * 1.8,
-                colour: ROUTE,
-                clip,
-            });
+/// A mark's side on the minimap, as a share of it.
+const ICON: f32 = 0.06;
+/// How wide its black outline is.
+const OUTLINE: f32 = 0.006;
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 0.9];
+
+/// A square mark of side `size` at `at` on the minimap, outlined in black.
+fn spot(at: [f32; 2], size: f32, color: [f32; 4], kept: bool) -> [Shown; 2] {
+    [(size / 2.0 + OUTLINE, BLACK), (size / 2.0, color)].map(|(h, color)| Shown {
+        at,
+        corners: [[-h, -h], [h, -h], [h, h], [-h, h]],
+        color,
+        kept,
+    })
+}
+
+/// The player at `at` on the minimap: an arrowhead up, outlined in black.
+fn arrowhead(at: [f32; 2]) -> [Shown; 4] {
+    let half = |side: f32, by: f32, color| {
+        // Its tip, its tail's end, and the notch between its two halves.
+        let [tip, tail, notch] = [
+            [0.0, -ICON - by],
+            [side * (0.045 + by), 0.04 + by],
+            [0.0, 0.02],
+        ];
+        let inner = [0.0, notch[1] + by];
+        let edge = [(tip[0] + tail[0]) / 2.0, (tip[1] + tail[1]) / 2.0];
+        Shown {
+            at,
+            corners: [tip, edge, tail, inner],
+            color,
+            kept: true,
         }
+    };
+    [
+        half(-1.0, OUTLINE, BLACK),
+        half(1.0, OUTLINE, BLACK),
+        half(-1.0, 0.0, PLAYER),
+        half(1.0, 0.0, PLAYER),
+    ]
+}
+
+/// How far the waypoint is, over the minimap on a frame `w` by `h`.
+fn to_go(metres: f32, w: f32, h: f32) -> Label {
+    // As Heat's screens are scaled, from the frame's middle.
+    let scale = (w / SCREEN[0]).min(h / SCREEN[1]);
+    let at = |[x, y]: [f32; 2]| {
+        [
+            w / 2.0 + (x - SCREEN[0] / 2.0) * scale,
+            h / 2.0 + (y - SCREEN[1] / 2.0) * scale,
+        ]
+    };
+    Label {
+        text: distance(metres),
+        at: at([96.0, 650.0]),
+        size: 30.0 * scale,
+        align: Align::Left,
     }
-    let icon = h * 0.016;
-    let inner = [
-        rect[0] + icon,
-        rect[1] + icon,
-        rect[2] - icon,
-        rect[3] - icon,
-    ];
-    for p in places {
-        let s = view.screen(p.at);
-        // Cops are seen only near; races and safehouses only inside.
-        if s[0] >= rect[0] && s[0] <= rect[2] && s[1] >= rect[1] && s[1] <= rect[3] {
-            dot(&mut out, s, icon, p.mark.colour(), clip);
-        }
-    }
-    let mut labels = Vec::new();
-    if let Some(wp) = m.waypoint {
-        dot(
-            &mut out,
-            inside(view.screen(wp), inner),
-            icon * 1.2,
-            WAYPOINT,
-            clip,
-        );
-        let metres = m.to_go(player).unwrap_or(0.0);
-        labels.push(Label {
-            text: distance(metres),
-            at: [rect[0], rect[1] - h * 0.012],
-            size: h * 0.028,
-            align: Align::Left,
-        });
-    }
-    arrow(&mut out, middle, [0.0, -1.0], icon * 1.1, clip);
-    (out, labels)
 }
 
 /// `metres` as Heat's HUD gives a distance: miles to a tenth, feet under a tenth.

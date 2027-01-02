@@ -30,6 +30,7 @@ mod level;
 mod map;
 mod menu;
 mod mesh;
+mod minimap;
 mod music;
 mod parked;
 mod particles;
