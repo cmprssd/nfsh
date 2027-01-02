@@ -4539,8 +4539,8 @@ value; Heat's order isn't known.
   (`minimaprouteandwaypoints`) are 8 or 4 thick, white.
 - **`UITiledTextureAsset`**: `MipLevelInfos`, 32, 16, 8 and 4 tiles a side from tile 0, 1024, 1280 and 1344; `Tiles` are
   textures `ui/textures/map/tiledtexture/win32/mainlevel-worldmap_new_mip<m>_<across>_<down>`, 512 x 512, one mip, BC7
-  sRGB. `levels/mainlevel/uimap` has boxes of 16,384 m centred on the origin, so the finest level is taken as a metre a texel; which
-  way its axes go isn't checked. Red is a grey picture of the city, green mostly its roads, lines and water, blue the ground.
+  sRGB. `levels/mainlevel/uimap` has boxes of 16,384 m centred on the origin, so the finest level is taken as a metre a texel. Across is
+  +x and down +z, north up: under Heat's roads the green averages 145 that way, 39 at most in the seven others. Red is a grey picture of the city, green mostly its roads, lines and water, blue the ground.
 - **`hud_sprintrace`** is a circuit's HUD too. Its interface takes `CircuitRaceActive` (the lap
   text shows, and turns to `ID_GAMEMODES_CIRCUITRACE_FINALLAP` when `CurrentLap` is `LapCount`)
   and -324586114 (name not found; true hides the place and the participants). Its keys:
