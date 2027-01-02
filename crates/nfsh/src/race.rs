@@ -615,21 +615,16 @@ impl Run {
         (self.finished).unwrap_or(since as f64 * f64::from(TICK))
     }
 
-    /// The countdown's step showing: `3`, `2` and `1` for a [`STEP`] each up to GO,
-    /// then `GO` for one; none before them or after.
-    pub fn count(&self) -> Option<&'static str> {
+    /// Seconds into the countdown's screen: 0 as its `3` comes, three [`STEP`]s before
+    /// GO, whose own is its last; none before it or after.
+    pub fn count(&self) -> Option<f32> {
         if self.countdown <= 0.0 {
             return None;
         }
         // In whole ticks, so the steps fall on ticks exactly.
-        let step = step_ticks() as i64;
-        let left = self.go() as i64 - self.ticks as i64;
-        match left {
-            l if l > 3 * step => None,
-            l if l > 0 => Some(["1", "2", "3"][((l - 1) / step) as usize]),
-            l if l > -step => Some("GO"),
-            _ => None,
-        }
+        let step = step_ticks();
+        let into = (self.ticks + 3 * step).checked_sub(self.go())?;
+        (into < 4 * step).then(|| (into as f64 * f64::from(TICK)) as f32)
     }
 
     /// Seconds from now to the countdown's first step (`3`), 0 once it has come.
@@ -936,18 +931,22 @@ pub(crate) mod tests {
             car.position
         );
         assert_eq!(run.next, 0);
-        let shown = |s: &str| counts.iter().filter(|c| **c == Some(s)).count() as f64;
+        let shown = |step: u8| {
+            let on = |c: &&Option<f32>| c.is_some_and(|c| c as u8 == step);
+            counts.iter().filter(on).count() as f64
+        };
         let per = STEP / f64::from(TICK);
         assert_eq!(counts[0], None);
         assert_eq!(Run::new(sprint()).to_count(), 0.0);
         assert!((Run::new(sprint()).with_countdown(4.5).to_count() - 1.5).abs() < 1e-6);
         assert_eq!(run.to_count(), 0.0);
-        for s in ["3", "2", "1"] {
-            assert!((shown(s) - per).abs() <= 1.0, "{s}: {}", shown(s));
+        for step in 0..3 {
+            assert!((shown(step) - per).abs() <= 1.0, "{step}: {}", shown(step));
         }
+        assert_eq!(counts.iter().flatten().next(), Some(&0.0));
         // GO: it drives, the clock runs from 0 and the gate counts.
         assert!(run.started());
-        assert_eq!(run.count(), Some("GO"));
+        assert!((run.count().unwrap() - 3.0).abs() < 1e-4);
         let mut passed = None;
         for _ in 0..(10.0 / TICK) as usize {
             car.step(&h, run.held(Input::keys(true, false, false, false)), TICK);

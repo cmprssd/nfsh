@@ -26,7 +26,8 @@ Tests are inline `#[cfg(test)]` modules plus `crates/render/tests/`.
 - `udf.rs`: UDF 1.02 disc image writer (`Layout`, `write`) and reader (`list`).
 - `ebx.rs`: `nfsh ebx`, one ebx partition as text, by name or partition GUID; names by `*` glob; a text searched for across a glob (`search`).
 - `ui.rs`: `nfsh ui`, one of Heat's screens as a tree, or a glob's widgets read and what isn't understood counted.
-- `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, a screen drawn without a window at a time of its timelines, with the widgets, textures and fonts it names.
+- `screens.rs`: one of Heat's screens with its widgets, textures and fonts, posed at a time and laid out (`Screen`: `load`, `pose`, `layout`); the race's (`Countdown`), which `view.rs`'s `Drawn::over` draws.
+- `ui_shot.rs`: `nfsh ui STORE NAME SECONDS PNG`, such a screen drawn without a window.
 - `level.rs`: `nfsh level`, Palm City bundles or one zone's placements as text.
 - `mesh.rs`: `nfsh mesh`, mesh LODs and sections as text, optional .obj.
 - `texture.rs`: `nfsh texture`, a texture's header as text, pixels to .dds.

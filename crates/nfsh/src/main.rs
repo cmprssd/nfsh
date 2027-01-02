@@ -43,6 +43,7 @@ mod replay;
 mod roadblock;
 mod rotor;
 mod safehouse;
+mod screens;
 mod setup;
 mod shake;
 mod shards;
@@ -166,7 +167,7 @@ usage: nfsh sizes-trial STORE
   Recompresses a sample of the texture and mesh chunks with their fields gathered, and
   the textures split into a frame per tier (top mip, second, third, the rest), and
   compares with what they store now. Nothing is written.
-usage: nfsh view STORE ZONE [--rings N] [--shot PNG] [--vsync] [--night | --time HH:MM]
+usage: nfsh view STORE ZONE [--rings N] [--shot PNG [--size WxH]] [--vsync] [--night | --time HH:MM]
                  [--day-minutes N | --heat-day SEED] [--no-sky]
                  [--camera X,Y,Z,YAW,PITCH] [--path FILE [--headless [--frames DIR]]]
                  [--weather dry|drizzle|rain|downpour|postrain]
