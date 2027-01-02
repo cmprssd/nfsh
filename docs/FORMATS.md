@@ -4487,6 +4487,25 @@ value; Heat's order isn't known.
   tank that isn't full or burning shows empty, and a tank just filled glows for 2 s. The
   query's 1646670602 is how many tanks there are, 1482975134 which is in use, 1085520235 is 1 as
   one is filled, 2082409702 true while it burns.
+- **Where they stand** (drawn by `nfsh ui`, not by the game yet): `hud_instruments` (512 x 512) holds the
+  speedometer and `ui/hud/healthwidget`, whose -1519423182 tells it the damage is critical.
+  `hud_instruments_screen` has it in a `RimeScreenRenderTargetEntityData`, whose screen
+  (`instrumentsscreen`) is 512 x 512 with a `FieldOfView` of 45, and shows that target in its
+  `RimeShaderTexturesElementData`: 512 x 512 at the frame's bottom, its middle 704 right of the
+  frame's, by `ShaderProgram_Glitch` with its four parameters 0. Both widgets are turned about x
+  by the logic prefab `ui/hud/hud_transforms`: minus 0 to 0.66 radians as the vehicle query's
+  `Speed` goes from 0 to 89 m/s.
+- **How they are seen**: +z is away from the viewer (the digits' dark shadows, which lie under them, are
+  moved by +5), so as the speed grows their top leans back. The view is taken as the screen's: 45 degrees over
+  its 512, from 618 before its middle, so a point at depth z is drawn 1 / (1 + z / 618) as large. Elements have
+  depths of their own (-10 to 10: the nitrous' bar before the dial, its glows behind), which the tilt parts.
+  `hud_transforms` is a `LogicPrefabBlueprint` with an interface, connections and entities as a widget's
+  (`Objects` for `Components`), its output -759955138. The timeline that plays as `IsEngineOn`
+  turns true has curves that scale the same `BlueprintTransform` from 0.85 to 1, but its
+  `TransformComponents` (0x3F) leave scales out, as those of every such layer: the instruments keep their size.
+- **Feeding the nitrous**: the tank in use counts from 0. Of several tanks, the one in use shows
+  `Nos` while it burns and 1085520235 while it doesn't, so that is taken as how far it has filled
+  (0 to 1); those before it show full, those after it empty. A single tank shows `Nos`.
 - `ConditionalTextureAsset` gives one of two textures on `Output` (the dial's digits, in mph or
   km/h); `Vec4Builder` its `X`, `Y`, `Z` and `W` on `Out` (a tank's `UvRect`).
 - **Unit texts** are made by the executable from strings: `ID_UNITS_METRIC_DISTANCE_METERS` (`m`) and

@@ -238,6 +238,8 @@ pub enum Logic {
     },
     /// Sends `Impulse` on.
     Splitter,
+    /// Runs the logic of this blueprint, which [`Widget::inner`] has.
+    Prefab(AssetRef),
 }
 
 members!(
@@ -1031,8 +1033,9 @@ impl<'a> Run<'a> {
     }
 
     fn fresh(&mut self, (node, instance, id): Pin, depth: usize) -> Option<Data> {
-        let widget = self.nodes[node].widget;
-        if widget.elements.contains_key(&instance) {
+        let Node { widget, inner, .. } = &self.nodes[node];
+        let widget = *widget;
+        if widget.elements.contains_key(&instance) || inner.contains_key(&instance) {
             return self.shown((node, instance, id), depth);
         }
         if let Some(values) = widget.values.get(&instance) {

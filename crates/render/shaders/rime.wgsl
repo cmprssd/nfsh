@@ -3,9 +3,9 @@
 // its opacity, or as `FADE_…` says.
 
 struct Push {
-    // Where the quad's right and down edges go, in pixels.
+    // Where the quad's right and down edges go, in pixels times how far (`far`).
     edges: vec4<f32>,
-    // Its left top corner in pixels, then the frame's width and height.
+    // Its left top corner, as `edges`, then the frame's width and height.
     corner: vec4<f32>,
     // The texture at its left top and right bottom; for a glyph, in its texels.
     uv: vec4<f32>,
@@ -18,6 +18,8 @@ struct Push {
     how: vec4<u32>,
     // A glyph's first texel in `glyphs`, its width, 0 for none, and its height.
     glyph: vec4<u32>,
+    // How much farther its right and down edges go, and how far its corner is: 1 is a pixel a pixel.
+    far: vec4<f32>,
 }
 
 // To white, which changes nothing where the blend multiplies or takes the darker.
@@ -45,11 +47,13 @@ struct Mask {
 }
 
 struct Shape {
-    // A pixel's place across the quad is `across.xy` · it + `across.z`, 0 to 1 on it.
+    // A pixel's place across the quad is `across.xy` · it + `across.z`, 0 to 1 on it, over
+    // `opacity.yz` · it + `opacity.w`.
     across: vec4<f32>,
     // Down it, as `across`; w is 1 where it samples the mask texture.
     down: vec4<f32>,
     uv: vec4<f32>,
+    // x is its opacity.
     opacity: vec4<f32>,
 }
 
@@ -79,8 +83,9 @@ fn vs_rime(@builtin(vertex_index) i: u32) -> Out {
     );
     let c = corners[i];
     let px = p.corner.xy + p.edges.xy * c.x + p.edges.zw * c.y;
+    let w = p.far.z + dot(p.far.xy, c);
     var out: Out;
-    out.pos = vec4<f32>(px / p.corner.zw * 2.0 - 1.0, 0.0, 1.0);
+    out.pos = vec4<f32>(px / p.corner.zw * 2.0 - w, 0.0, w);
     out.uv = mix(p.uv.xy, p.uv.zw, c);
     out.at = c;
     return out;
@@ -105,16 +110,17 @@ fn meter(at: vec2<f32>) -> f32 {
 }
 
 fn opacity(s: Shape, px: vec2<f32>) -> f32 {
-    let at = vec2<f32>(dot(s.across.xy, px) + s.across.z, dot(s.down.xy, px) + s.down.z);
-    if any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(1.0)) {
+    let near = dot(s.opacity.yz, px) + s.opacity.w;
+    let at = vec2<f32>(dot(s.across.xy, px) + s.across.z, dot(s.down.xy, px) + s.down.z) / near;
+    if near <= 0.0 || any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(1.0)) {
         return 0.0;
     }
     if s.down.w == 0.0 {
         return s.opacity.x;
     }
     let scale = s.uv.zw - s.uv.xy;
-    let dx = vec2<f32>(s.across.x, s.down.x) * scale;
-    let dy = vec2<f32>(s.across.y, s.down.y) * scale;
+    let dx = (vec2<f32>(s.across.x, s.down.x) - at * s.opacity.y) / near * scale;
+    let dy = (vec2<f32>(s.across.y, s.down.y) - at * s.opacity.z) / near * scale;
     let c = textureSampleGrad(mask_picture, mask_smp, s.uv.xy + at * scale, dx, dy);
     return c.a * s.opacity.x;
 }
